@@ -124,7 +124,7 @@ export default function InvoiceDetails() {
           <div className="ac-card">
             <h3 className="ac-card-title">Payment History</h3>
             <div className="ac-table-wrap">
-              <table className="ac-table">
+              <table className="ac-table ac-stack">
                 <thead><tr><th>Date</th><th className="ac-num">Cash</th><th className="ac-num">TDS</th><th>Mode</th><th>UTR No</th><th>Received By</th></tr></thead>
                 <tbody>
                   {payments.length ? payments.map((p) => (
@@ -144,13 +144,21 @@ export default function InvoiceDetails() {
               <>
                 <div className="ac-mini-stats" style={{ marginBottom: 12 }}>
                   <div><div className="ac-mini-label">TDS Rate</div><div className="ac-mini-value">{Number(tds.tds_rate)}%</div></div>
+                  <div>
+                    <div className="ac-mini-label">TDS On</div>
+                    <div className="ac-mini-value">
+                      {tds.tds_basis === "TAXABLE"
+                        ? `Taxable value${invoice.taxable_amount != null ? ` (${money(invoice.taxable_amount)})` : " (amount ÷ 1.18)"}`
+                        : "Invoice amount"}
+                    </div>
+                  </div>
                   <div><div className="ac-mini-label">Expected TDS</div><div className="ac-mini-value">{money(tds.expected_tds)}</div></div>
                   <div><div className="ac-mini-label">Deducted TDS</div><div className="ac-mini-value green">{money(tds.deducted_tds)}</div></div>
                   <div><div className="ac-mini-label">Pending TDS</div><div className="ac-mini-value red">{money(tds.pending_tds)}</div></div>
                   <div><div className="ac-mini-label">Status</div><div className="ac-mini-value"><Badge value={tds.status} /></div></div>
                 </div>
                 <div className="ac-table-wrap">
-                  <table className="ac-table">
+                  <table className="ac-table ac-stack">
                     <thead><tr><th>Date</th><th>Payment No</th><th className="ac-num">Amount</th><th>Type</th><th>Remarks</th></tr></thead>
                     <tbody>
                       {(invoice.tds_history || []).length ? invoice.tds_history.map((h) => (
