@@ -30,6 +30,9 @@ import PortalDocuments from "./clientPortal/PortalDocuments";
 import PortalAudits from "./clientPortal/PortalAudits";
 import PortalPhotos from "./clientPortal/PortalPhotos";
 import PortalRequestService from "./clientPortal/PortalRequestService";
+import PortalRequestSent from "./clientPortal/PortalRequestSent";
+import PortalMyRequests from "./clientPortal/PortalMyRequests";
+import PortalRequestDetail from "./clientPortal/PortalRequestDetail";
 import PortalProfile from "./clientPortal/PortalProfile";
 import AccountantLayout from "./layouts/AccountantLayout";
 import AccountantPlaceholder from "./pages/AccountantPlaceholder";
@@ -282,6 +285,9 @@ const router = createBrowserRouter([
       { path: "audits", element: <PortalAudits /> },
       { path: "photos", element: <PortalPhotos /> },
       { path: "request-service", element: <PortalRequestService /> },
+      { path: "request-service/sent", element: <PortalRequestSent /> },
+      { path: "requests", element: <PortalMyRequests /> },
+      { path: "requests/:requestId", element: <PortalRequestDetail /> },
       { path: "profile", element: <PortalProfile /> },
     ],
   },

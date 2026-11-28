@@ -1,61 +1,39 @@
-.confirm-dialog-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 2100;
+/* In-app confirm dialog (components/ConfirmDialog.jsx) */
+.cfm-overlay {
+  position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 20px;
+  background: rgba(15, 23, 42, .45); backdrop-filter: blur(2px); animation: cfm-fade .15s ease;
+  font-family: "Plus Jakarta Sans", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
+.cfm-box {
+  width: min(400px, 100%); background: #fff; border-radius: 18px; padding: 24px 22px 18px; text-align: center;
+  box-shadow: 0 30px 60px rgba(15, 23, 42, .28); animation: cfm-rise .2s cubic-bezier(.2, .8, .2, 1); color: #0f172a;
+}
+.cfm-icon { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; font-size: 21px; background: #fef3c7; color: #b45309; }
+.cfm-icon.danger { background: #fee2e2; color: #dc2626; }
+.cfm-box h3 { margin: 0 0 6px; font-size: 17px; }
+.cfm-box p { margin: 0; font-size: 14px; color: #475569; line-height: 1.5; }
+.cfm-actions { display: flex; gap: 10px; margin-top: 20px; }
+.cfm-btn {
+  flex: 1; height: 42px; border-radius: 11px; border: 1px solid #e2e8f0; background: #fff; color: #334155;
+  font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; transition: background .15s, border-color .15s;
+}
+.cfm-btn:hover { background: #f8fafc; }
+.cfm-btn.primary { background: #2453e6; border-color: #2453e6; color: #fff; }
+.cfm-btn.primary:hover { background: #1e40af; }
+.cfm-btn.primary.danger { background: #dc2626; border-color: #dc2626; }
+.cfm-btn.primary.danger:hover { background: #b91c1c; }
+.cfm-btn:focus-visible { outline: 3px solid #93b4fb; outline-offset: 2px; }
+@keyframes cfm-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cfm-rise { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
 
-.confirm-dialog-card {
-  background: #fff;
-  border-radius: 14px;
-  padding: 22px;
-  width: 100%;
-  max-width: 380px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+/* Attachments picked for a reply, before sending (components/AttachPreview.jsx) */
+.atp-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.atp-item { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0; background: #f8fafc; animation: cfm-rise .2s ease; }
+.atp-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.atp-pdf { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #dc2626; font-size: 20px; }
+.atp-pdf small { font-size: 10px; font-weight: 800; }
+.atp-x {
+  position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(15, 23, 42, .75); color: #fff; font-size: 12px; cursor: pointer; transition: background .15s;
 }
-
-.confirm-dialog-card h3 {
-  margin: 0;
-  font-size: 16px;
-  color: #111827;
-}
-
-.confirm-dialog-card p {
-  margin: 0;
-  font-size: 14px;
-  color: #4b5563;
-  line-height: 1.5;
-}
-
-.confirm-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 8px;
-}
-
-.confirm-dialog-actions button {
-  padding: 9px 18px;
-  border-radius: 10px;
-  border: none;
-  font-weight: 600;
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.confirm-dialog-actions .secondary {
-  background: #f3f4f6;
-  color: #374151;
-}
-
-.confirm-dialog-actions .danger {
-  background: #dc2626;
-  color: #fff;
-}
+.atp-x:hover { background: #dc2626; }
