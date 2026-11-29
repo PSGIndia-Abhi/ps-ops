@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { brandRefreshControl, RefreshBanner } from '../../components/BrandRefresh';
 import {
-  AlertTriangleIcon,
   BriefcaseIcon,
   CalendarIcon,
   ChevronRightIcon,
-  ClockIcon,
   CloseIcon,
   HomeIcon,
   PinIcon,
@@ -21,7 +19,8 @@ import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { todayStr } from '../../tasks/format';
 import { DateSheet } from '../../tasks/ui/sheets';
-import { cancelServiceRequest, createServiceRequest, listServiceRequests, type RequestSlot, type RequestType, type ServiceRequest } from '../api';
+import { createServiceRequest, listServiceRequests, type RequestSlot, type RequestType, type ServiceRequest } from '../api';
+import { REQ_GRADIENT, REQUEST_TABS, requestRef, requestStatus } from '../requests';
 import { useClientPortal } from '../ClientPortalContext';
 import { formatDate, plural, serviceLabel } from '../format';
 import type { ClientStackParamList } from '../navigation';
@@ -29,8 +28,6 @@ import { DEEP_CLEANING_SERVICES, GROUP_LABEL, PEST_SERVICES, serviceMeta, type S
 import { OutletSheet } from '../ui/OutletPicker';
 import { GradientBubble } from '../ui/outletArt';
 import { ClientPage, Segmented } from '../ui/page';
-import { Popup, PopupButtons } from '../ui/Popup';
-import { useToast } from '../ui/Toast';
 
 type IconType = React.ComponentType<{ size?: number; color?: string }>;
 
@@ -64,12 +61,6 @@ const TYPES: { key: RequestType; label: string; hint: string; Icon: IconType }[]
   { key: 'DEEP', label: 'Deep cleaning', hint: 'Deep cleaning, floor protection, painting…', Icon: SparkleIcon },
   { key: 'BOTH', label: 'Both', hint: 'Pest control + cleaning', Icon: BriefcaseIcon },
 ];
-/** Gradient for the icon tile on "My requests" cards. */
-const REQ_GRADIENT: Record<string, [string, string]> = {
-  PEST: ['#34C3A0', '#12936F'],
-  DEEP: ['#4CC3E6', '#1F8FBF'],
-  BOTH: ['#B07CF2', '#7B46D8'],
-};
 const catalogFor = (t: RequestType) => (t === 'DEEP' ? DEEP_CLEANING_SERVICES : PEST_SERVICES);
 
 const SLOTS: { key: RequestSlot; label: string; sub: string }[] = [
@@ -78,13 +69,6 @@ const SLOTS: { key: RequestSlot; label: string; sub: string }[] = [
   { key: 'AFTERNOON', label: 'Afternoon', sub: '12 – 4' },
   { key: 'EVENING', label: 'Evening', sub: '4 – 8' },
 ];
-
-const STATUS: Record<string, { label: string; tone: 'amber' | 'green' | 'red' | 'slate' }> = {
-  NEW: { label: 'Waiting for our team', tone: 'amber' },
-  ASSIGNED: { label: 'Scheduled', tone: 'green' },
-  REJECTED: { label: 'Declined', tone: 'red' },
-  CANCELLED: { label: 'Cancelled', tone: 'slate' },
-};
 
 const factory = (t: CrmTheme) => {
   const c = palette(t);
@@ -168,16 +152,21 @@ const factory = (t: CrmTheme) => {
     statusText: { fontSize: 13, fontWeight: '700' as const },
     cardRule: { height: 1, backgroundColor: c.line, marginTop: 14, opacity: 0.7 },
     cardServices: { fontSize: 14, lineHeight: 20, color: c.ink, marginTop: 12 },
+    cardFoot: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 10 },
+    cardLink: { fontSize: 13.5, fontWeight: '700' as const, color: c.blue },
+    // status tabs (underline strip, like Complaints)
+    tabsWrap: { marginHorizontal: -16, marginBottom: 12 },
+    tabs: { paddingHorizontal: 16, gap: 18, borderBottomWidth: 1, borderBottomColor: c.line, minWidth: '100%' as const },
+    tab: { paddingTop: 6 },
+    tabText: { fontSize: 14.5, fontWeight: '600' as const, color: c.sub, paddingBottom: 10 },
+    tabTextOn: { color: c.blue, fontWeight: '700' as const },
+    tabCount: { fontSize: 13.5, fontWeight: '600' as const, color: c.sub },
+    tabLine: { height: 3, borderRadius: 2, backgroundColor: 'transparent' },
+    tabLineOn: { backgroundColor: c.blue },
+    noneInTab: { fontSize: 14.5, color: c.sub, textAlign: 'center' as const, paddingVertical: 40 },
     meta: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 14, marginTop: 10 },
     metaItem: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5 },
     metaText: { fontSize: 13, color: c.sub },
-    note: { marginTop: 12, padding: 12, borderRadius: 14, backgroundColor: c.tint },
-    noteLabel: { fontSize: 11.5, fontWeight: '700' as const, color: c.blue, letterSpacing: 0.6 },
-    noteText: { fontSize: 13.5, color: c.ink, marginTop: 3, lineHeight: 19 },
-    jobLink: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, marginTop: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.tint },
-    jobLinkText: { flex: 1, fontSize: 14, fontWeight: '600' as const, color: c.blue },
-    cancel: { alignSelf: 'flex-start' as const, marginTop: 10, paddingVertical: 6 },
-    cancelText: { fontSize: 13.5, fontWeight: '600' as const, color: c.red },
     empty: { alignItems: 'center' as const, paddingTop: 56, paddingHorizontal: 24 },
     emptyIcon: { width: 80, height: 80, borderRadius: 40, backgroundColor: c.blueSoft, alignItems: 'center' as const, justifyContent: 'center' as const },
     emptyTitle: { fontSize: 18, fontWeight: '600' as const, color: c.ink, marginTop: 16 },
@@ -300,10 +289,14 @@ export function ClientRequestServiceScreen() {
   const insets = useSafeAreaInsets();
   const { styles, theme } = useCrmStyles(factory);
   const c = palette(theme);
-  const toast = useToast();
   const { outlets, outletId, outletName } = useClientPortal();
 
   const [tab, setTab] = useState<'new' | 'mine'>(params?.tab === 'mine' ? 'mine' : 'new');
+  // Sent here again with a tab (e.g. from the "request sent" screen): switch to it.
+  useEffect(() => {
+    if (params?.tab) setTab(params.tab);
+  }, [params?.tab, params?.at]);
+  const [statusTab, setStatusTab] = useState<(typeof REQUEST_TABS)[number]['key']>('all');
   // Form
   const [siteId, setSiteId] = useState(params?.siteId || (outlets.length === 1 ? outlets[0].id : outletId));
   const [picked, setPicked] = useState<string[]>([]);
@@ -322,8 +315,6 @@ export function ClientRequestServiceScreen() {
   const [counts, setCounts] = useState<{ open: number; all: number } | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [toCancel, setToCancel] = useState<ServiceRequest | null>(null);
-  const [cancelling, setCancelling] = useState(false);
 
   // The outlet decides the service type; before one is chosen, the type all outlets share
   // (Pest control if they differ).
@@ -369,9 +360,12 @@ export function ClientRequestServiceScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    loadList();
-  }, [loadList]);
+  // Every time the page is shown (e.g. back from a request that was just cancelled).
+  useFocusEffect(
+    useCallback(() => {
+      loadList();
+    }, [loadList]),
+  );
 
   const changeOutlet = (id: string) => {
     setSiteId(id);
@@ -396,6 +390,8 @@ export function ClientRequestServiceScreen() {
     setFormError(null);
     try {
       await createServiceRequest({ siteId, type, subServices: picked, preferredDate: date || undefined, slot, notes: notes.trim() });
+      // The "request sent" screen shows what was asked for; the form is cleared behind it.
+      const summary = { services: picked, outlet: outletName(siteId) || '', date, slot: SLOTS.find((x) => x.key === slot)?.label || 'Any time' };
       setPicked([]);
       setDate('');
       setSlot('ANY');
@@ -403,29 +399,13 @@ export function ClientRequestServiceScreen() {
       setFilter('');
       setShowAll(false);
       setGroup('all');
-      toast.show('Request sent - we will schedule it soon');
       setTab('mine');
-      loadList();
+      setStatusTab('all');
+      navigation.navigate('ClientRequestSent', summary);
     } catch (err) {
       setFormError((err as Error).message || 'Could not send the request. Please try again.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const doCancel = async () => {
-    if (!toCancel) return;
-    setCancelling(true);
-    try {
-      await cancelServiceRequest(toCancel.id);
-      toast.show('Request cancelled');
-      setToCancel(null);
-      loadList();
-    } catch (err) {
-      setListError((err as Error).message || 'Could not cancel the request');
-      setToCancel(null);
-    } finally {
-      setCancelling(false);
     }
   };
 
@@ -636,6 +616,8 @@ export function ClientRequestServiceScreen() {
       slate: { fg: c.slate, bg: c.slateSoft },
     })[tone];
 
+  const shown = (requests || []).filter((r) => statusTab === 'all' || r.status === statusTab);
+
   const list = (
     <ScrollView
       contentContainerStyle={styles.list}
@@ -647,6 +629,22 @@ export function ClientRequestServiceScreen() {
     >
       <RefreshBanner refreshing={refreshing} />
       <CrmErrorBanner message={listError} onRetry={loadList} />
+      {!!requests && requests.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsWrap} contentContainerStyle={styles.tabs}>
+          {REQUEST_TABS.map((tb) => {
+            const on = statusTab === tb.key;
+            const n = tb.key === 'all' ? requests.length : requests.filter((r) => r.status === tb.key).length;
+            return (
+              <Pressable key={tb.key} onPress={() => setStatusTab(tb.key)} style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+                <Text style={[styles.tabText, on && styles.tabTextOn]}>
+                  {tb.label} <Text style={[styles.tabCount, on && styles.tabTextOn]}>{n}</Text>
+                </Text>
+                <View style={[styles.tabLine, on && styles.tabLineOn]} />
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
       {requests === null ? (
         Array.from({ length: 3 }).map((_, i) => <CrmSkeleton key={i} height={140} radius={24} style={{ marginBottom: 12 }} />)
       ) : requests.length === 0 ? (
@@ -660,13 +658,21 @@ export function ClientRequestServiceScreen() {
             <Text style={styles.emptyBtnText}>Request a service</Text>
           </Pressable>
         </View>
+      ) : shown.length === 0 ? (
+        <Text style={styles.noneInTab}>No {REQUEST_TABS.find((x) => x.key === statusTab)?.label.toLowerCase()} requests.</Text>
       ) : (
-        requests.map((r) => {
+        shown.map((r) => {
           const t = TYPES.find((x) => x.key === r.service_type) || TYPES[0];
-          const st = STATUS[r.status] || { label: r.status, tone: 'slate' as const };
+          const st = requestStatus(r.status);
           const sc = statusColors(st.tone);
           return (
-            <View key={r.id} style={styles.card}>
+            <Pressable
+              key={r.id}
+              onPress={() => navigation.navigate('ClientRequestDetail', { requestId: r.id })}
+              style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`${serviceLabel(r.service_type)}, ${st.label}. Open details`}
+            >
               <View style={styles.cardTop}>
                 <View style={styles.cardIcon}>
                   <GradientBubble id={`req-${r.id}`} colors={REQ_GRADIENT[r.service_type] || REQ_GRADIENT.PEST} size={44} radius={14} />
@@ -677,7 +683,7 @@ export function ClientRequestServiceScreen() {
                     {serviceLabel(r.service_type)}
                   </Text>
                   <Text style={styles.cardSub} numberOfLines={1}>
-                    {r.site_name || '—'} · sent {formatDate(r.created_at, { day: 'numeric', month: 'short' })}
+                    {requestRef(r.id)} · {r.site_name || '—'}
                   </Text>
                 </View>
                 <View style={styles.status}>
@@ -685,46 +691,22 @@ export function ClientRequestServiceScreen() {
                   <Text style={[styles.statusText, { color: sc.fg }]}>{st.label}</Text>
                 </View>
               </View>
-              {(r.sub_services.length > 0 || r.preferred_date || (r.preferred_slot && r.preferred_slot !== 'ANY')) && <View style={styles.cardRule} />}
-              {r.sub_services.length > 0 && <Text style={styles.cardServices}>{r.sub_services.join(' · ')}</Text>}
-              {(r.preferred_date || (r.preferred_slot && r.preferred_slot !== 'ANY')) && (
-                <View style={styles.meta}>
-                  {!!r.preferred_date && (
-                    <View style={styles.metaItem}>
-                      <CalendarIcon size={14} color={c.sub} />
-                      <Text style={styles.metaText}>Preferred: {formatDate(r.preferred_date, { day: 'numeric', month: 'short' })}</Text>
-                    </View>
-                  )}
-                  {!!r.preferred_slot && r.preferred_slot !== 'ANY' && (
-                    <View style={styles.metaItem}>
-                      <ClockIcon size={14} color={c.sub} />
-                      <Text style={styles.metaText}>{SLOTS.find((s) => s.key === r.preferred_slot)?.label}</Text>
-                    </View>
-                  )}
-                </View>
+              <View style={styles.cardRule} />
+              {r.sub_services.length > 0 && (
+                <Text style={styles.cardServices} numberOfLines={2}>
+                  {r.sub_services.join(' · ')}
+                </Text>
               )}
-              {!!r.staff_note && (
-                <View style={styles.note}>
-                  <Text style={styles.noteLabel}>BESTSERVE</Text>
-                  <Text style={styles.noteText}>{r.staff_note}</Text>
-                </View>
-              )}
-              {r.jobs.map((j) => (
-                <Pressable key={j.id} onPress={() => navigation.navigate('ClientJobDetail', { jobId: j.id })} style={({ pressed }) => [styles.jobLink, pressed && styles.pressed]} accessibilityRole="button">
-                  <BriefcaseIcon size={16} color={c.blue} />
-                  <Text style={styles.jobLinkText} numberOfLines={1}>
-                    Job #{j.code || j.id}
-                    {j.sub_service ? ` · ${j.sub_service}` : ''}
-                  </Text>
-                  <ChevronRightIcon size={16} color={c.blue} />
-                </Pressable>
-              ))}
-              {r.status === 'NEW' && (
-                <Pressable onPress={() => setToCancel(r)} style={({ pressed }) => [styles.cancel, pressed && styles.pressed]} hitSlop={6} accessibilityRole="button">
-                  <Text style={styles.cancelText}>Cancel request</Text>
-                </Pressable>
-              )}
-            </View>
+              <View style={styles.cardFoot}>
+                <CalendarIcon size={14} color={c.sub} />
+                <Text style={[styles.metaText, styles.flex1]} numberOfLines={1}>
+                  Sent {formatDate(r.created_at, { day: 'numeric', month: 'short' })}
+                  {r.preferred_date ? ` · preferred ${formatDate(r.preferred_date, { day: 'numeric', month: 'short' })}` : ''}
+                </Text>
+                <Text style={styles.cardLink}>Details</Text>
+                <ChevronRightIcon size={15} color={c.blue} />
+              </View>
+            </Pressable>
           );
         })
       )}
@@ -755,17 +737,6 @@ export function ClientRequestServiceScreen() {
           setDateSheet(false);
         }}
       />
-      <Popup
-        visible={!!toCancel}
-        onClose={() => setToCancel(null)}
-        dismissible={!cancelling}
-        icon={<AlertTriangleIcon size={20} color="#FFFFFF" />}
-        tone="danger"
-        title="Cancel this request?"
-        subtitle="It is not scheduled yet."
-      >
-        <PopupButtons cancelLabel="Keep it" onCancel={() => setToCancel(null)} confirmLabel="Cancel request" tone="danger" onConfirm={doCancel} loading={cancelling} />
-      </Popup>
     </ClientPage>
   );
 }

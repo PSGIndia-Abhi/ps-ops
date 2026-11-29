@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { BriefcaseIcon, CameraIcon, ChevronRightIcon, CloseIcon, DocumentIcon, GalleryIcon, PinIcon, PlusIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { AttachSheet, useFilePicker } from '../../helpdesk/ui';
+import { AttachSheet, RemovePickedConfirm, useFilePicker } from '../../helpdesk/ui';
 import { createComplaint, type ComplaintCategory, type ComplaintPriority } from '../api';
 import { useClientPortal } from '../ClientPortalContext';
 import type { ClientStackParamList } from '../navigation';
@@ -180,6 +180,7 @@ export function ClientNewComplaintScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const [askRemove, setAskRemove] = useState<number | null>(null);
 
   const needsOutlet = outlets.length > 1;
   const askCategory = isCompanyAdmin;
@@ -379,7 +380,7 @@ export function ClientNewComplaintScreen() {
                       </Text>
                     </>
                   )}
-                  <Pressable onPress={() => picker.remove(i)} hitSlop={8} style={styles.remove} accessibilityRole="button" accessibilityLabel={`Remove ${f.name}`}>
+                  <Pressable onPress={() => setAskRemove(i)} hitSlop={8} style={styles.remove} accessibilityRole="button" accessibilityLabel={`Remove ${f.name}`}>
                     <CloseIcon size={12} color="#FFFFFF" />
                   </Pressable>
                 </View>
@@ -423,6 +424,7 @@ export function ClientNewComplaintScreen() {
         onRemove={preview != null ? () => picker.remove(preview) : undefined}
       />
       <AttachSheet picker={picker} />
+      <RemovePickedConfirm picker={picker} index={askRemove} onClose={() => setAskRemove(null)} />
       <OutletSheet visible={outletSheet} onClose={() => setOutletSheet(false)} outlets={outlets} value={siteId} onChange={setSiteId} allowAll={false} />
     </ClientPage>
   );

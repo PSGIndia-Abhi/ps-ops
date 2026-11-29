@@ -15,6 +15,8 @@ import { ClientDashboardScreen } from '../client/screens/ClientDashboardScreen';
 import { ClientProfileScreen } from '../client/screens/ClientProfileScreen';
 import { ClientJobsScreen } from '../client/screens/ClientJobsScreen';
 import { ClientJobReportScreen } from '../client/screens/ClientJobReportScreen';
+import { ClientRequestDetailScreen } from '../client/screens/ClientRequestDetailScreen';
+import { ClientRequestSentScreen } from '../client/screens/ClientRequestSentScreen';
 import { ClientJobDetailScreen } from '../client/screens/ClientJobDetailScreen';
 import { ClientRequestServiceScreen } from '../client/screens/ClientRequestServiceScreen';
 import { ClientOutletsScreen } from '../client/screens/ClientOutletsScreen';
@@ -93,6 +95,8 @@ export function ClientNavigator() {
           <Stack.Screen name="ClientNewComplaint" component={ClientNewComplaintScreen} options={{ animation: 'slide_from_bottom' }} />
           <Stack.Screen name="ClientComplaintDetail" component={ClientComplaintDetailScreen} />
           <Stack.Screen name="ClientRequestService" component={ClientRequestServiceScreen} options={{ animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="ClientRequestDetail" component={ClientRequestDetailScreen} />
+          <Stack.Screen name="ClientRequestSent" component={ClientRequestSentScreen} options={{ animation: 'fade', gestureEnabled: false }} />
           <Stack.Screen name="ClientDocuments" component={ClientDocumentsScreenRoute} />
           <Stack.Screen name="ClientAudits" component={ClientAuditsScreen} />
           <Stack.Screen name="ClientPhotos" component={ClientPhotosScreen} />

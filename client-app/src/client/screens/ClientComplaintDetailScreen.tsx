@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import Svg, { Path } from 'react-native-svg';
 import { BriefcaseIcon, CalendarIcon, CameraIcon, CheckCircleIcon, ChevronRightIcon, LockIcon, PinIcon, SendIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -74,6 +74,22 @@ const factory = (t: CrmTheme) => ({
   // composer
   composerWrap: { borderTopWidth: 1, borderTopColor: t.border, paddingHorizontal: spacing.md, paddingTop: spacing.xs, paddingBottom: spacing.xs },
   composer: { flexDirection: 'row' as const, alignItems: 'flex-end' as const, gap: spacing.xs },
+  newPill: {
+    position: 'absolute' as const,
+    bottom: 12,
+    alignSelf: 'center' as const,
+    paddingHorizontal: 16,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center' as const,
+    backgroundColor: t.isDark ? '#A8C7FA' : '#0B57D0',
+    shadowColor: '#1B2A4A',
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
+  newPillText: { color: t.isDark ? '#0B1B3A' : '#FFFFFF', fontSize: 13.5, fontWeight: '700' as const },
   attachBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: SOFT(t) },
   input: { flex: 1, ...typography.body, color: t.textPrimary, minHeight: 44, maxHeight: 120, paddingHorizontal: spacing.md, paddingTop: 11, paddingBottom: 11, borderRadius: 22, backgroundColor: SOFT(t) },
   sendBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: BLUE },
@@ -114,9 +130,17 @@ export function ClientComplaintDetailScreen() {
   const [viewer, setViewer] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
 
+  // Live chat: what was last loaded, whether the reader is at the bottom, and a "New message" pill.
+  const lastJson = useRef('');
+  const nearBottom = useRef(true);
+  const prevCount = useRef(0);
+  const sendingRef = useRef(false);
+  const [hasNew, setHasNew] = useState(false);
+
   const load = useCallback(async () => {
     try {
       const body = await getComplaint(params.complaintId);
+      lastJson.current = JSON.stringify(body);
       setData(body);
       // Opened (or refreshed after a reply): BestServe's messages so far are now seen.
       markComplaintSeen(seenScope, params.complaintId);
@@ -132,8 +156,46 @@ export function ClientComplaintDetailScreen() {
     load();
   }, [load]);
 
+  // Check for new replies / status changes every 5 seconds while this page is open. Quiet: no
+  // loader, and nothing re-renders unless something actually changed.
+  useFocusEffect(
+    useCallback(() => {
+      const timer = setInterval(async () => {
+        if (sendingRef.current) return;
+        try {
+          const body = await getComplaint(params.complaintId);
+          const json = JSON.stringify(body);
+          if (json === lastJson.current) return;
+          lastJson.current = json;
+          setData(body);
+          markComplaintSeen(seenScope, params.complaintId);
+        } catch {
+          // try again on the next tick
+        }
+      }, 5000);
+      return () => clearInterval(timer);
+    }, [params.complaintId, seenScope]),
+  );
+
+  // A new message: follow it if the reader is at the bottom (or wrote it), else offer the pill.
+  const msgCount = data?.messages.length ?? 0;
+  const lastMine = !!data?.messages[msgCount - 1]?.mine;
+  useEffect(() => {
+    if (prevCount.current && msgCount > prevCount.current) {
+      if (nearBottom.current || lastMine) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
+      else setHasNew(true);
+    }
+    prevCount.current = msgCount;
+  }, [msgCount, lastMine]);
+
+  const toBottom = () => {
+    setHasNew(false);
+    scrollRef.current?.scrollToEnd({ animated: true });
+  };
+
   const send = async () => {
     if (!reply.trim() && !picker.files.length) return;
+    sendingRef.current = true;
     setSending(true);
     setError(null);
     try {
@@ -148,6 +210,7 @@ export function ClientComplaintDetailScreen() {
     } catch (err) {
       setError((err as Error).message || 'Could not send your message');
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -191,7 +254,19 @@ export function ClientComplaintDetailScreen() {
   return (
     <ClientPage title="Complaint" back>
       <KeyboardAvoidingView style={styles.flex1} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <View style={styles.flex1}>
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={100}
+          onScroll={(e) => {
+            const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+            nearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+            if (nearBottom.current && hasNew) setHasNew(false);
+          }}
+        >
           <CrmErrorBanner message={error} />
 
           {/* Header: status, subject, one plain info line, then the stage stepper */}
@@ -351,6 +426,12 @@ export function ClientComplaintDetailScreen() {
             </View>
           )}
         </ScrollView>
+        {hasNew && (
+          <Pressable onPress={toBottom} style={({ pressed }) => [styles.newPill, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="New message. Scroll to it">
+            <Text style={styles.newPillText}>↓ New message</Text>
+          </Pressable>
+        )}
+        </View>
 
         {/* Reply (turned off once closed) */}
         {stage === 'CLOSED' ? (

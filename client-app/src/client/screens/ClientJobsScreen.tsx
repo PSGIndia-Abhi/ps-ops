@@ -8,7 +8,7 @@ import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { ActionSheet } from '../../tasks/ui/sheets';
 import { spacing, typography } from '../../theme';
-import { getClientDashboard, listJobs, type ClientJob, type DashboardKpis, type JobListResponse, type JobStatusFilter, type OutletSummary } from '../api';
+import { getClientDashboard, listJobs, type ClientJob, type DashboardKpis, type JobListResponse, type JobStatusFilter } from '../api';
 import { useClientPortal } from '../ClientPortalContext';
 import { formatDate, periodRange, relativeDay, serviceLabel, statusInfo } from '../format';
 import type { ClientStackParamList } from '../navigation';
@@ -91,7 +91,6 @@ export function ClientJobsScreen() {
   const { outlets, outletId, setOutletId, outletName } = useClientPortal();
 
   const [jobStatus, setJobStatus] = useState<JobStatusFilter>('active');
-  const [summaries, setSummaries] = useState<OutletSummary[]>([]);
   const [service, setService] = useState('');
   const [serviceSheet, setServiceSheet] = useState(false);
   const [searchInput, setSearchInput] = useState('');
@@ -119,7 +118,6 @@ export function ClientJobsScreen() {
       .then((d) => {
         if (!alive) return;
         setKpis(d.kpis);
-        if (!outletId) setSummaries(d.outlets);
       })
       .catch(() => undefined);
     return () => {
@@ -175,7 +173,7 @@ export function ClientJobsScreen() {
 
   const header = (
     <View>
-      <OutletCircles outlets={outlets} value={outletId} onChange={setOutletId} summaries={summaries} />
+      <OutletCircles outlets={outlets} value={outletId} onChange={setOutletId} />
       <JobsSummary
         active={jobMeta.counts.active}
         upcoming={kpis?.upcoming_visits}

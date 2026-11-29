@@ -14,7 +14,8 @@ import {
 import { launchCamera, launchImageLibrary, type ImagePickerResponse } from 'react-native-image-picker';
 import { pick, isErrorWithCode, errorCodes, types as docTypes } from '@react-native-documents/picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CameraIcon, CloseIcon, DocumentIcon, GalleryIcon, SendIcon } from '../components/icons';
+import { CameraIcon, CloseIcon, DocumentIcon, GalleryIcon, SendIcon, TrashIcon } from '../components/icons';
+import { Popup, PopupButtons } from '../client/ui/Popup';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { radii, spacing, typography } from '../theme';
 import { ActionSheet } from '../tasks/ui/sheets';
@@ -359,12 +360,34 @@ export function AttachSheet({ picker }: { picker: FilePicker }) {
   );
 }
 
-/** Thumbnails of what's picked, each with a remove X. */
+/** "Remove this photo?" before taking a picked (not yet sent) file off; index null = closed. */
+export function RemovePickedConfirm({ picker, index, onClose }: { picker: FilePicker; index: number | null; onClose: () => void }) {
+  const f = index !== null ? picker.files[index] : null;
+  const what = f && !f.type.startsWith('image/') ? 'file' : 'photo';
+  return (
+    <Popup visible={index !== null} onClose={onClose} title={`Remove this ${what}?`} subtitle="It has not been sent yet." tone="danger" icon={<TrashIcon size={18} color="#FFFFFF" />}>
+      <PopupButtons
+        cancelLabel="Keep"
+        onCancel={onClose}
+        confirmLabel="Remove"
+        tone="danger"
+        onConfirm={() => {
+          if (index !== null) picker.remove(index);
+          onClose();
+        }}
+      />
+    </Popup>
+  );
+}
+
+/** Thumbnails of what's picked, each with a remove X (asks first). */
 export function PickedFiles({ picker }: { picker: FilePicker }) {
   const { styles, theme } = useCrmStyles(factory);
+  const [askRemove, setAskRemove] = useState<number | null>(null);
   if (!picker.files.length && !picker.error && !picker.adding) return null;
   return (
     <View>
+      <RemovePickedConfirm picker={picker} index={askRemove} onClose={() => setAskRemove(null)} />
       {picker.adding && (
         <View style={[styles.pick, styles.addingRow]}>
           <View style={[styles.pickThumb, styles.pickPdf]}>
@@ -391,7 +414,7 @@ export function PickedFiles({ picker }: { picker: FilePicker }) {
                 </Text>
                 {!!f.size && <Text style={styles.pickSize}>{fileSize(f.size)}</Text>}
               </View>
-              <Pressable onPress={() => picker.remove(i)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${f.name}`} style={styles.pickX}>
+              <Pressable onPress={() => setAskRemove(i)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${f.name}`} style={styles.pickX}>
                 <CloseIcon size={14} color={theme.textSecondary} />
               </Pressable>
             </View>

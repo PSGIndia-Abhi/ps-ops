@@ -4,7 +4,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { ChevronRightIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmSkeleton } from '../../crm/ui/CrmScreen';
-import type { ClientOutlet, OutletSummary } from '../api';
+import type { ClientOutlet } from '../api';
 import { OutletSheet } from './OutletPicker';
 import { ALL_GRADIENT, GradientBubble, outletGradient, outletInitials } from './outletArt';
 
@@ -49,7 +49,6 @@ const factory = (t: CrmTheme) => {
     plainBubble: { backgroundColor: card, borderWidth: 1.5, borderColor: t.isDark ? 'rgba(168,199,250,0.35)' : '#A9C4F5', elevation: 0, shadowOpacity: 0 },
     bubbleText: { position: 'absolute' as const, color: '#FFFFFF', fontSize: 16, fontWeight: '800' as const, letterSpacing: 0.3 },
     moreText: { fontSize: 15, fontWeight: '800' as const, color: blue },
-    dot: { position: 'absolute' as const, top: 2, right: 2, width: 13, height: 13, borderRadius: 7, borderWidth: 2.5, borderColor: t.isDark ? t.background : '#F6F8FC' },
     circleName: { marginTop: 5, fontSize: 12, fontWeight: '500' as const, color: sub, textAlign: 'center' as const },
     circleNameOn: { color: blue, fontWeight: '700' as const },
 
@@ -114,7 +113,7 @@ function Plain({ label, onPress, children, a11y }: { label: string; onPress: () 
  * "+N" for the rest. Search and "+N" open the outlet sheet (search, grouped by city).
  * Renders nothing for a single outlet.
  */
-export function OutletCircles({ outlets, value, onChange, summaries = [], style }: { outlets: ClientOutlet[]; value: string; onChange: (id: string) => void; summaries?: OutletSummary[]; style?: object }) {
+export function OutletCircles({ outlets, value, onChange, style }: { outlets: ClientOutlet[]; value: string; onChange: (id: string) => void; style?: object }) {
   const { styles, theme } = useCrmStyles(factory);
   const [sheet, setSheet] = useState(false);
   const blue = theme.isDark ? '#A8C7FA' : BLUE;
@@ -125,15 +124,6 @@ export function OutletCircles({ outlets, value, onChange, summaries = [], style 
   const ordered = chosen ? [chosen, ...outlets.filter((o) => o.id !== value)] : outlets;
   const shown = ordered.slice(0, VISIBLE);
   const more = outlets.length - shown.length;
-
-  const flag = (id: string) => {
-    const s = summaries.find((o) => o.id === id);
-    if (!s) return null;
-    const risk = String(s.audit_risk || '').toUpperCase();
-    if (risk === 'HIGH' || risk === 'CRITICAL') return '#D93025';
-    if (s.open_complaints > 0) return '#F29900';
-    return null;
-  };
 
   return (
     <>
@@ -154,7 +144,6 @@ export function OutletCircles({ outlets, value, onChange, summaries = [], style 
 
         {shown.map((o) => {
           const on = value === o.id;
-          const dot = flag(o.id);
           const name = o.name || o.id;
           return (
             <Pressable key={o.id} onPress={() => onChange(o.id)} style={({ pressed }) => [styles.circleItem, pressed && styles.pressed]} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={name}>
@@ -163,7 +152,6 @@ export function OutletCircles({ outlets, value, onChange, summaries = [], style 
                   <GradientBubble id={o.id} colors={outletGradient(outlets, o.id)} />
                   <Text style={styles.bubbleText}>{outletInitials(name)}</Text>
                 </View>
-                {!!dot && <View style={[styles.dot, { backgroundColor: dot }]} />}
               </View>
               <Text style={[styles.circleName, on && styles.circleNameOn]} numberOfLines={1}>
                 {name}

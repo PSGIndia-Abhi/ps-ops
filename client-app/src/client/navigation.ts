@@ -11,7 +11,10 @@ export type ClientStackParamList = {
   ClientJobDetail: { jobId: string };
   ClientNewComplaint: { siteId?: string; jobId?: string; jobLabel?: string };
   ClientComplaintDetail: { complaintId: string; notice?: string };
-  ClientRequestService: { siteId?: string; tab?: 'new' | 'mine' } | undefined;
+  /** `at` (a timestamp) makes a repeat jump to the same tab still switch to it. */
+  ClientRequestService: { siteId?: string; tab?: 'new' | 'mine'; at?: number } | undefined;
+  ClientRequestDetail: { requestId: string };
+  ClientRequestSent: { services: string[]; outlet: string; date: string; slot: string };
   ClientDocuments: { kind?: DocKind } | undefined;
   ClientPhotos: undefined;
   ClientSearch: undefined;
