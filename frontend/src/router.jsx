@@ -109,9 +109,14 @@ import AuditDetail from "./pages/audits/AuditDetail";
 import BrigadeLayout from "./pages/brigade/BrigadeLayout";
 import BrigadeDashboard from "./pages/brigade/BrigadeDashboard";
 import BrigadeMasters from "./pages/brigade/BrigadeMasters";
+import BrigadeContacts from "./pages/brigade/BrigadeContacts";
+import BrigadeLocations from "./pages/brigade/BrigadeLocations";
+import BrigadeInvoices from "./pages/brigade/BrigadeInvoices";
 import BrigadeBilling from "./pages/brigade/BrigadeBilling";
 import BrigadePos from "./pages/brigade/BrigadePos";
 import BrigadeImport from "./pages/brigade/BrigadeImport";
+import BrigadeNoPo from "./pages/brigade/BrigadeNoPo";
+import BrigadeHome from "./pages/brigade/BrigadeHome";
 // Customer Feedback desk + the customer's form — see pages/feedback/
 import FeedbackLayout from "./pages/feedback/FeedbackLayout";
 import FeedbackCallList from "./pages/feedback/CallList";
@@ -236,13 +241,15 @@ const router = createBrowserRouter([
     children: [
       // Jobs (same dashboard as admin, limited to Brigade Group by the backend) + Flats view.
       { index: true, element: <BrigadeDashboard /> },
-      { path: "companies", element: <AdminCompanies /> },
-      { path: "group-management", element: <AdminGroupManagement /> },
-      { path: "contacts", element: <ContactsPage /> },
-      { path: "contacts/:contactId", element: <ContactsPage /> },
       { path: "masters", element: <BrigadeMasters /> },
+      // Master Settings: contacts and locations of the Brigade properties.
+      { path: "masters/contacts", element: <BrigadeContacts /> },
+      { path: "masters/locations", element: <BrigadeLocations /> },
       { path: "pos", element: <BrigadePos /> },
+      { path: "no-po", element: <BrigadeNoPo /> },
+      { path: "dashboard", element: <BrigadeHome /> },
       { path: "billing", element: <BrigadeBilling /> },
+      { path: "invoices", element: <BrigadeInvoices /> },
       { path: "import", element: <BrigadeImport /> },
       { path: "jobs/:jobId", element: <JobPage /> },
       { path: "profile", element: <ProfilePage /> },
@@ -498,6 +505,8 @@ const router = createBrowserRouter([
       { path: "drafts", element: <BillingDraftInvoices /> },
       // Generate Invoice (manual): an extra bill from the contract's prices, issued at once.
       { path: "generate", element: <BillingManualInvoice /> },
+      // Brigade invoices for Accounts: the Brigade Billing screens (POs -> completed services -> generate).
+      { path: "brigade", element: <BrigadeBilling inBilling /> },
       { path: "drafts/manual", element: <Navigate to="/billing/generate" replace /> },
       { path: "drafts/:id", element: <BillingDraftEditor /> },
       { path: "invoices", element: <BillingIssuedInvoices /> },
