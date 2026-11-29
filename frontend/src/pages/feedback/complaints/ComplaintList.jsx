@@ -70,7 +70,7 @@ export default function ComplaintList() {
 
   // Refresh every minute so new complaints and replies show up.
   useEffect(() => {
-    const t = setInterval(() => setReloadKey((n) => n + 1), 60000);
+    const t = setInterval(() => setReloadKey((n) => n + 1), 30000);
     return () => clearInterval(t);
   }, []);
 

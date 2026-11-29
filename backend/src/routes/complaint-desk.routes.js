@@ -13,7 +13,7 @@ const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const minioClient = require("../lib/minio");
 const { notifyComplaintReply, notifyComplaintResolved, notifyComplaintVisit } = require("../services/clientNotify.service");
-const { AUTO_REPLY_TEXT, CLIENT_USER_SQL, canUseComplaintDesk, withAutoReply } = require("../services/complaintDesk.service");
+const { CLIENT_USER_SQL, canUseComplaintDesk, deleteOwnAttachment, withAutoReply } = require("../services/complaintDesk.service");
 
 const STATUSES = ["OPEN", "IN_PROGRESS", "VISIT_SCHEDULED", "RESOLVED", "CLOSED"];
 const OPEN_SQL = "t.status IN ('OPEN','IN_PROGRESS','VISIT_SCHEDULED')"; // not fixed yet
@@ -226,15 +226,30 @@ router.get("/complaints/:id", async (req, res) => {
       attachments: byMessage.get(m.id) || [],
     }));
 
+    // Latest revisit asked of Admin for this complaint (Admin > Service Requests).
+    const [[revisit]] = await pool.query(
+      `SELECT r.id, r.status, r.sub_services, r.preferred_date, r.preferred_slot, r.notes, r.staff_note, r.created_at, r.handled_at,
+              h.name AS handled_by_name
+       FROM client_service_requests r LEFT JOIN users h ON h.id = r.handled_by
+       WHERE r.complaint_id = ? ORDER BY r.created_at DESC LIMIT 1`,
+      [t.id]
+    ).catch(() => [[null]]); // before migration 08 the column does not exist
+    if (revisit) {
+      try { revisit.sub_services = typeof revisit.sub_services === "string" ? JSON.parse(revisit.sub_services) : revisit.sub_services || []; }
+      catch { revisit.sub_services = []; }
+    }
+
     const { created_by_user_id, ...complaint } = t;
     res.json({
       complaint: { ...complaint, category: categoryList(t.category) },
       jobs,
       last_visit: lastVisit,
-      messages: withAutoReply(thread, (first) => ({
-        id: `auto-${t.id}`,
-        message: AUTO_REPLY_TEXT,
-        created_at: first.created_at,
+      revisit: revisit || null,
+      // Automatic replies the client saw (hi / thanks for the details / …) until the team joined.
+      messages: withAutoReply(thread, (m) => m.from_client, (m, text) => ({
+        id: `auto-${m.id}`,
+        message: text,
+        created_at: m.created_at,
         author: "BestServe",
         from_client: false,
         role_label: "Automatic reply",
@@ -279,8 +294,21 @@ router.post("/complaints/:id/messages", acceptFiles, async (req, res) => {
       "INSERT INTO job_ticket_messages (id, ticket_id, message, created_by_user_id, created_at) VALUES (?, ?, ?, ?, NOW())",
       [messageId, t.id, message || "(attachment)", req.user.id]
     );
-    const moved = t.status === "OPEN";
-    await pool.query(`UPDATE job_tickets SET ${moved ? "status = 'IN_PROGRESS', " : ""}updated_at = NOW() WHERE id = ?`, [t.id]);
+    // A "Technician visit" / "Re-visit scheduled" quick reply also moves the stage to Visit scheduled
+    // (with the day / time filled into the message).
+    const setVisit = String(req.body?.set_visit || "") === "1" && !["RESOLVED", "CLOSED"].includes(t.status);
+    const visitDay = String(req.body?.visit_date || "").trim();
+    const visitSlot = String(req.body?.visit_slot || "").trim().slice(0, 40) || null;
+    let moved = false;
+    if (setVisit) {
+      await pool.query(
+        "UPDATE job_tickets SET status = 'VISIT_SCHEDULED', visit_date = COALESCE(?, visit_date), visit_slot = COALESCE(?, visit_slot), updated_at = NOW() WHERE id = ?",
+        [/^\d{4}-\d{2}-\d{2}$/.test(visitDay) ? visitDay : null, visitSlot, t.id]
+      );
+    } else {
+      moved = t.status === "OPEN";
+      await pool.query(`UPDATE job_tickets SET ${moved ? "status = 'IN_PROGRESS', " : ""}updated_at = NOW() WHERE id = ?`, [t.id]);
+    }
 
     let warning = null;
     try {
@@ -297,8 +325,9 @@ router.post("/complaints/:id/messages", acceptFiles, async (req, res) => {
       console.error("complaint-desk reply upload failed:", err);
       warning = "Your reply was sent, but the attachments could not be uploaded.";
     }
-    res.status(201).json({ id: messageId, status: moved ? "IN_PROGRESS" : t.status, warning });
+    res.status(201).json({ id: messageId, status: setVisit ? "VISIT_SCHEDULED" : moved ? "IN_PROGRESS" : t.status, warning });
     notifyComplaintReply(t.id, message || "Sent you a file", req.user.id);
+    if (setVisit) notifyComplaintVisit(t.id, req.user.id);
   } catch (err) {
     sendError(res, err, "send the reply");
   }
@@ -340,6 +369,68 @@ router.patch("/complaints/:id", async (req, res) => {
     if (status === "VISIT_SCHEDULED" && (status !== t.status || visitChanged)) notifyComplaintVisit(t.id, req.user.id);
   } catch (err) {
     sendError(res, err, "update the complaint");
+  }
+});
+
+// POST /api/complaint-desk/complaints/:id/revisit
+//   body: { sub_services: [..], preferred_date?, preferred_slot?, notes? }
+// Asks Admin to book a revisit: a request in Admin > Service Requests tagged with this complaint.
+// When Admin books it (service-requests /:id/booked) the complaint gets an automatic message and
+// becomes RESOLVED. One open revisit request per complaint.
+const REVISIT_SLOTS = ["ANY", "MORNING", "AFTERNOON", "EVENING"];
+router.post("/complaints/:id/revisit", async (req, res) => {
+  try {
+    const t = await loadComplaint(req.params.id);
+    if (["RESOLVED", "CLOSED"].includes(t.status)) return res.status(400).json({ error: "This complaint is already resolved or closed." });
+    if (!t.site_id || !t.company_id) return res.status(400).json({ error: "This complaint has no outlet, so a revisit cannot be booked." });
+
+    const services = Array.from(new Set((Array.isArray(req.body?.sub_services) ? req.body.sub_services : [])
+      .map((s) => String(s || "").trim().slice(0, 150)).filter(Boolean))).slice(0, 15);
+    if (!services.length) return res.status(400).json({ error: "Choose at least one service for the revisit." });
+    const day = String(req.body?.preferred_date || "").trim();
+    if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return res.status(400).json({ error: "Invalid preferred date" });
+    const slot = REVISIT_SLOTS.includes(String(req.body?.preferred_slot || "").toUpperCase()) ? String(req.body.preferred_slot).toUpperCase() : "ANY";
+    const note = String(req.body?.notes || "").trim().slice(0, 900);
+
+    const [[open]] = await pool.query("SELECT id FROM client_service_requests WHERE complaint_id = ? AND status = 'NEW' LIMIT 1", [t.id]);
+    if (open) return res.status(409).json({ error: "A revisit is already waiting for Admin to book it." });
+
+    // Service type from the linked job (Deep Cleaning vs Pest Control), else Pest Control.
+    const [[job]] = await pool.query(
+      "SELECT j.service_type FROM job_ticket_links l JOIN jobs j ON j.id = l.job_id WHERE l.ticket_id = ? LIMIT 1", [t.id]
+    );
+    const type = /deep|clean/i.test(String(job?.service_type || "")) ? "DEEP" : "PEST";
+
+    const id = uuid();
+    const notes = [`Revisit for complaint: ${t.subject}`, note].filter(Boolean).join("\n").slice(0, 1000);
+    await pool.query(
+      `INSERT INTO client_service_requests
+         (id, company_id, site_id, requested_by, service_type, sub_services, preferred_date, preferred_slot, notes, status, complaint_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'NEW', ?)`,
+      [id, t.company_id, t.site_id, req.user.id, type, JSON.stringify(services), day || null, slot, notes, t.id]
+    );
+    // Stage -> Visit scheduled (with the preferred day / time if given); the client sees it.
+    const slotText = { MORNING: "Morning", AFTERNOON: "Afternoon", EVENING: "Evening" }[slot] || null;
+    await pool.query(
+      "UPDATE job_tickets SET status = 'VISIT_SCHEDULED', visit_date = ?, visit_slot = ?, updated_at = NOW() WHERE id = ?",
+      [day || null, slotText, t.id]
+    );
+    res.status(201).json({ id, status: "VISIT_SCHEDULED" });
+    notifyComplaintVisit(t.id, req.user.id);
+  } catch (err) {
+    sendError(res, err, "request the revisit");
+  }
+});
+
+// DELETE /api/complaint-desk/complaints/:id/attachments/:attachmentId -> remove a photo / PDF the
+// staff member sent themselves (client files stay). Not once the complaint is closed.
+router.delete("/complaints/:id/attachments/:attachmentId", async (req, res) => {
+  try {
+    const t = await loadComplaint(req.params.id);
+    await deleteOwnAttachment({ ticket: t, attachmentId: req.params.attachmentId, userId: req.user.id, minioClient });
+    res.json({ success: true });
+  } catch (err) {
+    sendError(res, err, "delete the file");
   }
 });
 

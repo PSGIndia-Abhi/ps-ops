@@ -37,8 +37,8 @@ export const QUICK_REPLY_GROUPS = [
 ];
 export const QUICK_REPLIES = [
   { group: "SERVICE", label: "Shared with team", text: "We have shared your complaint with our service team. They will contact you shortly." },
-  { group: "SERVICE", label: "Technician visit", text: "Our technician will visit your outlet on [date] between [time]." },
-  { group: "SERVICE", label: "Re-visit scheduled", text: "We have scheduled a re-visit to fix this. Thank you for your patience." },
+  { group: "SERVICE", label: "Technician visit", visit: true, text: "Our technician will visit your outlet on [date] between [time]." },
+  { group: "SERVICE", label: "Re-visit scheduled", visit: true, text: "We have scheduled a re-visit to fix this. Thank you for your patience." },
   { group: "ACCOUNTS", label: "Checking invoice", text: "Our accounts team is checking your invoice and will update you today." },
   { group: "ACCOUNTS", label: "Invoice corrected", text: "The corrected invoice has been shared under Documents." },
   { group: "GENERAL", label: "Issue fixed", text: "The issue has been fixed. Please let us know if you still face any problem." },

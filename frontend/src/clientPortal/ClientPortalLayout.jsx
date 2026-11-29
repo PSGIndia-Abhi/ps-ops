@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   HiOutlineSquares2X2, HiOutlineBuildingStorefront, HiOutlineClipboardDocumentList, HiOutlineChatBubbleLeftRight,
   HiOutlineFolderOpen, HiOutlineShieldCheck, HiOutlineSparkles, HiOutlineUserCircle, HiOutlineBars3,
-  HiOutlineArrowRightOnRectangle, HiOutlinePhone, HiOutlineEnvelope, HiOutlineMapPin, HiOutlinePlus, HiOutlinePhoto,
+  HiOutlineArrowRightOnRectangle, HiOutlinePhone, HiOutlineEnvelope, HiOutlineMapPin, HiOutlinePlus, HiOutlinePhoto, HiOutlineInboxStack,
 } from "react-icons/hi2";
 import logo from "../assets/logo.png";
 import { apiFetch, safeJson } from "../api";
@@ -29,6 +29,7 @@ const NAV_GROUPS = [
     items: [
       { to: "/client/jobs", label: "Jobs & Visits", icon: <HiOutlineClipboardDocumentList aria-hidden="true" /> },
       { to: "/client/request-service", label: "Request a Service", icon: <HiOutlineSparkles aria-hidden="true" /> },
+      { to: "/client/requests", label: "My Requests", icon: <HiOutlineInboxStack aria-hidden="true" />, badge: "requests" },
     ],
   },
   {
@@ -117,6 +118,25 @@ export default function ClientPortalLayout() {
   useEffect(() => {
     loadPortal();
   }, [loadPortal]);
+
+  // Sidebar badge on "My Requests": requests still waiting for our team. Refreshed on every page change.
+  const [waitingRequests, setWaitingRequests] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiFetch("/api/client-portal/service-requests?status=open");
+        const body = await safeJson(res);
+        if (!cancelled && res?.ok) setWaitingRequests((body.requests || []).length);
+      } catch {
+        /* badge is optional */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [location.pathname]);
+  const badges = { requests: waitingRequests };
 
   // Close the mobile drawer whenever the page changes.
   const [lastPath, setLastPath] = useState(location.pathname);
@@ -229,10 +249,11 @@ export default function ClientPortalLayout() {
           {NAV_GROUPS.map((group) => (
             <div key={group.label} className="cp-nav-group">
               <span className="cp-nav-label">{group.label}</span>
-              {group.items.map(({ to, label, icon, end }) => (
+              {group.items.map(({ to, label, icon, end, badge }) => (
                 <NavLink key={to} to={to} end={end} title={label} className={({ isActive }) => `cp-nav-link ${isActive ? "active" : ""}`}>
                   {icon}
                   <span>{label}</span>
+                  {badge && badges[badge] > 0 && <b className="cp-nav-badge" aria-label={`${badges[badge]} waiting`}>{badges[badge]}</b>}
                 </NavLink>
               ))}
             </div>

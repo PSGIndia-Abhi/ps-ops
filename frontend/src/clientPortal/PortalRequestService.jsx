@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
-  FiCheck, FiRefreshCw, FiX, FiClock, FiCalendar, FiMapPin, FiSend,
-  FiSun, FiSunrise, FiMoon, FiSlash,
+  FiCheck, FiClock, FiCalendar, FiMapPin, FiSend,
+  FiSun, FiSunrise, FiMoon,
 } from "react-icons/fi";
 import { MdPestControl, MdCleaningServices } from "react-icons/md";
 import { apiFetch, safeJson } from "../api";
 import { pestServices, deepCleaningServices } from "../components/CreateBookingModal";
-import { formatDate, serviceLabel, ymd } from "./portalUtils";
+import { formatDate, ymd } from "./portalUtils";
 import PortalLoader from "./PortalLoader";
 import ServiceMultiSelect from "./ServiceMultiSelect";
 
@@ -26,12 +26,6 @@ const SLOTS = [
   { key: "EVENING", label: "Evening", Icon: FiMoon },
 ];
 const SLOT_LABEL = Object.fromEntries(SLOTS.map((s) => [s.key, s.label]));
-const REQUEST_STATUS = {
-  NEW: { label: "Waiting", tone: "orange", Icon: FiClock },
-  ASSIGNED: { label: "Scheduled", tone: "green", Icon: FiCheck },
-  REJECTED: { label: "Declined", tone: "red", Icon: FiX },
-  CANCELLED: { label: "Cancelled", tone: "slate", Icon: FiSlash },
-};
 
 // Quick date picks; each sets a real date (the system saves one preferred date).
 function quickDates() {
@@ -63,12 +57,8 @@ export default function PortalRequestService() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
-  const [notice, setNotice] = useState(null);
+  const [errorField, setErrorField] = useState(null); // "outlet" | "services": marks that box red
 
-  const [requests, setRequests] = useState([]);
-  const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
 
   // The outlet decides the service type; before one is chosen, use the type all the
   // client's outlets share (Pest Control if they differ or the server has not said).
@@ -83,42 +73,27 @@ export default function PortalRequestService() {
 
   function changeOutlet(id) {
     setSiteId(id);
+    if (errorField === "outlet") { setErrorField(null); setFormError(null); }
     // Keep only choices that still belong to the new outlet's type.
     const allowed = catalogFor(typeOf(id));
     setPicked((p) => p.filter((s) => allowed.includes(s)));
   }
   const quick = useMemo(() => quickDates(), []);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setListLoading(true);
-      try {
-        const q = ""; // all of the client's requests (the Dashboard outlet does not apply here)
-        const res = await apiFetch(`/api/client-portal/service-requests${q}`);
-        const body = await safeJson(res);
-        if (!res?.ok) throw new Error(body?.error || "Failed to load your requests");
-        if (!cancelled) {
-          setRequests(body.requests || []);
-          setListError(null);
-        }
-      } catch (err) {
-        if (!cancelled) setListError(err.message);
-      } finally {
-        if (!cancelled) setListLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadKey]);
-
   async function submit(e) {
     e.preventDefault();
-    if (!siteId) return setFormError("Please choose the outlet.");
-    if (!picked.length) return setFormError("Please choose at least one service.");
+    if (!siteId) {
+      setErrorField("outlet");
+      return setFormError("Please choose the outlet.");
+    }
+    if (!picked.length) {
+      setErrorField("services");
+      return setFormError("Please choose at least one service.");
+    }
     setSaving(true);
     setFormError(null);
+    setErrorField(null);
+    const startedAt = Date.now();
     try {
       const res = await apiFetch("/api/client-portal/service-requests", {
         method: "POST",
@@ -126,26 +101,24 @@ export default function PortalRequestService() {
       });
       const body = await safeJson(res);
       if (!res?.ok) throw new Error(body?.error || "Could not send your request");
-      setPicked([]);
-      setDate("");
-      setShowPicker(false);
-      setSlot("ANY");
-      setNotes("");
-      setNotice("Request sent. Our team will schedule it and you’ll see the job here once it’s assigned.");
-      setReloadKey((n) => n + 1);
+      // Keep the loader up a moment so it doesn't just flash, then show the "Request sent" page.
+      const wait = 700 - (Date.now() - startedAt);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      navigate("/client/request-service/sent", {
+        state: {
+          outlet: outlet ? outlet.name || outlet.id : "",
+          type: typeInfo.label,
+          typeTone: typeInfo.tone,
+          services: picked,
+          date: date || null,
+          slot: SLOT_LABEL[slot],
+          notes: notes.trim(),
+        },
+      });
     } catch (err) {
       setFormError(err.message);
-    } finally {
       setSaving(false);
     }
-  }
-
-  async function cancel(request) {
-    if (!window.confirm("Cancel this request?")) return;
-    const res = await apiFetch(`/api/client-portal/service-requests/${request.id}/cancel`, { method: "PATCH" });
-    const body = await safeJson(res);
-    if (!res?.ok) return setListError(body?.error || "Could not cancel the request");
-    setReloadKey((n) => n + 1);
   }
 
   const outlet = outlets.find((o) => o.id === siteId);
@@ -180,18 +153,15 @@ export default function PortalRequestService() {
         ))}
       </ol>
 
-      {notice && (
-        <div className="cp-notice ok">
-          <span><FiCheck aria-hidden="true" /> {notice}</span>
-          <button className="cp-icon-btn" onClick={() => setNotice(null)} aria-label="Dismiss"><FiX /></button>
+      {saving && (
+        <div className="cp-rq-overlay">
+          <PortalLoader label="Sending your request…" />
         </div>
       )}
 
       <div className="cp-rq-layout">
         <form id="cp-rq-form" className="cp-card cp-rq-form" onSubmit={submit}>
-          {formError && <div className="cp-alert">{formError}</div>}
-
-          <section className="cp-rq-sec">
+          <section className={`cp-rq-sec ${errorField === "outlet" ? "has-error" : ""}`}>
             <h3>1 · Outlet</h3>
             <div className={`cp-rq-outlet ${siteId ? "set" : ""}`}>
               <span className="cp-rq-outlet-pin" aria-hidden="true"><FiMapPin /></span>
@@ -224,9 +194,16 @@ export default function PortalRequestService() {
             </div>
           </section>
 
-          <section className="cp-rq-sec">
+          <section className={`cp-rq-sec ${errorField === "services" ? "has-error" : ""}`}>
             <h3>3 · Services <small>{picked.length ? `${picked.length} selected` : "choose one or more"}</small></h3>
-            <ServiceMultiSelect options={catalog} value={picked} onChange={setPicked} type={type} />
+            <ServiceMultiSelect
+              options={catalog} value={picked} type={type}
+              onChange={(next) => {
+                setPicked(next);
+                if (errorField === "services" && next.length) { setErrorField(null); setFormError(null); }
+              }}
+            />
+            {errorField === "services" && <p className="cp-rq-field-error">Choose at least one service.</p>}
           </section>
 
           <section className="cp-rq-sec">
@@ -290,53 +267,10 @@ export default function PortalRequestService() {
             <button type="submit" form="cp-rq-form" className="cp-rq-send" disabled={saving}>
               <FiSend aria-hidden="true" /> {saving ? "Sending…" : "Send request"}
             </button>
-            <p className="cp-rq-hint">You can cancel it while it’s waiting for our team.</p>
+            {formError && <div className="cp-rq-send-error" role="alert">{formError}</div>}
+            <p className="cp-rq-hint">You can cancel it while it’s waiting for our team. <button type="button" className="cp-link cp-rq-view" onClick={() => navigate("/client/requests")}>View my requests →</button></p>
           </section>
 
-          <section className="cp-card cp-rq-list">
-            <header>
-              <h3>Your requests</h3>
-              <button className="cp-icon-btn" onClick={() => setReloadKey((n) => n + 1)} aria-label="Refresh"><FiRefreshCw /></button>
-            </header>
-            {listError && <div className="cp-alert">{listError}</div>}
-            {listLoading && requests.length === 0 ? (
-              <PortalLoader compact label="Loading your requests…" />
-            ) : requests.length === 0 ? (
-              <div className="cp-rq-empty">No requests yet. Your requests will show here with their status.</div>
-            ) : (
-              <ul>
-                {requests.map((r) => {
-                  const st = REQUEST_STATUS[r.status] || { label: r.status, tone: "slate", Icon: FiClock };
-                  const StIcon = st.Icon;
-                  return (
-                    <li key={r.id} className="cp-rq-item">
-                      <div className="cp-rq-item-top">
-                        <span className={`cp-rq-item-icon tone-${st.tone}`} aria-hidden="true"><StIcon /></span>
-                        <span className="cp-rq-item-text">
-                          <strong>{serviceLabel(r.service_type)} · {r.sub_services.length} service{r.sub_services.length === 1 ? "" : "s"}</strong>
-                          <small>Sent {formatDate(r.created_at)} · {r.site_name || "—"}</small>
-                        </span>
-                        <span className={`cp-rq-pill tone-${st.tone}`}>{st.label}</span>
-                      </div>
-                      <small className="cp-rq-item-services">{r.sub_services.join(" · ")}</small>
-                      {r.preferred_date && <small className="cp-rq-item-services"><FiCalendar aria-hidden="true" /> Preferred {formatDate(r.preferred_date)}</small>}
-                      {r.staff_note && <p className={`cp-request-note ${r.status === "REJECTED" ? "bad" : ""}`}>{r.staff_note}</p>}
-                      {r.jobs.length > 0 && (
-                        <div className="cp-tags">
-                          {r.jobs.map((j) => (
-                            <button key={j.id} className="cp-tag cp-tag-link" onClick={() => navigate(`/client/jobs/${encodeURIComponent(j.id)}`)}>
-                              Job #{j.code} · {j.sub_service}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      {r.status === "NEW" && <button className="cp-link cp-request-cancel" onClick={() => cancel(r)}>Cancel request</button>}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
         </aside>
       </div>
     </div>

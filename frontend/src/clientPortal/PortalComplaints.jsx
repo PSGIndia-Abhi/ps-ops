@@ -8,6 +8,7 @@ import ComplaintForm from "./ComplaintForm";
 import { formatDate, relativeDay, statusInfo } from "./portalUtils";
 import PortalLoader from "./PortalLoader";
 import OutletPicker from "./OutletPicker";
+import useLivePoll from "../hooks/useLivePoll";
 
 // Status cards (All / Open / In progress / Resolved / Closed) - click one to filter.
 const STATUS_CARDS = [
@@ -60,6 +61,12 @@ export default function PortalComplaints() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  // Refresh every 30 seconds (tab visible) so new replies and status changes show up. Skipped while
+  // more pages are loaded, so the list does not jump back to the first page.
+  useLivePoll(() => {
+    if (page === 1) setReloadKey((n) => n + 1);
+  }, 30000);
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 350);

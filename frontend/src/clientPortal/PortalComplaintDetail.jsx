@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import useLivePoll, { useChatScroll } from "../hooks/useLivePoll";
+import useFitHeight from "../hooks/useFitHeight";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { FiArrowLeft, FiMapPin, FiBriefcase, FiPaperclip, FiSend, FiX, FiRefreshCw, FiCheckCircle } from "react-icons/fi";
 import { apiFetch, safeJson } from "../api";
 import PortalPhoto from "./PortalPhoto";
 import { formatDateTime, serviceLabel, statusInfo } from "./portalUtils";
 import PortalLoader from "./PortalLoader";
+import AttachPreview from "../components/AttachPreview";
+import useConfirm from "../hooks/useConfirm";
 
 // Complaint stages, in order, with a one-line explanation of the current one.
 const STAGES = [
@@ -69,7 +73,7 @@ export default function PortalComplaintDetail() {
   const [replyError, setReplyError] = useState(null);
   const [viewer, setViewer] = useState(null);
   const fileInput = useRef(null);
-  const threadEnd = useRef(null);
+
 
   useEffect(() => {
     let cancelled = false;
@@ -95,9 +99,31 @@ export default function PortalComplaintDetail() {
     };
   }, [complaintId, reloadKey]);
 
+  // Live chat: check for new replies / status changes every 5 seconds while the tab is open.
+  // Quiet: no loader, and the state only changes when something actually changed.
+  const refreshQuietly = useCallback(async () => {
+    try {
+      const res = await apiFetch(`/api/client-portal/complaints/${encodeURIComponent(complaintId)}`);
+      const body = await safeJson(res);
+      if (!res?.ok || !body) return;
+      setData((prev) => (prev && JSON.stringify(prev) === JSON.stringify(body) ? prev : body));
+    } catch {
+      /* try again on the next tick */
+    }
+  }, [complaintId]);
+  useLivePoll(refreshQuietly, 5000, !!data);
+
+  // Scroll to the newest message, or show "New message" if the reader has scrolled up.
+  const chat = useChatScroll();
+  // Chat card fills the window down to the bottom, so the reply box is always visible.
+  const cardRef = useRef(null);
+  useFitHeight(cardRef, { stickyTop: 84, gap: 16, deps: [!!data] });
+  const msgCount = data?.messages?.length || 0;
+  const lastMine = !!data?.messages?.[msgCount - 1]?.mine;
   useEffect(() => {
-    threadEnd.current?.scrollIntoView({ block: "end" });
-  }, [data?.messages?.length]);
+    chat.onMessages(msgCount, lastMine);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgCount, lastMine]);
 
   useEffect(() => {
     if (!viewer) return undefined;
@@ -112,6 +138,15 @@ export default function PortalComplaintDetail() {
     if (incoming.some((f) => f.size > MAX_SIZE)) return setReplyError("Each file must be 10 MB or smaller.");
     setReplyError(files.length + incoming.length > MAX_FILES ? `You can attach up to ${MAX_FILES} files.` : null);
     setFiles([...files, ...incoming].slice(0, MAX_FILES));
+  }
+
+  // Remove a photo picked for the reply (not sent yet), after an in-app confirm.
+  const [confirm, confirmDialog] = useConfirm();
+  async function removePicked(i) {
+    const f = files[i];
+    const what = /pdf/i.test(f?.type || f?.name || "") ? "file" : "photo";
+    if (!(await confirm({ title: `Remove this ${what}?`, message: "It has not been sent yet.", confirmText: "Remove", danger: true }))) return;
+    setFiles((list) => list.filter((_, x) => x !== i));
   }
 
   async function sendReply(e) {
@@ -177,7 +212,7 @@ export default function PortalComplaintDetail() {
 
       {/* One card: blue header (subject, tags, stage bar), the conversation, then the reply box. */}
       <div className="cp-cd-layout">
-      <section className="cp-card cp-cx">
+      <section className="cp-card cp-cx" ref={cardRef}>
         <header className="cp-cx-head">
           {/* Subject with the status beside it (raised date / by are in Details). */}
           <div className="cp-cx-top">
@@ -200,7 +235,7 @@ export default function PortalComplaintDetail() {
           </div>
         </header>
 
-        <div className="cp-cx-thread">
+        <div className="cp-cx-thread" ref={chat.ref} onScroll={chat.onScroll}>
           {messages.map((m) => (
             <div key={m.id} className={`cp-cx-msg ${m.mine ? "mine" : m.auto ? "auto" : m.from_team ? "team" : "colleague"}`}>
               <span className="cp-cx-who">
@@ -229,24 +264,17 @@ export default function PortalComplaintDetail() {
               {c.status === "CLOSED" ? "BestServe has closed this complaint." : "BestServe has marked this complaint as resolved. Reply if the problem is still there."}
             </p>
           )}
-          <div ref={threadEnd} />
         </div>
+        {chat.hasNew && (
+          <div className="live-new-wrap"><button type="button" className="live-new-pill" onClick={() => chat.toBottom()}>↓ New message</button></div>
+        )}
 
         {c.status === "CLOSED" ? (
           <div className="cp-cx-closed">This complaint is closed, so replies are turned off. If the problem comes back, please raise a new complaint.</div>
         ) : (
           <form className="cp-cx-reply" onSubmit={sendReply}>
             {replyError && <div className="cp-alert">{replyError}</div>}
-            {files.length > 0 && (
-              <ul className="cp-file-list">
-                {files.map((f, i) => (
-                  <li key={`${f.name}-${i}`}>
-                    <span>{f.name}</span>
-                    <button type="button" className="cp-icon-btn" onClick={() => setFiles(files.filter((_, x) => x !== i))} aria-label={`Remove ${f.name}`}><FiX /></button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <AttachPreview files={files} onRemove={removePicked} />
             <div className="cp-cx-bar">
               <button type="button" className="cp-cx-attach" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_FILES} aria-label="Attach photos" title="Attach photos">
                 <FiPaperclip />
@@ -289,6 +317,7 @@ export default function PortalComplaintDetail() {
       </aside>
       </div>
 
+      {confirmDialog}
       {viewer && (
         <div className="cp-viewer" onClick={() => setViewer(null)} role="dialog" aria-label="Photo">
           <button className="cp-viewer-close" onClick={() => setViewer(null)} aria-label="Close photo"><FiX /></button>

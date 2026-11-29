@@ -16,7 +16,7 @@ const { renderBillingInvoicePdf } = require("../utils/billingInvoiceDocument");
 // Same file name the Billing panel gives an invoice: its number ("/" cannot be in a file name).
 const billingPdfName = (inv) => `${String(inv.invoice_number || "Invoice").replace(/\//g, "-")}.pdf`;
 const { BRIGADE_GROUP_NAME } = require("../services/brigade.service");
-const { AUTO_REPLY_TEXT, notifyComplaintDesk, withAutoReply } = require("../services/complaintDesk.service");
+const { deleteOwnAttachment, notifyComplaintDesk, withAutoReply } = require("../services/complaintDesk.service");
 
 router.use(auth, requireClientAccess);
 
@@ -324,7 +324,7 @@ router.get("/dashboard", async (req, res) => {
     const [[requests]] = await pool.query(
       `SELECT COUNT(*) AS sent, SUM(status = 'NEW') AS pending, MAX(created_at) AS latest
        FROM client_service_requests r
-       WHERE site_id IN (${sp}) AND ${inRange("r.created_at")}`,
+       WHERE site_id IN (${sp}) AND r.complaint_id IS NULL AND ${inRange("r.created_at")}`,
       [...siteIds, from, to]
     );
 
@@ -894,7 +894,7 @@ router.get("/complaints", async (req, res) => {
        LEFT JOIN sites s ON s.id = t.site_id
        LEFT JOIN sites js ON js.id = (SELECT cj.company_id FROM job_ticket_links cl JOIN jobs cj ON cj.id = cl.job_id WHERE cl.ticket_id = t.id LIMIT 1)
        WHERE ${where.join(" AND ")}
-       ORDER BY (t.status IN ('OPEN','IN_PROGRESS','VISIT_SCHEDULED')) DESC, COALESCE(t.updated_at, t.created_at) DESC
+       ORDER BY GREATEST(COALESCE(t.updated_at, t.created_at), COALESCE((SELECT MAX(m.created_at) FROM job_ticket_messages m WHERE m.ticket_id = t.id), t.created_at)) DESC
        LIMIT ? OFFSET ?`,
       [...params, size, offset]
     );
@@ -1057,7 +1057,7 @@ router.get("/complaints/:id", async (req, res) => {
         category: categoryList(ticket.category),
       },
       jobs,
-      // The automatic first answer ("our team will connect with you") follows the first message.
+      // Automatic replies (hi / thanks for the details / …) until our team joins the chat.
       messages: withAutoReply(messages.map((m) => {
         const fromTeam = m.author_role !== "client";
         return {
@@ -1070,10 +1070,10 @@ router.get("/complaints/:id", async (req, res) => {
           author: fromTeam ? String(m.author_name || "Support").trim().split(/\s+/)[0] : m.author_name,
           attachments: filesByMessage.get(m.id) || [],
         };
-      }), (first) => ({
-        id: `auto-${req.params.id}`,
-        message: AUTO_REPLY_TEXT,
-        created_at: first.created_at,
+      }), (m) => !m.from_team, (m, text) => ({
+        id: `auto-${m.id}`,
+        message: text,
+        created_at: m.created_at,
         mine: false,
         from_team: true,
         auto: true,
@@ -1083,6 +1083,19 @@ router.get("/complaints/:id", async (req, res) => {
     });
   } catch (err) {
     sendError(res, err, "complaint");
+  }
+});
+
+// DELETE /api/client-portal/complaints/:id/attachments/:attachmentId -> remove a photo / PDF the
+// client sent themselves (not once the complaint is closed).
+router.delete("/complaints/:id/attachments/:attachmentId", async (req, res) => {
+  try {
+    const ticket = await loadScopedComplaint(req, req.params.id);
+    if (!ticket) return res.status(404).json({ error: "Complaint not found" });
+    await deleteOwnAttachment({ ticket, attachmentId: req.params.attachmentId, userId: req.user.id, minioClient });
+    res.json({ success: true });
+  } catch (err) {
+    sendError(res, err, "file");
   }
 });
 
@@ -1703,7 +1716,8 @@ function parseSubServices(value) {
 router.get("/service-requests", async (req, res) => {
   try {
     const { siteIds } = resolveSites(req);
-    const where = [`r.site_id IN (${placeholders(siteIds)})`];
+    // Revisits asked by our team for a complaint are not the client's own requests (they follow the complaint).
+    const where = [`r.site_id IN (${placeholders(siteIds)})`, "r.complaint_id IS NULL"];
     if (req.query.status === "open") where.push("r.status = 'NEW'");
     else if (req.query.status === "done") where.push("r.status IN ('ASSIGNED','REJECTED','CANCELLED')");
 
@@ -1735,7 +1749,7 @@ router.get("/service-requests", async (req, res) => {
 
     const [[counts]] = await pool.query(
       `SELECT SUM(r.status = 'NEW') AS open_count, SUM(r.status <> 'NEW') AS done_count, COUNT(*) AS all_count
-       FROM client_service_requests r WHERE r.site_id IN (${placeholders(siteIds)})`,
+       FROM client_service_requests r WHERE r.site_id IN (${placeholders(siteIds)}) AND r.complaint_id IS NULL`,
       siteIds
     );
 
@@ -1798,7 +1812,7 @@ router.patch("/service-requests/:id/cancel", async (req, res) => {
     const { siteIds } = req.clientAccess;
     const [result] = await pool.query(
       `UPDATE client_service_requests SET status = 'CANCELLED', handled_at = NOW()
-       WHERE id = ? AND status = 'NEW' AND site_id IN (${placeholders(siteIds)})`,
+       WHERE id = ? AND status = 'NEW' AND complaint_id IS NULL AND site_id IN (${placeholders(siteIds)})`,
       [req.params.id, ...siteIds]
     );
     if (!result.affectedRows) return res.status(409).json({ error: "This request can no longer be cancelled" });

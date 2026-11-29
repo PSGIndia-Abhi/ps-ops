@@ -4,6 +4,11 @@ import { FiChevronRight, FiMessageSquare, FiPaperclip, FiSearch, FiSend, FiX } f
 import { apiFetch } from "../../../api";
 import { BackButton, CallButton, ErrorBox, Loading, Toast } from "../ui";
 import { COMPLAINT_PRIORITY, COMPLAINT_STATUS, COMPLAINT_TYPE, QUICK_REPLIES, QUICK_REPLY_GROUPS, complaintRef, complaintRequest } from "./complaintApi";
+import useLivePoll, { useChatScroll } from "../../../hooks/useLivePoll";
+import useFitHeight from "../../../hooks/useFitHeight";
+import RevisitCard from "./RevisitCard";
+import AttachPreview from "../../../components/AttachPreview";
+import useConfirm from "../../../hooks/useConfirm";
 import "./complaints.css";
 
 // Feedback Desk > Complaints > one complaint: the conversation with the client, status and
@@ -69,22 +74,57 @@ export default function ComplaintPage() {
     box.style.height = `${Math.min(box.scrollHeight + 2, 260)}px`;
   }, [reply]);
 
+  // The status / priority / visit last read from the server. The Update form is reset only when
+  // these change on the server, so a live refresh never wipes an edit the user is making.
+  const serverForm = useRef("");
+  const applyServer = useCallback((body, force) => {
+    const next = {
+      status: body.complaint.status, priority: body.complaint.priority,
+      visit_date: ymd(body.complaint.visit_date), visit_slot: body.complaint.visit_slot || "",
+    };
+    const key = JSON.stringify(next);
+    if (force || key !== serverForm.current) {
+      serverForm.current = key;
+      setForm(next);
+    }
+    setData((prev) => (prev && JSON.stringify(prev) === JSON.stringify(body) ? prev : body));
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const body = await complaintRequest(`/complaints/${encodeURIComponent(id)}`);
-      setData(body);
-      setForm({
-        status: body.complaint.status, priority: body.complaint.priority,
-        visit_date: ymd(body.complaint.visit_date), visit_slot: body.complaint.visit_slot || "",
-      });
+      applyServer(body, true);
       setError(null);
     } catch (err) {
       setError(err.message);
     }
-  }, [id]);
+  }, [id, applyServer]);
   useEffect(() => {
     load();
   }, [load]);
+
+  // Live chat: check for client replies / changes every 5 seconds while the tab is open (quiet).
+  const refreshQuietly = useCallback(async () => {
+    try {
+      const body = await complaintRequest(`/complaints/${encodeURIComponent(id)}`);
+      applyServer(body, false);
+    } catch {
+      /* try again on the next tick */
+    }
+  }, [id, applyServer]);
+  useLivePoll(refreshQuietly, 5000, !!data);
+
+  // Scroll to the newest message, or show "New message" if the reader has scrolled up.
+  const chat = useChatScroll();
+  // Conversation card fills the window down to the bottom, so the reply box is always visible.
+  const cardRef = useRef(null);
+  useFitHeight(cardRef, { stickyTop: 16, gap: 16, deps: [!!data] });
+  const msgCount = data?.messages?.length || 0;
+  const lastMine = !!data?.messages?.[msgCount - 1]?.mine;
+  useEffect(() => {
+    chat.onMessages(msgCount, lastMine);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgCount, lastMine]);
 
   async function save() {
     setSaving(true);
@@ -112,10 +152,18 @@ export default function ComplaintPage() {
       const fd = new FormData();
       fd.set("message", reply.trim());
       files.forEach((f) => fd.append("files", f, f.name));
+      // A visit quick reply also moves the stage to "Visit scheduled" with its day / time.
+      if (stageVisit) {
+        fd.set("set_visit", "1");
+        if (stageVisit.date) fd.set("visit_date", stageVisit.date);
+        if (stageVisit.time) fd.set("visit_slot", stageVisit.time);
+      }
       const body = await complaintRequest(`/complaints/${encodeURIComponent(id)}/messages`, { method: "POST", body: fd });
       setReply("");
       setFiles([]);
-      setNotice(body.warning ? { tone: "warn", text: body.warning } : { tone: "ok", text: "Reply sent. The client is notified in their portal." });
+      setStageVisit(null);
+      setNotice(body.warning ? { tone: "warn", text: body.warning }
+        : { tone: "ok", text: body.status === "VISIT_SCHEDULED" && stageVisit ? "Reply sent and the stage moved to Visit scheduled." : "Reply sent. The client is notified in their portal." });
       await load();
     } catch (err) {
       setNotice({ tone: "warn", text: err.message });
@@ -129,6 +177,21 @@ export default function ComplaintPage() {
   // A reply with [date] / [time] first asks for them (pre-filled with the scheduled visit, else
   // tomorrow), then goes into the box with real values.
   const [fill, setFill] = useState(null); // { text, date, time }
+  // Set when a visit quick reply ("Technician visit" / "Re-visit scheduled") is in the box:
+  // sending it also moves the stage to Visit scheduled. Cleared when the box is emptied.
+  const [stageVisit, setStageVisit] = useState(null); // { date, time }
+  const isVisitQuick = (text) => QUICK_REPLIES.some((q) => q.visit && q.text === text);
+  if (stageVisit && !reply.trim()) setStageVisit(null);
+
+  // Remove a photo picked for the reply (not sent yet), after an in-app confirm.
+  const [confirm, confirmDialog] = useConfirm();
+  async function removePicked(i) {
+    const f = files[i];
+    const what = /pdf/i.test(f?.type || f?.name || "") ? "file" : "photo";
+    if (!(await confirm({ title: `Remove this ${what}?`, message: "It has not been sent yet.", confirmText: "Remove", danger: true }))) return;
+    setFiles((list) => list.filter((_, x) => x !== i));
+  }
+
   function pickQuick(text) {
     if (/\[(date|time)\]/.test(text)) {
       const c = data.complaint;
@@ -136,6 +199,7 @@ export default function ComplaintPage() {
       setFill({ text, date: form.visit_date || ymd(c.visit_date) || tomorrow, time: form.visit_slot || c.visit_slot || "" });
       return;
     }
+    if (isVisitQuick(text)) setStageVisit({ date: form.visit_date || ymd(data.complaint.visit_date) || "", time: form.visit_slot || "" });
     insertQuick(text);
   }
   function applyFill(e) {
@@ -143,6 +207,7 @@ export default function ComplaintPage() {
     const dayText = fill.date ? dayLabel(`${fill.date}T00:00:00`) : "";
     let text = fill.text.replace("[date]", dayText || "[date]");
     text = fill.time.trim() ? text.replace("[time]", fill.time.trim()) : text.replace(/\s*between \[time\]/, "").replace("[time]", "");
+    if (isVisitQuick(fill.text)) setStageVisit({ date: fill.date || "", time: fill.time.trim() });
     setFill(null);
     insertQuick(text);
   }
@@ -200,11 +265,12 @@ export default function ComplaintPage() {
         <span className={`fbc-head-status s-${String(c.status || "").toLowerCase()}`}>{st.label}</span>
       </header>
       {notice && <Toast notice={notice} onClose={() => setNotice(null)} />}
+      {confirmDialog}
 
       <div className="fbc-grid">
-        <section className="fb-card fbc-thread-card">
+        <section className="fb-card fbc-thread-card" ref={cardRef}>
           <div className="fb-card-h"><h2>Conversation</h2><span className="fb-card-aside">The client sees every reply in their portal</span></div>
-          <div className="fbc-thread">
+          <div className="fbc-thread" ref={chat.ref} onScroll={chat.onScroll}>
             {data.messages.map((m) => (
               <div key={m.id} className={`fbc-msg ${m.from_client ? "client" : "team"} ${m.auto ? "auto" : ""}`}>
                 <span className="fbc-av" aria-hidden="true">{initials(m.author)}</span>
@@ -218,6 +284,9 @@ export default function ComplaintPage() {
               </div>
             ))}
           </div>
+          {chat.hasNew && (
+            <div className="live-new-wrap"><button type="button" className="live-new-pill" onClick={() => chat.toBottom()}>↓ New message</button></div>
+          )}
 
           {c.status === "CLOSED" ? (
             <div className="fbc-closed">This complaint is closed. Change the status to reply again.</div>
@@ -240,13 +309,8 @@ export default function ComplaintPage() {
                     placeholder="Write a reply to the client… or pick a quick reply on the right"
                     onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(e); }}
                   />
-                  {files.length > 0 && (
-                    <ul className="fbc-files">
-                      {files.map((f, i) => (
-                        <li key={`${f.name}-${i}`}>{f.name}<button type="button" onClick={() => setFiles(files.filter((_, x) => x !== i))} aria-label={`Remove ${f.name}`}><FiX /></button></li>
-                      ))}
-                    </ul>
-                  )}
+                  {stageVisit && <small className="fbc-stage-hint">Sending this also moves the stage to <b>Visit scheduled</b>{stageVisit.date ? ` (${dayLabel(`${stageVisit.date}T00:00:00`)}${stageVisit.time ? `, ${stageVisit.time}` : ""})` : ""}.</small>}
+                  <AttachPreview files={files} onRemove={removePicked} />
                   <div className="fbc-reply-row">
                     <button type="button" className="fb-btn" onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_FILES}><FiPaperclip /> Attach photos</button>
                     <input ref={fileInput} type="file" hidden multiple accept="image/*,application/pdf" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
@@ -314,6 +378,8 @@ export default function ComplaintPage() {
               <button type="button" className="fb-btn fb-btn-primary" onClick={save} disabled={saving || !changed}>{saving ? "Saving…" : "Save"}</button>
             </div>
           </section>
+
+          <RevisitCard complaint={c} jobs={data.jobs} revisit={data.revisit} onChanged={load} setNotice={setNotice} />
 
           <section className="fb-card">
             <div className="fb-card-h"><h2>Stages</h2></div>

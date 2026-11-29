@@ -133,7 +133,9 @@ export default function PortalDashboard() {
     };
   }, [range.from, range.to, outletId, reloadKey]);
 
-  const firstName = (portal?.user?.name || "").trim().split(/\s+/)[0];
+  // Greet with the same name the sidebar shows (the company), else the login's first name.
+  const firstName = String(portal?.companies?.[0]?.display_name || portal?.companies?.[0]?.name || "").trim()
+    || (portal?.user?.name || "").trim().split(/\s+/)[0];
   const outletName = outletId ? portal.outlets.find((o) => o.id === outletId)?.name : null;
   const k = data?.kpis;
   const nextVisit = data?.upcoming_visits?.[0];
@@ -250,10 +252,6 @@ export default function PortalDashboard() {
               <li>
                 <span className="cp-ws-icon done" aria-hidden="true"><HiOutlineCheckBadge /></span>
                 <span><strong>{k.visits_done}</strong><small>Service{k.visits_done === 1 ? "" : "s"} completed</small></span>
-              </li>
-              <li>
-                <span className="cp-ws-icon" aria-hidden="true"><HiOutlineCalendarDays /></span>
-                <span><strong>{k.visits_total}</strong><small>Visit{k.visits_total === 1 ? "" : "s"} scheduled</small></span>
               </li>
               <li>
                 <span className={`cp-ws-icon ${k.complaints_raised ? "warn" : ""}`} aria-hidden="true"><HiOutlineChatBubbleLeftRight /></span>
