@@ -91,6 +91,8 @@ import { ResidentialDashboard, ResidentialLeadPage, ResidentialNewLead } from ".
 import { FollowUps, LeadFollowUps, Meetings, Providers, SubmitLead } from "./pages/leads/Pages";
 import LeadsPerformance, { TargetsPage as LeadsTargets } from "./pages/leads/Performance";
 import LeadSources from "./pages/leads/LeadSources";
+import IndustryTypes from "./pages/leads/IndustryTypes";
+import MySignature from "./pages/leads/MySignature";
 import QuoteMaster from "./pages/leads/QuoteMaster";
 import TeamVisits from "./pages/leads/TeamVisits";
 import FieldTracking from "./pages/leads/FieldTracking";
@@ -118,6 +120,7 @@ import FeedbackComplaintList from "./pages/feedback/complaints/ComplaintList";
 import FeedbackComplaintPage from "./pages/feedback/complaints/ComplaintPage";
 import FeedbackTicketPage from "./pages/feedback/TicketPage";
 import FeedbackCustomerReport from "./pages/feedback/CustomerReport";
+import FeedbackAlerts from "./pages/feedback/Alerts";
 import FeedbackQuestions from "./pages/feedback/QuestionsMaster";
 import FeedbackIssues from "./pages/feedback/IssuesMaster";
 import FeedbackTicketsShell from "./pages/feedback/FeedbackTicketsShell";
@@ -401,6 +404,8 @@ const router = createBrowserRouter([
       { path: "performance", element: <LeadsPerformance /> },
       { path: "targets", element: <LeadsTargets /> },
       { path: "sources", element: <LeadSources /> },
+      { path: "industry-types", element: <IndustryTypes /> },
+      { path: "my-signature", element: <MySignature /> },
       { path: "quote-master", element: <QuoteMaster /> },
       // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
       {
@@ -530,6 +535,7 @@ const router = createBrowserRouter([
       { path: "complaints", element: <FeedbackComplaintList /> },
       { path: "complaints/:id", element: <FeedbackComplaintPage /> },
       { path: "report", element: <FeedbackCustomerReport /> },
+      { path: "alerts", element: <FeedbackAlerts /> },
       { path: "questions", element: <FeedbackQuestions /> },
       { path: "issues", element: <FeedbackIssues /> },
           { path: "schedule", element: <FeedbackSchedule /> },

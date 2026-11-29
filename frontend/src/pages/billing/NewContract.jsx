@@ -11,6 +11,9 @@ import { deliveryBody, deliveryFrom, deliveryProblem } from "./delivery";
 import { STATES } from "./states";
 import { Field, Msg, BackButton } from "./ui";
 import ServiceToField from "./ServiceToField";
+import BillDayField from "./BillDayField";
+import PoAreaField from "./PoAreaField";
+import { poAreasBody, poAreasProblem, poAreasText } from "./poAreas";
 import { deepCleaningServices, pestServices } from "../../components/CreateBookingModal";
 
 // New contract, one step at a time, with everything billing needs in one place:
@@ -50,8 +53,8 @@ const STEP_NAMES = { 1: "Customer", 2: "Contract", 3: "Purchase order", 4: "Serv
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/;
 const SQM = "sq.m";
 const SQFT = "sq.ft";
-// Termite bill structure: priced per square metre or per square foot of treated area (the line's unit)
-const AREA_UNITS = [[SQM, "Square metre (sq. m)"], [SQFT, "Square feet (sq. ft)"]];
+// Termite bill structure: priced per square meter or per square foot of treated area (the line's unit)
+const AREA_UNITS = [[SQM, "Square meter (sq. m)"], [SQFT, "Square feet (sq. ft)"]];
 
 let lineKey = 0;
 // kind: SERVICE (from the service list) or CHEMICAL (typed; remembered for other customers).
@@ -130,7 +133,7 @@ export default function NewContract() {
 
   // 2. contract terms
   const [terms, setTerms] = useState({
-    billing_type: "AMC", frequency_months: 1, frequency_unit: "MONTH", bill_timing: "ARREARS", start_date: today(), end_date: "", first_bill_from: "",
+    billing_type: "AMC", frequency_months: 1, frequency_unit: "MONTH", bill_timing: "ARREARS", bill_day: 31, start_date: today(), end_date: "", first_bill_from: "",
     shortfall_billing: "PRO_RATA", gst_applicable: true, gst_rate: 18, po_required: false, description_template: null, notes: "",
     separate_bills: null, chemical_description_template: null,
   });
@@ -147,18 +150,18 @@ export default function NewContract() {
   // 3. purchase order
   const [poId, setPoId] = useState("");
   const [addingPo, setAddingPo] = useState(false);
-  const [po, setPo] = useState({ po_number: "", po_date: today(), valid_from: "", expiry_date: "", open: false, po_amount: "", kind: "STANDARD", remarks: "" });
+  const [po, setPo] = useState({ po_number: "", po_date: today(), valid_from: "", expiry_date: "", open: false, po_amount: "", areas: [], kind: "STANDARD", remarks: "" });
   const setP = (patch) => setPo((p) => ({ ...p, ...patch }));
   const { data: poData, reload: reloadPos } = useBilling(companyId && needsPo ? `/pos${qs({ company_id: companyId, status: "ACTIVE" })}` : null);
   const poRows = (poData?.rows || []).filter((p) => p.display_status !== "EXPIRED" && !p.contract_id);
-  const emptyPo = { po_number: "", po_date: today(), valid_from: "", expiry_date: "", open: false, po_amount: "", kind: "STANDARD", remarks: "" };
+  const emptyPo = { po_number: "", po_date: today(), valid_from: "", expiry_date: "", open: false, po_amount: "", areas: [], kind: "STANDARD", remarks: "" };
   // Picking an existing PO fills in its details (shown, not edited, here).
   function choosePo(id) {
     const p = poRows.find((x) => x.id === id);
     setPoId(id);
     setAddingPo(false);
     setPo(p
-      ? { po_number: p.po_number, po_date: p.po_date || "", valid_from: p.valid_from || "", expiry_date: p.expiry_date || "", open: Boolean(p.is_open_po), po_amount: p.po_amount ?? "", kind: p.kind || "STANDARD", remarks: p.remarks || "" }
+      ? { po_number: p.po_number, po_date: p.po_date || "", valid_from: p.valid_from || "", expiry_date: p.expiry_date || "", open: Boolean(p.is_open_po), po_amount: p.po_amount ?? "", areas: p.areas || [], kind: p.kind || "STANDARD", remarks: p.remarks || "" }
       : emptyPo);
   }
   function startNewPo() {
@@ -176,6 +179,10 @@ export default function NewContract() {
   const [lines, setLines] = useState([newLine(false)]);
   const termiteUnits = termite ? [...new Set(lines.filter((l) => l.kind === "SERVICE").map(lineUnit))] : [];
   // one unit for all the items: that unit; mixed: "sq. m / sq. ft"
+  // Termite: the rates per sq. ft / sq. m come from the PO (its "PO area and rate"); the Price step
+  // then only names the items and picks their unit.
+  const poRates = termite ? (po.areas || []).filter((a) => Number(a.rate) > 0) : [];
+  const poRateFor = (u) => poRates.find((a) => a.unit === u)?.rate;
   const areaLabel = termiteUnits.length > 1 ? "sq. m / sq. ft" : unitText(termiteUnits[0] || areaUnit);
   const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   // Services and / or chemicals: lines of a kind that is switched off are kept but not saved.
@@ -392,7 +399,7 @@ export default function NewContract() {
         setProfile(p
           ? { billing_name: p.billing_name || "", gst_number: p.gst_number || "", billing_address: p.billing_address || "", state_code: p.state_code || "29", payment_terms_days: p.payment_terms_days ?? 30,
               service_offered_to: p.service_offered_to || "", service_to_on: Boolean(p.service_offered_to) }
-          : { billing_name: customer?.display_name || customer?.name || "", gst_number: customer?.gst_number || "", billing_address: "", state_code: "29", payment_terms_days: 30, service_offered_to: "", service_to_on: false });
+          : { billing_name: "", gst_number: customer?.gst_number || "", billing_address: "", state_code: "29", payment_terms_days: 30, service_offered_to: "", service_to_on: false });
       })
       .catch((err) => live && setMsg({ error: err.message }));
     return () => {
@@ -403,8 +410,15 @@ export default function NewContract() {
   }, [companyId]);
 
   // The customer's invoice delivery settings (defaults when it has none yet). A new contract
-  // starts with the late alert on (bill by the 25th) unless the customer already has a day.
-  const withBillByDefault = (f) => ({ ...f, bill_by_day: f.bill_by_day || 25 });
+  // starts with the late alert on (bill by the 25th) unless the customer already has a day, and with
+  // "Email invoices automatically" ticked unless the customer already has its emails set up (then its
+  // own choice stays).
+  const withBillByDefault = (f, data) => ({ ...f, bill_by_day: f.bill_by_day || 25, auto_email: f.auto_email || !data?.settings?.email_parts?.some((x) => x?.to?.length) });
+  // Review: the emails as typed - each email's To, with its CC in brackets ("" when none has a To).
+  const emailText = (delivery?.parts || [])
+    .filter((x) => (x.to || "").trim())
+    .map((x) => `${x.to.trim()}${(x.cc || "").trim() ? ` (cc ${x.cc.trim()})` : ""}`)
+    .join("; ");
   // Group contract: print copies and email for the group's invoice, kept with the main company (the
   // first ticked one, which the invoice is made under); no per-outlet settings (one invoice for the group).
   useEffect(() => {
@@ -414,7 +428,7 @@ export default function NewContract() {
     billingGet(`/customer-profiles/${encodeURIComponent(companyId)}`)
       .then((d) => {
         if (!live) return;
-        const form = withBillByDefault(deliveryFrom(d));
+        const form = withBillByDefault(deliveryFrom(d), d);
         setDelivery(groupMode ? { ...form, outlets: [] } : form);
       })
       .catch(() => live && setDelivery(withBillByDefault(deliveryFrom(null))));
@@ -434,8 +448,9 @@ export default function NewContract() {
         if (!live) return;
         setProfileSaved(Boolean(p));
         setProfile(p
-          ? { billing_name: group?.name || p.billing_name || "", gst_number: p.gst_number || "", billing_address: p.billing_address || "", state_code: p.state_code || "29", payment_terms_days: p.payment_terms_days ?? 30 }
-          : { billing_name: group?.name || "", gst_number: "", billing_address: "", state_code: "29", payment_terms_days: 30 });
+          ? { billing_name: group?.name || p.billing_name || "", gst_number: p.gst_number || "", billing_address: p.billing_address || "", state_code: p.state_code || "29", payment_terms_days: p.payment_terms_days ?? 30,
+              service_offered_to: p.service_offered_to || "", service_to_on: Boolean(p.service_offered_to) }
+          : { billing_name: group?.name || "", gst_number: "", billing_address: "", state_code: "29", payment_terms_days: 30, service_offered_to: "", service_to_on: false });
       })
       .catch((err) => live && setMsg({ error: err.message }));
     return () => {
@@ -510,8 +525,8 @@ export default function NewContract() {
   const locked = groupMode ? !groupId || !profile : !customer?.category || !profile || Boolean(existingContract);
 
   // ---- step checks and Next --------------------------------------------------------------------
-  function problems() {
-    if (step === 1 && groupMode) {
+  function problems(at_ = step) {
+    if (at_ === 1 && groupMode) {
       if (!groupId) return "Choose the group.";
       if (!pickedCompanies.length) return "Tick at least one company of the group.";
       const noOutlet = pickedCompanies.find((c) => !outletUnits(c, groupSitesOff).length);
@@ -523,13 +538,13 @@ export default function NewContract() {
       if (!profile.billing_name.trim()) return "Type the billing name.";
       if (!profile.billing_address.trim()) return "Type the billing address.";
       const gg = profile.gst_number.trim();
-      if (pickedCompanies[0].category !== "RESIDENTIAL" && !gg) return "Type the GSTIN (Commercial customers are billed with GST).";
       if (gg && !GSTIN_RE.test(gg)) return "GSTIN must be 15 characters, e.g. 29ABCDE1234F1Z5.";
       if (gg && gg.slice(0, 2) !== profile.state_code) return `The GSTIN starts with ${gg.slice(0, 2)} but the state is ${profile.state_code}; they must match.`;
+      if (profile.service_to_on && !(profile.service_offered_to || "").trim()) return "Type the Service Offered To address, or untick it.";
       return "";
     }
-    if (step === 1 && blockingDraft) return `${blockingDraft.customerName || "This customer"} has an unfinished contract. Continue it or discard it first.`;
-    if (step === 1) {
+    if (at_ === 1 && blockingDraft) return `${blockingDraft.customerName || "This customer"} has an unfinished contract. Continue it or discard it first.`;
+    if (at_ === 1) {
       if (!companyId) return "Choose the customer.";
       if (existingContract) return `${customer?.name?.trim() || "This customer"} already has contract ${existingContract.contract_code}. A customer can have only one contract - open it to make changes.`;
       if (!customer?.category) return "This customer's type (Corporate / Individual / RWA) is not set. Set it on the customer in Companies first.";
@@ -537,17 +552,16 @@ export default function NewContract() {
       if (!profile.billing_name.trim()) return "Type the billing name.";
       if (!profile.billing_address.trim()) return "Type the billing address.";
       const g = profile.gst_number.trim();
-      if (!residential && !g) return "Type the GSTIN (Commercial customers are billed with GST).";
       if (g && !GSTIN_RE.test(g)) return "GSTIN must be 15 characters, e.g. 29ABCDE1234F1Z5.";
       if (g && g.slice(0, 2) !== profile.state_code) return `The GSTIN starts with ${g.slice(0, 2)} but the state is ${profile.state_code}; they must match.`;
       if (profile.service_to_on && !(profile.service_offered_to || "").trim()) return "Type the Service Offered To address, or untick it.";
     }
-    if (step === 6) {
+    if (at_ === 6) {
       if (!delivery) return "Loading the print and email settings…";
       const d = deliveryProblem(delivery);
       if (d) return d;
     }
-    if (step === 2) {
+    if (at_ === 2) {
       if (!["ONE_TIME", "TERMITE"].includes(terms.billing_type) && !terms.frequency_months) return "Choose the billing frequency.";
       if (!terms.start_date) return "Choose the start date.";
       if (terms.end_date && terms.end_date < terms.start_date) return "The term end date cannot be before the term start date.";
@@ -558,14 +572,15 @@ export default function NewContract() {
       if (!description) return separate ? "Type or choose the description for the pest control bill." : "Type or choose the description on invoice.";
       if (separate && !chemicalDescription) return "Type or choose the description for the chemical bill.";
     }
-    if (step === 3) {
+    if (at_ === 3) {
       if (addingPo) {
         if (!po.po_number.trim()) return "Type the PO number.";
         if (!po.po_date) return "Choose the PO date.";
         if (po.po_amount === "" || Number(po.po_amount) <= 0) return "Type the PO amount.";
+        if (termite && poAreasProblem(po.areas)) return poAreasProblem(po.areas);
       } else if (!poId) return "Choose a purchase order, or add a new one.";
     }
-    if (step === 4) {
+    if (at_ === 4) {
       const filled = lines.filter((l) => kinds[l.kind] && (l.item_name || l.rate !== ""));
       if (!filled.length) return "Add at least one service or chemical with its amount.";
       // Services / chemicals chosen on the Contract step must each have an item here.
@@ -624,6 +639,7 @@ export default function NewContract() {
         await billingPut(`/group-profiles/${encodeURIComponent(groupId)}`, {
           billing_name: group.name, billing_address: profile.billing_address.trim(), state_code: profile.state_code,
           payment_terms_days: Number(profile.payment_terms_days) || 0, gst_number: profile.gst_number.trim().toUpperCase(),
+          service_offered_to: profile.service_to_on ? (profile.service_offered_to || "").trim() : null,
         });
         setProfileSaved(true);
       } else if (step === 1) {
@@ -643,7 +659,7 @@ export default function NewContract() {
         const created = await billingPost("/pos", {
           company_id: companyId, contract_id: null, po_number: po.po_number.trim(), po_date: po.po_date,
           valid_from: po.valid_from || null, expiry_date: po.open ? null : po.expiry_date || null,
-          po_amount: po.po_amount === "" ? null : po.po_amount, kind: po.kind, remarks: po.remarks || null,
+          po_amount: po.po_amount === "" ? null : po.po_amount, areas: termite ? poAreasBody(po.areas) : [], kind: po.kind, remarks: po.remarks || null,
         });
         // the PO copy (optional), uploaded once the PO exists
         if (poFile) {
@@ -660,12 +676,46 @@ export default function NewContract() {
         setAddingPo(false);
         reloadPos();
       }
-      setStep(steps[at + 1].n);
+      // Termite: the PO's rate per sq. ft / sq. m fills the price items that have no rate yet.
+      // Every item takes the PO's rate for its unit (an item in a unit the PO lacks moves to the PO's first unit).
+      if (step === 3 && poRates.length) {
+        setLines((ls) => ls.map((l) => {
+          if (l.kind !== "SERVICE") return l;
+          const same = poRates.find((a) => a.unit === lineUnit(l)) || poRates[0];
+          return { ...l, rate: String(same.rate), unit: same.unit };
+        }));
+      }
+      setStep(nextAfter());
     } catch (err) {
       setMsg({ error: err.message, errors: err.errors });
     } finally {
       setBusy(false);
     }
+  }
+
+  // Edit from the Review page: that step opens, and Next / Save brings you back to Review (any step in
+  // between that the change made incomplete is shown first).
+  const [backToReview, setBackToReview] = useState(false);
+  function editStep(n) {
+    setMsg({});
+    setBackToReview(true);
+    setStep(n);
+  }
+  function nextAfter() {
+    if (!backToReview) return steps[at + 1].n;
+    const later = steps.slice(at + 1).find((st) => st.n !== 5 && problems(st.n));
+    if (later) {
+      setMsg({ error: `Check ${later.title}: ${problems(later.n)}` });
+      return later.n;
+    }
+    setBackToReview(false);
+    return 5;
+  }
+
+  // Clicking a finished step in the step bar: from Review it is an Edit (back to Review after), else just go there.
+  function openStep(n) {
+    if (step === 5) editStep(n);
+    else { setMsg({}); setStep(n); }
   }
 
   function goBack() {
@@ -690,6 +740,7 @@ export default function NewContract() {
         frequency_months: ["ONE_TIME", "TERMITE"].includes(terms.billing_type) ? null : Number(terms.frequency_months) || 1,
         frequency_unit: unitOf(terms),
         bill_timing: terms.bill_timing,
+        bill_day: terms.billing_type === "TERMITE" || terms.bill_day === "" ? null : Number(terms.bill_day),
         start_date: terms.start_date,
         end_date: terms.end_date || null,
         first_bill_from: terms.first_bill_from || null,
@@ -758,7 +809,7 @@ export default function NewContract() {
               <div className="nc-sum-head"><FiFileText /> What was set up</div>
               <dl className="nc-success-dl">
                 {groupMode ? <><dt>Group</dt><dd>{group?.name} · {pickedCompanies.length} companies</dd></> : <><dt>Customer</dt><dd>{customer?.name}</dd></>}
-                <dt>Billing</dt><dd>{TYPES.find(([v]) => v === terms.billing_type)?.[1]}{terms.billing_type !== "ONE_TIME" ? `, ${frequencyText(terms).toLowerCase()}` : ""}{termite ? "" : ` · ${terms.bill_timing === "ADVANCE" ? "start" : "end"} of the month`}</dd>
+                <dt>Billing</dt><dd>{TYPES.find(([v]) => v === terms.billing_type)?.[1]}{terms.billing_type !== "ONE_TIME" ? `, ${frequencyText(terms).toLowerCase()}` : ""}{termite || !terms.bill_day ? "" : ` · bill on the ${ordinalDay(Number(terms.bill_day))}`}</dd>
                 <dt>Structure</dt><dd>{termite ? `Per ${areaLabel} of treated area` : terms.shortfall_billing === "FULL" ? "Fixed amount - the agreed services every month" : "Service based - the services completed"}</dd>
                 <dt>GST</dt><dd>{gstOn ? `${terms.gst_rate}%` : "No GST"}</dd>
                 {terms.first_bill_from && terms.first_bill_from !== terms.start_date && <><dt>First bill from</dt><dd>{dmy(terms.first_bill_from)}</dd></>}
@@ -826,7 +877,9 @@ export default function NewContract() {
 
       <ol className="nc-track" aria-label="Steps">
         {steps.map((s, i) => (
-          <li key={s.n} className={i < at ? "done" : i === at ? "on" : ""} aria-current={i === at ? "step" : undefined}>
+          // A finished step can be opened by clicking it; from Review it comes back to Review (like Edit).
+          <li key={s.n} className={i < at ? "done clickable" : i === at ? "on" : ""} aria-current={i === at ? "step" : undefined}
+            {...(i < at && !busy ? { role: "button", tabIndex: 0, title: `Go to ${s.title}`, onClick: () => openStep(s.n), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openStep(s.n); } } } : {})}>
             <span className="nc-dot">{i < at ? <FiCheck /> : i + 1}</span>
             <span className="nc-lbl">{s.title}</span>
           </li>
@@ -882,7 +935,7 @@ export default function NewContract() {
               <Field label="Billing name" required hint="The group name: a group contract is billed in the group’s name">
                 <input className="ac-input" disabled value={group?.name || ""} readOnly />
               </Field>
-              <Field label="GSTIN" required={pickedCompanies[0]?.category !== "RESIDENTIAL"} hint="15 characters; the state follows its first 2 digits">
+              <Field label="GSTIN" hint="Optional · 15 characters; the state follows its first 2 digits">
                 <input className="ac-input" disabled={locked} value={shown.gst_number} maxLength={15} placeholder="e.g. 29ABCDE1234F1Z5" style={{ textTransform: "uppercase" }}
                   onChange={(e) => {
                     const g = e.target.value.replace(/\s+/g, "").toUpperCase();
@@ -890,9 +943,12 @@ export default function NewContract() {
                     setProfile({ ...shown, gst_number: g, ...(STATES.some(([c]) => c === code) ? { state_code: code } : {}) });
                   }} />
               </Field>
-              <Field label="Billing address" required className="bl-span2">
+              <Field label="Billing address" required>
                 <textarea className="ac-textarea" rows={3} disabled={locked} value={shown.billing_address} maxLength={1000} placeholder="As printed under Bill To" onChange={(e) => setProfile({ ...shown, billing_address: e.target.value })} />
               </Field>
+              {/* Service Offered To: a different address for the invoice's "Service Offered To" column, typed only when ticked. */}
+              <ServiceToField disabled={locked} on={Boolean(shown.service_to_on)} value={shown.service_offered_to || ""}
+                onToggle={(v) => setProfile({ ...shown, service_to_on: v })} onChange={(v) => setProfile({ ...shown, service_offered_to: v })} />
               <Field label="State (GST)" required hint={shown.state_code === "29" ? "Karnataka: CGST + SGST" : "Outside Karnataka: IGST"}>
                 <select className="ac-select" disabled={locked} value={shown.state_code} onChange={(e) => setProfile({ ...shown, state_code: e.target.value })}>
                   {STATES.map(([code, name]) => <option key={code} value={code}>{code} – {name}</option>)}
@@ -957,10 +1013,10 @@ export default function NewContract() {
             )}
             <div className="bl-grid g2" style={{ marginTop: 6 }}>
               <Field label="Billing name" required>
-                <input className="ac-input" disabled={locked} value={shown.billing_name} maxLength={255} onChange={(e) => setProfile({ ...shown, billing_name: e.target.value })} />
+                <input className="ac-input" disabled={locked} value={shown.billing_name} maxLength={255} placeholder="Type the name printed under Bill To" onChange={(e) => setProfile({ ...shown, billing_name: e.target.value })} />
               </Field>
               {!residential ? (
-                <Field label="GSTIN" required hint={customer?.gst_number && shown.gst_number === customer.gst_number ? "From the customer record; the state follows its first 2 digits" : "15 characters; the state follows its first 2 digits"}>
+                <Field label="GSTIN" hint={customer?.gst_number && shown.gst_number === customer.gst_number ? "Optional · from the customer record; the state follows its first 2 digits" : "Optional · 15 characters; the state follows its first 2 digits"}>
                   <input className="ac-input" disabled={locked} value={shown.gst_number} maxLength={15} placeholder="e.g. 29ABCDE1234F1Z5" style={{ textTransform: "uppercase" }}
                     onChange={(e) => {
                       const g = e.target.value.replace(/\s+/g, "").toUpperCase();
@@ -999,7 +1055,7 @@ export default function NewContract() {
                         billing_type: v, frequency_months: v === "ONE_TIME" || v === "TERMITE" ? null : terms.frequency_months || 1, po_required: PO_TYPES.includes(v) ? true : terms.po_required,
                         frequency_unit: "MONTH",
                         // Termite is billed once: no frequency, bill date or term dates (start = the day it is saved).
-                        ...(v === "TERMITE" ? { bill_timing: "ARREARS", start_date: today(), end_date: "" } : {}),
+                        ...(v === "TERMITE" ? { bill_timing: "ARREARS", bill_day: "", start_date: today(), end_date: "" } : termite ? { bill_day: 31 } : {}),
                       });
                       // Termite always starts from its one area line; other types keep typed lines.
                       if (v === "TERMITE" ? !termite : lines.every((l) => l.rate === "")) setLines([newLine(v === "TERMITE")]);
@@ -1014,12 +1070,8 @@ export default function NewContract() {
                   <Field label="Billing frequency" required>
                     <FrequencySelect value={terms.frequency_months} oneTime={terms.billing_type === "ONE_TIME"} onChange={(v) => setT({ frequency_months: v })} />
                   </Field>
-                  <Field label="Bill date" required>
-                    <select className="ac-select" value={terms.bill_timing} onChange={(e) => setT({ bill_timing: e.target.value })}>
-                      <option value="ADVANCE">Start of the month</option>
-                      <option value="ARREARS">End of the month</option>
-                    </select>
-                  </Field>
+                  {/* Bill date: the day to bill; once it passes unbilled, the Bill Run shows it as missed */}
+                  <BillDayField day={terms.bill_day} onDay={(v) => setT({ bill_day: v })} />
                   <Field label="Term start date" required><input type="date" className="ac-input" value={terms.start_date} onChange={(e) => setT({ start_date: e.target.value })} /></Field>
                   <Field label="Term end date" hint="Leave empty if it runs until ended"><input type="date" className="ac-input" value={terms.end_date} onChange={(e) => setT({ end_date: e.target.value })} /></Field>
                 </>
@@ -1126,7 +1178,7 @@ export default function NewContract() {
                     <option value="">{!poData ? "Loading…" : poRows.length ? "Choose a PO…" : "No purchase orders yet"}</option>
                     {poRows.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.po_number} · {p.is_open_po ? "Open PO" : p.expiry_date ? `till ${dmy(p.expiry_date)}` : `from ${dmy(p.po_date)}`}{p.kind === "ADVANCE" ? " · Advance" : ""}{p.po_amount !== null ? ` · ₹${amount(p.po_amount)}` : ""}
+                        {p.po_number} · {p.is_open_po ? "Open PO" : p.expiry_date ? `till ${dmy(p.expiry_date)}` : `from ${dmy(p.po_date)}`}{p.kind === "ADVANCE" ? " · Advance" : ""}{p.po_amount !== null ? ` · ₹${amount(p.po_amount)}` : ""}{termite && p.areas?.length ? ` · ${poAreasText(p.areas, { left: true })}` : ""}
                       </option>
                     ))}
                   </select>
@@ -1147,6 +1199,11 @@ export default function NewContract() {
               <Field label="PO amount (₹, incl. GST)" required>
                 <input type="number" min="0" step="0.01" className="ac-input" value={po.po_amount} disabled={!addingPo} onChange={(e) => setP({ po_amount: e.target.value })} />
               </Field>
+              {/* Termite: the treated area the PO covers; each issued invoice's billed area is deducted from it, like the amount. */}
+              {termite && (
+                <PoAreaField className="bl-span2" areas={po.areas} disabled={!addingPo} onChange={(areas) => setP({ areas })}
+                  hint={poId && !po.areas?.length ? "No area on this PO" : undefined} />
+              )}
               <Field label="Remarks" className="bl-span2"><input className="ac-input" value={po.remarks} disabled={!addingPo} maxLength={1000} onChange={(e) => setP({ remarks: e.target.value })} /></Field>
               {addingPo && (
                 <Field label="PO copy" className="bl-span2" hint="PDF, JPG or PNG, up to 3 MB (optional)">
@@ -1165,7 +1222,7 @@ export default function NewContract() {
           <>
             <h3 className="nc-title">{termite ? "Price" : "Services and prices"}</h3>
             <p className="ac-sub" style={{ margin: "-6px 0 14px" }}>
-              {termite ? `Fix the rate per ${areaLabel} for each item; each invoice bills the treated area from the monthly SOS × the item's rate` : "Amount = quantity × rate"}
+              {termite ? (poRates.length ? `Name each item and pick its unit; the rate comes from the PO (${poRates.map((r) => `₹${amount(Number(r.rate))} per ${unitText(r.unit)}`).join(", ")}). Each invoice bills the treated area from the monthly SOS × that rate` : `Fix the rate per ${areaLabel} for each item; each invoice bills the treated area from the monthly SOS × the item's rate`) : "Amount = quantity × rate"}
               {residential || terms.gst_applicable === false ? ", no GST." : ", excluding GST (added on the invoice)."}
               {!termite && (terms.shortfall_billing === "FULL"
                 ? " Fixed amount: every month bills the services per month agreed here, even if fewer were done."
@@ -1179,14 +1236,20 @@ export default function NewContract() {
             {termite && (() => {
               const items = lines.filter((l) => l.kind === "SERVICE");
               const rows = items.length ? items : [null];
-              const setItem = (t, patch) => (t ? setLine(t.key, patch) : setLines([{ ...newLine(true), unit: areaUnit, ...patch }]));
+              const fromPo = poRates.length > 0;
+              // with the PO's rates: changing the unit takes the PO's rate for it
+              const withRate = (patch) => (fromPo && patch.unit ? { ...patch, rate: String(poRateFor(patch.unit) ?? "") } : patch);
+              const firstUnit = fromPo ? poRates[0].unit : areaUnit;
+              const setItem = (t, patch) => (t ? setLine(t.key, withRate(patch)) : setLines([{ ...newLine(true), ...withRate({ unit: firstUnit }), ...withRate(patch) }]));
               const many = rows.length > 1;
-              const grid = { display: "grid", gridTemplateColumns: many ? "2fr 1fr 1fr 32px" : "2fr 1fr 1fr", gap: 16 };
+              const cols = fromPo ? "2fr 1fr" : "2fr 1fr 1fr";
+              const grid = { display: "grid", gridTemplateColumns: many ? `${cols} 32px` : cols, gap: 16 };
+              const unitChoices = fromPo ? AREA_UNITS.filter(([v]) => poRateFor(v) !== undefined) : AREA_UNITS;
               // a new item takes the unit of the last item (one click for the common case)
               const addItem = () => {
-                const base = items.length ? lines : [{ ...newLine(true), unit: areaUnit }];
+                const base = items.length ? lines : [{ ...newLine(true), ...withRate({ unit: firstUnit }) }];
                 const last = base.filter((l) => l.kind === "SERVICE").pop();
-                setLines([...base, { ...newLine(true), unit: lineUnit(last) }]);
+                setLines([...base, { ...newLine(true), ...withRate({ unit: lineUnit(last) }) }]);
               };
               return (
                 <section className="nc-sec">
@@ -1195,15 +1258,15 @@ export default function NewContract() {
                     const name = <input className="ac-input" value={t?.item_name ?? ""} maxLength={255} placeholder={i === 0 ? "e.g. Termite Post-Construction Treatment" : "e.g. Termite Pre-Construction Treatment"} onChange={(e) => setItem(t, { item_name: e.target.value })} aria-label={`Item ${i + 1} name`} />;
                     const unit = (
                       <select className="ac-select" value={u} onChange={(e) => setItem(t, { unit: e.target.value })} aria-label={`Item ${i + 1} bill structure`}>
-                        {AREA_UNITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        {unitChoices.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                       </select>
                     );
-                    const rate = <input type="number" min="0" step="0.01" className="ac-input" value={t?.rate ?? ""} placeholder="0.00" onChange={(e) => setItem(t, { rate: e.target.value })} aria-label={`Item ${i + 1} rate per ${u === SQFT ? "square foot" : "square metre"}`} />;
+                    const rate = <input type="number" min="0" step="0.01" className="ac-input" value={t?.rate ?? ""} placeholder="0.00" onChange={(e) => setItem(t, { rate: e.target.value })} aria-label={`Item ${i + 1} rate per ${u === SQFT ? "square foot" : "square meter"}`} />;
                     return (
                       <div key={t?.key ?? "new"} style={{ ...grid, alignItems: "end", marginBottom: 10 }}>
                         {i === 0 ? <Field label="Item name" required>{name}</Field> : name}
                         {i === 0 ? <Field label="Bill structure" required>{unit}</Field> : unit}
-                        {i === 0 ? <Field label={many ? "Rate (₹)" : `Rate per ${unitText(u)} (₹)`} required>{rate}</Field> : rate}
+                        {!fromPo && (i === 0 ? <Field label={many ? "Rate (₹)" : `Rate per ${unitText(u)} (₹)`} required>{rate}</Field> : rate)}
                         {many && (
                           <button type="button" className="bl-x" style={{ marginBottom: 8 }} onClick={() => setLines(lines.filter((x) => x.key !== t.key))} aria-label={`Remove item ${i + 1}`}>✕</button>
                         )}
@@ -1212,8 +1275,8 @@ export default function NewContract() {
                   })}
                   <div style={{ ...grid, color: "#64748b", fontSize: 12 }}>
                     <span>Printed on the invoice line</span>
-                    <span>Rate per sq. m or per sq. ft</span>
-                    <span>The amount for 1 unit. The Service Coordinator enters each item's treated area on the monthly SOS.</span>
+                    <span>{fromPo ? "Priced at the PO's rate for this unit" : "Rate per sq. m or per sq. ft"}</span>
+                    {!fromPo && <span>The amount for 1 unit. The Service Coordinator enters each item's treated area on the monthly SOS.</span>}
                   </div>
                   <button type="button" className="sp-add" style={{ marginTop: 12 }} onClick={addItem}>+ Add item</button>
                 </section>
@@ -1368,8 +1431,8 @@ export default function NewContract() {
                             {l.item_name && !serviceGroups.some(([, names]) => names.includes(l.item_name)) && <option value={l.item_name}>{l.item_name}</option>}
                           </select>
                         </div>
-                        <input type="number" min="0" step="0.01" className="ac-input" value={l.rate} placeholder="0.00" onChange={(e) => setLine(l.key, { rate: e.target.value })} aria-label={termite ? "Rate per square metre" : "Amount"} />
-                        {termite && <input type="number" min="0" step="0.01" className="ac-input" value={l.area} placeholder={areaLabel} onChange={(e) => setLine(l.key, { area: e.target.value })} aria-label={`Area in ${areaUnit === SQFT ? "square feet" : "square metres"}`} />}
+                        <input type="number" min="0" step="0.01" className="ac-input" value={l.rate} placeholder="0.00" onChange={(e) => setLine(l.key, { rate: e.target.value })} aria-label={termite ? "Rate per square meter" : "Amount"} />
+                        {termite && <input type="number" min="0" step="0.01" className="ac-input" value={l.area} placeholder={areaLabel} onChange={(e) => setLine(l.key, { area: e.target.value })} aria-label={`Area in ${areaUnit === SQFT ? "square feet" : "square meters"}`} />}
                         {canPlan && !termite && (
                           <div className="bl-stp sp-stp">
                             <button type="button" onClick={() => setLine(l.key, { visits: Math.max(1, (Number(l.visits) || 1) - 1) })} aria-label="Fewer per month">−</button>
@@ -1489,7 +1552,7 @@ export default function NewContract() {
                 Each box's Edit goes back to the step it came from. */}
             <div className="nc-rv-boxes">
               <div className="nc-rv-box">
-                <div className="nc-rv-box-h">{groupMode ? "Group" : "Customer"} <EditStep label={groupMode ? "group" : "customer"} onClick={() => setStep(1)} /></div>
+                <div className="nc-rv-box-h">{groupMode ? "Group" : "Customer"} <EditStep label={groupMode ? "group" : "customer"} onClick={() => editStep(1)} /></div>
                 <div className="nc-rv-who">
                   <span className="nc-rv-av">{initials(groupMode ? group?.name || "?" : customer?.name || "?")}</span>
                   <div>
@@ -1505,20 +1568,20 @@ export default function NewContract() {
                 {profile?.billing_address?.trim() && (
                   <div className="nc-rv-line nc-rv-addr"><FiMapPin aria-hidden="true" /><span title={profile.billing_address.trim()}><small>Billing address</small><em className="nc-rv-clamp">{oneLine(profile.billing_address)}</em></span></div>
                 )}
-                {!groupMode && profile?.service_to_on && profile?.service_offered_to?.trim() && (
+                {profile?.service_to_on && profile?.service_offered_to?.trim() && (
                   <div className="nc-rv-line nc-rv-addr"><FiMapPin aria-hidden="true" /><span title={profile.service_offered_to.trim()}><small>Service offered to</small><em className="nc-rv-clamp">{oneLine(profile.service_offered_to)}</em></span></div>
                 )}
                 {profile?.gst_number && <div className="nc-rv-line"><FiCreditCard aria-hidden="true" /><span className="nc-rv-mono" title="GSTIN">{profile.gst_number}</span></div>}
                 {needsPo && (
-                  <div className="nc-rv-line"><FiBookmark aria-hidden="true" /><span>PO <b className="nc-rv-mono">{poRows.find((p) => p.id === poId)?.po_number || (poId ? "Chosen" : "—")}</b></span><EditStep label="purchase order" onClick={() => setStep(3)} /></div>
+                  <div className="nc-rv-line"><FiBookmark aria-hidden="true" /><span>PO <b className="nc-rv-mono">{poRows.find((p) => p.id === poId)?.po_number || (poId ? "Chosen" : "—")}</b></span><EditStep label="purchase order" onClick={() => editStep(3)} /></div>
                 )}
               </div>
               <div className="nc-rv-box">
-                <div className="nc-rv-box-h">Contract <EditStep label="contract" onClick={() => setStep(2)} /></div>
+                <div className="nc-rv-box-h">Contract <EditStep label="contract" onClick={() => editStep(2)} /></div>
                 <div className="nc-rv-tagline">
                   <span className="nc-rv-t blue">{TYPES.find(([v]) => v === terms.billing_type)?.[1]}</span>
                   {terms.billing_type !== "ONE_TIME" && <span className="nc-rv-t">{frequencyText(terms)}</span>}
-                  {!termite && <span className="nc-rv-t">{terms.bill_timing === "ADVANCE" ? "Start of month" : "End of month"}</span>}
+                  {!termite && terms.bill_day && <span className="nc-rv-t">{`Bill on the ${ordinalDay(Number(terms.bill_day))}`}</span>}
                   <span className="nc-rv-t green">{gstOn ? `GST ${terms.gst_rate}%` : "No GST"}</span>
                 </div>
                 <ol className="nc-rv-time">
@@ -1531,13 +1594,12 @@ export default function NewContract() {
               </div>
               {delivery && (
                 <div className="nc-rv-box">
-                  <div className="nc-rv-box-h">Print &amp; email <EditStep label="print and email" onClick={() => setStep(6)} /></div>
+                  <div className="nc-rv-box-h">Print &amp; email <EditStep label="print and email" onClick={() => editStep(6)} /></div>
                   <div className="nc-rv-stats">
                     <div className="nc-rv-stat"><FiPrinter aria-hidden="true" /><b>{delivery.print_copies}</b><span>cop{Number(delivery.print_copies) === 1 ? "y" : "ies"}</span></div>
-                    <div className="nc-rv-stat"><FiClock aria-hidden="true" /><b>{delivery.bill_by_day ? ordinalDay(Number(delivery.bill_by_day)) : "Off"}</b><span>late alert</span></div>
                   </div>
-                  <div className="nc-rv-line"><FiMail aria-hidden="true" /><span>{delivery.invoice_emails.trim() || "No email"}</span></div>
-                  {delivery.invoice_emails.trim() && (
+                  <div className="nc-rv-line"><FiMail aria-hidden="true" /><span>{emailText || "No email"}</span></div>
+                  {emailText && (
                     <div className="nc-rv-tagline"><span className={`nc-rv-t ${delivery.auto_email ? "green" : ""}`}>● {delivery.auto_email ? "Auto email on issue" : "Not emailed automatically"}</span></div>
                   )}
                 </div>
@@ -1547,7 +1609,7 @@ export default function NewContract() {
               <div className="nc-rv-box">
                 <div className="nc-rv-box-h">
                   <span>{separate ? <>Bills · 2 invoices every period <em>(one contract, same PO)</em></> : "Invoice description"}</span>
-                  <EditStep label={separate ? "bills" : "invoice description"} onClick={() => setStep(2)} />
+                  <EditStep label={separate ? "bills" : "invoice description"} onClick={() => editStep(2)} />
                 </div>
                 <div className={`nc-rv-bills ${separate ? "two" : ""}`}>
                   <div className="nc-rv-bill">
@@ -1567,7 +1629,7 @@ export default function NewContract() {
             {/* What is billed: the services (group: done at every outlet, with their amounts), then
                 one row per invoice line, the total per period and the GST. */}
             <div className="nc-rv-sec">
-              <div className="nc-sec-title">{groupMode ? "Services and outlets" : "Services and prices"}</div>
+              <div className="nc-sec-title nc-sec-title-row">{groupMode ? "Services and outlets" : "Services and prices"} <EditStep label="services and prices" onClick={() => editStep(4)} /></div>
               {groupLines && chosenSvcs.length > 0 && (
                 <div className="nc-rv-tags" style={{ marginBottom: 10 }}>
                   {groupMain.services.filter((s) => s.name).map((s) => (
@@ -1632,7 +1694,7 @@ export default function NewContract() {
             <button type="button" className="ac-btn ac-btn-primary" disabled={busy} onClick={create}>{busy ? "Creating…" : "Create contract"}</button>
           ) : (
             <button type="button" className="ac-btn ac-btn-primary" disabled={busy || (step === 1 && (!customer?.category || !profile || Boolean(blockingDraft) || (!groupMode && Boolean(existingContract))))} onClick={goNext}>
-              {busy ? "Saving…" : step === 1 ? "Save and continue →" : step === 3 && addingPo ? "Save PO and continue →" : "Next →"}
+              {busy ? "Saving…" : backToReview ? (step === 1 || step === 6 || (step === 3 && addingPo) ? "Save and back to review →" : "Back to review →") : step === 1 ? "Save and continue →" : step === 3 && addingPo ? "Save PO and continue →" : "Next →"}
             </button>
           )}
         </div>
@@ -1649,7 +1711,7 @@ export default function NewContract() {
               <><dt>Customer</dt><dd>{customer?.name || <span className="ac-sub">Not chosen</span>}</dd></>
             )}
             <dt>Billing</dt><dd>{TYPES.find(([v]) => v === terms.billing_type)?.[1]}{terms.billing_type !== "ONE_TIME" ? ` · ${frequencyText(terms).toLowerCase()}` : ""}</dd>
-            {!termite && <><dt>Bill date</dt><dd>{terms.bill_timing === "ADVANCE" ? "Start of the month" : "End of the month"}</dd></>}
+            {!termite && <><dt>Bill date</dt><dd>{terms.bill_day ? `${ordinalDay(Number(terms.bill_day))} of the month` : "The Bill Run day"}</dd></>}
             <dt>Structure</dt><dd>{termite ? `Per ${areaLabel}` : terms.shortfall_billing === "FULL" ? "Fixed amount" : "Service based"}</dd>
             <dt>GST</dt><dd>{gstOn ? `${terms.gst_rate}%` : "No GST"}</dd>
             {next && <><dt>{termite ? "Invoice" : "First invoice"}</dt><dd>{termite ? "One invoice" : next.start === next.end ? dmy(next.start) : `${dmy(next.start)} – ${dmy(next.end)}`}<span className="nc-sum-sub">Bill Run {monthLabel(next.billMonth)}</span></dd></>}

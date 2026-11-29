@@ -12,7 +12,9 @@ const factory = (t: CrmTheme) => ({
   menu: { position: 'absolute' as const, backgroundColor: t.surface, borderRadius: radii.lg, paddingVertical: 6, borderWidth: 1, borderColor: t.border, ...t.cardShadow, elevation: 12 },
   item: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: 11 },
   itemOn: { backgroundColor: t.primarySoftBg },
-  itemText: { ...typography.body, color: t.textPrimary },
+  itemText: { ...typography.body, color: t.textPrimary, flex: 1 },
+  itemLeft: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, flex: 1 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
   itemTextOn: { color: t.primary, fontWeight: '700' as const },
   pressed: { opacity: 0.8 },
 });
@@ -29,13 +31,17 @@ export function Dropdown<T extends string>({
   onChange,
   caption,
   highlight = false,
+  buttonLabel,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  /** dot = an optional colour shown before the label (e.g. a priority's colour). */
+  options: { value: T; label: string; dot?: string }[];
   onChange: (v: T) => void;
   caption?: string;
   /** Shows the pill in blue (e.g. a filter other than the usual one is on). */
   highlight?: boolean;
+  /** The pill's text instead of the current choice's label (e.g. "Upcoming" while none is picked). */
+  buttonLabel?: string;
 }) {
   const { styles, theme } = useCrmStyles(factory);
   const anchor = useRef<React.ComponentRef<typeof View>>(null);
@@ -56,10 +62,11 @@ export function Dropdown<T extends string>({
           onPress={open}
           style={({ pressed }) => [styles.btn, highlight && styles.btnOn, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel={`${caption ? `${caption} ` : ''}${current?.label}. Change`}
+          accessibilityLabel={`${caption ? `${caption} ` : ''}${buttonLabel ?? current?.label}. Change`}
         >
           {!!caption && <Text style={styles.caption}>{caption}</Text>}
-          <Text style={[styles.label, highlight && { color: theme.primary }]}>{current?.label}</Text>
+          {!buttonLabel && !!current?.dot && <View style={[styles.dot, { backgroundColor: current.dot }]} />}
+          <Text style={[styles.label, highlight && { color: theme.primary }]}>{buttonLabel ?? current?.label}</Text>
           <ChevronDownIcon size={16} color={highlight ? theme.primary : theme.textSecondary} />
         </Pressable>
       </View>
@@ -80,7 +87,10 @@ export function Dropdown<T extends string>({
                     accessibilityRole="menuitem"
                     accessibilityState={{ selected: on }}
                   >
-                    <Text style={[styles.itemText, on && styles.itemTextOn]}>{o.label}</Text>
+                    <View style={styles.itemLeft}>
+                      {!!o.dot && <View style={[styles.dot, { backgroundColor: o.dot }]} />}
+                      <Text style={[styles.itemText, on && styles.itemTextOn]}>{o.label}</Text>
+                    </View>
                     {on && <CheckIcon size={16} color={theme.primary} />}
                   </Pressable>
                 );

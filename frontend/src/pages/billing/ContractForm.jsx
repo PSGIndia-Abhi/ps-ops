@@ -16,6 +16,7 @@ import { TERMITE_UNITS, TYPE_LABEL, amount, dmy, frequencyText, initials, isOnce
 import { Field, Modal, Msg, StatusBadge, BackButton } from "./ui";
 import { deepCleaningServices, pestServices } from "../../components/CreateBookingModal";
 import { PageSkeleton } from "./Skeletons";
+import BillDayField from "./BillDayField";
 
 // A contract and its price list. New: header + lines in one save. Existing: the header is saved on
 // its own; price lines are added, corrected, or re-priced from a date (the old price is kept as history).
@@ -25,13 +26,13 @@ const TYPES = [["AMC", "AMC"], ["ONE_TIME", "One-time"], ["TERMITE", "Termite"],
 const PO_TYPES = ["CHEMICAL", "TERMITE"]; // always billed against a PO
 const SQM = "sq.m";
 const SQFT = "sq.ft";
-// Termite bill structure: priced per square metre or per square foot of treated area (the line's unit)
-const AREA_UNITS = [[SQM, "Square metre (sq. m)"], [SQFT, "Square feet (sq. ft)"]];
+// Termite bill structure: priced per square meter or per square foot of treated area (the line's unit)
+const AREA_UNITS = [[SQM, "Square meter (sq. m)"], [SQFT, "Square feet (sq. ft)"]];
 
 const emptyLine = (siteId = "", type = "", kind = "SERVICE") => ({
   key: `n${Date.now()}${Math.random()}`, site_id: siteId, sac_code: kind === "CHEMICAL" ? "" : "998531", rate: "", default_qty: "", plan_service_type: "", plan_sub_service: "",
   item_kind: kind, invoice_group: "",
-  // Termite work is priced per square metre or square foot (Bill structure): area x rate, set for each customer.
+  // Termite work is priced per square meter or square foot (Bill structure): area x rate, set for each customer.
   ...(type === "TERMITE" && kind === "SERVICE" ? { item_name: "Termite Post-Construction Treatment", pricing_basis: "PER_UNIT", unit: SQM } : { item_name: "", pricing_basis: "FIXED", unit: "Nos", default_qty: 1 }),
 });
 const isSqm = (l) => l.pricing_basis === "PER_UNIT" && /^sq/i.test(l.unit || "");
@@ -54,7 +55,7 @@ export default function ContractForm() {
   const [lineEdit, setLineEdit] = useState(null); // line being added
   const [bulk, setBulk] = useState(null); // Edit: every current line editable at once ({ [line id]: edited line })
 
-  const base = contract || { billing_type: "AMC", frequency_months: 1, bill_timing: "ARREARS", invoice_grouping: "PER_CUSTOMER", po_required: false, gst_applicable: true, shortfall_billing: "PRO_RATA", start_date: today(), description_template: "", company_id: "" };
+  const base = contract || { billing_type: "AMC", frequency_months: 1, bill_timing: "ARREARS", bill_day: 31, invoice_grouping: "PER_CUSTOMER", po_required: false, gst_applicable: true, shortfall_billing: "PRO_RATA", start_date: today(), description_template: "", company_id: "" };
   const form = edits || { ...base, po_ids: (contract?.pos || []).map((p) => p.id) };
   const set = (patch) => setEdits({ ...form, ...patch });
   const companyId = form.company_id;
@@ -90,6 +91,7 @@ export default function ContractForm() {
       frequency_unit: unitOf(form),
       cycle_start_day: form.cycle_start_day || undefined,
       bill_timing: form.bill_timing,
+      bill_day: form.bill_day === "" || form.bill_day === null || form.bill_day === undefined ? null : Number(form.bill_day),
       start_date: form.start_date,
       end_date: form.end_date || null,
       ...(nextEditable && form.next_period_start && form.next_period_start !== contract.next_period_start ? { next_period_start: form.next_period_start } : {}),
@@ -219,7 +221,7 @@ export default function ContractForm() {
   const linesShown = isNew ? newLines : contract.lines;
   const sqmMode = typeIs("TERMITE") || linesShown.some(isSqm);
   const cols = 7;
-  // Termite bill structure: per square metre or per square foot (the unit of its area lines). A saved
+  // Termite bill structure: per square meter or per square foot (the unit of its area lines). A saved
   // contract keeps the unit of its price lines; new lines added to it use the same unit.
   const areaUnit = isNew ? (form.area_unit === SQFT ? SQFT : SQM) : linesShown.find(isSqm)?.unit === SQFT ? SQFT : SQM;
   // Termite items can each be priced per sq. m or per sq. ft: with both, the labels say so and each
@@ -350,7 +352,7 @@ export default function ContractForm() {
                           billing_type: v, frequency_months: v === "ONE_TIME" || v === "TERMITE" ? null : form.frequency_months || 1, po_required: PO_TYPES.includes(v) ? true : form.po_required,
                           frequency_unit: "MONTH",
                           // Termite is billed once: start = the day it is saved, no end date, billed after.
-                          ...(v === "TERMITE" ? { bill_timing: "ARREARS", start_date: today(), end_date: "" } : {}),
+                          ...(v === "TERMITE" ? { bill_timing: "ARREARS", bill_day: "", start_date: today(), end_date: "" } : {}),
                         });
                         // Untouched lines follow the type (termite: per sq. m / sq. ft, as the Bill structure).
                         if (newLines.every((l2) => l2.rate === "" && l2.default_qty === "")) setNewLines(newLines.map((l2) => ({ ...mkLine(l2.site_id, v), key: l2.key })));
@@ -374,14 +376,15 @@ export default function ContractForm() {
                   <FrequencySelect value={form.frequency_months} oneTime={typeIs("ONE_TIME")} disabled={readOnly} onChange={(v) => set({ frequency_months: v })} />
                 )}
               </Field>
-              <Field label="Bill date" required>
-                <select className="ac-select" value={form.bill_timing} disabled={readOnly} onChange={(e) => set({ bill_timing: e.target.value })}>
-                  <option value="ADVANCE">Start of the month</option>
-                  <option value="ARREARS">End of the month</option>
-                </select>
-              </Field>
-              <Field label="Term start date" required>
-                <input type="date" className="ac-input" value={form.start_date || ""} disabled={!isNew} onChange={(e) => set({ start_date: e.target.value })} />
+              <BillDayField day={form.bill_day ?? ""} timing={form.bill_timing} disabled={readOnly} onDay={(v) => set({ bill_day: v })} />
+              {/* Editable on a saved contract until an invoice is drafted or issued (periods count from it) */}
+              <Field label="Term start date" required hint={isNew ? undefined : nextEditable ? "Can be changed until the first invoice is made; the next bill date follows it" : readOnly ? undefined : "Fixed once an invoice is drafted or issued"}>
+                <input type="date" className="ac-input" value={form.start_date || ""} disabled={!isNew && !nextEditable} max={form.end_date || undefined}
+                  onChange={(e) => set({
+                    start_date: e.target.value,
+                    // billing still from the old start date: it moves with the start date
+                    ...(!isNew && (!form.next_period_start || form.next_period_start === contract?.start_date || form.next_period_start < e.target.value) ? { next_period_start: e.target.value } : {}),
+                  })} />
               </Field>
               <Field label="Term end date" hint="Leave empty for an open-ended contract">
                 <input type="date" className="ac-input" value={form.end_date || ""} disabled={readOnly} onChange={(e) => set({ end_date: e.target.value })} />
@@ -400,14 +403,10 @@ export default function ContractForm() {
           <section className="ct-sec">
             <h3><span className="ct-sec-ic purple"><FiFileText /></span>Invoice</h3>
             <div className="bl-grid g2">
-              <Field label="Invoice grouping">
-                <select className="ac-select" value={form.invoice_grouping} disabled={readOnly} onChange={(e) => set({ invoice_grouping: e.target.value })}>
-                  <option value="PER_CUSTOMER">One invoice for the customer</option>
-                  <option value="PER_SITE">One invoice per outlet</option>
-                </select>
-              </Field>
+              {/* Invoice grouping is not asked (New Contract always makes one invoice for the customer);
+                  the saved value is kept and sent back unchanged on save. */}
               {typeIs("TERMITE") ? (
-                // Termite is billed on the treated area: rate per square metre or per square foot × area
+                // Termite is billed on the treated area: rate per square meter or per square foot × area
                 <Field label="Bill structure" required hint={isNew ? `Rate per ${areaLabel} × treated area` : "Set by the contract's price lines"}>
                   <select
                     className="ac-select"
@@ -691,10 +690,10 @@ function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, on
           </select>
         )}
       </td>
-      {sqmMode && <td>{sqm ? rateInput(line.unit === SQFT ? "Rate per square foot" : "Rate per square metre") : <span className="ac-sub">—</span>}</td>}
+      {sqmMode && <td>{sqm ? rateInput(line.unit === SQFT ? "Rate per square foot" : "Rate per square meter") : <span className="ac-sub">—</span>}</td>}
       {sqmMode && (
         <td>
-          {sqm ? <input type="number" min="0" step="0.01" className="bl-cell-input num" value={line.default_qty ?? ""} placeholder={line.unit === SQFT ? "sq. ft" : "sq. m"} onChange={(e) => onChange({ default_qty: e.target.value })} aria-label={line.unit === SQFT ? "Area in square feet" : "Area in square metres"} />
+          {sqm ? <input type="number" min="0" step="0.01" className="bl-cell-input num" value={line.default_qty ?? ""} placeholder={line.unit === SQFT ? "sq. ft" : "sq. m"} onChange={(e) => onChange({ default_qty: e.target.value })} aria-label={line.unit === SQFT ? "Area in square feet" : "Area in square meters"} />
             : <span className="ac-sub">—</span>}
         </td>
       )}
