@@ -9,6 +9,7 @@ const {
   uuid, logLeadHistory, hasPerm, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead, loadIndustryTypes,
 } = require("../utils/crmLeadManagement");
 const { normalizeAgreementContent, renderAgreementPdf, AgreementInputError } = require("../utils/crmAgreementDocument");
+const { loadSignatureImage } = require("../utils/userSignature");
 
 // ---------------------------------------------------------------------------
 // Service agreements for converted commercial leads (customers).
@@ -267,7 +268,9 @@ router.get("/leads/:id/agreements/prefill", auth, requirePermission("CRM_VIEW_LE
 router.post("/leads/:id/agreements/preview", auth, requirePermission("CRM_VIEW_LEAD"), precheckWrite, async (req, res) => {
   try {
     const content = readContent(req.body);
-    const pdf = await renderAgreementPdf(content, { number: "", draft: true });
+    // The creator's own signature goes in BestServe's "Signature with company seal" box.
+    const signature = await loadSignatureImage(req.user.id);
+    const pdf = await renderAgreementPdf(content, { number: "", draft: true, signature });
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", "inline; filename=\"agreement-preview.pdf\"");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -285,10 +288,12 @@ router.post("/leads/:id/agreements", auth, requirePermission("CRM_VIEW_LEAD"), p
     const agreementId = uuid();
     objectKey = `crm-agreements/${lead.id}/${agreementId}.pdf`;
     await ensureBucket();
+    // The creator's own signature, printed in BestServe's "Signature with company seal" box.
+    const signature = await loadSignatureImage(req.user.id);
 
     const number = await inTransaction(async (conn) => {
       const n = await nextAgreementNumber(conn);
-      const pdf = await renderAgreementPdf(content, { number: n, draft: false });
+      const pdf = await renderAgreementPdf(content, { number: n, draft: false, signature });
       await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, pdf, pdf.length, { "Content-Type": "application/pdf" });
       await conn.query(
         `INSERT INTO crm_lead_agreements (id, lead_id, agreement_number, status, term_start, term_end, monthly_amount, content, pdf_object_key, created_by)
@@ -348,7 +353,9 @@ router.get("/leads/:id/agreements/:agreementId/pdf", auth, requirePermission("CR
     const { row } = await loadAgreement(req);
     if (req.query.letterhead === "1") {
       const content = typeof row.content === "string" ? JSON.parse(row.content) : row.content;
-      const pdf = await renderAgreementPdf(content, { number: row.agreement_number, draft: false, letterhead: true });
+      // The signature of whoever created the agreement (not of the person opening it).
+      const signature = row.created_by ? await loadSignatureImage(row.created_by) : null;
+      const pdf = await renderAgreementPdf(content, { number: row.agreement_number, draft: false, letterhead: true, signature });
       const name = fileName(row.client_name, row.created_at_text, false).replace(/\.pdf$/i, "_LETTERHEAD.pdf");
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `inline; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`);
