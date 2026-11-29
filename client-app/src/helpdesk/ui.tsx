@@ -255,7 +255,8 @@ export function Thread({ messages, team = false, onError }: { messages: Helpdesk
 // Picking files: camera, gallery, PDF
 // ---------------------------------------------------------------------------
 
-const PHOTO_OPTIONS = { mediaType: 'photo' as const, quality: 0.8 as const, maxWidth: 1600, maxHeight: 1600 };
+// 1280px / 0.7 keeps photos clear for the team while the phone shrinks a full-size camera shot much faster.
+const PHOTO_OPTIONS = { mediaType: 'photo' as const, quality: 0.7 as const, maxWidth: 1280, maxHeight: 1280 };
 
 function fromAssets(res: ImagePickerResponse): PickedFile[] {
   if (res.didCancel || res.errorCode) return [];
@@ -273,6 +274,8 @@ export function useFilePicker() {
   const [files, setFiles] = useState<PickedFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  // True while the camera / gallery is open and the chosen photo is being shrunk, so screens can show "Adding photo…".
+  const [adding, setAdding] = useState(false);
 
   const add = (incoming: PickedFile[]) => {
     if (!incoming.length) return;
@@ -288,7 +291,7 @@ export function useFilePicker() {
   };
 
   const camera = async () => {
-    if (Platform.OS === 'android') {
+    if (Platform.OS === 'android' && !(await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.CAMERA))) {
       const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA, {
         title: 'Camera permission',
         message: 'BestServe needs the camera to take a photo of the problem for the technical team.',
@@ -300,13 +303,23 @@ export function useFilePicker() {
         return;
       }
     }
-    add(fromAssets(await launchCamera(PHOTO_OPTIONS)));
+    setAdding(true);
+    try {
+      add(fromAssets(await launchCamera(PHOTO_OPTIONS)));
+    } finally {
+      setAdding(false);
+    }
   };
 
   const gallery = async () => {
     const left = MAX_FILES - files.length;
     if (left <= 0) return setError(`You can attach up to ${MAX_FILES} files.`);
-    add(fromAssets(await launchImageLibrary({ ...PHOTO_OPTIONS, selectionLimit: left })));
+    setAdding(true);
+    try {
+      add(fromAssets(await launchImageLibrary({ ...PHOTO_OPTIONS, selectionLimit: left })));
+    } finally {
+      setAdding(false);
+    }
   };
 
   const pdf = async () => {
@@ -324,7 +337,7 @@ export function useFilePicker() {
     setFiles([]);
     setError(null);
   };
-  return { files, error, setError, add, camera, gallery, pdf, remove, reset, menu, setMenu };
+  return { files, error, setError, add, camera, gallery, pdf, remove, reset, menu, setMenu, adding };
 }
 
 export type FilePicker = ReturnType<typeof useFilePicker>;
@@ -349,9 +362,17 @@ export function AttachSheet({ picker }: { picker: FilePicker }) {
 /** Thumbnails of what's picked, each with a remove X. */
 export function PickedFiles({ picker }: { picker: FilePicker }) {
   const { styles, theme } = useCrmStyles(factory);
-  if (!picker.files.length && !picker.error) return null;
+  if (!picker.files.length && !picker.error && !picker.adding) return null;
   return (
     <View>
+      {picker.adding && (
+        <View style={[styles.pick, styles.addingRow]}>
+          <View style={[styles.pickThumb, styles.pickPdf]}>
+            <ActivityIndicator size="small" color={theme.primary} />
+          </View>
+          <Text style={styles.pickName}>Adding photo…</Text>
+        </View>
+      )}
       {picker.files.length > 0 && (
         <View style={styles.picks}>
           {picker.files.map((f, i) => (
@@ -508,6 +529,7 @@ const factory = (t: CrmTheme) => ({
   viewerName: { position: 'absolute' as const, left: spacing.lg, right: spacing.lg, color: '#FFFFFF', textAlign: 'center' as const, ...typography.caption },
 
   picks: { gap: 6, marginBottom: spacing.xs },
+  addingRow: { marginBottom: 6 },
   pick: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, padding: 6, borderRadius: radii.md, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface },
   pickThumb: { width: 44, height: 44, borderRadius: radii.sm, backgroundColor: t.surfaceAlt },
   pickPdf: { backgroundColor: t.dangerBg, alignItems: 'center' as const, justifyContent: 'center' as const },

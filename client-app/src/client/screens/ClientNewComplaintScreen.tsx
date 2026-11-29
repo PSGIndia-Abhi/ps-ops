@@ -341,7 +341,7 @@ export function ClientNewComplaintScreen() {
           {/* ---- photos ---- */}
           <View style={styles.step}>
             <StepHead n={n(3)} title="Add photos" done={picker.files.length > 0} right={<Text style={styles.stepHint}>{picker.files.length ? `${picker.files.length}/${MAX_FILES}` : 'Optional'}</Text>} />
-            {picker.files.length === 0 ? (
+            {picker.files.length === 0 && !picker.adding ? (
               <View style={styles.zone}>
                 <View style={styles.zoneIcon}>
                   <CameraIcon size={26} color={c.blue} />
@@ -384,7 +384,13 @@ export function ClientNewComplaintScreen() {
                   </Pressable>
                 </View>
               ))}
-              {picker.files.length < MAX_FILES && (
+              {picker.adding && (
+                <View style={styles.tile} accessibilityLabel="Adding photo">
+                  <ActivityIndicator color={c.blue} />
+                  <Text style={styles.addText}>Adding…</Text>
+                </View>
+              )}
+              {picker.files.length < MAX_FILES && !picker.adding && (
                 <Pressable onPress={() => picker.setMenu(true)} style={({ pressed }) => [styles.tile, styles.add, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Add photo or file">
                   <PlusIcon size={24} color={c.blue} />
                   <Text style={styles.addText}>Add</Text>

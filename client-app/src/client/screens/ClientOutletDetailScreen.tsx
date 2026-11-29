@@ -17,14 +17,10 @@ import {
   CheckCircleIcon,
   ChevronRightIcon,
   ClockIcon,
-  EmailIcon,
-  PhoneIcon,
   ShieldIcon,
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
-import { initials } from '../../tasks/format';
-import { avatarColor } from '../../tasks/theme';
 import { getOutlet, type OutletDetail } from '../api';
 import { useClientPortal } from '../ClientPortalContext';
 import {
@@ -284,22 +280,6 @@ const factory = (t: CrmTheme) => {
     pillDot: { width: 7, height: 7, borderRadius: 4 },
     pillText: { fontSize: 12.5, fontWeight: '600' as const },
     empty: { fontSize: 14, color: sub, paddingTop: 4, paddingBottom: 12 },
-    primary: {
-      marginLeft: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 1,
-      borderRadius: 999,
-      backgroundColor: TONE.blue.bg,
-    },
-    primaryText: { fontSize: 10.5, fontWeight: '700' as const, color: BLUE },
-    contactBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      alignItems: 'center' as const,
-      justifyContent: 'center' as const,
-    },
-    avatarText: { color: '#FFFFFF', fontWeight: '700' as const },
     doneBadge: {
       position: 'absolute' as const,
       right: -2,
@@ -884,84 +864,6 @@ export function ClientOutletDetailScreen() {
                   </View>
                 );
               })}
-            </Rows>
-          </Section>
-        )}
-
-        {/* Contacts */}
-        {data.contacts.length > 0 && (
-          <Section title="Your contacts here" count={data.contacts.length}>
-            <Rows>
-              {data.contacts.map(c => (
-                <View key={c.id} style={styles.row}>
-                  <View
-                    style={[
-                      styles.rowIcon,
-                      { backgroundColor: avatarColor(c.id) },
-                    ]}
-                  >
-                    <Text style={styles.avatarText}>{initials(c.name)}</Text>
-                  </View>
-                  <View style={styles.flex1}>
-                    <View
-                      style={{ flexDirection: 'row', alignItems: 'center' }}
-                    >
-                      <Text
-                        style={[styles.rowTitle, { flexShrink: 1 }]}
-                        numberOfLines={1}
-                      >
-                        {c.name}
-                      </Text>
-                      {c.is_primary && (
-                        <View style={styles.primary}>
-                          <Text style={styles.primaryText}>Primary</Text>
-                        </View>
-                      )}
-                    </View>
-                    {!!(c.role || c.phone) && (
-                      <Text style={styles.rowSub}>
-                        {[c.role, c.phone].filter(Boolean).join(' · ')}
-                      </Text>
-                    )}
-                  </View>
-                  {!!c.phone && (
-                    <Pressable
-                      onPress={() => Linking.openURL(`tel:${c.phone}`)}
-                      style={({ pressed }) => [
-                        styles.contactBtn,
-                        {
-                          backgroundColor: theme.isDark
-                            ? 'rgba(255,255,255,0.08)'
-                            : TONE.green.bg,
-                        },
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Call ${c.name}`}
-                    >
-                      <PhoneIcon size={17} color={TONE.green.fg} />
-                    </Pressable>
-                  )}
-                  {!!c.email && (
-                    <Pressable
-                      onPress={() => Linking.openURL(`mailto:${c.email}`)}
-                      style={({ pressed }) => [
-                        styles.contactBtn,
-                        {
-                          backgroundColor: theme.isDark
-                            ? 'rgba(255,255,255,0.08)'
-                            : TONE.blue.bg,
-                        },
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Email ${c.name}`}
-                    >
-                      <EmailIcon size={17} color={blue} />
-                    </Pressable>
-                  )}
-                </View>
-              ))}
             </Rows>
           </Section>
         )}

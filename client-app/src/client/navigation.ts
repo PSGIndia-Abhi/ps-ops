@@ -4,6 +4,8 @@ import type { DocKind } from './api';
 export type ClientStackParamList = {
   ClientHome: undefined;
   Jobs: undefined;
+  /** Full job report for the outlet in view; from/to empty = any time (visits: this month). */
+  ClientJobReport: { from: string; to: string; label: string };
   Complaints: undefined;
   ClientProfile: undefined;
   ClientJobDetail: { jobId: string };

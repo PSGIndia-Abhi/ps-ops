@@ -14,6 +14,7 @@ import type { ClientStackParamList } from '../client/navigation';
 import { ClientDashboardScreen } from '../client/screens/ClientDashboardScreen';
 import { ClientProfileScreen } from '../client/screens/ClientProfileScreen';
 import { ClientJobsScreen } from '../client/screens/ClientJobsScreen';
+import { ClientJobReportScreen } from '../client/screens/ClientJobReportScreen';
 import { ClientJobDetailScreen } from '../client/screens/ClientJobDetailScreen';
 import { ClientRequestServiceScreen } from '../client/screens/ClientRequestServiceScreen';
 import { ClientOutletsScreen } from '../client/screens/ClientOutletsScreen';
@@ -85,6 +86,7 @@ export function ClientNavigator() {
         <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}>
           <Stack.Screen name="ClientHome" component={ClientHome} />
           <Stack.Screen name="Jobs" component={ClientJobsScreen} />
+          <Stack.Screen name="ClientJobReport" component={ClientJobReportScreen} />
           <Stack.Screen name="Complaints" component={ClientComplaintsScreen} />
           <Stack.Screen name="ClientProfile" component={ClientProfileScreen} />
           <Stack.Screen name="ClientJobDetail" component={ClientJobDetailScreen} />

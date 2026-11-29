@@ -1,34 +1,90 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
-import { BuildingIcon, CheckCircleIcon, CloseIcon, PinIcon } from '../../components/icons';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { ChevronRightIcon, CloseIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { Sheet } from '../../tasks/ui/sheets';
-import { radii, spacing, typography } from '../../theme';
+import { spacing, typography } from '../../theme';
 import type { ClientOutlet } from '../api';
-import { FilterPill } from './home';
+import { ALL_GRADIENT, GradientBubble, outletGradient, outletInitials } from './outletArt';
 
-const factory = (t: CrmTheme) => ({
-  searchBox: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, backgroundColor: t.surfaceAlt, borderRadius: 22, paddingHorizontal: spacing.md, minHeight: 44, marginBottom: spacing.sm },
-  search: { flex: 1, ...typography.body, color: t.textPrimary, paddingVertical: 0 },
-  region: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingTop: spacing.md, paddingBottom: 4 },
-  regionText: { fontSize: 12, fontWeight: '700' as const, letterSpacing: 0.6, color: t.textMuted },
-  regionCount: { fontSize: 11.5, fontWeight: '700' as const, color: t.primary, backgroundColor: t.primarySoftBg, paddingHorizontal: 7, paddingVertical: 1, borderRadius: radii.pill, overflow: 'hidden' as const },
-  noMatch: { ...typography.body, color: t.textMuted, textAlign: 'center' as const, paddingVertical: spacing.lg },
-  row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, paddingVertical: spacing.sm },
-  rowIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
-  rowText: { flex: 1 },
-  rowTitle: { ...typography.bodyMedium, color: t.textPrimary },
-  rowSub: { ...typography.caption, color: t.textMuted },
-  pressed: { opacity: 0.7 },
-  list: { maxHeight: 440 },
-});
+const BLUE = '#0B57D0';
 
-type Row =
-  | { kind: 'all'; key: string }
-  | { kind: 'region'; key: string; region: string; count: number }
-  | { kind: 'outlet'; key: string; outlet: ClientOutlet };
+const factory = (t: CrmTheme) => {
+  const blue = t.isDark ? '#A8C7FA' : BLUE;
+  return {
+    searchBox: {
+      flexDirection: 'row' as const,
+      alignItems: 'center' as const,
+      gap: 10,
+      height: 50,
+      paddingHorizontal: 16,
+      borderRadius: 25,
+      marginBottom: 10,
+      backgroundColor: t.isDark ? t.surface : '#FFFFFF',
+      borderWidth: 1.5,
+      borderColor: t.isDark ? 'rgba(168,199,250,0.35)' : '#A9C4F5',
+    },
+    search: { flex: 1, ...typography.body, color: t.textPrimary, paddingVertical: 0 },
+    noMatch: { ...typography.body, color: t.textMuted, textAlign: 'center' as const, paddingVertical: spacing.lg },
+    row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 14, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 18, marginVertical: 1 },
+    rowOn: { backgroundColor: t.isDark ? 'rgba(168,199,250,0.14)' : '#EEF3FE' },
+    bubble: { width: 44, height: 44, borderRadius: 22, alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const },
+    bubbleText: { position: 'absolute' as const, color: '#FFFFFF', fontSize: 15, fontWeight: '800' as const, letterSpacing: 0.3 },
+    rowText: { flex: 1 },
+    rowTitle: { fontSize: 16, fontWeight: '600' as const, color: t.textPrimary },
+    rowTitleOn: { color: blue, fontWeight: '700' as const },
+    rowSub: { fontSize: 13, color: t.textMuted, marginTop: 1 },
+    tick: { width: 24, height: 24, borderRadius: 12, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: blue },
+    pressed: { opacity: 0.7 },
+    list: { maxHeight: 440 },
+    picker: {
+      flexDirection: 'row' as const,
+      alignItems: 'center' as const,
+      gap: 12,
+      paddingVertical: 9,
+      paddingLeft: 9,
+      paddingRight: 14,
+      borderRadius: 22,
+      backgroundColor: t.isDark ? t.surface : '#FFFFFF',
+      borderWidth: 1.5,
+      borderColor: t.isDark ? 'rgba(168,199,250,0.35)' : '#A9C4F5',
+    },
+    change: { fontSize: 14, fontWeight: '700' as const, color: blue },
+  };
+};
 
-/** Popup listing "All outlets" and each outlet grouped by city, with a search box (name, area, city). */
+function SearchGlyph({ color }: { color: string }) {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24">
+      <Circle cx={11} cy={11} r={6.5} stroke={color} strokeWidth={2.2} fill="none" />
+      <Path d="M16 16l4 4" stroke={color} strokeWidth={2.2} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function GridGlyph() {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24">
+      <Rect x="4" y="4" width="7" height="7" rx="2" fill="#FFFFFF" />
+      <Rect x="13" y="4" width="7" height="7" rx="2" fill="#FFFFFF" opacity={0.75} />
+      <Rect x="4" y="13" width="7" height="7" rx="2" fill="#FFFFFF" opacity={0.75} />
+      <Rect x="13" y="13" width="7" height="7" rx="2" fill="#FFFFFF" />
+    </Svg>
+  );
+}
+
+function TickGlyph({ color }: { color: string }) {
+  return (
+    <Svg width={14} height={14} viewBox="0 0 24 24">
+      <Path d="M5 12.5l4.5 4.5L19 7.5" stroke={color} strokeWidth={3.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+type Row = { kind: 'all'; key: string } | { kind: 'outlet'; key: string; outlet: ClientOutlet };
+
+/** Popup listing "All outlets" and each outlet (A-Z), with a search box (name, area, city, address). */
 export function OutletSheet({
   visible,
   onClose,
@@ -47,25 +103,15 @@ export function OutletSheet({
 }) {
   const { styles, theme } = useCrmStyles(factory);
   const [query, setQuery] = useState('');
-  // Matching outlets grouped by region (city); "All outlets" first when offered.
+  const blue = theme.isDark ? '#A8C7FA' : BLUE;
+  // Matching outlets A-Z; "All outlets" first when offered (and not searching).
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = outlets.filter((o) => !q || [o.name, o.address, o.city, o.state, o.id].some((v) => v && String(v).toLowerCase().includes(q)));
-    const byRegion = new Map<string, ClientOutlet[]>();
-    for (const o of list) {
-      const r = String(o.city || o.state || '').trim() || 'Other';
-      if (!byRegion.has(r)) byRegion.set(r, []);
-      byRegion.get(r)!.push(o);
-    }
-    const out: Row[] = allowAll ? [{ kind: 'all', key: 'all' }] : [];
-    [...byRegion.entries()]
-      .sort(([a], [b]) => Number(a === 'Other') - Number(b === 'Other') || a.localeCompare(b))
-      .forEach(([region, items]) => {
-        if (byRegion.size > 1 || outlets.length > 6) out.push({ kind: 'region', key: `r:${region}`, region, count: items.length });
-        items
-          .sort((x, y) => String(x.name || '').localeCompare(String(y.name || '')))
-          .forEach((o) => out.push({ kind: 'outlet', key: o.id, outlet: o }));
-      });
+    const list = outlets
+      .filter((o) => !q || [o.name, o.address, o.city, o.state, o.id].some((v) => v && String(v).toLowerCase().includes(q)))
+      .sort((x, y) => String(x.name || '').localeCompare(String(y.name || '')));
+    const out: Row[] = allowAll && !q ? [{ kind: 'all', key: 'all' }] : [];
+    list.forEach((o) => out.push({ kind: 'outlet', key: o.id, outlet: o }));
     return { out, matches: list.length };
   }, [outlets, query, allowAll]);
   const pick = (id: string) => {
@@ -77,8 +123,8 @@ export function OutletSheet({
   return (
     <Sheet visible={visible} onClose={onClose} title={allowAll ? 'Choose outlet' : 'Which outlet?'}>
       <View style={styles.searchBox}>
-        <PinIcon size={16} color={theme.textMuted} />
-        <TextInput value={query} onChangeText={setQuery} placeholder="Search outlet, area or city" placeholderTextColor={theme.textMuted} style={styles.search} accessibilityLabel="Search outlets" />
+        <SearchGlyph color={blue} />
+        <TextInput value={query} onChangeText={setQuery} placeholder="Search outlet or city" placeholderTextColor={theme.textMuted} style={styles.search} accessibilityLabel="Search outlets" />
         {!!query && (
           <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
             <CloseIcon size={16} color={theme.textMuted} />
@@ -90,26 +136,25 @@ export function OutletSheet({
         data={rows.out}
         keyExtractor={(r) => r.key}
         keyboardShouldPersistTaps="handled"
+        // The popup body is itself a ScrollView: without this Android won't scroll a long outlet list.
+        nestedScrollEnabled
         ListFooterComponent={rows.matches === 0 && !!query ? <Text style={styles.noMatch}>No outlet matches "{query}"</Text> : undefined}
         renderItem={({ item }) => {
-          if (item.kind === 'region') {
-            return (
-              <View style={styles.region}>
-                <Text style={styles.regionText}>{item.region.toUpperCase()}</Text>
-                <Text style={styles.regionCount}>{item.count}</Text>
-              </View>
-            );
-          }
           const all = item.kind === 'all';
           const o = item.kind === 'outlet' ? item.outlet : null;
           const id = o ? o.id : '';
-          const sub = all ? `${outlets.length} outlets` : o?.address || o?.city || '';
+          const name = all ? 'All outlets' : o?.name || o?.id || '';
+          const sub = all ? `${outlets.length} outlets` : o?.city || o?.state || '';
+          const on = id === value;
           return (
-            <Pressable onPress={() => pick(id)} style={({ pressed }) => [styles.row, pressed && styles.pressed]} accessibilityRole="button" accessibilityState={{ selected: id === value }}>
-              <View style={styles.rowIcon}>{all ? <BuildingIcon size={18} color={theme.primary} /> : <PinIcon size={18} color={theme.primary} />}</View>
+            <Pressable onPress={() => pick(id)} style={({ pressed }) => [styles.row, on && styles.rowOn, pressed && styles.pressed]} accessibilityRole="button" accessibilityState={{ selected: on }}>
+              <View style={styles.bubble}>
+                <GradientBubble id={`sheet-${id || 'all'}`} colors={all ? ALL_GRADIENT : outletGradient(outlets, id)} size={44} />
+                {all ? <GridGlyph /> : <Text style={styles.bubbleText}>{outletInitials(name)}</Text>}
+              </View>
               <View style={styles.rowText}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {all ? 'All outlets' : o?.name || o?.id}
+                <Text style={[styles.rowTitle, on && styles.rowTitleOn]} numberOfLines={1}>
+                  {name}
                 </Text>
                 {!!sub && (
                   <Text style={styles.rowSub} numberOfLines={1}>
@@ -117,7 +162,11 @@ export function OutletSheet({
                   </Text>
                 )}
               </View>
-              {id === value && <CheckCircleIcon size={20} color={theme.primary} />}
+              {on && (
+                <View style={styles.tick}>
+                  <TickGlyph color={theme.isDark ? '#0B1B3A' : '#FFFFFF'} />
+                </View>
+              )}
             </Pressable>
           );
         }}
@@ -131,14 +180,33 @@ export function OutletSheet({
  * one outlet (an outlet user) - there is nothing to choose.
  */
 export function OutletPicker({ outlets, value, onChange, style }: { outlets: ClientOutlet[]; value: string; onChange: (id: string) => void; style?: object }) {
-  const { theme } = useCrmStyles(factory);
+  const { styles, theme } = useCrmStyles(factory);
   const [open, setOpen] = useState(false);
   if (outlets.length <= 1) return null;
   const selected = outlets.find((o) => o.id === value);
-  const label = selected ? selected.name || selected.id : 'All outlets';
+  const name = selected ? selected.name || selected.id : 'All outlets';
+  const sub = selected ? selected.city || selected.state || '' : `${outlets.length} outlets`;
+  const blue = theme.isDark ? '#A8C7FA' : BLUE;
   return (
     <>
-      <FilterPill icon={<PinIcon size={15} color={theme.primary} />} label={label} onPress={() => setOpen(true)} style={style} />
+      <Pressable onPress={() => setOpen(true)} style={({ pressed }) => [styles.picker, style, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`Outlet: ${name}. Change`}>
+        <View style={styles.bubble}>
+          <GradientBubble id={`pick-${selected?.id || 'all'}`} colors={selected ? outletGradient(outlets, selected.id) : ALL_GRADIENT} size={44} />
+          {selected ? <Text style={styles.bubbleText}>{outletInitials(name)}</Text> : <GridGlyph />}
+        </View>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {name}
+          </Text>
+          {!!sub && (
+            <Text style={styles.rowSub} numberOfLines={1}>
+              {sub}
+            </Text>
+          )}
+        </View>
+        <Text style={styles.change}>Change</Text>
+        <ChevronRightIcon size={16} color={blue} />
+      </Pressable>
       <OutletSheet visible={open} onClose={() => setOpen(false)} outlets={outlets} value={value} onChange={onChange} />
     </>
   );

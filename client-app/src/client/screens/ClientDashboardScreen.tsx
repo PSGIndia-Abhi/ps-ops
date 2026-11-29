@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, StatusBar, Text, View } from 'react-native';
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useAuth } from '../../auth/AuthContext';
+import { countNewInvoices, getNewCounts, type NewCounts } from '../newItems';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import { BrandMark } from '../../components/BrandMark';
-import { brandRefreshControl, RefreshBanner } from '../../components/BrandRefresh';
+import { brandRefreshControl, RefreshOverlay } from '../../components/BrandRefresh';
 import { ChevronRightIcon, PinIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
-import { initials } from '../../tasks/format';
-import { avatarColor } from '../../tasks/theme';
 import { shadows, spacing, typography } from '../../theme';
 import { getClientDashboard, type ClientDashboard } from '../api';
 import { useClientPortal } from '../ClientPortalContext';
@@ -18,9 +18,9 @@ import type { ClientStackParamList } from '../navigation';
 import { ICON_DEEP, SearchGlyph } from '../ui/ClientIcons';
 import { CompanyMonogram } from '../ui/CompanyMonogram';
 import { UserAvatar } from '../ui/UserAvatar';
-import { AuditArt, BookServiceArt, HomeHeroArt, ComplaintArt, DocumentsArt, JobsArt, OutletArt, PhotosArt, SupportArt } from '../ui/IllustratedIcons';
+import { AuditArt, BookServiceArt, HomeHeroArt, ComplaintArt, DocumentsArt, InvoiceArt, JobsArt, PhotosArt, SupportArt, VisitsArt } from '../ui/IllustratedIcons';
 import { OutletSheet } from '../ui/OutletPicker';
-import { PAGE_BG, TONES } from '../ui/page';
+import { PAGE_BG } from '../ui/page';
 import { HomeOverview, HomeOverviewSkeleton } from '../ui/HomeOverview';
 
 type Nav = NavigationProp<ClientStackParamList>;
@@ -34,18 +34,6 @@ const HERO = {
 /** Height of the curved edge at the bottom of the hero. */
 const HERO_CURVE = 26;
 
-/** Filter / sliders icon for the search bar. */
-function FilterGlyph({ color }: { color: string }) {
-  const s = { stroke: color, strokeWidth: 1.9, strokeLinecap: 'round' as const };
-  return (
-    <Svg width={22} height={22} viewBox="0 0 24 24">
-      <Path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8" {...s} />
-      <Circle cx="16" cy="7" r="2" fill="none" {...s} />
-      <Circle cx="8" cy="17" r="2" fill="none" {...s} />
-      <Circle cx="10" cy="12" r="2" fill="none" {...s} />
-    </Svg>
-  );
-}
 
 const factory = (t: CrmTheme) => ({
   screen: { flex: 1, backgroundColor: PAGE_BG(t) },
@@ -79,9 +67,9 @@ const factory = (t: CrmTheme) => ({
   heroBg: { position: 'absolute' as const, top: 0, left: 0 },
   topRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
   logoDisc: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     backgroundColor: '#FFFFFF',
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
@@ -91,51 +79,54 @@ const factory = (t: CrmTheme) => ({
     shadowRadius: 8,
     elevation: 3,
   },
-  brandName: { fontSize: 22, fontWeight: '800' as const, color: t.isDark ? '#E6E9F2' : '#16224A', letterSpacing: 0.2 },
-  searchRow: { paddingHorizontal: spacing.lg, marginTop: 14 },
+  brandName: { fontSize: 20, fontWeight: '800' as const, color: t.isDark ? '#E6E9F2' : '#16224A', letterSpacing: 0.2 },
+  searchRow: { paddingHorizontal: spacing.lg, marginTop: 12 },
   search: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    gap: spacing.md,
-    height: 56,
-    borderRadius: 28,
-    paddingLeft: 18,
-    paddingRight: 8,
+    gap: 12,
+    height: 50,
+    borderRadius: 25,
+    paddingLeft: 16,
+    paddingRight: 16,
     backgroundColor: t.isDark ? t.surface : '#FFFFFF',
     ...shadows.card,
   },
-  searchText: { ...typography.body, fontSize: 16, color: t.textMuted, flex: 1 },
-  filterBtn: { width: 42, height: 42, borderRadius: 21, alignItems: 'center' as const, justifyContent: 'center' as const },
+  searchText: { ...typography.body, fontSize: 15, color: t.textMuted, flex: 1 },
   tileRing: { borderRadius: 999, borderWidth: 2.5, borderColor: t.isDark ? t.surface : '#FFFFFF', overflow: 'hidden' as const },
-  banner: { flexDirection: 'row' as const, alignItems: 'flex-end' as const, paddingLeft: spacing.lg, paddingRight: spacing.sm, marginTop: spacing.lg },
+  banner: { flexDirection: 'row' as const, alignItems: 'flex-end' as const, paddingLeft: spacing.lg, paddingRight: spacing.sm, marginTop: spacing.md },
   brandRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, alignSelf: 'flex-start' as const, paddingLeft: 6, paddingRight: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: t.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.75)' },
   brandText: { ...typography.captionMedium, fontSize: 12, color: t.textSecondary },
-  company: { fontSize: 25, lineHeight: 31, fontWeight: '800' as const, color: t.textPrimary, marginTop: 6 },
+  company: { fontSize: 23, lineHeight: 28, fontWeight: '800' as const, color: t.textPrimary, marginTop: 4 },
   outlet: { ...typography.body, fontSize: 15, color: t.textSecondary, flexShrink: 1 },
   outletRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, marginTop: 4 },
-  link: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, marginTop: spacing.md, alignSelf: 'flex-start' as const },
-  linkText: { fontSize: 16, fontWeight: '600' as const, color: t.isDark ? '#8AB4F8' : ICON_DEEP },
-  linkCircle: { width: 34, height: 34, borderRadius: 17, backgroundColor: t.isDark ? '#8AB4F8' : ICON_DEEP, alignItems: 'center' as const, justifyContent: 'center' as const },
+  link: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, marginTop: spacing.sm + 2, alignSelf: 'flex-start' as const },
+  linkText: { fontSize: 15, fontWeight: '600' as const, color: t.isDark ? '#8AB4F8' : ICON_DEEP },
+  linkCircle: { width: 30, height: 30, borderRadius: 15, backgroundColor: t.isDark ? '#8AB4F8' : ICON_DEEP, alignItems: 'center' as const, justifyContent: 'center' as const },
 
   // Actions
-  actions: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, paddingHorizontal: spacing.sm, marginTop: spacing.lg },
-  action: { width: '25%' as const, alignItems: 'center' as const, paddingVertical: spacing.sm },
-  artTile: { width: 66, height: 66, borderRadius: 33, backgroundColor: t.isDark ? 'rgba(138,180,248,0.12)' : '#EEF3FD', alignItems: 'center' as const, justifyContent: 'center' as const },
-  actionLabel: { ...typography.body, fontSize: 13.5, lineHeight: 17, color: t.textPrimary, marginTop: 8, textAlign: 'center' as const },
+  actions: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, paddingHorizontal: spacing.sm, marginTop: spacing.md },
+  action: { width: '25%' as const, alignItems: 'center' as const, paddingVertical: 6 },
+  artTile: { width: 58, height: 58, borderRadius: 29, backgroundColor: t.isDark ? 'rgba(138,180,248,0.12)' : '#EEF3FD', alignItems: 'center' as const, justifyContent: 'center' as const },
+  // "New" count on a tile: green circle, white number, ringed in the page colour.
+  badge: {
+    position: 'absolute' as const,
+    top: -2,
+    right: -4,
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 5,
+    borderRadius: 11,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    backgroundColor: '#1E8E3E',
+    borderWidth: 2,
+    borderColor: t.isDark ? '#0F1420' : '#FFFFFF',
+  },
+  badgeText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' as const, lineHeight: 14 },
+  actionLabel: { ...typography.body, fontSize: 12.5, lineHeight: 16, color: t.textPrimary, marginTop: 6, textAlign: 'center' as const },
 
   section: { paddingHorizontal: spacing.lg, marginTop: spacing.xl },
-  sectionHead: { flexDirection: 'row' as const, alignItems: 'center' as const, marginBottom: spacing.md },
-  sectionTitle: { ...typography.subtitle, fontSize: 19, color: t.textPrimary, flex: 1 },
-  seeAll: { ...typography.captionMedium, fontSize: 14, color: t.isDark ? '#8AB4F8' : ICON_DEEP, paddingVertical: 4 },
-
-  // Outlets row
-  people: { gap: spacing.lg, paddingHorizontal: spacing.lg },
-  person: { width: 72, alignItems: 'center' as const },
-  personCircle: { width: 60, height: 60, borderRadius: 30, alignItems: 'center' as const, justifyContent: 'center' as const },
-  personRing: { borderWidth: 3, borderColor: ICON_DEEP },
-  personText: { color: '#FFFFFF', fontWeight: '700' as const, fontSize: 20 },
-  personDot: { position: 'absolute' as const, right: 1, top: 1, width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: '#FFFFFF' },
-  personName: { ...typography.caption, fontSize: 12.5, color: t.textPrimary, marginTop: 6, textAlign: 'center' as const },
 
   footer: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 6, marginTop: spacing.xxl },
   footerText: { ...typography.caption, color: t.textMuted },
@@ -156,6 +147,22 @@ export function ClientDashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const { user, session } = useAuth();
+  const seenScope = String(user?.id ?? session?.userId ?? '');
+  const [fresh, setFresh] = useState<NewCounts | null>(null);
+  const [newInvoices, setNewInvoices] = useState(0);
+
+  // New-item badges: checked each time Home comes into view (e.g. back from a page that cleared them).
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      getNewCounts(seenScope).then((c) => alive && setFresh(c));
+      if (isCompanyAdmin) countNewInvoices(seenScope).then((n) => alive && setNewInvoices(n));
+      return () => {
+        alive = false;
+      };
+    }, [seenScope, isCompanyAdmin]),
+  );
   const [heroSize, setHeroSize] = useState<{ w: number; h: number } | null>(null);
   const [pastHero, setPastHero] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -183,7 +190,9 @@ export function ClientDashboardScreen() {
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     setReloadKey((n) => n + 1);
-  }, []);
+    getNewCounts(seenScope).then(setFresh);
+    if (isCompanyAdmin) countNewInvoices(seenScope).then(setNewInvoices);
+  }, [seenScope, isCompanyAdmin]);
 
   const k = data?.kpis;
   const nextVisit = data?.upcoming_visits?.[0];
@@ -203,14 +212,17 @@ export function ClientDashboardScreen() {
   const outletTitle = multi ? (outletId ? outletName(outletId) : `All ${outlets.length} outlets`) : [single?.name, single?.city].filter(Boolean).join(', ') || 'Your outlet';
   const openOutlet = () => (multi ? setOutletSheet(true) : single ? navigation.navigate('ClientOutletDetail', { siteId: single.id }) : navigation.navigate('ClientOutlets'));
 
-  const actions: { key: string; label: string; Icon: Art; onPress: () => void }[] = [
+  const actions: { key: string; label: string; Icon: Art; onPress: () => void; badge?: number }[] = [
     { key: 'request', label: 'Book a\nservice', Icon: BookServiceArt, onPress: () => navigation.navigate('ClientRequestService') },
-    { key: 'complaint', label: 'Complaints', Icon: ComplaintArt, onPress: () => navigation.navigate('Complaints') },
+    { key: 'complaint', label: 'Complaints', Icon: ComplaintArt, onPress: () => navigation.navigate('Complaints'), badge: fresh?.complaints },
     { key: 'jobs', label: 'Jobs', Icon: JobsArt, onPress: () => navigation.navigate('Jobs') },
-    { key: 'docs', label: 'Documents', Icon: DocumentsArt, onPress: () => navigation.navigate('ClientDocuments') },
-    { key: 'audits', label: 'Audit\nreports', Icon: AuditArt, onPress: () => navigation.navigate('ClientAudits') },
-    { key: 'outlets', label: 'Outlets', Icon: OutletArt, onPress: () => navigation.navigate('ClientOutlets') },
-    { key: 'photos', label: 'Photos', Icon: PhotosArt, onPress: () => navigation.navigate('ClientPhotos') },
+    { key: 'docs', label: 'Documents', Icon: DocumentsArt, onPress: () => navigation.navigate('ClientDocuments'), badge: fresh?.docs },
+    { key: 'audits', label: 'Audit\nreports', Icon: AuditArt, onPress: () => navigation.navigate('ClientAudits'), badge: fresh?.audits },
+    // Head office: Invoices (with a "new" badge); outlet logins (no invoices): the Job report.
+    isCompanyAdmin
+      ? { key: 'invoices', label: 'Invoices', Icon: InvoiceArt, onPress: () => navigation.navigate('ClientDocuments', { kind: 'invoice' }), badge: newInvoices }
+      : { key: 'report', label: 'Job\nreport', Icon: VisitsArt, onPress: () => navigation.navigate('ClientJobReport', { from: '', to: '', label: '' }) },
+    { key: 'photos', label: 'Photos', Icon: PhotosArt, onPress: () => navigation.navigate('ClientPhotos'), badge: fresh?.photos },
     { key: 'support', label: 'Support', Icon: SupportArt, onPress: () => Linking.openURL(`tel:${SUPPORT_CONTACT.phone}`) },
   ];
 
@@ -279,37 +291,32 @@ export function ClientDashboardScreen() {
               <Circle cx={heroSize.w * 0.06} cy={heroSize.h * 0.62} r={34} fill="#FFFFFF" fillOpacity={theme.isDark ? 0.03 : 0.18} />
             </Svg>
           )}
-          <RefreshBanner refreshing={refreshing} />
-
           {/* Brand row: logo + name, notifications, profile */}
           <View style={styles.topRow}>
             <View style={styles.logoDisc}>
-              <BrandMark size={32} />
+              <BrandMark size={28} />
             </View>
             <View style={styles.flex1}>
               <Text style={styles.brandName}>BestServe</Text>
             </View>
             <Pressable onPress={() => navigation.navigate('ClientProfile')} style={({ pressed }) => [styles.tileRing, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Profile">
-              <UserAvatar size={44} fallback={<CompanyMonogram name={companyName} colorKey={portal?.companies?.[0]?.id} size={44} style={{ borderRadius: 22 }} />} />
+              <UserAvatar size={40} fallback={<CompanyMonogram name={companyName} colorKey={portal?.companies?.[0]?.id} size={40} style={{ borderRadius: 20 }} />} />
             </Pressable>
           </View>
 
           {/* Search */}
           <View style={styles.searchRow}>
             <Pressable onPress={() => navigation.navigate('ClientSearch')} style={({ pressed }) => [styles.search, pressed && styles.pressed]} accessibilityRole="search" accessibilityLabel="Search jobs, services and documents">
-              <SearchGlyph size={22} color={theme.textPrimary} />
+              <SearchGlyph size={19} color={theme.textPrimary} />
               <Text style={styles.searchText} numberOfLines={1}>
                 Search jobs, services...
               </Text>
-              <View style={styles.filterBtn}>
-                <FilterGlyph color={theme.isDark ? '#E6E9F2' : '#16224A'} />
-              </View>
             </Pressable>
           </View>
 
           <View style={styles.banner}>
             <View style={[styles.flex1, { paddingBottom: spacing.sm }]}>
-              <Text style={styles.company} numberOfLines={2}>
+              <Text style={styles.company} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.7}>
                 {companyName}
               </Text>
               <View style={styles.outletRow}>
@@ -325,16 +332,27 @@ export function ClientDashboardScreen() {
                 </View>
               </Pressable>
             </View>
-            <HomeHeroArt width={146} height={118} />
+            <HomeHeroArt width={132} height={106} />
           </View>
         </View>
 
         {/* Quick actions - BestServe illustrated icons on soft circles */}
         <View style={styles.actions}>
           {actions.map((a) => (
-            <Pressable key={a.key} onPress={a.onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={a.label.replace('\n', ' ')}>
+            <Pressable
+              key={a.key}
+              onPress={a.onPress}
+              style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`${a.label.replace('\n', ' ')}${a.badge ? `, ${a.badge} new` : ''}`}
+            >
               <View style={styles.artTile}>
-                <a.Icon size={50} />
+                <a.Icon size={42} />
+                {!!a.badge && (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{a.badge > 9 ? '9+' : a.badge}</Text>
+                  </View>
+                )}
               </View>
               <Text style={styles.actionLabel} numberOfLines={2}>
                 {a.label}
@@ -374,41 +392,14 @@ export function ClientDashboardScreen() {
           ) : null}
         </View>
 
-        {/* Outlets row (company heads with several outlets) */}
-        {data && data.outlets.length > 1 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHead}>
-              <Text style={styles.sectionTitle}>Your outlets</Text>
-              <Pressable onPress={() => navigation.navigate('ClientOutlets')} hitSlop={8} accessibilityRole="button">
-                <Text style={styles.seeAll}>See all</Text>
-              </Pressable>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.people} style={{ marginHorizontal: -spacing.lg }}>
-              {data.outlets.map((o) => {
-                const active = outletId === o.id;
-                const risk = RISK_STYLE[String(o.audit_risk || '').toUpperCase()];
-                const dot = o.open_complaints > 0 ? TONES.amber.fg : risk?.tone === 'danger' ? '#D93025' : null;
-                return (
-                  <Pressable key={o.id} onPress={() => setOutletId(active ? '' : o.id)} style={({ pressed }) => [styles.person, pressed && styles.pressed]} accessibilityRole="button" accessibilityState={{ selected: active }}>
-                    <View style={[styles.personCircle, { backgroundColor: avatarColor(o.id) }, active && styles.personRing]}>
-                      <Text style={styles.personText}>{initials(o.name || o.id)}</Text>
-                      {!!dot && <View style={[styles.personDot, { backgroundColor: dot }]} />}
-                    </View>
-                    <Text style={styles.personName} numberOfLines={2}>
-                      {o.name || o.id}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
-
         <View style={styles.footer}>
           <BrandMark size={16} />
           <Text style={styles.footerText}>Serviced by BestServe</Text>
         </View>
       </ScrollView>
+
+      {/* Pull-to-refresh: a floating loader over the page, so the page itself does not move. */}
+      <RefreshOverlay refreshing={refreshing} top={insets.top + 18} />
 
       <OutletSheet visible={outletSheet} onClose={() => setOutletSheet(false)} outlets={outlets} value={outletId} onChange={setOutletId} />
     </View>

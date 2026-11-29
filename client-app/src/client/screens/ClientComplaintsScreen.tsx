@@ -24,7 +24,7 @@ import { getSeenMap, isUnread } from '../seen';
 import { relativeDay } from '../format';
 import type { ClientStackParamList } from '../navigation';
 import { ComplaintArt } from '../ui/IllustratedIcons';
-import { OutletPicker } from '../ui/OutletPicker';
+import { OutletCircles } from '../ui/JobsDashboard';
 import { ClientPage } from '../ui/page';
 
 const BLUE = '#0B57D0';
@@ -52,6 +52,7 @@ const factory = (t: CrmTheme) => {
     flex1: { flex: 1 },
     pressed: { opacity: 0.65 },
     head: { paddingHorizontal: 16 },
+    headGap: { marginTop: 8 },
     // search + filter (same look as Documents)
     top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, marginTop: 4 },
     search: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, height: 50, paddingHorizontal: 16, borderRadius: 25, backgroundColor: t.isDark ? t.surface : '#FFFFFF', borderWidth: 1.5, borderColor: border },
@@ -59,7 +60,6 @@ const factory = (t: CrmTheme) => {
     searchInput: { flex: 1, fontSize: 15, color: ink, paddingVertical: 0 },
     filterBtn: { width: 50, height: 50, borderRadius: 25, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.isDark ? t.surface : '#FFFFFF', borderWidth: 1.5, borderColor: border },
     filterBtnOn: { backgroundColor: blue, borderColor: blue },
-    outlet: { marginTop: 10 },
     active: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8, marginTop: 10 },
     activeChip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingLeft: 12, paddingRight: 8, height: 32, borderRadius: 16, backgroundColor: t.isDark ? 'rgba(168,199,250,0.16)' : '#E3ECFD' },
     activeText: { fontSize: 13, fontWeight: '600' as const, color: blue },
@@ -283,7 +283,8 @@ export function ClientComplaintsScreen() {
 
   const header = (
     <View>
-      <View style={styles.head}>
+      <OutletCircles outlets={outlets} value={outletId} onChange={setOutletId} />
+      <View style={[styles.head, outlets.length > 1 && styles.headGap]}>
         <View style={styles.top}>
           <View style={[styles.search, focused && styles.searchFocused]}>
             <SearchGlass color={focused ? blue : theme.textMuted} />
@@ -312,12 +313,6 @@ export function ClientComplaintsScreen() {
             <FilterGlyph color={filtersOn ? (theme.isDark ? '#0B1B3A' : '#FFFFFF') : blue} />
           </Pressable>
         </View>
-
-        {outlets.length > 1 && (
-          <View style={styles.outlet}>
-            <OutletPicker outlets={outlets} value={outletId} onChange={setOutletId} />
-          </View>
-        )}
 
         {filtersOn && (
           <View style={styles.active}>

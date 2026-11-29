@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, PermissionsAndroid, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { launchCamera, launchImageLibrary, type ImagePickerResponse } from 'react-native-image-picker';
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { deleteAvatar, updateProfile, uploadAvatar } from '../../api/auth';
 import { useAuth } from '../../auth/AuthContext';
 import {
+  AlertCircleIcon,
   BriefcaseIcon,
   CameraIcon,
   ChevronRightIcon,
@@ -17,7 +18,6 @@ import {
   LogoutIcon,
   PersonIcon,
   PhoneIcon,
-  PinIcon,
   TrashIcon,
 } from '../../components/icons';
 import { APP_VERSION } from '../../config/appVersion';
@@ -26,7 +26,9 @@ import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { initials } from '../../tasks/format';
 import { avatarColor } from '../../tasks/theme';
 import { useClientPortal } from '../ClientPortalContext';
-import { getClientDashboard } from '../api';
+import { getClientDashboard, type DashboardKpis } from '../api';
+import { countNewInvoices } from '../newItems';
+import { GradientBubble } from '../ui/outletArt';
 import { periodRange, SUPPORT_CONTACT } from '../format';
 import type { ClientStackParamList } from '../navigation';
 import { Popup, PopupButtons } from '../ui/Popup';
@@ -41,6 +43,7 @@ const palette = (t: CrmTheme) => ({
   blue: t.isDark ? '#A8C7FA' : '#0B57D0',
   blueSoft: t.isDark ? 'rgba(168,199,250,0.16)' : '#D9E6FC',
   tint: t.isDark ? t.surfaceAlt : '#F2F5FB',
+  card: t.isDark ? t.surface : '#FFFFFF',
   divider: t.isDark ? 'rgba(255,255,255,0.08)' : '#DFE6F2',
   waveTop: t.isDark ? '#1A2438' : '#DCE8FC',
   waveBottom: t.isDark ? '#141B2B' : '#EEF4FE',
@@ -94,17 +97,33 @@ const factory = (t: CrmTheme) => {
     chip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 12, backgroundColor: c.blueSoft, borderRadius: 999, paddingLeft: 5, paddingRight: 12, paddingVertical: 5 },
     chipText: { fontSize: 13.5, fontWeight: '600' as const, color: c.blue },
     // ---- info strip ----
-    strip: { flexDirection: 'row' as const, marginHorizontal: 16, marginTop: 22, backgroundColor: c.tint, borderRadius: 24, paddingVertical: 16 },
+    strip: { flexDirection: 'row' as const, marginHorizontal: 16, marginTop: 22, backgroundColor: c.card, borderRadius: 22, paddingVertical: 16, borderWidth: 1, borderColor: c.divider },
     stripCell: { flex: 1, alignItems: 'center' as const, paddingHorizontal: 6 },
-    stripDivider: { width: 1, backgroundColor: c.divider, marginVertical: 6 },
-    stripValue: { fontSize: 15, fontWeight: '600' as const, color: c.ink, marginTop: 8, textAlign: 'center' as const },
+    stripDivider: { width: 1, backgroundColor: c.divider, marginVertical: 8 },
+    stripValue: { fontSize: 17, fontWeight: '800' as const, color: c.ink, marginTop: 9, textAlign: 'center' as const },
+    tile: { alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const },
+    badge: {
+      position: 'absolute' as const,
+      top: -7,
+      right: -10,
+      minWidth: 20,
+      height: 20,
+      paddingHorizontal: 4,
+      borderRadius: 10,
+      alignItems: 'center' as const,
+      justifyContent: 'center' as const,
+      backgroundColor: '#1E8E3E',
+      borderWidth: 2,
+      borderColor: c.card,
+    },
+    badgeText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '800' as const, lineHeight: 13 },
     stripValueAdd: { color: c.blue },
     stripLabel: { fontSize: 12.5, color: c.sub, marginTop: 2 },
     // ---- sections ----
     sectionTitle: { fontSize: 16, fontWeight: '600' as const, color: c.ink, marginHorizontal: 20, marginTop: 28, marginBottom: 10 },
-    group: { marginHorizontal: 16, backgroundColor: c.tint, borderRadius: 24, paddingHorizontal: 6, paddingVertical: 4 },
-    row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 16, paddingVertical: 14, paddingHorizontal: 12, borderRadius: 18 },
-    rowDivider: { height: 1, backgroundColor: c.divider, marginLeft: 56, marginRight: 12 },
+    group: { marginHorizontal: 16, backgroundColor: c.card, borderRadius: 22, paddingHorizontal: 6, paddingVertical: 4, borderWidth: 1, borderColor: c.divider },
+    row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 14, paddingVertical: 14, paddingHorizontal: 12, borderRadius: 18 },
+    rowDivider: { height: 1, backgroundColor: c.divider, marginLeft: 64, marginRight: 12 },
     rowTitle: { fontSize: 16, color: c.ink },
     rowSub: { fontSize: 13.5, color: c.sub, marginTop: 2 },
     rowAction: { fontSize: 14.5, fontWeight: '600' as const, color: c.blue },
@@ -171,12 +190,33 @@ type IconC = React.ComponentType<{ size?: number; color?: string }>;
 /** Profile photos are resized on the phone before upload. */
 const PHOTO_OPTIONS = { mediaType: 'photo' as const, quality: 0.8 as const, maxWidth: 900, maxHeight: 900 };
 
-function Row({ Icon, title, sub, action, onPress }: { Icon: IconC; title: string; sub: string; action?: string; onPress: () => void }) {
+/** Gradient pairs for the small icon tiles. */
+const TILES: Record<'blue' | 'green' | 'amber' | 'violet' | 'teal' | 'red', [string, string]> = {
+  blue: ['#5B8DEF', '#2F5BD3'],
+  green: ['#34C3A0', '#12936F'],
+  amber: ['#F7B24B', '#E2711D'],
+  violet: ['#B07CF2', '#7B46D8'],
+  teal: ['#4CC3E6', '#1F8FBF'],
+  red: ['#F2789A', '#D93025'],
+};
+
+/** A small rounded gradient square with a white icon. */
+function IconTile({ id, Icon, tone, size = 38 }: { id: string; Icon: IconC; tone: keyof typeof TILES; size?: number }) {
+  const { styles } = useCrmStyles(factory);
+  return (
+    <View style={[styles.tile, { width: size, height: size, borderRadius: size * 0.32 }]}>
+      <GradientBubble id={`pt-${id}`} colors={TILES[tone]} size={size} radius={size * 0.32} />
+      <Icon size={Math.round(size * 0.47)} color="#FFFFFF" />
+    </View>
+  );
+}
+
+function Row({ Icon, tone, title, sub, action, onPress }: { Icon: IconC; tone: keyof typeof TILES; title: string; sub: string; action?: string; onPress: () => void }) {
   const { styles, theme } = useCrmStyles(factory);
   const c = palette(theme);
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.pressed]} accessibilityRole="button">
-      <Icon size={24} color={c.blue} />
+      <IconTile id={title} Icon={Icon} tone={tone} />
       <View style={styles.flex1}>
         <Text style={styles.rowTitle}>{title}</Text>
         <Text style={styles.rowSub} numberOfLines={1}>
@@ -196,7 +236,7 @@ export function ClientProfileScreen() {
   const c = palette(theme);
   const toast = useToast();
   const { logout, user, refreshUser } = useAuth();
-  const { portal, isCompanyAdmin, outlets, reload } = useClientPortal();
+  const { portal, isCompanyAdmin, reload } = useClientPortal();
 
   const savedName = portal?.user?.name || '';
   const savedPhone = portal?.user?.phone || '';
@@ -210,19 +250,25 @@ export function ClientProfileScreen() {
   const [scrolled, setScrolled] = useState(false);
   const [photoMenu, setPhotoMenu] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [activeJobs, setActiveJobs] = useState<number | null>(null);
+  const [kpis, setKpis] = useState<DashboardKpis | null>(null);
+  const [newInvoices, setNewInvoices] = useState(0);
+  const seenScope = String(user?.id ?? '');
 
-  // Live count for the summary strip: jobs scheduled or in progress (last 30 days), all outlets.
-  useEffect(() => {
-    let alive = true;
-    const range = periodRange('30d');
-    getClientDashboard({ from: range.from, to: range.to })
-      .then((d) => alive && setActiveJobs(d.kpis.active_jobs ?? 0))
-      .catch(() => alive && setActiveJobs(null));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // Live numbers for the summary strip (last 30 days, all outlets), and new invoices since
+  // Documents > Invoices was last opened. Checked each time Profile comes into view.
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      const range = periodRange('30d');
+      getClientDashboard({ from: range.from, to: range.to })
+        .then((d) => alive && setKpis(d.kpis))
+        .catch(() => undefined);
+      if (isCompanyAdmin) countNewInvoices(seenScope).then((n) => alive && setNewInvoices(n));
+      return () => {
+        alive = false;
+      };
+    }, [isCompanyAdmin, seenScope]),
+  );
 
   const sendPhoto = async (res: ImagePickerResponse) => {
     const asset = res.assets?.[0];
@@ -304,7 +350,6 @@ export function ClientProfileScreen() {
   };
 
   const displayName = savedName || 'Your profile';
-  const outletCount = outlets.length;
   const changed = name.trim() !== savedName || phone.trim() !== savedPhone;
 
   return (
@@ -359,19 +404,34 @@ export function ClientProfileScreen() {
         {/* ---- account at a glance ---- */}
         <View style={styles.strip}>
           <Pressable onPress={() => navigation.navigate('Jobs')} style={({ pressed }) => [styles.stripCell, pressed && styles.pressed]} accessibilityRole="button">
-            <BriefcaseIcon size={24} color={c.blue} />
-            <Text style={styles.stripValue}>{activeJobs ?? '—'}</Text>
+            <IconTile id="jobs" Icon={BriefcaseIcon} tone="amber" />
+            <Text style={styles.stripValue}>{kpis ? kpis.active_jobs ?? 0 : '—'}</Text>
             <Text style={styles.stripLabel}>Active jobs</Text>
           </Pressable>
           <View style={styles.stripDivider} />
-          <Pressable onPress={() => navigation.navigate('ClientOutlets')} style={({ pressed }) => [styles.stripCell, pressed && styles.pressed]} accessibilityRole="button">
-            <PinIcon size={24} color={c.blue} />
-            <Text style={styles.stripValue}>{outletCount}</Text>
-            <Text style={styles.stripLabel}>{outletCount === 1 ? 'Outlet' : 'Outlets'}</Text>
-          </Pressable>
+          {isCompanyAdmin ? (
+            <Pressable onPress={() => navigation.navigate('ClientDocuments', { kind: 'invoice' })} style={({ pressed }) => [styles.stripCell, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`Invoices due ${kpis?.pending_invoices ?? ''}${newInvoices ? `, ${newInvoices} new` : ''}`}>
+              <View>
+                <IconTile id="inv" Icon={DocumentIcon} tone="green" />
+                {newInvoices > 0 && (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{newInvoices > 9 ? '9+' : newInvoices}</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.stripValue}>{kpis ? kpis.pending_invoices ?? 0 : '—'}</Text>
+              <Text style={styles.stripLabel}>Invoices due</Text>
+            </Pressable>
+          ) : (
+            <Pressable onPress={() => navigation.navigate('Complaints')} style={({ pressed }) => [styles.stripCell, pressed && styles.pressed]} accessibilityRole="button">
+              <IconTile id="cmp" Icon={AlertCircleIcon} tone="red" />
+              <Text style={styles.stripValue}>{kpis ? kpis.open_complaints ?? 0 : '—'}</Text>
+              <Text style={styles.stripLabel}>Open complaints</Text>
+            </Pressable>
+          )}
           <View style={styles.stripDivider} />
           <Pressable onPress={openEditor} style={({ pressed }) => [styles.stripCell, pressed && styles.pressed]} accessibilityRole="button">
-            <PhoneIcon size={24} color={c.blue} />
+            <IconTile id="phone" Icon={PhoneIcon} tone="blue" />
             <Text style={[styles.stripValue, !savedPhone && styles.stripValueAdd]} numberOfLines={1}>
               {savedPhone || '+ Add'}
             </Text>
@@ -382,11 +442,11 @@ export function ClientProfileScreen() {
         {/* ---- account ---- */}
         <Text style={styles.sectionTitle}>Account</Text>
         <View style={styles.group}>
-          <Row Icon={PersonIcon} title="Personal details" sub="Name and mobile number" action="Edit" onPress={openEditor} />
+          <Row Icon={PersonIcon} tone="blue" title="Personal details" sub="Name and mobile number" action="Edit" onPress={openEditor} />
           <View style={styles.rowDivider} />
-          <Row Icon={LockIcon} title="Change password" sub="Keep your account secure" onPress={() => navigation.navigate('ChangePassword')} />
+          <Row Icon={LockIcon} tone="violet" title="Change password" sub="Keep your account secure" onPress={() => navigation.navigate('ChangePassword')} />
           <View style={styles.rowDivider} />
-          <Row Icon={DocumentIcon} title="Documents" sub="Certificates, reports and invoices" onPress={() => navigation.navigate('ClientDocuments')} />
+          <Row Icon={DocumentIcon} tone="teal" title="Documents" sub="Certificates, reports and invoices" onPress={() => navigation.navigate('ClientDocuments')} />
         </View>
 
         {/* ---- help ---- */}

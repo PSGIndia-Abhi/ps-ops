@@ -94,7 +94,7 @@ function StatCard({
       accessibilityLabel={`${label}: ${value}. ${line}`}
     >
       <View style={[styles.cardIcon, { backgroundColor: t.isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF' }]}>
-        <Art size={34} />
+        <Art size={29} />
       </View>
       <Text style={[styles.value, { color: t.textPrimary }]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
@@ -190,7 +190,7 @@ export function HomeOverview(p: Props) {
       >
         <View style={[styles.visitBlob, { backgroundColor: t.isDark ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.55)' }]} pointerEvents="none" />
         <View style={[styles.visitIcon, { backgroundColor: t.isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF' }]}>
-          <VisitsArt size={38} />
+          <VisitsArt size={32} />
         </View>
         <View style={styles.visitText}>
           <Text style={[styles.visitLabel, { color: t.textSecondary }]}>{v ? 'Upcoming visit' : 'Next visit'}</Text>
@@ -228,24 +228,24 @@ export function HomeOverviewSkeleton() {
 const styles = StyleSheet.create({
   flex1: { flex: 1 },
   pressed: { opacity: 0.7 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 },
-  title: { flex: 1, fontSize: 22, fontWeight: '800' },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
+  title: { flex: 1, fontSize: 20, fontWeight: '800' },
   viewAll: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  viewAllText: { fontSize: 15, fontWeight: '600' },
+  viewAllText: { fontSize: 14, fontWeight: '600' },
   cards: { flexDirection: 'row', gap: 10 },
-  card: { flex: 1, alignItems: 'center', paddingVertical: 14, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1 },
-  cardIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
-  value: { fontSize: 24, fontWeight: '800', marginTop: 10 },
-  label: { fontSize: 13.5, marginTop: 2 },
-  lineRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
-  line: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
-  visit: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14, paddingVertical: 16, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1, overflow: 'hidden' },
-  visitBlob: { position: 'absolute', right: -40, top: -50, width: 150, height: 150, borderRadius: 75 },
-  visitIcon: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', shadowColor: '#3A4BA0', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.12, shadowRadius: 8, elevation: 3 },
+  card: { flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 6, borderRadius: 18, borderWidth: 1 },
+  cardIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  value: { fontSize: 21, fontWeight: '800', marginTop: 8 },
+  label: { fontSize: 12.5, marginTop: 1 },
+  lineRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
+  line: { fontSize: 11.5, fontWeight: '700', flexShrink: 1 },
+  visit: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12, paddingVertical: 13, paddingHorizontal: 13, borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
+  visitBlob: { position: 'absolute', right: -40, top: -50, width: 140, height: 140, borderRadius: 70 },
+  visitIcon: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', shadowColor: '#3A4BA0', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.12, shadowRadius: 8, elevation: 3 },
   visitText: { flex: 1 },
-  visitLabel: { fontSize: 13 },
-  visitDate: { fontSize: 18, fontWeight: '800', marginTop: 2 },
-  visitSub: { fontSize: 12.5, marginTop: 2 },
-  visitBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingLeft: 14, paddingRight: 10, height: 40, borderRadius: 20, backgroundColor: '#1E3A8A' },
-  visitBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  visitLabel: { fontSize: 12.5 },
+  visitDate: { fontSize: 16.5, fontWeight: '800', marginTop: 1 },
+  visitSub: { fontSize: 12, marginTop: 1 },
+  visitBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingLeft: 13, paddingRight: 9, height: 36, borderRadius: 18, backgroundColor: '#1E3A8A' },
+  visitBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' },
 });

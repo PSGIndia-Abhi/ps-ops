@@ -27,6 +27,7 @@ import { formatDate, plural, serviceLabel } from '../format';
 import type { ClientStackParamList } from '../navigation';
 import { DEEP_CLEANING_SERVICES, GROUP_LABEL, PEST_SERVICES, serviceMeta, type ServiceGroup } from '../services';
 import { OutletSheet } from '../ui/OutletPicker';
+import { GradientBubble } from '../ui/outletArt';
 import { ClientPage, Segmented } from '../ui/page';
 import { Popup, PopupButtons } from '../ui/Popup';
 import { useToast } from '../ui/Toast';
@@ -63,6 +64,12 @@ const TYPES: { key: RequestType; label: string; hint: string; Icon: IconType }[]
   { key: 'DEEP', label: 'Deep cleaning', hint: 'Deep cleaning, floor protection, painting…', Icon: SparkleIcon },
   { key: 'BOTH', label: 'Both', hint: 'Pest control + cleaning', Icon: BriefcaseIcon },
 ];
+/** Gradient for the icon tile on "My requests" cards. */
+const REQ_GRADIENT: Record<string, [string, string]> = {
+  PEST: ['#34C3A0', '#12936F'],
+  DEEP: ['#4CC3E6', '#1F8FBF'],
+  BOTH: ['#B07CF2', '#7B46D8'],
+};
 const catalogFor = (t: RequestType) => (t === 'DEEP' ? DEEP_CLEANING_SERVICES : PEST_SERVICES);
 
 const SLOTS: { key: RequestSlot; label: string; sub: string }[] = [
@@ -151,26 +158,25 @@ const factory = (t: CrmTheme) => {
     formError: { fontSize: 14, color: c.red, textAlign: 'center' as const, marginBottom: 10 },
     // ---- my requests ----
     list: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32 },
-    card: { backgroundColor: c.tint, borderRadius: 24, padding: 16, marginBottom: 12 },
+    card: { backgroundColor: c.white, borderRadius: 22, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: c.line },
     cardTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 },
-    cardIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.white, alignItems: 'center' as const, justifyContent: 'center' as const },
-    cardTitle: { fontSize: 16, fontWeight: '600' as const, color: c.ink },
+    cardIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const },
+    cardTitle: { fontSize: 16, fontWeight: '700' as const, color: c.ink },
     cardSub: { fontSize: 13, color: c.sub, marginTop: 2 },
-    status: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, alignSelf: 'flex-start' as const, marginTop: 12, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-    statusDot: { width: 7, height: 7, borderRadius: 4 },
-    statusText: { fontSize: 12.5, fontWeight: '700' as const },
-    cardChips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6, marginTop: 12 },
-    cardChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: c.white },
-    cardChipText: { fontSize: 12.5, color: c.ink },
-    meta: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 14, marginTop: 12 },
+    status: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, alignSelf: 'flex-start' as const, marginTop: 2 },
+    statusDot: { width: 8, height: 8, borderRadius: 4 },
+    statusText: { fontSize: 13, fontWeight: '700' as const },
+    cardRule: { height: 1, backgroundColor: c.line, marginTop: 14, opacity: 0.7 },
+    cardServices: { fontSize: 14, lineHeight: 20, color: c.ink, marginTop: 12 },
+    meta: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 14, marginTop: 10 },
     metaItem: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5 },
     metaText: { fontSize: 13, color: c.sub },
-    note: { marginTop: 12, padding: 12, borderRadius: 14, backgroundColor: c.white },
+    note: { marginTop: 12, padding: 12, borderRadius: 14, backgroundColor: c.tint },
     noteLabel: { fontSize: 11.5, fontWeight: '700' as const, color: c.blue, letterSpacing: 0.6 },
     noteText: { fontSize: 13.5, color: c.ink, marginTop: 3, lineHeight: 19 },
-    jobLink: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, marginTop: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.white },
+    jobLink: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, marginTop: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: c.tint },
     jobLinkText: { flex: 1, fontSize: 14, fontWeight: '600' as const, color: c.blue },
-    cancel: { alignSelf: 'flex-start' as const, marginTop: 12, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 999, backgroundColor: c.redSoft },
+    cancel: { alignSelf: 'flex-start' as const, marginTop: 10, paddingVertical: 6 },
     cancelText: { fontSize: 13.5, fontWeight: '600' as const, color: c.red },
     empty: { alignItems: 'center' as const, paddingTop: 56, paddingHorizontal: 24 },
     emptyIcon: { width: 80, height: 80, borderRadius: 40, backgroundColor: c.blueSoft, alignItems: 'center' as const, justifyContent: 'center' as const },
@@ -663,34 +669,30 @@ export function ClientRequestServiceScreen() {
             <View key={r.id} style={styles.card}>
               <View style={styles.cardTop}>
                 <View style={styles.cardIcon}>
-                  <t.Icon size={20} color={c.blue} />
+                  <GradientBubble id={`req-${r.id}`} colors={REQ_GRADIENT[r.service_type] || REQ_GRADIENT.PEST} size={44} radius={14} />
+                  <t.Icon size={20} color="#FFFFFF" />
                 </View>
                 <View style={styles.flex1}>
-                  <Text style={styles.cardTitle}>{serviceLabel(r.service_type)}</Text>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {serviceLabel(r.service_type)}
+                  </Text>
                   <Text style={styles.cardSub} numberOfLines={1}>
                     {r.site_name || '—'} · sent {formatDate(r.created_at, { day: 'numeric', month: 'short' })}
                   </Text>
                 </View>
-              </View>
-              <View style={[styles.status, { backgroundColor: sc.bg }]}>
-                <View style={[styles.statusDot, { backgroundColor: sc.fg }]} />
-                <Text style={[styles.statusText, { color: sc.fg }]}>{st.label}</Text>
-              </View>
-              {r.sub_services.length > 0 && (
-                <View style={styles.cardChips}>
-                  {r.sub_services.map((s) => (
-                    <View key={s} style={styles.cardChip}>
-                      <Text style={styles.cardChipText}>{s}</Text>
-                    </View>
-                  ))}
+                <View style={styles.status}>
+                  <View style={[styles.statusDot, { backgroundColor: sc.fg }]} />
+                  <Text style={[styles.statusText, { color: sc.fg }]}>{st.label}</Text>
                 </View>
-              )}
+              </View>
+              {(r.sub_services.length > 0 || r.preferred_date || (r.preferred_slot && r.preferred_slot !== 'ANY')) && <View style={styles.cardRule} />}
+              {r.sub_services.length > 0 && <Text style={styles.cardServices}>{r.sub_services.join(' · ')}</Text>}
               {(r.preferred_date || (r.preferred_slot && r.preferred_slot !== 'ANY')) && (
                 <View style={styles.meta}>
                   {!!r.preferred_date && (
                     <View style={styles.metaItem}>
                       <CalendarIcon size={14} color={c.sub} />
-                      <Text style={styles.metaText}>{formatDate(r.preferred_date, { day: 'numeric', month: 'short' })}</Text>
+                      <Text style={styles.metaText}>Preferred: {formatDate(r.preferred_date, { day: 'numeric', month: 'short' })}</Text>
                     </View>
                   )}
                   {!!r.preferred_slot && r.preferred_slot !== 'ANY' && (

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useAuth } from '../../auth/AuthContext';
+import { markSectionSeen } from '../newItems';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { brandRefreshControl, RefreshBanner } from '../../components/BrandRefresh';
 import { ChevronRightIcon, CloseIcon } from '../../components/icons';
@@ -13,7 +15,7 @@ import { formatDate, plural, serviceLabel } from '../format';
 import type { ClientStackParamList } from '../navigation';
 import { ANY_TIME, DateFilterButton, DateFilterChip, type DateRange } from '../ui/DateFilter';
 import { PhotosArt } from '../ui/IllustratedIcons';
-import { OutletPicker } from '../ui/OutletPicker';
+import { OutletCircles } from '../ui/JobsDashboard';
 import { ClientPage, PhotoViewer, PortalImage } from '../ui/page';
 
 const BLUE = '#0B57D0';
@@ -39,7 +41,7 @@ const factory = (t: CrmTheme) => {
     searchFocused: { borderColor: blue, shadowColor: BLUE, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.14, shadowRadius: 8, elevation: 3 },
     searchInput: { flex: 1, fontSize: 15, color: ink, paddingVertical: 0 },
     chipRow: { paddingHorizontal: 16, marginTop: 10 },
-    outlet: { paddingHorizontal: 16, marginTop: 10 },
+    topGap: { marginTop: 8 },
     summary: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 14, marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 22, backgroundColor: t.isDark ? t.surfaceAlt : '#EEF3FF' },
     summaryArt: { width: 54, height: 54, borderRadius: 27, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF' },
     summaryValue: { fontSize: 20, fontWeight: '800' as const, color: ink },
@@ -79,6 +81,13 @@ export function ClientPhotosScreen() {
   const { styles, theme } = useCrmStyles(factory);
   const { outlets, outletId, setOutletId } = useClientPortal();
   const { width } = useWindowDimensions();
+  const { user, session } = useAuth();
+  const seenScope = String(user?.id ?? session?.userId ?? '');
+
+  // Opening the page clears its "new" badge on Home.
+  useEffect(() => {
+    markSectionSeen(seenScope, 'photos');
+  }, [seenScope]);
   const blue = theme.isDark ? '#A8C7FA' : BLUE;
   // Square tiles, 3 per row: the page grid (16 px sides) and the grid inside a job card (+15 px).
   const pageTile = Math.floor((width - 32 - GAP * (COLS - 1)) / COLS);
@@ -158,7 +167,8 @@ export function ClientPhotosScreen() {
 
   const header = (
     <View>
-      <View style={styles.top}>
+      <OutletCircles outlets={outlets} value={outletId} onChange={setOutletId} />
+      <View style={[styles.top, outlets.length > 1 && styles.topGap]}>
         <View style={[styles.search, focused && styles.searchFocused]}>
           <SearchGlass color={focused ? blue : theme.textMuted} />
           <TextInput
@@ -182,11 +192,6 @@ export function ClientPhotosScreen() {
       {range.preset !== 'any' && (
         <View style={styles.chipRow}>
           <DateFilterChip value={range} onClear={() => setRange(ANY_TIME)} />
-        </View>
-      )}
-      {outlets.length > 1 && (
-        <View style={styles.outlet}>
-          <OutletPicker outlets={outlets} value={outletId} onChange={setOutletId} />
         </View>
       )}
       {!!error && (

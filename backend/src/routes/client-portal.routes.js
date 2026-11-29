@@ -11,6 +11,10 @@ const { v4: uuid } = require("uuid");
 const { sendTicketCreatedEmail } = require("../utils/mailer");
 const { requireClientAccess } = require("../services/clientPortal.service");
 const { writeInvoiceSummaryPdf } = require("../utils/clientInvoiceSummaryPdf");
+const { renderBillingInvoicePdf } = require("../utils/billingInvoiceDocument");
+
+// Same file name the Billing panel gives an invoice: its number ("/" cannot be in a file name).
+const billingPdfName = (inv) => `${String(inv.invoice_number || "Invoice").replace(/\//g, "-")}.pdf`;
 const { BRIGADE_GROUP_NAME } = require("../services/brigade.service");
 const { AUTO_REPLY_TEXT, notifyComplaintDesk, withAutoReply } = require("../services/complaintDesk.service");
 
@@ -1290,10 +1294,10 @@ async function invoiceDocuments(req, siteFilter) {
     due_date: i.due_date,
     invoice_number: i.invoice_number || null,
     payments: payments.get(i.id) || [],
-    // Invoice files from the accounting software are not stored, so the portal serves a generated
-    // invoice summary PDF instead (see GET /documents/invoice/:id/file).
+    // The Billing panel's tax invoice when it was issued there, else a generated invoice summary
+    // (see GET /documents/invoice/:id/file).
     download: `/api/client-portal/documents/invoice/${encodeURIComponent(i.id)}/file`,
-    file_name: `Invoice-summary-${String(i.invoice_number || i.id).replace(/[^\w.-]+/g, "_")}.pdf`,
+    file_name: `${String(i.invoice_number || i.id).replace(/[^\w.-]+/g, "-")}.pdf`,
     has_file: !!i.has_file,
   }));
 }
@@ -1614,7 +1618,27 @@ router.get("/documents/audit/:auditId/file", async (req, res) => {
   }
 });
 
-// GET /api/client-portal/documents/invoice/:id/file?download=1 -> generated "Invoice summary" PDF.
+// The issued Billing invoice behind a receivable (invoices row), or null. Before the Billing
+// tables exist (migration not run) it is null too.
+async function billingInvoiceFor(receivableId) {
+  try {
+    const [[row]] = await pool.query(
+      `SELECT invoice_number, status, content FROM billing_invoices
+       WHERE receivable_invoice_id = ? AND status IN ('ISSUED','CANCELLED') AND content IS NOT NULL
+       ORDER BY (status = 'ISSUED') DESC, issued_at DESC LIMIT 1`,
+      [receivableId]
+    );
+    return row || null;
+  } catch (err) {
+    if (err.code === "ER_NO_SUCH_TABLE" || err.code === "ER_BAD_FIELD_ERROR") return null;
+    throw err;
+  }
+}
+
+// GET /api/client-portal/documents/invoice/:id/file?download=1
+// An invoice issued from the Billing panel -> the same tax invoice PDF the Billing panel prints
+// (from its frozen content). Any other invoice (e.g. imported from the accounting software, which
+// stores no file) -> the generated "Invoice summary" PDF.
 // Same visibility as the invoice list: company admin -> any invoice of their company,
 // outlet user -> invoices of their outlets only.
 router.get("/documents/invoice/:id/file", async (req, res) => {
@@ -1631,6 +1655,16 @@ router.get("/documents/invoice/:id/file", async (req, res) => {
       [req.params.id, ...scope.params]
     );
     if (!invoice) return res.status(404).json({ error: "Invoice not found" });
+
+    const billed = await billingInvoiceFor(invoice.id);
+    const content = billed && (typeof billed.content === "string" ? JSON.parse(billed.content) : billed.content);
+    if (content) {
+      const fileName = billingPdfName(billed);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `${req.query.download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+      res.setHeader("Cache-Control", "private, no-store");
+      return renderBillingInvoicePdf(content, res, { cancelled: billed.status === "CANCELLED" });
+    }
 
     const payments = (await invoicePayments([invoice.id])).get(invoice.id) || [];
     const name = `Invoice-summary-${String(invoice.invoice_number || invoice.id).replace(/[^\w.-]+/g, "_")}.pdf`;

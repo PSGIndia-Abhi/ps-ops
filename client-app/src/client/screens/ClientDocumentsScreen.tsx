@@ -3,6 +3,8 @@ import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, TextInput, Vi
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { brandRefreshControl, RefreshBanner } from '../../components/BrandRefresh';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useAuth } from '../../auth/AuthContext';
+import { markSectionSeen } from '../newItems';
 import { AlertTriangleIcon, ChevronRightIcon, CloseIcon, DownloadIcon, ExternalLinkIcon, SendIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
@@ -14,7 +16,7 @@ import { useClientPortal } from '../ClientPortalContext';
 import { downloadPortalFile, openLocalFile, saveLocalFile, shareLocalFile } from '../files';
 import { RISK_STYLE, formatDate, formatMoney, plural } from '../format';
 import type { ClientStackParamList } from '../navigation';
-import { OutletPicker } from '../ui/OutletPicker';
+import { OutletCircles } from '../ui/JobsDashboard';
 import { ClientPage } from '../ui/page';
 import { Popup } from '../ui/Popup';
 import { AuditArt, CertificateArt, DocumentsArt, InvoiceArt, MsdsArt, PhotosArt, QuotationArt } from '../ui/IllustratedIcons';
@@ -25,14 +27,22 @@ type ArtType = React.ComponentType<{ size?: number }>;
 const BLUE = '#0B57D0';
 
 // Document type tiles (audit reports and service photos have their own pages).
-const KIND_TILES: { key: DocKind | ''; label: string; count: DocKind | 'all'; Art: ArtType; bg: string; border: string; fg: string }[] = [
-  { key: '', label: 'All', count: 'all', Art: DocumentsArt, bg: '#ECF3FF', border: '#0B57D0', fg: '#0B57D0' },
+// No "All": the page always shows one type. Invoices first (head office only); outlet logins start on Agreement.
+const KIND_TILES: { key: DocKind; label: string; count: DocKind; Art: ArtType; bg: string; border: string; fg: string }[] = [
+  { key: 'invoice', label: 'Invoices', count: 'invoice', Art: InvoiceArt, bg: '#FFF5E8', border: '#E37400', fg: '#B45309' },
   { key: 'agreement', label: 'Agreement', count: 'agreement', Art: CertificateArt, bg: '#F1EEFF', border: '#6D4FE0', fg: '#5B3FD0' },
   { key: 'bestserve', label: 'BestServe docs', count: 'bestserve', Art: AuditArt, bg: '#F3EEFF', border: '#7C3AED', fg: '#6D28D9' },
   { key: 'quotation', label: 'Quotation', count: 'quotation', Art: QuotationArt, bg: '#E6F6F4', border: '#0D8A7E', fg: '#0B7A70' },
-  { key: 'invoice', label: 'Invoices', count: 'invoice', Art: InvoiceArt, bg: '#FFF5E8', border: '#E37400', fg: '#B45309' },
   { key: 'msds', label: 'MSDS', count: 'msds', Art: MsdsArt, bg: '#E8F6EE', border: '#0E9F5A', fg: '#0B7A45' },
 ];
+
+const EMPTY_TITLE: Partial<Record<DocKind, string>> = {
+  invoice: 'No invoices yet',
+  agreement: 'No agreement yet',
+  bestserve: 'No BestServe documents yet',
+  quotation: 'No quotations yet',
+  msds: 'No MSDS sheets yet',
+};
 
 /** Illustrated icon + soft circle colour per kind (rows and the file popup). */
 const KIND_ART: Record<DocKind, { Art: ArtType; bg: string }> = {
@@ -117,7 +127,7 @@ const factory = (t: CrmTheme) => {
     chips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8, paddingHorizontal: 16, marginTop: 10 },
     chip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingLeft: 12, paddingRight: 8, height: 32, borderRadius: 16, backgroundColor: t.isDark ? 'rgba(168,199,250,0.16)' : '#E3ECFD' },
     chipText: { fontSize: 13, fontWeight: '600' as const, color: blue },
-    outlet: { paddingHorizontal: 16, marginTop: 10 },
+    topGap: { marginTop: 8 },
     // type tiles
     tiles: { gap: 10, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 4 },
     tile: { width: 104, alignItems: 'center' as const, paddingTop: 12, paddingBottom: 10, paddingHorizontal: 6, borderRadius: 20, borderWidth: 1.5 },
@@ -226,14 +236,25 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
   const { styles, theme } = useCrmStyles(factory);
   const { outlets, outletId, setOutletId, isCompanyAdmin } = useClientPortal();
   const toast = useToast();
+  const { user, session } = useAuth();
+  const seenScope = String(user?.id ?? session?.userId ?? '');
+
+  // Opening the page clears its "new" badge on Home.
+  useEffect(() => {
+    markSectionSeen(seenScope, fixedKind === 'audit' ? 'audits' : 'docs');
+  }, [seenScope, fixedKind]);
   // Invoices are for head-office logins only.
   const tiles = isCompanyAdmin ? KIND_TILES : KIND_TILES.filter((k) => k.key !== 'invoice');
   const blue = theme.isDark ? '#A8C7FA' : BLUE;
 
   const [kind, setKind] = useState<DocKind | ''>(() => {
-    const start = fixedKind ?? initialKind ?? '';
-    return start === 'invoice' && !isCompanyAdmin ? '' : start;
+    const start = fixedKind ?? initialKind ?? tiles[0].key;
+    return start === 'invoice' && !isCompanyAdmin ? tiles[0].key : start;
   });
+  // Showing Invoices clears the Invoices badge on Profile.
+  useEffect(() => {
+    if (kind === 'invoice') markSectionSeen(seenScope, 'invoices');
+  }, [seenScope, kind]);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [focused, setFocused] = useState(false);
@@ -308,6 +329,8 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
       else if (what === 'save') {
         await saveLocalFile(local, mimeOf(d));
         toast.show('Saved to Downloads / BestServe');
+        // Open it straight away as well, so the person sees what they downloaded.
+        await openLocalFile(local, mimeOf(d));
       } else await shareLocalFile(local, mimeOf(d), d.title);
     } catch (err) {
       setError((err as Error).message || 'Could not open the file');
@@ -367,7 +390,8 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
 
   const header = (
     <View>
-      <View style={styles.top}>
+      <OutletCircles outlets={outlets} value={outletId} onChange={setOutletId} />
+      <View style={[styles.top, outlets.length > 1 && styles.topGap]}>
         <View style={[styles.search, focused && styles.searchFocused]}>
           <SearchGlass color={focused ? blue : theme.textMuted} />
           <TextInput
@@ -400,11 +424,6 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
         </View>
       )}
 
-      {outlets.length > 1 && (
-        <View style={styles.outlet}>
-          <OutletPicker outlets={outlets} value={outletId} onChange={setOutletId} />
-        </View>
-      )}
 
       {!fixedKind && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiles} keyboardShouldPersistTaps="handled">
@@ -503,7 +522,7 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
     return [type, fileSize(d.size_bytes), formatDate(d.date, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
   };
   const selArt = selected ? KIND_ART[selected.kind] || KIND_ART.bestserve : null;
-  const emptyFiltered = !!search || !!rangeLabel || !!kind;
+  const emptyFiltered = !!search || !!rangeLabel;
 
   return (
     <ClientPage title={title} back>
@@ -538,13 +557,13 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
           ) : error ? undefined : (
             <View style={styles.empty}>
               <View style={styles.emptyArt}>{fixedKind === 'audit' ? <AuditArt size={64} /> : shownKind && kind ? <shownKind.Art size={64} /> : <DocumentsArt size={64} />}</View>
-              <Text style={styles.emptyTitle}>{emptyFiltered ? 'Nothing found' : fixedKind === 'audit' ? 'No audit reports yet' : 'No documents yet'}</Text>
+              <Text style={styles.emptyTitle}>{emptyFiltered ? 'Nothing found' : fixedKind === 'audit' ? 'No audit reports yet' : (kind && EMPTY_TITLE[kind as DocKind]) || 'No documents yet'}</Text>
               <Text style={styles.emptySub}>
                 {emptyFiltered
                   ? 'Try another search, type or date.'
                   : fixedKind === 'audit'
                     ? 'Reports from our hygiene and pest audits will appear here.'
-                    : 'Agreements, quotations, MSDS and other documents we share will appear here.'}
+                    : 'When BestServe shares one with you, it will appear here.'}
               </Text>
             </View>
           )
