@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { AppDialog, appAlert } from '../AppDialog';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
@@ -25,6 +25,7 @@ import { PriceTableEditor, priceTableForSave, priceTableFromContent, priceTableT
 import { QuotationPdfDialog, SendQuotationDialog } from '../QuotationDialogs';
 import type { Billing, MasterPlan, MasterService, QuoteMaster, SavedQuotationContent, TreatmentRow } from '../quotation';
 import { isConvertedStage } from '../stage';
+import { clearQuoteDraft, loadQuoteDraft, quoteDraftKey, saveQuoteDraft, type QuoteDraft } from '../quoteDraft';
 import { errorMessage, FieldRow, LeadButton, LeadScreen, LeadTopBar, PickField, useLoad } from '../ui';
 
 /**
@@ -54,22 +55,28 @@ export function LeadQuoteBuilderScreen() {
   const navigation = useNavigation<Nav>();
   const { leadId, name, fromId, mode } = useRoute<RouteProp<LeadStackParamList, 'LeadQuoteBuild'>>().params;
   const { styles, theme } = useCrmStyles(factory);
-  const { user } = useAuth();
+  const { user, session } = useAuth();
+  const scope = session?.userId ?? 'anon';
+  const draftKey = quoteDraftKey(leadId, fromId, mode);
   // Edit: saves a new quotation that replaces this one. Duplicate: a new one from its details.
   const editing = !!fromId && mode === 'edit';
   const title = editing ? 'Edit quotation' : fromId ? 'Duplicate quotation' : 'New quotation';
 
   const loader = useCallback(async () => {
-    const [master, lead, saved] = await Promise.all([
+    const [master, lead, saved, draft] = await Promise.all([
       quote.getQuoteMaster(),
       api.getLead(leadId),
       fromId ? quote.getQuotationContent(leadId, fromId) : Promise.resolve(null),
+      loadQuoteDraft(scope, draftKey),
     ]);
-    return { master, lead, saved };
-  }, [leadId, fromId]);
+    return { master, lead, saved, draft };
+  }, [leadId, fromId, scope, draftKey]);
   const { data, loading, error, reload } = useLoad(loader, fromId ? 'Could not load the quotation.' : 'Could not load the quotation master.');
+  // An unfinished quotation was found: ask Continue / Start over before the form opens.
+  const [choice, setChoice] = useState<'' | 'continue' | 'fresh'>('');
+  const askDraft = !!data?.draft && !choice;
 
-  if (loading && !data) {
+  if ((loading && !data) || askDraft) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
         <LeadTopBar title={title} subtitle={name} onBack={() => navigation.goBack()} icon="close" />
@@ -78,6 +85,27 @@ export function LeadQuoteBuilderScreen() {
           <CrmSkeleton height={220} radius={radii.xl} style={{ marginBottom: spacing.md }} />
           <CrmSkeleton height={160} radius={radii.xl} />
         </View>
+        {askDraft && data?.draft && (
+          <AppDialog
+            title={editing ? 'Continue your unfinished edit?' : 'Continue your unfinished quotation?'}
+            chip={data.lead.companyName || name}
+            message={draftSummary(data.draft, data.master)}
+            Icon={DocumentIcon}
+            buttons={[
+              {
+                text: 'Start over',
+                style: 'cancel',
+                onPress: () => {
+                  clearQuoteDraft(scope, draftKey);
+                  setChoice('fresh');
+                },
+              },
+              { text: 'Continue', onPress: () => setChoice('continue') },
+            ]}
+            // Back or a tap outside leaves the screen and keeps the draft - it is never lost by accident.
+            onClose={() => navigation.goBack()}
+          />
+        )}
       </LeadScreen>
     );
   }
@@ -92,7 +120,10 @@ export function LeadQuoteBuilderScreen() {
     );
   }
   const leadName = data.lead.companyName || name;
-  const start = data.saved
+  const restored = choice === 'continue' && data.draft ? data.draft : null;
+  const start = restored
+    ? startFromDraft(restored, data.master)
+    : data.saved
     ? startFromSaved(data.saved, data.master)
     : blankStart(data.master, { name: leadName, address: data.lead.address || '', phone: data.lead.phone || '' }, data.lead.services);
   return (
@@ -102,6 +133,8 @@ export function LeadQuoteBuilderScreen() {
       leadName={leadName}
       title={title}
       start={start}
+      restored={!!restored}
+      draft={{ scope, key: draftKey }}
       from={fromId ? { id: fromId, editing } : null}
       customerLead={isConvertedStage(data.lead.stage)}
       email={proposalEmail(data.lead, user)}
@@ -243,12 +276,52 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
   };
 }
 
+/** A saved draft as the form's start. Services or clauses since taken out of the master are dropped. */
+function startFromDraft(d: QuoteDraft, master: QuoteMaster): Start {
+  const known = new Set(master.services.map((s) => s.id));
+  const order = (d.order || []).filter((id) => known.has(id) && d.picks?.[id]);
+  const clauses = new Set(master.clauses.map((c) => c.id));
+  return {
+    customer: d.customer,
+    order,
+    picks: Object.fromEntries(order.map((id) => [id, { ...d.picks[id], open: false }])),
+    mode: d.mode,
+    pkg: d.pkg,
+    table: d.table,
+    perOutlet: d.perOutlet,
+    subject: d.subjectEdited ? d.subject : '',
+    validDays: d.validDays,
+    contractMonths: d.contractMonths,
+    oneTimeService: d.oneTimeService,
+    contractPeriodText: d.contractPeriodText,
+    revised: d.revised,
+    quotationDate: d.quotationDate,
+    discount: d.discount,
+    checked: new Set((d.checked || []).filter((id) => clauses.has(id))),
+    extra: d.extra,
+    missing: [],
+  };
+}
+
+/** The line in the Continue / Start over popup: when it was left, and what it holds. */
+function draftSummary(d: QuoteDraft, master: QuoteMaster): string {
+  const when = new Date(d.savedAt);
+  const day = when.toDateString() === new Date().toDateString() ? 'today' : fmtDateShort([when.getFullYear(), String(when.getMonth() + 1).padStart(2, '0'), String(when.getDate()).padStart(2, '0')].join('-'));
+  const h = when.getHours();
+  const time = `${h % 12 || 12}:${String(when.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  const names = (d.order || []).map((id) => master.services.find((s) => s.id === id)?.name).filter(Boolean) as string[];
+  const what = names.length ? `${names.length} service${names.length === 1 ? '' : 's'}: ${joinNames(names)}` : 'No services picked yet';
+  return `Left ${day} at ${time}. ${what}.\nContinue where you stopped, or start a new one?`;
+}
+
 function Builder({
   leadId,
   master,
   leadName,
   title,
   start,
+  restored,
+  draft,
   from,
   customerLead,
   email,
@@ -260,6 +333,10 @@ function Builder({
   title: string;
   /** Blank, or a saved quotation's details (Edit / Duplicate). */
   start: Start;
+  /** The form was brought back from an unfinished draft. */
+  restored: boolean;
+  /** Where the unfinished quotation is kept on the phone while typing. */
+  draft: { scope: string; key: string };
   /** The saved quotation it was opened from; `editing` saves a replacement for it. */
   from: { id: string; editing: boolean } | null;
   /** The lead is already a customer: saving does not move it back to "Quotation sent". */
@@ -291,7 +368,7 @@ function Builder({
   // An edit goes to the customer as a revised proposal (it can be switched off).
   const [revised, setRevised] = useState(start.revised || !!from?.editing);
   // The date printed on the PDF - any date they like. An edit keeps the saved one; new and duplicate start at today.
-  const [quotationDate, setQuotationDate] = useState(from?.editing && start.quotationDate ? start.quotationDate : todayStr());
+  const [quotationDate, setQuotationDate] = useState((restored || from?.editing) && start.quotationDate ? start.quotationDate : todayStr());
   const [dateSheet, setDateSheet] = useState(false);
   const [discount, setDiscount] = useState(start.discount);
   const [checked, setChecked] = useState<Set<string>>(start.checked);
@@ -302,6 +379,20 @@ function Builder({
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [askSend, setAskSend] = useState<quote.QuotationContent | null>(null); // "Save and send?" open
   const [sent, setSent] = useState<{ id: string; number: string; name: string; fileName: string } | null>(null); // just saved
+
+  // ---- keep the unfinished quotation on the phone (a moment after each change), so a call or the
+  // app closing loses nothing. An untouched form is not kept; saving the quotation clears it.
+  const snapshot = JSON.stringify({ customer, order, picks, mode, pkg, table, perOutlet, subject, subjectEdited, validDays, contractMonths, oneTimeService, contractPeriodText, revised, quotationDate, discount, checked: [...checked], extra });
+  const firstSnapshot = useRef(snapshot);
+  const savedQuote = useRef(false);
+  useEffect(() => {
+    if (savedQuote.current || snapshot === firstSnapshot.current) return;
+    const timer = setTimeout(() => {
+      if (savedQuote.current) return;
+      saveQuoteDraft(draft.scope, draft.key, { ...(JSON.parse(snapshot) as Omit<QuoteDraft, 'savedAt'>), savedAt: Date.now() });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [snapshot, draft.scope, draft.key]);
 
   const serviceById = useMemo(() => new Map(master.services.map((s) => [s.id, s])), [master]);
   const planById = useMemo(() => new Map(master.plans.map((p) => [p.id, p])), [master]);
@@ -466,6 +557,8 @@ function Builder({
     try {
       const q = await quote.generateQuotation(leadId, content, from?.editing ? from.id : undefined);
       setBusy('');
+      savedQuote.current = true;
+      clearQuoteDraft(draft.scope, draft.key);
       // Done / Open PDF on this card go back to the lead.
       setSent({ id: q.id, number: q.number, name: content.customer.name, fileName: q.fileName });
     } catch (err) {

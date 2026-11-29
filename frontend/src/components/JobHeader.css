@@ -16,6 +16,90 @@
   margin-bottom: 8px;
 }
 
+/* Top-right actions: "Reassign / Reschedule" and (office roles) "Mark completed" / "Approve".
+   .jh-push on the first one pushes the group to the right. */
+.jh-push,
+.jh-reassign {
+  margin-left: auto;
+}
+.jh-reassign + .jh-complete {
+  margin-left: 0;
+}
+.jh-complete {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  border: none;
+  background: #16a34a;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.jh-complete:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+.jh-complete:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+/* The job's visit under the title: date · time · status */
+.jh-visit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 14px;
+}
+.jh-visit-date {
+  font-weight: 700;
+  color: #1b1c1f;
+}
+.jh-visit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13px;
+  color: #5e6470;
+}
+.jh-visit-status i {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: currentColor;
+}
+.jh-visit-status.SCHEDULED { color: #0b57d0; }
+.jh-visit-status.IN_PROGRESS { color: #b06000; }
+.jh-visit-status.AWAITING_APPROVAL { color: #7b46d8; }
+.jh-visit-status.COMPLETED { color: #1e8e3e; }
+.jh-visit-status.MISSED { color: #d93025; }
+
+.jh-reassign {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1.5px solid #a9c4f5;
+  background: #fff;
+  color: #0b57d0;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.jh-reassign:hover {
+  background: #eef3fe;
+}
+
 .jh-code {
   font-size: 13px;
   font-weight: 600;

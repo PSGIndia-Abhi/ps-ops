@@ -609,6 +609,15 @@ function draw(doc, a, meta) {
     });
     font("B", 6.8, C.muted).text("SIGNATURE WITH COMPANY SEAL", L + 12, ry + 8, { characterSpacing: 0.8, lineBreak: false });
     font("B", 6.8, C.muted).text("SIGNATURE WITH COMPANY SEAL", L + half + 12, ry + 8, { characterSpacing: 0.8, lineBreak: false });
+    // BestServe's side: the signature of whoever created the agreement, if they uploaded one
+    // (meta.signature). Centred in the box, at most 56pt tall. The customer's side stays blank.
+    if (Buffer.isBuffer(meta?.signature)) {
+      try {
+        doc.image(meta.signature, L + 12, ry + 22, { fit: [half - 24, sealH - 30], align: "center", valign: "center" });
+      } catch (err) {
+        console.error("Agreement signature could not be drawn:", err?.message || err);
+      }
+    }
     ry += sealH;
     doc.rect(L, top, W, ry - top).lineWidth(0.9).strokeColor("#c5ccd8").stroke();
     doc.moveTo(L + half, top).lineTo(L + half, ry).lineWidth(0.9).strokeColor("#c5ccd8").stroke();
