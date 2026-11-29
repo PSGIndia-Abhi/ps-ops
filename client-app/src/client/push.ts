@@ -45,7 +45,11 @@ function openRoute(navigation: Nav, route: ClientRoute) {
       if (id) navigation.navigate('ClientJobDetail', { jobId: id });
       return;
     case 'client_service_request':
-      navigation.navigate('ClientRequestService', { tab: 'mine' });
+      if (id) navigation.navigate('ClientRequestDetail', { requestId: id });
+      else navigation.navigate('ClientRequestService', { tab: 'mine' });
+      return;
+    case 'client_invoice':
+      navigation.navigate('ClientDocuments', { kind: 'invoice' });
       return;
     case 'client_document':
       navigation.navigate('ClientDocuments');

@@ -213,8 +213,44 @@ async function notifyDocumentShared({ companyId, visibility = "ALL", siteIds = [
   }
 }
 
+/**
+ * A new invoice was issued (Billing panel). Only head-office logins of the company see invoices in
+ * the portal, so only they are told. `receivableId` is the invoices row the portal lists - without
+ * one the client cannot see the invoice, so nothing is sent.
+ */
+async function notifyInvoiceIssued({ companyId, receivableId, invoiceNumber, total }) {
+  if (!companyId || !receivableId) return 0;
+  try {
+    const [rows] = await pool.query(
+      `SELECT DISTINCT u.id
+       FROM user_scopes us
+       JOIN users u ON u.id = us.user_id
+       LEFT JOIN roles r ON r.id = u.role_id
+       WHERE us.scope_type = 'company' AND us.scope_id = ?
+         AND COALESCE(u.is_active, 1) = 1
+         AND LOWER(COALESCE(r.name, u.role, '')) = 'client'`,
+      [companyId]
+    );
+    const userIds = rows.map((r) => r.id);
+    if (!userIds.length) return 0;
+    const amount = Number(total || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return await notifyUsers(userIds, {
+      type: "CLIENT_INVOICE_ISSUED",
+      title: "New invoice",
+      message: shorten(`Invoice ${invoiceNumber || ""} for ₹${amount} is ready to view.`.replace("  ", " ")),
+      entityType: "client_invoice",
+      entityId: receivableId,
+      channelId: CLIENT_CHANNEL,
+    });
+  } catch (err) {
+    console.error("[client-notify] invoice failed:", err.message);
+    return 0;
+  }
+}
+
 module.exports = {
   CLIENT_CHANNEL,
+  notifyInvoiceIssued,
   clientUsersFor,
   notifyClients,
   notifyComplaintReply,

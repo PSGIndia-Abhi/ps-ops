@@ -17,6 +17,7 @@ const { nextInvoiceNumber } = require("./numbering");
 const { insertInvoiceTds } = require("../Tds.service");
 const { syncInvoiceStatusesSafely } = require("../InvoiceStatus.service");
 const { logAudit } = require("../Audit.service");
+const { notifyInvoiceIssued } = require("../clientNotify.service");
 
 /**
  * Weekly / daily Termite contracts can have their periods issued out of order. Once the next period is
@@ -233,6 +234,13 @@ async function issueOne(pool, id, req, { confirmWarnings = false } = {}) {
     };
   });
   syncInvoiceStatusesSafely();
+  // Tell the client's head office (after the commit; best effort, never fails the issue).
+  if (result.receivable_invoice_id) {
+    pool
+      .query("SELECT company_id FROM billing_invoices WHERE id = ?", [id])
+      .then(([[row]]) => notifyInvoiceIssued({ companyId: row?.company_id, receivableId: result.receivable_invoice_id, invoiceNumber: result.invoice_number, total: result.total }))
+      .catch((err) => console.error("[billing] invoice notify failed:", err.message));
+  }
   return result;
 }
 
