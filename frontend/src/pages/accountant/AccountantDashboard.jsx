@@ -21,7 +21,7 @@ import useMe from "../../hooks/useMe";
 import DateInput from "../../components/accountant/DateInput";
 import { Badge, DataError, EmptyRow, Skeleton } from "./ui";
 import { money } from "./format";
-import { byDue, daysOverdue, groupByCustomer, showDate, todayYmd, ymd, useAccountantData } from "./data";
+import { BUCKETS, bucketKeyOf, byDue, daysOverdue, groupByCustomer, nameKey, showDate, todayYmd, ymd, useAccountantData } from "./data";
 import { showDue } from "./followups";
 
 // Y-axis labels in lakhs (1L = 1,00,000), e.g. 500000 -> "5L".
@@ -73,6 +73,31 @@ const MODE_LABEL = Object.fromEntries(PAYMENT_MODES);
 // The dashboard tables only preview this many rows; "View All" opens the full list on its own page.
 const PREVIEW_ROWS = 5;
 const EMPTY_FILTERS = { customer: "", site: "", status: "", mode: "" };
+
+// Each bucket card previews only its top customers; the rest are behind "View all".
+const BUCKET_PREVIEW = 3;
+
+// Splits unpaid invoices into the buckets; inside each, one row per customer (same display name =
+// same customer, as elsewhere on the page) with that customer's invoice count and amount in it,
+// largest amount first.
+function bucketize(unpaid) {
+  return BUCKETS.map((b) => {
+    const rows = new Map();
+    let amount = 0;
+    let count = 0;
+    for (const i of unpaid) {
+      if (bucketKeyOf(i.due_date) !== b.key) continue;
+      amount += i.pending_amount;
+      count += 1;
+      const key = nameKey(i.customer_name);
+      const r = rows.get(key) || { id: key, customer: String(i.customer_name || "").trim() || "—", invoices: 0, amount: 0 };
+      r.invoices += 1;
+      r.amount += i.pending_amount;
+      rows.set(key, r);
+    }
+    return { ...b, amount, count, customers: [...rows.values()].sort((x, y) => y.amount - x.amount) };
+  });
+}
 const uniq = (list, key) => [...new Set(list.map((i) => i[key]).filter(Boolean))].sort();
 const sum = (list, key) => list.reduce((s, i) => s + (Number(i[key]) || 0), 0);
 
@@ -229,6 +254,9 @@ export default function AccountantDashboard() {
     .sort((a, b) => b.payment_date.localeCompare(a.payment_date))
     .map((p) => ({ id: p.id, date: p.payment_date, customer: p.customer_name, payment_no: p.payment_number, amount: p.received_amount, mode: p.payment_mode }));
 
+  const buckets = bucketize(unpaid);
+  const outstandingTotal = sum(unpaid, "pending_amount");
+
   const todayFollowUps = dueFollowUps.slice(0, PREVIEW_ROWS);
   const topOutstanding = topOutstandingAll.slice(0, PREVIEW_ROWS);
   const recentPayments = recentPaymentsAll.slice(0, PREVIEW_ROWS);
@@ -302,6 +330,46 @@ export default function AccountantDashboard() {
             <div className="ac-kpi-label">{k.label}</div>
             <div className="ac-kpi-value">{loading ? <Skeleton width="60%" height={26} /> : hasData || k.to ? k.value : "—"}</div>
             <div className="ac-kpi-note">{k.note}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="ac-buckets">
+        {buckets.map((b) => (
+          <div key={b.key} className={`ac-card ac-bucket ${b.tone}`}>
+            <div className="ac-bucket-head">
+              <span className="ac-bucket-tag">{b.tag}</span>
+              <span className="ac-bucket-range">{b.range}</span>
+              <span className="ac-bucket-share">{outstandingTotal ? `${Math.round((b.amount / outstandingTotal) * 100)}% of outstanding` : ""}</span>
+            </div>
+            <div className="ac-bucket-total">
+              {loading ? <Skeleton width="55%" height={28} /> : <strong>{money(b.amount)}</strong>}
+              <span>{b.count} invoice{b.count === 1 ? "" : "s"} · {b.customers.length} customer{b.customers.length === 1 ? "" : "s"}</span>
+            </div>
+            <ol className="ac-bucket-list">
+              {b.customers.length ? b.customers.slice(0, BUCKET_PREVIEW).map((c, idx) => (
+                <li key={c.id}>
+                  {/* Opens Customer Outstanding on just this customer, with their invoices expanded. */}
+                  <button type="button" className="ac-bucket-row" title={`Open ${c.customer}`}
+                    onClick={() => navigate("/accountant/payments/customer-outstanding", { state: { customer: c.id } })}>
+                    <span className="ac-bucket-rank">{idx + 1}</span>
+                    <span className="ac-bucket-main">
+                      <strong title={c.customer}>{c.customer}</strong>
+                      <span className="ac-bucket-sub">
+                        {c.invoices} invoice{c.invoices === 1 ? "" : "s"}
+                        <span className="ac-bucket-bar"><span style={{ width: `${b.amount ? Math.max(4, (c.amount / b.amount) * 100) : 0}%` }} /></span>
+                      </span>
+                    </span>
+                    <span className="ac-bucket-amt">{money(c.amount)}</span>
+                  </button>
+                </li>
+              )) : <li className="ac-bucket-empty">{loading ? "Loading…" : "Nothing in this bucket"}</li>}
+            </ol>
+            {b.customers.length > BUCKET_PREVIEW && (
+              <button type="button" className="ac-bucket-more" onClick={() => navigate("/accountant/payments/customer-outstanding", { state: { bucket: b.key } })}>
+                View all {b.customers.length} customers →
+              </button>
+            )}
           </div>
         ))}
       </div>

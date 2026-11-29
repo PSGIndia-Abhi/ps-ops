@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiZap } from "react-icons/fi";
+import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiX, FiZap } from "react-icons/fi";
 import CustomerReminderPanel from "../../components/accountant/CustomerReminderPanel";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
 import { money } from "./format";
-import { byDue, daysOverdue, groupByCustomer, showDate, useAccountantData, usePaged } from "./data";
+import { BUCKETS, bucketKeyOf, byDue, daysOverdue, groupByCustomer, showDate, useAccountantData, usePaged } from "./data";
 import { showDue } from "./followups";
 import { exportCsv } from "./exportCsv";
 
@@ -32,8 +32,12 @@ function compare(sort) {
 
 export default function CustomerOutstanding() {
   const navigate = useNavigate();
-  const [customer, setCustomer] = useState("");
   const location = useLocation();
+  // Clicking a customer on a dashboard bucket card opens this page on just that customer (row expanded).
+  const [customer, setCustomer] = useState(location.state?.customer || "");
+  // "View all" on a dashboard bucket card opens this page filtered to that aging bucket (b1/b2/b3).
+  const [bucketKey, setBucketKey] = useState(location.state?.bucket || "");
+  const bucket = BUCKETS.find((b) => b.key === bucketKey) || null;
   const { invoices, payments, followUps, loading, error, reminderError, reload } = useAccountantData();
   // Every invoice of each customer (paid ones too, cancelled left out), by due date, for the expanded row.
   const invoicesByCustomer = useMemo(() => {
@@ -50,9 +54,11 @@ export default function CustomerOutstanding() {
   const [search, setSearch] = useState(location.state?.search || "");
   const [panel, setPanel] = useState(null); // { id, mode: "reminder" | "history" } -- the side panel that is open
   const [view, setView] = useState("");
-  const [sort, setSort] = useState("OUTSTANDING");
+  // With a bucket chosen, the list starts in the dashboard card's order: biggest amount in that bucket first.
+  const [sort, setSort] = useState(location.state?.bucket ? "BUCKET" : "OUTSTANDING");
   const [minAmount, setMinAmount] = useState("");
-  const [open, setOpen] = useState(null); // id of the expanded row
+  const [open, setOpen] = useState(location.state?.customer || null); // id of the expanded row
+  const clearBucket = () => { setBucketKey(""); if (sort === "BUCKET") setSort("OUTSTANDING"); };
 
   // Customer records that share a display name are one row (same as Record Payment), e.g. one
   // record per outlet or floor. c.ids lists the records in the row.
@@ -74,14 +80,21 @@ export default function CustomerOutstanding() {
   const hasData = withDues.length > 0;
   const customerOptions = [...withDues].sort(compare("NAME"));
 
+  // A row's unpaid amount that falls in the chosen bucket (0 with no bucket chosen).
+  const bucketAmount = (c) => (bucket
+    ? c.invoices.filter((i) => bucketKeyOf(i.due_date) === bucket.key).reduce((s, i) => s + i.pending_amount, 0)
+    : 0);
+  const sortRows = sort === "BUCKET" && bucket ? (a, b) => bucketAmount(b) - bucketAmount(a) : compare(sort);
+
   const rows = withDues
     .filter((c) => {
       if (customer && String(c.id) !== customer) return false;
+      if (bucket && bucketAmount(c) <= 0) return false;
       if (minAmount && Number(c.outstanding) < Number(minAmount)) return false;
       const q = search.trim().toLowerCase();
       return !q || `${c.name} ${c.code || ""}`.toLowerCase().includes(q);
     })
-    .sort(compare(sort));
+    .sort(sortRows);
   const { pageRows, page, setPage, pageSize } = usePaged(rows, 25); // 25 customers a page
 
   // The cards reflect whatever is currently filtered/searched, not the whole list.
@@ -141,10 +154,18 @@ export default function CustomerOutstanding() {
             {customerOptions.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
           </select>
           <select className="ac-select" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort by">
+            {bucket && <option value="BUCKET">Sort: Highest {bucket.tag} amount</option>}
             {SORTS.map(([v, l]) => <option key={v} value={v}>Sort: {l}</option>)}
           </select>
           <input className="ac-input" type="number" min="0" placeholder="Min. outstanding (₹)" value={minAmount} onChange={(e) => { setMinAmount(e.target.value); setPage(0); }} />
         </div>
+
+        {bucket && (
+          <div className={`ac-bucket-chip ${bucket.tone}`}>
+            <span>Bucket: <strong>{bucket.tag} · {bucket.range}</strong> — showing customers with invoices in this bucket</span>
+            <button type="button" onClick={() => { clearBucket(); setPage(0); }} aria-label="Clear bucket filter" title="Show all customers"><FiX /></button>
+          </div>
+        )}
 
         <div className="ac-table-wrap">
           <table className="ac-table ac-stack">
@@ -153,7 +174,9 @@ export default function CustomerOutstanding() {
                 <th />
                 <th>Customer</th>
                 <th className="ac-num">Total Invoiced</th><th className="ac-num">Paid</th>
-                <th className="ac-num">Outstanding</th><th className="ac-num">Overdue</th>
+                <th className="ac-num">Outstanding</th>
+                {bucket && <th className="ac-num">{bucket.tag} Amount</th>}
+                <th className="ac-num">Overdue</th>
                 <th>Oldest Due</th><th className="ac-num">Unpaid Invoices</th><th>Last Payment</th><th className="ac-co-icon-col">Reminder</th><th className="ac-co-icon-col">Action</th><th className="ac-co-icon-col">History</th>
               </tr>
             </thead>
@@ -175,6 +198,7 @@ export default function CustomerOutstanding() {
                       <td className="ac-num">{money(c.total_invoiced)}</td>
                       <td className="ac-num">{money(c.total_paid)}</td>
                       <td className="ac-num ac-money-red">{money(c.outstanding)}</td>
+                      {bucket && <td className={`ac-num ac-bucket-col ${bucket.tone}`}>{money(bucketAmount(c))}</td>}
                       <td className="ac-num">{Number(c.overdue_amount) > 0 ? money(c.overdue_amount) : "—"}</td>
                       <td>
                         {showDate(c.oldest_due) || "—"}
@@ -203,7 +227,7 @@ export default function CustomerOutstanding() {
                     {expanded && (
                       <tr className="ac-expand-row">
                         <td />
-                        <td colSpan={11}>
+                        <td colSpan={bucket ? 12 : 11}>
                           <div className="ac-expand-box">
                             <h4>Invoices</h4>
                             {list.length ? (
@@ -246,7 +270,7 @@ export default function CustomerOutstanding() {
                     )}
                   </Fragment>
                 );
-              }) : <EmptyRow cols={12} loading={loading} text="No customers with outstanding amounts" />}
+              }) : <EmptyRow cols={bucket ? 13 : 12} loading={loading} text="No customers with outstanding amounts" />}
             </tbody>
             <tfoot>
               <tr>
@@ -254,6 +278,7 @@ export default function CustomerOutstanding() {
                 <td className="ac-num">{money(sum(rows, "total_invoiced"))}</td>
                 <td className="ac-num">{money(sum(rows, "total_paid"))}</td>
                 <td className="ac-num ac-money-red">{money(sum(rows, "outstanding"))}</td>
+                {bucket && <td className={`ac-num ac-bucket-col ${bucket.tone}`}>{money(rows.reduce((s, c) => s + bucketAmount(c), 0))}</td>}
                 <td className="ac-num">{money(sum(rows, "overdue_amount"))}</td>
                 <td colSpan={6} />
               </tr>

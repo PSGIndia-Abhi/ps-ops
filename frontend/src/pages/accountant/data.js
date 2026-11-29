@@ -208,6 +208,19 @@ export function groupByCustomer(invoices, payments = [], { byName = false } = {}
   return [...map.values()];
 }
 
+// Outstanding aging buckets, by days past the due date (dashboard cards + Customer Outstanding filter).
+// B1 is the most urgent. Invoices not yet due (or with no due date) count as 0 days and land in B3,
+// so the three buckets always add up to the full outstanding.
+export const BUCKETS = [
+  { key: "b1", tag: "B1", range: "120+ days", tone: "red", test: (d) => d > 120 },
+  { key: "b2", tag: "B2", range: "31–120 days", tone: "orange", test: (d) => d > 30 && d <= 120 },
+  { key: "b3", tag: "B3", range: "0–30 days", tone: "teal", test: (d) => d <= 30 },
+];
+export const bucketKeyOf = (dueDate) => {
+  const d = Math.max(0, daysOverdue(dueDate) ?? 0);
+  return BUCKETS.find((b) => b.test(d)).key;
+};
+
 // ---------------------------------------------------------------------------
 // The hook every accountant screen uses.
 // ---------------------------------------------------------------------------
