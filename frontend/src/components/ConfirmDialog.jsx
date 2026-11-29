@@ -3,8 +3,35 @@ import { createPortal } from "react-dom";
 import { FiAlertTriangle, FiTrash2 } from "react-icons/fi";
 import "./ConfirmDialog.css";
 
-// In-app confirm dialog box (see hooks/useConfirm.jsx for how to use it).
-export default function ConfirmDialog({ title, message, confirmText, cancelText, danger, onAnswer }) {
+// In-app confirm dialog box. Two ways to use it:
+//
+//   New (hooks/useConfirm.jsx): rendered only while asking -
+//     <ConfirmDialog title message confirmText cancelText danger onAnswer={(yes) => …} />
+//
+//   Older pages (Group Management, Users, Departments, Billing, Brigade…): always rendered, shown
+//   while `open` -
+//     <ConfirmDialog open title message confirmLabel onConfirm onCancel />
+//   These get the same look; defaults as before: "Are you sure?", a red "Delete" button.
+export default function ConfirmDialog(props) {
+  const legacy = typeof props.onAnswer !== "function";
+  if (legacy && !props.open) return null;
+
+  if (!legacy) return <ConfirmBox {...props} />;
+
+  const { title = "Are you sure?", message, confirmLabel = "Delete", onConfirm, onCancel } = props;
+  return (
+    <ConfirmBox
+      title={title}
+      message={message}
+      confirmText={confirmLabel}
+      cancelText="Cancel"
+      danger
+      onAnswer={(yes) => (yes ? onConfirm?.() : onCancel?.())}
+    />
+  );
+}
+
+function ConfirmBox({ title, message, confirmText = "OK", cancelText = "Cancel", danger, onAnswer }) {
   const okRef = useRef(null);
   useEffect(() => {
     okRef.current?.focus();

@@ -66,6 +66,7 @@ import AdminUserManagement from "./pages/AdminUserManagement";
 import AdminGroupManagement from "./pages/AdminGroupManagement";
 import ClientAccounts from "./pages/clientAccounts/ClientAccounts";
 import ServiceRequests from "./pages/serviceRequests/ServiceRequests";
+import TechnicianReports from "./pages/reports/TechnicianReports";
 import AdminUserHierarchy from "./pages/AdminUserHierarchy";
 import AdminDepartments from "./pages/AdminDepartments";
 import AdminUserActivity from "./pages/AdminUserActivity";
@@ -201,6 +202,7 @@ const router = createBrowserRouter([
       { path: "companies", element: <AdminCompanies /> },
       { path: "client-accounts", element: <ClientAccounts /> },
       { path: "service-requests", element: <ServiceRequests /> },
+      { path: "reports", element: <TechnicianReports /> },
       { path: "branches", element: <AdminBranches /> },
       { path: "map", element: <MapView /> },
       { path: "jobs/:jobId", element: <JobPage /> },

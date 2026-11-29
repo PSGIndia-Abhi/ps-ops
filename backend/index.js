@@ -118,6 +118,7 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use(express.json());
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/visits", visitRoutes);
+app.use("/api/reports", require("./src/routes/technician-reports.routes"));
 app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/notifications", notificationsRoutes);

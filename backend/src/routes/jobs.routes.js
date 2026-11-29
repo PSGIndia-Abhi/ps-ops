@@ -1645,6 +1645,8 @@ router.post(
 // POST /api/jobs/assign
 router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigadeJobOnly((req) => req.body?.jobIds), async (req, res) => {
   const { jobIds, supervisorId, technicianIds, scope, rangeStart, rangeEnd } = req.body;
+  // Why the team changed (job page "Reassign / Reschedule"); kept for Reports > Technicians.
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
   const created_by_user_id = req.user?.id;
 
   if (!jobIds?.length) {
@@ -1805,6 +1807,33 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigad
           1 //client vis on by default for assignment changes
         ]
       );
+
+      // A reassignment record (internal) when the supervisor or technicians actually changed:
+      // old -> new, the reason and who did it. Read by Reports > Technicians.
+      const prevTechs = previousTechnicianIds.map(Number);
+      const sameTeam = prevTechs.length === normalizedTechIds.length && prevTechs.every((id) => normalizedTechIds.includes(id));
+      const sameSupervisor = Number(job.supervisor_id || 0) === Number(supervisorId || 0);
+      if (!sameTeam || !sameSupervisor) {
+        await connection.query(
+          `INSERT INTO job_history
+           (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
+           VALUES (?, ?, 'REASSIGNED', ?, ?, ?, 0, NOW())`,
+          [
+            uuid(),
+            job.id,
+            `Team changed${reason ? `. Reason: ${reason}` : ""}`,
+            JSON.stringify({
+              reason: reason || null,
+              old_supervisor_id: job.supervisor_id ? Number(job.supervisor_id) : null,
+              new_supervisor_id: supervisorId ? Number(supervisorId) : null,
+              old_technician_ids: prevTechs,
+              new_technician_ids: normalizedTechIds,
+              technician_ids: [...new Set([...prevTechs, ...normalizedTechIds])],
+            }),
+            created_by_user_id,
+          ]
+        );
+      }
 
       await connection.commit();
       res.json({ success: true, updatedCount });
