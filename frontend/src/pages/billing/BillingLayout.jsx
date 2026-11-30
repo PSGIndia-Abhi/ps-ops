@@ -127,6 +127,22 @@ export default function BillingLayout() {
     };
   }, [accounts, location.pathname]);
 
+  // The permissions call failed (server down or still starting, network): say so and offer a retry,
+  // instead of treating it as "no billing access" and bouncing back to Tasks.
+  if (me.ready && me.error) {
+    return (
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
+        <div className="bl-msg err" role="alert" style={{ maxWidth: 460, textAlign: "center" }}>
+          <p style={{ margin: "0 0 6px", fontWeight: 600 }}>Could not load Billing</p>
+          <p style={{ margin: "0 0 12px" }}>The server did not answer. It may be starting up; try again in a moment.</p>
+          <span className="ac-actions" style={{ justifyContent: "center", gap: 8 }}>
+            <button type="button" className="ac-btn" onClick={me.retry}>Try again</button>
+            <button type="button" className="ac-btn" onClick={() => navigate(TASKPRO_ROLES.includes(role) ? TASKPRO_HOME : "/")}>Go back</button>
+          </span>
+        </div>
+      </div>
+    );
+  }
   if (me.ready && !me.permissions.length) {
     return <Navigate to={TASKPRO_ROLES.includes(role) ? TASKPRO_HOME : "/"} replace />;
   }

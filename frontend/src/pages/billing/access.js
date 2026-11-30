@@ -8,17 +8,26 @@ export const BILLING_ROLES = ["admin", "Accounts Head", "Accounts Executive", "S
 
 export const canOpenBilling = (role) => BILLING_ROLES.includes(role);
 
-/** The signed-in user's billing permissions: { ready, permissions: [...], can(p) }. */
+/**
+ * The signed-in user's billing permissions: { ready, permissions: [...], error, retry(), can(p) }.
+ * `error` is set when the call itself failed (server down or starting, network): that is not
+ * "no permissions", so the layout shows it with Try again instead of sending the user away.
+ */
 export function useBillingMe() {
-  const [state, setState] = useState({ ready: false, permissions: [] });
+  const [state, setState] = useState({ ready: false, permissions: [], error: "" });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     billingGet("/me")
-      .then((me) => live && setState({ ready: true, permissions: me?.permissions || [] }))
-      .catch(() => live && setState({ ready: true, permissions: [] }));
+      .then((me) => live && setState({ ready: true, permissions: me?.permissions || [], error: "" }))
+      .catch((err) => live && setState({ ready: true, permissions: [], error: err?.message || "Could not reach the server" }));
     return () => {
       live = false;
     };
-  }, []);
-  return { ...state, can: (p) => state.permissions.includes(p) };
+  }, [attempt]);
+  const retry = () => {
+    setState({ ready: false, permissions: [], error: "" });
+    setAttempt((n) => n + 1);
+  };
+  return { ...state, retry, can: (p) => state.permissions.includes(p) };
 }

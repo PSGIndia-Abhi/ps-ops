@@ -448,7 +448,7 @@ export default function NewContract() {
         if (!live) return;
         setProfileSaved(Boolean(p));
         setProfile(p
-          ? { billing_name: group?.name || p.billing_name || "", gst_number: p.gst_number || "", billing_address: p.billing_address || "", state_code: p.state_code || "29", payment_terms_days: p.payment_terms_days ?? 30,
+          ? { billing_name: p.billing_name || group?.name || "", gst_number: p.gst_number || "", billing_address: p.billing_address || "", state_code: p.state_code || "29", payment_terms_days: p.payment_terms_days ?? 30,
               service_offered_to: p.service_offered_to || "", service_to_on: Boolean(p.service_offered_to) }
           : { billing_name: group?.name || "", gst_number: "", billing_address: "", state_code: "29", payment_terms_days: 30, service_offered_to: "", service_to_on: false });
       })
@@ -637,7 +637,7 @@ export default function NewContract() {
       if (step === 1 && groupMode) {
         // The group's Bill To, saved now (one for the whole group).
         await billingPut(`/group-profiles/${encodeURIComponent(groupId)}`, {
-          billing_name: group.name, billing_address: profile.billing_address.trim(), state_code: profile.state_code,
+          billing_name: profile.billing_name.trim(), billing_address: profile.billing_address.trim(), state_code: profile.state_code,
           payment_terms_days: Number(profile.payment_terms_days) || 0, gst_number: profile.gst_number.trim().toUpperCase(),
           service_offered_to: profile.service_to_on ? (profile.service_offered_to || "").trim() : null,
         });
@@ -932,8 +932,8 @@ export default function NewContract() {
             )}
             <div className="nc-chip-row"><span className="ac-sub">{group ? "One Bill To for the group: every invoice of this contract is billed to it." : "Choose the group; its Bill To is filled in below."}</span></div>
             <div className="bl-grid g2" style={{ marginTop: 6 }}>
-              <Field label="Billing name" required hint="The group name: a group contract is billed in the group’s name">
-                <input className="ac-input" disabled value={group?.name || ""} readOnly />
+              <Field label="Billing name" required hint="Starts as the group name; change it if the invoices should show another name">
+                <input className="ac-input" disabled={locked} value={shown.billing_name} maxLength={255} placeholder="Name printed under Bill To" onChange={(e) => setProfile({ ...shown, billing_name: e.target.value })} />
               </Field>
               <Field label="GSTIN" hint="Optional · 15 characters; the state follows its first 2 digits">
                 <input className="ac-input" disabled={locked} value={shown.gst_number} maxLength={15} placeholder="e.g. 29ABCDE1234F1Z5" style={{ textTransform: "uppercase" }}
