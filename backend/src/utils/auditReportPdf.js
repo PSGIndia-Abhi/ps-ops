@@ -25,6 +25,7 @@ const FONTS = {
   XB: "PlusJakartaSans-ExtraBold.ttf",
 };
 const LOGO = path.join(__dirname, "../../assets/quotation-logo.png");
+const STAMP = path.join(__dirname, "../../assets/company-stamp.png");
 
 const C = {
   forest: "#13362B",
@@ -604,11 +605,29 @@ function drawThanks(ctx) {
   doc.roundedRect(cx + 24, y + 2, cwid - 48, 34, 8).fill(C.head);
   font("B", 11.5, C.ink).text("Next audit: ", cx + 38, y + 13, { continued: true, lineBreak: false });
   font("R", 11.5, C.ink).text(fmtDate(s.nextAuditDate), { lineBreak: false });
+  // Company stamp, bottom-right of the card. With remarks it shrinks and the
+  // remarks text takes the column to its left so the two never overlap.
+  const stampSize = s.remarks ? 80 : 90;
+  const capW = 112;
+  const capX = cx + cwid - 24 - capW;
+  const capY = cyy + 400; // caption pinned near the card bottom; stamp sits just above it
+  const stampX = capX + (capW - stampSize) / 2;
+  const stampY = capY - 6 - stampSize;
   if (s.remarks) {
+    const remW = capX - 12 - (cx + 24);
     font("R", 10.5, C.muted).text("REMARKS", cx + 24, y + 54, { characterSpacing: 1, lineBreak: false });
     font("R", 11, C.body);
-    box(s.remarks, cx + 24, y + 70, cwid - 48, cyy + 428 - (y + 70) - 16);
+    box(s.remarks, cx + 24, y + 70, remW, cyy + 428 - (y + 70) - 16);
   }
+  try {
+    doc.save();
+    doc.opacity(0.92);
+    doc.rotate(-8, { origin: [stampX + stampSize / 2, stampY + stampSize / 2] });
+    doc.image(STAMP, stampX, stampY, { width: stampSize, height: stampSize });
+    doc.restore();
+  } catch { doc.restore(); /* stamp optional */ }
+  doc.moveTo(capX, capY).lineTo(capX + capW, capY).lineWidth(0.8).strokeColor(C.line).stroke();
+  font("R", 8.5, C.muted).text("AUTHORISED SIGNATORY", capX, capY + 6, { width: capW, align: "center", characterSpacing: 0.6, lineBreak: false });
   if (snap.draft) font("B", 10, "#FCA5A5").text("DRAFT preview – not submitted", M, 490, { lineBreak: false });
 }
 
