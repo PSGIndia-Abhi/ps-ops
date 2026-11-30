@@ -49,9 +49,9 @@
 .ac-buckets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .ac-buckets > * { min-width: 0; }
 /* tone colours, shared by the dashboard cards and the Customer Outstanding chip/column */
-.ac-bucket.red, .ac-bucket-chip.red, .ac-bucket-col.red { --bk: #dc2626; --bk-soft: #fef2f2; }
-.ac-bucket.orange, .ac-bucket-chip.orange, .ac-bucket-col.orange { --bk: #ea580c; --bk-soft: #fff7ed; }
-.ac-bucket.teal, .ac-bucket-chip.teal, .ac-bucket-col.teal { --bk: #0d9488; --bk-soft: #f0fdfa; } /* B3: least urgent */
+.ac-bucket.red, .ac-bucket-chip.red { --bk: #dc2626; --bk-soft: #fef2f2; }
+.ac-bucket.orange, .ac-bucket-chip.orange { --bk: #ea580c; --bk-soft: #fff7ed; }
+.ac-bucket.teal, .ac-bucket-chip.teal { --bk: #0d9488; --bk-soft: #f0fdfa; } /* B3: least urgent */
 .ac-bucket { display: flex; flex-direction: column; border-top: 3px solid var(--bk); padding: 12px 14px; }
 /* keep the coloured strip when the dashboard's card hover recolours the border */
 .ac-dashboard .ac-bucket, .ac-dashboard .ac-bucket:hover { border-top-color: var(--bk); }
@@ -76,13 +76,12 @@
 .ac-bucket-empty { padding: 14px 8px; text-align: center; color: #94a3b8; font-size: 13px; }
 .ac-bucket-more { margin-top: 8px; align-self: stretch; background: none; border: 1px dashed #cbd5e1; border-radius: 8px; padding: 5px; color: #2563eb; font-weight: 600; font-size: 12px; cursor: pointer; }
 .ac-bucket-more:hover { background: #eff6ff; border-color: #93c5fd; }
-/* Customer Outstanding: the active bucket filter + its amount column */
+/* Customer Outstanding: the active bucket filter */
 .ac-bucket-chip { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--bk); border-left-width: 4px; background: var(--bk-soft); font-size: 13px; color: #334155; }
 .ac-bucket-chip strong { color: var(--bk); }
 .ac-bucket-chip button { flex: none; display: grid; place-items: center; padding: 0; margin: 0; line-height: 1; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; width: 26px; height: 26px; min-width: 0; min-height: 0; cursor: pointer; color: #475569; font-size: 15px; }
 .ac-bucket-chip button svg { display: block; }
 .ac-bucket-chip button:hover { color: var(--bk); border-color: var(--bk); }
-.ac-table .ac-bucket-col { color: var(--bk); font-weight: 700; }
 @media (max-width: 1100px) { .ac-buckets { grid-template-columns: 1fr; } }
 .ac-chart-empty { height: 220px; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 14px; }
 .ac-legend { display: grid; grid-template-columns: repeat(2, auto); justify-content: center; column-gap: 28px; row-gap: 8px; font-size: 13px; }
