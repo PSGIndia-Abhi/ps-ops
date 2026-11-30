@@ -7,6 +7,8 @@ import { auditsApi, newId, type Audit, type Lookups, type SiteOption } from '../
 import { AUDIT_TYPE_LABEL, addDays, titleCase, todayIso } from '../format';
 import { BottomBar, ChipRow, DateField, GreenButton, Input, MessageBox, PickerSheet, SelectField, auditStyles as a } from '../ui';
 import { ag } from '../theme';
+import { PersonIcon } from '../../components/icons';
+import { ContactPickerSheet } from '../../crm/ui/ContactPickerSheet';
 import type { AuditsStackParamList } from '../AuditsNavigator';
 
 type Nav = NativeStackNavigationProp<AuditsStackParamList>;
@@ -39,6 +41,7 @@ export function StartAuditScreen() {
   const [contactName, setContactName] = useState('');
   const [contactRole, setContactRole] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [contactsOpen, setContactsOpen] = useState(false);
   const [picker, setPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -189,7 +192,22 @@ export function StartAuditScreen() {
         ) : null}
         <Input label="Escort person (Optional)" value={contactName} onChangeText={setContactName} placeholder="Name" maxLength={150} />
         <Input label="Designation (Optional)" value={contactRole} onChangeText={setContactRole} placeholder="e.g. Facility Manager" maxLength={100} />
-        <Input label="Contact number (Optional)" value={contactPhone} onChangeText={setContactPhone} placeholder="e.g. 98765 43210" keyboardType="phone-pad" maxLength={20} />
+        <Input
+          label="Contact number (Optional)" value={contactPhone} onChangeText={setContactPhone}
+          placeholder="e.g. 98765 43210" keyboardType="phone-pad" maxLength={20}
+          right={
+            // Contacts icon inside the box: fills the number (and the name, if empty) from the phone's contacts.
+            <Pressable
+              onPress={() => setContactsOpen(true)}
+              style={({ pressed }) => [styles.contactIcon, pressed && styles.contactIconPressed]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Choose escort from contacts"
+            >
+              <PersonIcon size={16} color={ag.green} />
+            </Pressable>
+          }
+        />
 
 
       </ScrollView>
@@ -197,6 +215,16 @@ export function StartAuditScreen() {
       <BottomBar>
         <GreenButton label={editId ? 'Save changes' : 'Start Audit →'} onPress={start} loading={saving} />
       </BottomBar>
+
+      <ContactPickerSheet
+        visible={contactsOpen}
+        onClose={() => setContactsOpen(false)}
+        onPick={c => {
+          setContactPhone(c.phone);
+          if (!contactName.trim()) setContactName(c.name);
+          setContactsOpen(false);
+        }}
+      />
 
       <PickerSheet
         visible={picker}
@@ -218,6 +246,11 @@ export function StartAuditScreen() {
 }
 
 const styles = StyleSheet.create({
+  contactIcon: {
+    width: 32, height: 32, borderRadius: 8, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: ag.greenSoft, borderWidth: 1, borderColor: ag.greenBorder,
+  },
+  contactIconPressed: { backgroundColor: ag.greenSofter },
   screen: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   bold: { fontWeight: '700', color: colors.textPrimary },
