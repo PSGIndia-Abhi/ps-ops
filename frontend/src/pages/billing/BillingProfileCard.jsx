@@ -31,7 +31,7 @@ export default function BillingProfileCard({ customer, canEdit, onSaved, group =
       .catch((err) => (err instanceof ApiError && err.status === 404 ? null : Promise.reject(err)))
       .then((p) => {
         if (!live) return;
-        setLoaded(p ? (group ? { ...p, billing_name: group.name } : p) : group ? { ...blank(customer), billing_name: group.name, gst_number: "" } : blank(customer));
+        setLoaded(p ? (group ? { ...p, billing_name: p.billing_name || group.name } : p) : group ? { ...blank(customer), billing_name: group.name, gst_number: "" } : blank(customer));
         setEditing(!p); // missing: open the form straight away
       })
       .catch((err) => live && setMsg({ error: err.message }));
@@ -129,8 +129,8 @@ export default function BillingProfileCard({ customer, canEdit, onSaved, group =
         <div className="bl-grid">
           {form.isNew && <div className="bl-msg err">{group ? "This group has no billing details yet, so its contract cannot be invoiced. Fill them in and save." : "This customer has no billing details yet, so it cannot be invoiced. Fill them in and save."}</div>}
           <div className="bl-grid g2">
-            <Field label="Billing name" required hint={group ? "The group name: a group contract is billed in the group's name" : undefined}>
-              <input className="ac-input" value={form.billing_name} disabled={!canEdit || Boolean(group)} maxLength={255} placeholder="No display name set for this customer. Type the billing name" onChange={(e) => set({ billing_name: e.target.value })} />
+            <Field label="Billing name" required hint={group ? "Starts as the group name; change it if the invoices should show another name" : undefined}>
+              <input className="ac-input" value={form.billing_name} disabled={!canEdit} maxLength={255} placeholder="No display name set for this customer. Type the billing name" onChange={(e) => set({ billing_name: e.target.value })} />
             </Field>
             <Field label="GSTIN" required={commercial} hint={customer.category === "RESIDENTIAL" ? "Residential customers are billed without GST; leave blank" : "15 characters, e.g. 29ABCDE1234F1Z5. The state follows its first 2 digits."}>
               <input

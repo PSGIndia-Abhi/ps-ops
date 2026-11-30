@@ -42,8 +42,8 @@ const listGroups = C.handle("Failed to load the groups", async (req, res) => {
 function profileOut(p, groupName) {
   return {
     group_id: p.group_id,
-    // the group's name (kept in step if the group is renamed later)
-    billing_name: groupName ? String(groupName).trim() : p.billing_name,
+    // the saved billing name (editable); the group's name when none is saved
+    billing_name: String(p.billing_name || "").trim() || (groupName ? String(groupName).trim() : ""),
     billing_address: p.billing_address,
     // the group's own "Service Offered To" address (null = not printed)
     service_offered_to: p.service_offered_to || null,
@@ -81,8 +81,8 @@ const saveGroupProfile = C.handle("Failed to save the group's billing details", 
   if (gstin && gstin.slice(0, 2) !== stateCode) throw C.bad(`GSTIN starts with ${gstin.slice(0, 2)} but the state is ${stateCode}; they must match`);
   const row = [
     groupId,
-    // a group contract is billed in the group's name
-    String(group.name || "").trim().slice(0, 255),
+    // the billing name typed on the form; the group's name when left blank
+    (C.str(b.billing_name, "billing_name", { max: 255 }) || String(group.name || "").trim()).slice(0, 255),
     C.str(b.billing_address, "billing_address", { required: true, max: 1000 }),
     stateCode,
     GST_STATES[stateCode],
