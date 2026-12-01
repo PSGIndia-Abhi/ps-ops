@@ -6,7 +6,7 @@ import {
 } from "react-icons/fi";
 import { Badge, DataError, EmptyRow } from "./ui";
 import { money } from "./format";
-import { fetchTdsSettings, groupByCustomer, saveTdsSettingsForRow, savePayment, showDate, todayYmd, useAccountantData } from "./data";
+import { daysOverdue, fetchTdsSettings, groupByCustomer, saveTdsSettingsForRow, savePayment, showDate, todayYmd, useAccountantData } from "./data";
 import { rescheduleFollowUp, showDue } from "./followups";
 import DateInput from "../../components/accountant/DateInput";
 
@@ -45,6 +45,16 @@ export default function RecordPayment() {
   const [tdsEditOpen, setTdsEditOpen] = useState(false); // the "Set TDS" dialog for the selected customer
   const [tdsNotice, setTdsNotice] = useState("");
   const [form, setForm] = useState({ date: todayYmd(), mode: "NEFT", reference: "", received: "", remarks: "" });
+  // The payment date is locked to today unless "Payment received on an earlier date" is ticked
+  // (for a payment that came in earlier but is only being recorded now).
+  const [earlierDate, setEarlierDate] = useState(false);
+  const toggleEarlierDate = (e) => {
+    const on = e.target.checked;
+    setEarlierDate(on);
+    if (!on) setForm((f) => ({ ...f, date: todayYmd() }));
+  };
+  const daysBack = earlierDate ? daysOverdue(form.date) : null; // how many days before today the chosen date is
+  const [confirmDate, setConfirmDate] = useState(false); // the "Confirm payment date" popup before saving
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saved, setSaved] = useState(false); // true once a payment has been saved; stays on this page until the accountant chooses what to do next
@@ -237,6 +247,7 @@ export default function RecordPayment() {
   function problem() {
     if (!customer) return "Please select a customer.";
     if (!form.date) return "Please choose the payment date.";
+    if (earlierDate && form.date > todayYmd()) return "The payment date can't be in the future.";
     if (!(received > 0)) return "Please enter the cash received.";
     if (!allocatedCount) return "Tick at least one invoice and enter an amount.";
     if (cashTotal > received + 0.005) return "The cash allocated is more than the cash received.";
@@ -280,12 +291,18 @@ export default function RecordPayment() {
     return list;
   }
 
-  async function save() {
+  // confirmed = the accountant has already said yes to a payment date that isn't today.
+  async function save(confirmed = false) {
     const message = problem();
     if (message) {
       setSaveError(message);
       return;
     }
+    if (!confirmed && earlierDate && form.date < todayYmd()) {
+      setConfirmDate(true);
+      return;
+    }
+    setConfirmDate(false);
     setSaving(true);
     setSaveError("");
     const parts = paymentParts();
@@ -295,7 +312,8 @@ export default function RecordPayment() {
       try {
         await savePayment({
           customer_id: part.customer_id,
-          payment_date: form.date,
+          // Not ticked: today's date at the moment of saving (correct even if the page was left open overnight).
+          payment_date: earlierDate ? form.date : todayYmd(),
           received_amount: part.cash,
           payment_mode: form.mode,
           reference_number: form.reference.trim() || null,
@@ -335,6 +353,7 @@ export default function RecordPayment() {
     setCash({});
     setTds({});
     setForm({ date: todayYmd(), mode: "NEFT", reference: "", received: "", remarks: "" });
+    setEarlierDate(false);
     setSaveError("");
     setSaved(false);
     setSavedInvoices(null);
@@ -521,7 +540,21 @@ export default function RecordPayment() {
         <div className="ac-card" style={{ order: 1 }}>
           <h3 className="ac-section-title"><span className="ac-sec-ic"><FiCreditCard /></span>2. Payment Details</h3>
           <div className="ac-fields-3" style={{ marginBottom: 14 }}>
-            <div className="ac-field"><label><span className="ac-lab-ic"><FiCalendar /></span>Payment Date *</label><DateInput ariaLabel="Payment date" value={form.date} onChange={(v) => setForm((f) => ({ ...f, date: v }))} /></div>
+            <div className="ac-field">
+              <label><span className="ac-lab-ic"><FiCalendar /></span>Payment Date *</label>
+              <DateInput ariaLabel="Payment date" value={form.date} max={todayYmd()} disabled={!earlierDate}
+                style={earlierDate && daysBack > 0 ? { "--date-border": "#f59e0b" } : undefined}
+                onChange={(v) => setForm((f) => ({ ...f, date: v }))} />
+              <label className="ac-checkline ac-earlier-date">
+                <input type="checkbox" checked={earlierDate} onChange={toggleEarlierDate} />
+                Payment received on an earlier date
+              </label>
+              {earlierDate && form.date && (
+                form.date > todayYmd()
+                  ? <span className="ac-earlier-note bad">Can't be a future date</span>
+                  : daysBack > 0 && <span className="ac-earlier-note"><FiAlertTriangle /> Not today: received {daysBack} day{daysBack === 1 ? "" : "s"} ago ({showDate(form.date)})</span>
+              )}
+            </div>
             <div className="ac-field">
               <label><span className="ac-lab-ic"><FiCreditCard /></span>Payment Mode *</label>
               <select className="ac-select" value={form.mode} onChange={set("mode")}>
@@ -558,8 +591,32 @@ export default function RecordPayment() {
           )}
           <div className="ac-rp-foot">
             <button type="button" className="ac-btn" onClick={() => navigate("/accountant/payments/list")} disabled={saving}>Cancel</button>
-            <button type="button" className="ac-btn ac-btn-primary" onClick={save} disabled={saving || saved}><FiCheck /> {saving ? "Saving…" : saved ? "Saved" : "Save Payment"}</button>
+            <button type="button" className="ac-btn ac-btn-primary" onClick={() => save()} disabled={saving || saved}><FiCheck /> {saving ? "Saving…" : saved ? "Saved" : "Save Payment"}</button>
           </div>
+          {confirmDate && (
+            <div className="ac-overlay" onMouseDown={() => setConfirmDate(false)}>
+              <div className="ac-modal ac-date-confirm" role="alertdialog" aria-labelledby="ac-date-confirm-title" onMouseDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.key === "Escape" && setConfirmDate(false)}>
+                <h3 id="ac-date-confirm-title"><FiAlertTriangle /> Confirm payment date</h3>
+                <p>
+                  This payment will be recorded as received on <strong>{showDate(form.date)}</strong>
+                  {daysBack > 0 && <> ({daysBack} day{daysBack === 1 ? "" : "s"} ago)</>}, not today.
+                </p>
+                {form.date.slice(0, 7) < todayYmd().slice(0, 7) && (
+                  <p className="ac-date-confirm-month">
+                    This is in a previous month ({new Date(`${form.date}T00:00:00`).toLocaleString("en-IN", { month: "long", year: "numeric" })}).
+                  </p>
+                )}
+                <div className="ac-modal-foot">
+                  <button type="button" className="ac-btn" onClick={() => {
+                    setConfirmDate(false);
+                    setTimeout(() => document.querySelector('input[aria-label="Payment date"]')?.focus(), 0);
+                  }}>Change date</button>
+                  <button type="button" className="ac-btn ac-btn-primary" autoFocus onClick={() => save(true)}><FiCheck /> Yes, save</button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

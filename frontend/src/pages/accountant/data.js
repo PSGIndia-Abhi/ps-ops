@@ -60,6 +60,8 @@ function cleanInvoice(row) {
     invoice_date: ymd(row.invoice_date),
     due_date: ymd(row.due_date),
     invoice_amount: num(row.invoice_amount),
+    // Amount before GST, when the import file gave one; null means work it out (see customerStatement.js).
+    taxable_amount: row.taxable_amount == null || row.taxable_amount === "" ? null : num(row.taxable_amount),
     paid_amount: num(row.paid_amount),
     pending_amount: num(row.pending_amount),
     status: row.display_status || row.status, // display_status marks late invoices OVERDUE

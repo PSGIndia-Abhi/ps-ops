@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiX, FiZap } from "react-icons/fi";
+import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiFileText, FiX, FiZap } from "react-icons/fi";
 import CustomerReminderPanel from "../../components/accountant/CustomerReminderPanel";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
 import { money } from "./format";
 import { BUCKETS, bucketKeyOf, byDue, daysOverdue, groupByCustomer, showDate, useAccountantData, usePaged } from "./data";
 import { showDue } from "./followups";
 import { exportCsv } from "./exportCsv";
+import { downloadCustomerStatement } from "./customerStatement";
 
 const SORTS = [
   ["OUTSTANDING", "Highest outstanding"],
@@ -84,6 +85,9 @@ export default function CustomerOutstanding() {
   const rowInvoices = (c) => c.ids.flatMap((id) => invoicesByCustomer.get(id) || [])
     .filter((i) => !bucketInvoiceIds || bucketInvoiceIds.has(i.id))
     .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""));
+  // The statement a customer asks for before paying: every unpaid invoice of all the row's
+  // customer records (ignores the bucket filter -- the customer rechecks everything they owe).
+  const downloadStatement = (c) => downloadCustomerStatement(c.name, c.ids.flatMap((id) => invoicesByCustomer.get(id) || []));
   const hasData = withDues.length > 0;
   const customerOptions = [...withDues].sort(compare("NAME"));
 
@@ -210,6 +214,7 @@ export default function CustomerOutstanding() {
                           expanded={expanded}
                           onViewDetails={() => setOpen(expanded ? null : c.id)}
                           onRecordPayment={() => navigate("/accountant/payments/record", { state: { customerId: c.main_id } })}
+                          onDownloadStatement={() => downloadStatement(c)}
                         />
                       </td>
                       <td>
@@ -224,7 +229,13 @@ export default function CustomerOutstanding() {
                         <td />
                         <td colSpan={11}>
                           <div className="ac-expand-box">
-                            <h4>Invoices</h4>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                              <h4>Invoices</h4>
+                              <button type="button" className="ac-btn" onClick={() => downloadStatement(c)}
+                                title="Excel list of this customer's unpaid invoices, to send to the customer">
+                                <FiFileText /> Download Statement
+                              </button>
+                            </div>
                             {list.length ? (
                               // Fixed column widths so every row lines up under its heading.
                               <table className="ac-table" style={{ tableLayout: "fixed", width: "100%" }}>
@@ -300,7 +311,7 @@ export default function CustomerOutstanding() {
 
 // The ⚡ Action menu: the record's payment actions (separate from Reminder and History).
 // The menu is fixed-positioned next to the button, so the table's scroll box never clips it.
-function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment }) {
+function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment, onDownloadStatement }) {
   const [pos, setPos] = useState(null); // { top, left } while open
   const btnRef = useRef(null);
   const menuRef = useRef(null);
@@ -332,7 +343,7 @@ function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment }) 
     if (pos) return setPos(null);
     const r = btnRef.current.getBoundingClientRect();
     const width = 220;
-    const height = 92; // two items
+    const height = 136; // three items
     const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
     const top = r.bottom + 6 + height > window.innerHeight ? Math.max(8, r.top - height - 6) : r.bottom + 6;
     setPos({ top, left });
@@ -349,6 +360,7 @@ function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment }) 
         <div ref={menuRef} className="ac-action-menu" role="menu" style={{ top: pos.top, left: pos.left }}>
           <button type="button" role="menuitem" onClick={run(onViewDetails)}><FiEye /> {expanded ? "Hide Details" : "View Details"}</button>
           <button type="button" role="menuitem" onClick={run(onRecordPayment)}><FiCreditCard /> Record Payment</button>
+          <button type="button" role="menuitem" onClick={run(onDownloadStatement)}><FiFileText /> Download Statement</button>
         </div>
       )}
     </>
