@@ -1422,8 +1422,11 @@ async function loadPendingByPo(db, number = null) {
         value: 0,
         flats: [],
       });
+      for (const k of ["po_source", "po_date", "po_amount"]) {
+        if ((e.header[k] === null || e.header[k] === undefined || e.header[k] === "") && r[k] !== null && r[k] !== undefined && r[k] !== "") e.header[k] = r[k];
+      }
       e.value = round2(e.value + Number(r.value || 0));
-      e.flats.push({ request_id: r.id, property: r.property, flat_number: r.flat_number, bhk: r.bhk, value: Number(r.value || 0), services: services[r.id] || [] });
+      e.flats.push({ request_id: r.id, property: r.property, flat_number: r.flat_number, bhk: r.bhk, value: Number(r.value || 0), po_amount: r.po_amount === null ? null : Number(r.po_amount), services: services[r.id] || [] });
     }
     return map;
   } catch (err) {
@@ -1575,9 +1578,13 @@ async function listPos({ allStatuses = false } = {}) {
       po_date: header?.po_date ?? null,
       properties: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.property).filter(Boolean))],
       flats: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.flat_number).filter(Boolean))],
+      flat_list: [...new Map([...services, ...(pending?.flats || [])].filter((s) => s.flat_number)
+        .map((s) => [`${String(s.property || "").trim().toLowerCase()}|${String(s.flat_number).trim().toUpperCase()}`, { property: s.property, flat_number: s.flat_number }])).values()],
       updated_at: header?.updated_at ?? null,
       totals: billingTotals(poAmount, services, pending?.value || 0, invoicedBy.get(String(poNo || "").trim().toLowerCase()) || 0),
       pending_flats: pending?.flats.length || 0,
+      // The different PO amounts typed on this PO's pending flats (more than one = the flats disagree).
+      pending_amounts: [...new Set((pending?.flats || []).map((f) => f.po_amount).filter((v) => v !== null && v !== undefined))],
       // How far the work has got: services done vs assigned (PO tab).
       completed: services.filter((s) => s.status === "COMPLETED").length,
     };
@@ -1633,7 +1640,25 @@ async function getDashboard(req, res) {
       const names = new Set(data.properties.map((p) => p.property));
       pos = pos.filter((p) => (p.properties || []).some((n) => names.has(n)));
     }
+    // A chosen period takes the POs dated in it: the PO date (YYYY-MM-DD), else the day it was entered.
+    const { from: poFrom, to: poTo } = data.filters;
+    const dayOf = (p) => {
+      if (p.po_date) return String(p.po_date).slice(0, 10);
+      const d = p.updated_at ? new Date(p.updated_at) : null;
+      return d && !Number.isNaN(d.getTime()) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null;
+    };
+    if (poFrom || poTo) {
+      pos = pos.filter((p) => { const d = dayOf(p); return d && (!poFrom || d >= poFrom) && (!poTo || d <= poTo); });
+    }
     const alerts = [];
+    // One flat = one PO: a PO number on more than one flat is flagged (often a typo in the sheet).
+    for (const p of pos) {
+      if ((p.flat_list || []).length > 1) {
+        const twoProps = new Set(p.flat_list.map((f) => String(f.property || "").toLowerCase())).size > 1;
+        const flats = p.flat_list.map((f) => (twoProps ? `${f.flat_number} (${f.property || "—"})` : f.flat_number));
+        alerts.push({ po_number: p.po_number, kind: "SHARED", properties: p.properties, flats, amounts: p.pending_amounts || [], po_amount: p.totals.po_amount });
+      }
+    }
     for (const p of pos) {
       const amount = p.totals.po_amount;
       if (amount === null || amount === undefined) {
@@ -1644,7 +1669,7 @@ async function getDashboard(req, res) {
       if (balance <= 0.5) alerts.push({ po_number: p.po_number, kind: balance < -0.5 ? "OVER" : "USED_UP", properties: p.properties, po_amount: amount, invoiced: p.totals.invoiced, balance });
       else if (balance < amount * 0.1) alerts.push({ po_number: p.po_number, kind: "NEARLY_USED", properties: p.properties, po_amount: amount, invoiced: p.totals.invoiced, balance });
     }
-    const order = { OVER: 0, USED_UP: 1, NEARLY_USED: 2, NO_AMOUNT: 3 };
+    const order = { OVER: 0, USED_UP: 1, SHARED: 2, NEARLY_USED: 3, NO_AMOUNT: 4 };
     alerts.sort((a, b) => order[a.kind] - order[b.kind] || String(a.po_number).localeCompare(String(b.po_number)));
     // Every PO with its money (all incl. GST): amount, invoiced, on the PO but not invoiced yet
     // (services on it + pending flats, with GST, less what is invoiced), balance (amount - invoiced)
@@ -1681,7 +1706,7 @@ async function getDashboard(req, res) {
       nearly: poList.filter((p) => p.state === "NEARLY_USED").length,
       over_committed: poList.filter((p) => p.state === "OVER_COMMITTED").length,
     };
-    res.json({ ...data, pos: { count: pos.length, value: summary.po_amount, alerts, summary, list: poList } });
+    res.json({ ...data, pos: { count: pos.length, value: summary.po_amount, by_po_date: Boolean(poFrom || poTo), alerts, summary, list: poList } });
   } catch (err) {
     sendBillingError(res, err, "Failed to load the dashboard");
   }

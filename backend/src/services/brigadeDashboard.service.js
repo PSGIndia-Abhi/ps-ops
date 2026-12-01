@@ -32,6 +32,8 @@ function priceOf(row) {
 function blank(companyId, name) {
   return {
     company_id: companyId, property: name || "—", flats: new Set(),
+    // a flat is one project: flat -> { done: every service completed, noPo: a service has no PO }
+    flatState: new Map(),
     booked: 0, open: 0, in_progress: 0, completed: 0, completed_value: 0,
     no_po: 0, no_po_completed: 0, no_po_completed_value: 0,
     on_po: 0, on_po_value: 0, ready: 0, ready_value: 0, invoiced_services: 0, invoiced_value: 0,
@@ -110,7 +112,12 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
     if (!byMonth.has(ym)) byMonth.set(ym, month0());
     const bm = byMonth.get(ym);
     bm.booked += 1;
-    p.flats.add(j.flat_number);
+    const flatKey = String(j.flat_number || "").trim().toUpperCase();
+    p.flats.add(flatKey);
+    const fs = p.flatState.get(flatKey) || { done: true, noPo: false };
+    if (!done) fs.done = false;
+    if (!j.po_number) fs.noPo = true;
+    p.flatState.set(flatKey, fs);
     p.booked += 1;
     const sv = mix.get(j.sub_service) || { service: j.sub_service, count: 0, completed: 0, value: 0 };
     sv.count += 1;
@@ -206,7 +213,16 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
 
   const rows = [...props.values()]
     .map((p) => {
-      const out = { ...p, flats: p.flats.size };
+      const { flatState, ...rest } = p;
+      const states = [...flatState.values()];
+      const out = {
+        ...rest,
+        flats: p.flats.size,
+        completed_flats: states.filter((f) => f.done).length,
+        no_po_flats: states.filter((f) => f.noPo).length,
+        no_po_completed_flats: states.filter((f) => f.noPo && f.done).length,
+        projects: p.flats.size + p.pending_flats,
+      };
       for (const k of ["completed_value", "no_po_completed_value", "on_po_value", "ready_value", "invoiced_value", "invoiced", "collected", "outstanding", "overdue", "pending_value"]) out[k] = round2(out[k]);
       return out;
     })
@@ -215,7 +231,7 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
 
   const sum = (k) => round2(rows.reduce((t, r) => t + (Number(r[k]) || 0), 0));
   const totals = Object.fromEntries(
-    ["flats", "booked", "open", "in_progress", "completed", "completed_value", "no_po", "no_po_completed", "no_po_completed_value",
+    ["flats", "completed_flats", "no_po_flats", "no_po_completed_flats", "projects", "booked", "open", "in_progress", "completed", "completed_value", "no_po", "no_po_completed", "no_po_completed_value",
       "on_po", "on_po_value", "ready", "ready_value", "invoiced_services", "invoiced_value", "invoices", "invoiced", "collected", "outstanding",
       "overdue", "overdue_count", "pending_flats", "pending_value"].map((k) => [k, sum(k)])
   );

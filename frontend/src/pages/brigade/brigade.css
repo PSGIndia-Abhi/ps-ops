@@ -4242,6 +4242,9 @@
 
 /* bento */
 .bdz-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; transition: opacity .2s; }
+.bdz-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1200px) { .bdz-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bdz-tiles { grid-template-columns: 1fr; } }
 .bdz-grid .span-3 { grid-column: span 3; } .bdz-grid .span-4 { grid-column: span 4; } .bdz-grid .span-8 { grid-column: span 8; } .bdz-grid .span-12 { grid-column: span 12; }
 @media (max-width: 1200px) { .bdz-grid .span-3 { grid-column: span 6; } .bdz-grid .span-4, .bdz-grid .span-8 { grid-column: span 12; } .bdz-hero-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bdz-ring-kpi { grid-column: span 2; } }
 @media (max-width: 640px) { .bdz-grid .span-3 { grid-column: span 12; } .bdz-hero { padding: 18px; } .bdz-hero-kpis { grid-template-columns: 1fr; } .bdz-ring-kpi { grid-column: auto; } .bdz-filters { justify-content: flex-start; } }
@@ -4408,8 +4411,9 @@
 
 /* ================= Brigade Services without PO (bnp) ================= */
 .bnp-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@media (max-width: 1100px) { .bnp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .bnp-kpis { grid-template-columns: 1fr; } }
+.bnp-kpis.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .bnp-kpis, .bnp-kpis.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .bnp-kpis, .bnp-kpis.three { grid-template-columns: 1fr; } }
 
 .bnp-done { display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin-bottom: 16px; border-radius: 16px; background: #fff; border: 1px solid #bbf0d6; box-shadow: 0 10px 26px -18px rgba(18, 146, 95, .6); }
 .bnp-done-icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: linear-gradient(135deg, #1baf7a, #12925f); color: #fff; font-weight: 800; }
@@ -4466,6 +4470,19 @@
 .bnp-date { white-space: nowrap; color: #475569 !important; }
 .bnp-price { font-weight: 800; white-space: nowrap; }
 .bnp-noprice { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #fef2f2; color: #b91c1c; }
+.bnp-price .bnp-noprice { display: inline-block; margin-top: 4px; }
+.bnp-svc-count { display: block; font-size: 11.5px; font-weight: 600; color: #94a3b8; }
+.bnp-th-note { font-size: 10.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #94a3b8; }
+.bnp-svcs { display: flex; flex-wrap: wrap; gap: 6px; max-width: 420px; }
+.bnp-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #f1f5f9; color: #334155; }
+.bnp-chip i { width: 7px; height: 7px; border-radius: 50%; }
+.bnp-chip.done i { background: #12925f; }
+.bnp-chip.open i { background: #e8772e; }
+.bgn-flat { border-bottom: 1px solid #eef2f7; padding-bottom: 6px; margin-bottom: 6px; }
+.bgn-flat:last-child { border-bottom: 0; margin-bottom: 0; }
+.bgn-flat-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 2px; }
+.bgn-flat-head strong { font-size: 13.5px; color: #0f172a; }
+.bgn-flat-head small { font-size: 12px; color: #94a3b8; text-transform: capitalize; }
 .bnp-muted { color: #cbd5e1; }
 
 .bnp-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 48px 16px; text-align: center; }
@@ -4677,6 +4694,7 @@
 .bdz-tile.orange { --g1: #b45309; --g2: #f59e0b; }
 .bdz-tile.aqua { --g1: #0f766e; --g2: #14b8a6; }
 .bdz-tile.violet { --g1: #3730a3; --g2: #6366f1; }
+.bdz-tile.sky { --g1: #075985; --g2: #0ea5e9; }
 .bdz-tile > * { position: relative; z-index: 1; }
 .bdz-tile .bdz-tile-icon { background: rgba(255, 255, 255, .18); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); }
 .bdz-tile .bdz-tile-label { color: rgba(255, 255, 255, .92); }

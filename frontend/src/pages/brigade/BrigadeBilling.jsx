@@ -116,10 +116,9 @@ function PoList({ onOpen, inBilling }) {
           </div>
         </div>
         {loading ? (
-          <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
+          <div className="bdz-hero-kpis bnp-kpis three">{[0, 1, 2].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
-          <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat aqua"><span>Ready to invoice</span><b title={formatInr(summary.ready)}>{shortInr(summary.ready)}</b><em>{counts.ready} PO{counts.ready === 1 ? "" : "s"} with completed work · incl. GST</em></div>
+          <div className="bdz-hero-kpis bnp-kpis three">
             <div className="bdz-hstat blue"><span>Invoiced</span><b title={formatInr(summary.invoiced)}>{shortInr(summary.invoiced)}</b><em>{overallPct}% of PO value</em></div>
             <div className="bdz-hstat"><span>Total PO value</span><b title={formatInr(summary.value)}>{shortInr(summary.value)}</b><em>{pos.length} POs{counts.none ? ` · ${counts.none} without amount` : ""}</em></div>
             <div className={`bdz-hstat ${summary.balance < 0 || summary.over ? "red" : ""}`}><span>Balance</span><b title={formatInr(summary.balance)}>{shortInr(summary.balance)}</b><em>{summary.over ? `${summary.over} PO${summary.over === 1 ? "" : "s"} over the PO amount` : "No PO over its amount"}</em></div>

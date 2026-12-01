@@ -5,20 +5,50 @@ import { SearchIcon } from "./PoSheet";
 import "./brigade.css";
 import BrigadePager from "./BrigadePager";
 
-const PAGE_SIZE = 25; // services a page
+const PAGE_SIZE = 25; // flats a page
 
 // Services without PO (/brigade/no-po): every Brigade service that is not under any PO yet (booked
-// before the client's PO came). Filter by property, flat and status, tick services and "Add to PO":
-// an existing PO (its details are kept) or a new one (number, date, amount, source, optional copy).
-// Each ticked service's price on the PO starts at its booked price and can be changed. Adding is never
-// blocked; a PO whose services would come to more than its amount gets a warning (invoices on a PO are
-// still blocked over its amount).
+// before the client's PO came), grouped by flat - one flat is one project and gets one PO, so a flat
+// is listed (and ticked) once with all its services. Filter by property, status and search, tick flats
+// and "Add to PO": an existing PO (its details are kept) or a new one (number, date, amount, source,
+// optional copy). Each service's price on the PO starts at its booked price and can be changed. Adding
+// is never blocked; a PO whose services would come to more than its amount gets a warning (invoices on
+// a PO are still blocked over its amount). Prices in the table are excl. GST; the cards show incl. GST.
 
 const STATUS_TABS = [
   { key: "all", label: "All" },
   { key: "done", label: "Completed" },
   { key: "open", label: "Not done yet" },
 ];
+
+const flatKeyOf = (r) => `${r.company_id || r.property || ""}|${String(r.flat_number || "").trim().toUpperCase()}`;
+
+/** The services grouped into flats: { key, property, flat_number, bhk, services, doneCount, done, value, noPrice, first, last }. */
+function groupByFlat(rows) {
+  const map = new Map();
+  for (const r of rows) {
+    const key = flatKeyOf(r);
+    if (!map.has(key)) map.set(key, { key, property: r.property, flat_number: r.flat_number, bhk: r.bhk, services: [] });
+    const f = map.get(key);
+    if (!f.bhk && r.bhk) f.bhk = r.bhk;
+    f.services.push(r);
+  }
+  return [...map.values()].map((f) => {
+    const doneCount = f.services.filter((r) => r.status === "COMPLETED").length;
+    const dates = f.services.map((r) => r.start_date).filter(Boolean).sort();
+    return {
+      ...f,
+      doneCount,
+      done: doneCount === f.services.length,
+      value: round2(f.services.reduce((t, r) => t + (Number(r.amount) || 0), 0)),
+      noPrice: f.services.some((r) => r.amount === null || r.amount === undefined),
+      first: dates[0] || null,
+      last: dates[dates.length - 1] || null,
+    };
+  });
+}
+
+const plural = (n, one, many) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
 
 export default function BrigadeNoPo() {
   const navigate = useNavigate();
@@ -28,11 +58,11 @@ export default function BrigadeNoPo() {
   const [property, setProperty] = useState("");
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("all");
-  // 25 services a page; a new property, status tab or search starts again on page 1
+  // 25 flats a page; a new property, status tab or search starts again on page 1
   const [page, setPage] = useState(1);
-  const [picked, setPicked] = useState(() => new Set());
+  const [picked, setPicked] = useState(() => new Set()); // flat keys
   const [adding, setAdding] = useState(false);
-  const [done, setDone] = useState(null); // { po_number, count }
+  const [done, setDone] = useState(null); // { po_number, count, flats }
 
   // Loads the list (loading starts true; a reload after adding keeps the old rows until the new ones come).
   const load = useCallback(() => (
@@ -43,35 +73,38 @@ export default function BrigadeNoPo() {
   ), []);
   useEffect(() => { load(); }, [load]);
 
+  const flats = useMemo(() => groupByFlat(rows), [rows]);
   const properties = useMemo(() => [...new Set(rows.map((r) => r.property).filter(Boolean))].sort(), [rows]);
   const term = query.trim().toLowerCase();
-  const inScope = rows.filter((r) => (!property || r.property === property) && (!term || [r.flat_number, r.sub_service, r.code, r.bhk].some((v) => String(v || "").toLowerCase().includes(term))));
-  const counts = { all: inScope.length, done: inScope.filter((r) => r.status === "COMPLETED").length, open: inScope.filter((r) => r.status !== "COMPLETED").length };
-  const shown = inScope.filter((r) => tab === "all" || (tab === "done" ? r.status === "COMPLETED" : r.status !== "COMPLETED"));
-  const value = (list) => round2(list.reduce((t, r) => t + (Number(r.amount) || 0), 0));
-  const pickedRows = rows.filter((r) => picked.has(r.job_id));
+  const inScope = flats.filter((f) => (!property || f.property === property)
+    && (!term || [f.flat_number, f.bhk, ...f.services.flatMap((r) => [r.sub_service, r.code])].some((v) => String(v || "").toLowerCase().includes(term))));
+  const counts = { all: inScope.length, done: inScope.filter((f) => f.done).length, open: inScope.filter((f) => !f.done).length };
+  const shown = inScope.filter((f) => tab === "all" || (tab === "done" ? f.done : !f.done));
+  const value = (list) => round2(list.reduce((t, f) => t + (Number(f.value) || 0), 0));
+  const pickedFlats = flats.filter((f) => picked.has(f.key));
+  const pickedRows = pickedFlats.flatMap((f) => f.services);
   const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
   const at = Math.min(page, pages);
   const from = (at - 1) * PAGE_SIZE;
   const pageRows = shown.slice(from, from + PAGE_SIZE);
-  // the header tick: every service on this page
-  const allShownPicked = pageRows.length > 0 && pageRows.every((r) => picked.has(r.job_id));
+  // the header tick: every flat on this page
+  const allShownPicked = pageRows.length > 0 && pageRows.every((f) => picked.has(f.key));
 
-  function toggle(id) {
-    setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  function toggle(key) {
+    setPicked((p) => { const n = new Set(p); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   }
   function toggleShown() {
     setPicked((p) => {
       const n = new Set(p);
-      if (allShownPicked) pageRows.forEach((r) => n.delete(r.job_id));
-      else pageRows.forEach((r) => n.add(r.job_id));
+      if (allShownPicked) pageRows.forEach((f) => n.delete(f.key));
+      else pageRows.forEach((f) => n.add(f.key));
       return n;
     });
   }
 
-  const doneCount = rows.filter((r) => r.status === "COMPLETED").length;
-  const doneValue = value(rows.filter((r) => r.status === "COMPLETED"));
-  const byProperty = properties.map((p) => ({ name: p, count: rows.filter((r) => r.property === p).length }));
+  const doneFlats = flats.filter((f) => f.done);
+  const openFlats = flats.length - doneFlats.length;
+  const byProperty = properties.map((p) => ({ name: p, count: flats.filter((f) => f.property === p).length }));
 
   return (
     <div className="bg-page bdz bnp">
@@ -80,17 +113,17 @@ export default function BrigadeNoPo() {
           <div>
             <span className="bdz-eyebrow">Brigade · Purchase orders</span>
             <h1>Services without PO</h1>
-            <p>Booked before the client&apos;s PO came. Tick them and add them to a PO, then they can be invoiced.</p>
+            <p>Booked before the client&apos;s PO came. One flat is one project and gets one PO: tick the flats and add them to a PO, then they can be invoiced.</p>
           </div>
         </div>
         {loading && !rows.length ? (
           <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
           <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat red"><span>Waiting for a PO</span><b>{rows.length.toLocaleString("en-IN")}</b><em>{properties.length} propert{properties.length === 1 ? "y" : "ies"}</em></div>
-            <div className="bdz-hstat aqua"><span>Completed · can bill once on a PO</span><b>{doneCount.toLocaleString("en-IN")}</b><em>{formatInr(gstOn(doneValue).total)} incl. GST</em></div>
-            <div className="bdz-hstat"><span>Not done yet</span><b>{(rows.length - doneCount).toLocaleString("en-IN")}</b><em>Booked or in progress</em></div>
-            <div className="bdz-hstat blue"><span>Total value</span><b title={formatInr(gstOn(value(rows)).total)}>{shortInr(gstOn(value(rows)).total)}</b><em>incl. GST · at booked prices</em></div>
+            <div className="bdz-hstat red"><span>Flats waiting for a PO</span><b>{flats.length.toLocaleString("en-IN")}</b><em>{plural(rows.length, "service", "services")} · {plural(properties.length, "property", "properties")}</em></div>
+            <div className="bdz-hstat aqua"><span>Completed flats · can bill once on a PO</span><b>{doneFlats.length.toLocaleString("en-IN")}</b><em>{formatInr(gstOn(value(doneFlats)).total)} incl. GST</em></div>
+            <div className="bdz-hstat"><span>Flats not done yet</span><b>{openFlats.toLocaleString("en-IN")}</b><em>A service booked or in progress</em></div>
+            <div className="bdz-hstat blue"><span>Total value</span><b title={formatInr(gstOn(value(flats)).total)}>{shortInr(gstOn(value(flats)).total)}</b><em>incl. GST · at booked prices</em></div>
           </div>
         )}
       </section>
@@ -100,7 +133,7 @@ export default function BrigadeNoPo() {
         <div className="bnp-done" role="status">
           <span className="bnp-done-icon" aria-hidden="true">✓</span>
           <div>
-            <strong>{done.count} service{done.count === 1 ? "" : "s"} added to PO {done.po_number}</strong>
+            <strong>{plural(done.flats, "flat", "flats")} ({plural(done.count, "service", "services")}) added to PO {done.po_number}</strong>
             <span>They are no longer in this list.</span>
           </div>
           <button type="button" className="bnp-done-open" onClick={() => navigate(`/brigade/pos?po=${encodeURIComponent(done.po_number)}`)}>Open the PO →</button>
@@ -112,7 +145,7 @@ export default function BrigadeNoPo() {
         {byProperty.length > 1 && (
           <div className="bnp-props" role="radiogroup" aria-label="Property">
             <button type="button" role="radio" aria-checked={!property} className={!property ? "on" : ""} onClick={() => { setProperty(""); setPage(1); }}>
-              All properties <span>{rows.length}</span>
+              All properties <span>{flats.length}</span>
             </button>
             {byProperty.map((p) => (
               <button key={p.name} type="button" role="radio" aria-checked={property === p.name} className={property === p.name ? "on" : ""} onClick={() => { setProperty(property === p.name ? "" : p.name); setPage(1); }}>
@@ -132,53 +165,74 @@ export default function BrigadeNoPo() {
           </div>
           <div className="bnp-search">
             <SearchIcon />
-            <input value={query} maxLength={100} placeholder="Flat, service or job code" aria-label="Search services" onChange={(e) => { setQuery(e.target.value); setPage(1); }} autoComplete="off" />
+            <input value={query} maxLength={100} placeholder="Flat, service or job code" aria-label="Search flats" onChange={(e) => { setQuery(e.target.value); setPage(1); }} autoComplete="off" />
           </div>
         </div>
 
         {loading ? (
-          <div className="bpm-skel-grid" role="status" aria-label="Loading services">
+          <div className="bpm-skel-grid" role="status" aria-label="Loading flats">
             {Array.from({ length: 7 }).map((_, i) => <span key={i} className="bdz-skel" style={{ height: 56, borderRadius: 12 }} />)}
           </div>
         ) : !rows.length ? (
           <div className="bnp-empty">
             <span aria-hidden="true">✓</span>
-            <strong>Every service is on a PO</strong>
+            <strong>Every flat is on a PO</strong>
             <p>Nothing is waiting for a PO.</p>
           </div>
         ) : !shown.length ? (
-          <div className="bnp-empty muted"><strong>No matching services</strong><p>Try another property, status or search.</p></div>
+          <div className="bnp-empty muted"><strong>No matching flats</strong><p>Try another property, status or search.</p></div>
         ) : (
           <div className="bnp-scroll">
             <table className="bnp-table">
               <thead>
                 <tr>
-                  <th className="bnp-check"><input type="checkbox" checked={allShownPicked} onChange={toggleShown} aria-label="Tick every service on this page" /></th>
+                  <th className="bnp-check"><input type="checkbox" checked={allShownPicked} onChange={toggleShown} aria-label="Tick every flat on this page" /></th>
                   <th>Property · flat</th>
-                  <th>Service</th>
+                  <th>Services</th>
                   <th>Status</th>
                   <th>Date</th>
-                  <th className="num">Booked price</th>
+                  <th className="num">Booked value <small className="bnp-th-note">excl. GST</small></th>
                 </tr>
               </thead>
               <tbody>
-                {pageRows.map((r) => (
-                  <tr key={r.job_id} className={picked.has(r.job_id) ? "picked" : ""} onClick={() => toggle(r.job_id)}>
-                    <td className="bnp-check" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" checked={picked.has(r.job_id)} onChange={() => toggle(r.job_id)} aria-label={`Tick ${r.sub_service}, flat ${r.flat_number}`} />
-                    </td>
-                    <td>
-                      <div className="bnp-who">
-                        <span className="bnp-avatar" aria-hidden="true">{initials(r.property)}</span>
-                        <span><strong>Flat {r.flat_number}{r.bhk ? <em> · {r.bhk}</em> : null}</strong><small>{r.property || "—"}</small></span>
-                      </div>
-                    </td>
-                    <td><strong className="bnp-svc">{r.sub_service}</strong><small className="bnp-code">{r.code}</small></td>
-                    <td><span className={`bnp-status ${r.status === "COMPLETED" ? "done" : "open"}`}><i aria-hidden="true" />{statusLabel(r.status)}</span></td>
-                    <td className="bnp-date">{r.start_date ? formatDate(r.start_date) : <span className="bnp-muted">—</span>}</td>
-                    <td className="num bnp-price">{r.amount === null || r.amount === undefined ? <span className="bnp-noprice">No price</span> : formatInr(r.amount)}</td>
-                  </tr>
-                ))}
+                {pageRows.map((f) => {
+                  const firstDay = f.first ? formatDate(f.first) : "";
+                  const lastDay = f.last ? formatDate(f.last) : "";
+                  return (
+                    <tr key={f.key} className={picked.has(f.key) ? "picked" : ""} onClick={() => toggle(f.key)}>
+                      <td className="bnp-check" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" checked={picked.has(f.key)} onChange={() => toggle(f.key)} aria-label={`Tick flat ${f.flat_number}, ${f.property}`} />
+                      </td>
+                      <td>
+                        <div className="bnp-who">
+                          <span className="bnp-avatar" aria-hidden="true">{initials(f.property)}</span>
+                          <span><strong>Flat {f.flat_number}{f.bhk ? <em> · {f.bhk}</em> : null}</strong><small>{f.property || "—"}</small></span>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="bnp-svcs">
+                          {f.services.map((r) => (
+                            <span key={r.job_id} className={`bnp-chip ${r.status === "COMPLETED" ? "done" : "open"}`}
+                              title={`${r.sub_service} · ${r.code} · ${statusLabel(r.status)} · ${r.amount === null || r.amount === undefined ? "no price" : formatInr(r.amount)}`}>
+                              <i aria-hidden="true" />{r.sub_service}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`bnp-status ${f.done ? "done" : "open"}`}><i aria-hidden="true" />
+                          {f.done ? (f.services.length === 1 ? "Completed" : "All completed") : `${f.doneCount} of ${f.services.length} done`}
+                        </span>
+                      </td>
+                      <td className="bnp-date">{!lastDay ? <span className="bnp-muted">—</span> : firstDay && firstDay !== lastDay ? `${firstDay} – ${lastDay}` : lastDay}</td>
+                      <td className="num bnp-price">
+                        {formatInr(f.value)}
+                        <small className="bnp-svc-count">{plural(f.services.length, "service", "services")}</small>
+                        {f.noPrice && <span className="bnp-noprice">Price missing</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -186,12 +240,12 @@ export default function BrigadeNoPo() {
         <BrigadePager total={shown.length} page={at} size={PAGE_SIZE} onPage={setPage} />
       </section>
 
-      {pickedRows.length > 0 && (
-        <div className="bnp-bar" role="region" aria-label="Selected services">
-          <span className="bnp-bar-count">{pickedRows.length}</span>
+      {pickedFlats.length > 0 && (
+        <div className="bnp-bar" role="region" aria-label="Selected flats">
+          <span className="bnp-bar-count">{pickedFlats.length}</span>
           <div>
-            <strong>service{pickedRows.length === 1 ? "" : "s"} selected</strong>
-            <span>{formatInr(gstOn(value(pickedRows)).total)} incl. GST · {[...new Set(pickedRows.map((r) => r.property))].join(", ")}</span>
+            <strong>flat{pickedFlats.length === 1 ? "" : "s"} selected · {plural(pickedRows.length, "service", "services")}</strong>
+            <span>{formatInr(gstOn(value(pickedFlats)).total)} incl. GST · {[...new Set(pickedFlats.map((f) => f.property))].join(", ")}</span>
           </div>
           <button type="button" className="bnp-bar-clear" onClick={() => setPicked(new Set())}>Clear</button>
           <button type="button" className="bnp-bar-go" onClick={() => setAdding(true)}>Add to PO →</button>
@@ -205,7 +259,7 @@ export default function BrigadeNoPo() {
           onDone={(poNumber, count) => {
             setAdding(false);
             setPicked(new Set());
-            setDone({ po_number: poNumber, count });
+            setDone({ po_number: poNumber, count, flats: pickedFlats.length });
             load();
           }}
         />
@@ -242,6 +296,8 @@ function AddToPoDialog({ services, onClose, onDone }) {
   }, [onClose, saving]);
 
   const lines = services.map((s) => ({ ...s, price: toNumber(prices[s.job_id]) }));
+  const flatGroups = groupByFlat(services);
+  const flatCount = flatGroups.length;
   const missing = lines.filter((l) => l.price === null || l.price < 0);
   const addValue = round2(lines.reduce((t, l) => t + (l.price || 0), 0));
   const addIncl = gstOn(addValue).total;
@@ -297,7 +353,7 @@ function AddToPoDialog({ services, onClose, onDone }) {
       <div className="bgn-dialog" role="dialog" aria-modal="true" aria-labelledby="bgn-title">
         <header className="bgn-dialog-head">
           <div>
-            <h3 id="bgn-title">Add {services.length} service{services.length === 1 ? "" : "s"} to a PO</h3>
+            <h3 id="bgn-title">Add {flatCount} flat{flatCount === 1 ? "" : "s"} ({services.length} service{services.length === 1 ? "" : "s"}) to a PO</h3>
             <p>{formatInr(addIncl)} incl. GST · {[...new Set(services.map((s) => s.property))].join(", ")}</p>
           </div>
           <button type="button" className="bgb-btn-ghost" onClick={onClose} disabled={saving}>Close</button>
@@ -342,10 +398,15 @@ function AddToPoDialog({ services, onClose, onDone }) {
 
           <div className="bgn-lines">
             <div className="bgn-lines-head"><span>Service</span><span className="num">Price on this PO (excl. GST)</span></div>
-            {lines.map((l) => (
-              <div key={l.job_id} className="bgn-line">
-                <span><strong>{l.sub_service}</strong><small>{l.property} · Flat {l.flat_number} · {statusLabel(l.status)}</small></span>
-                <input type="number" min="0" step="0.01" value={prices[l.job_id]} onChange={(e) => setPrices({ ...prices, [l.job_id]: e.target.value })} aria-label={`Price for ${l.sub_service}, flat ${l.flat_number}`} />
+            {flatGroups.map((f) => (
+              <div key={f.key} className="bgn-flat">
+                <div className="bgn-flat-head"><strong>Flat {f.flat_number}{f.bhk ? ` · ${f.bhk}` : ""}</strong><small>{f.property}</small></div>
+                {f.services.map((l) => (
+                  <div key={l.job_id} className="bgn-line">
+                    <span><strong>{l.sub_service}</strong><small>{l.code} · {statusLabel(l.status)}</small></span>
+                    <input type="number" min="0" step="0.01" value={prices[l.job_id]} onChange={(e) => setPrices({ ...prices, [l.job_id]: e.target.value })} aria-label={`Price for ${l.sub_service}, flat ${l.flat_number}`} />
+                  </div>
+                ))}
               </div>
             ))}
           </div>
