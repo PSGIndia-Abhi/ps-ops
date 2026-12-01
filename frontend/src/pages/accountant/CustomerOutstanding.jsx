@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiZap } from "react-icons/fi";
+import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiX, FiZap } from "react-icons/fi";
 import CustomerReminderPanel from "../../components/accountant/CustomerReminderPanel";
 import MultiSelect from "../../components/accountant/MultiSelect";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
 import { money } from "./format";
-import { byDue, customerGroups, daysOverdue, groupByCustomer, showDate, sortGroups, useAccountantData, usePaged } from "./data";
+import { BUCKETS, bucketKeyOf, byDue, customerGroups, daysOverdue, groupByCustomer, showDate, sortGroups, useAccountantData, usePaged } from "./data";
 import { showDue } from "./followups";
 import { exportCsv } from "./exportCsv";
 
@@ -33,9 +33,13 @@ function compare(sort) {
 
 export default function CustomerOutstanding() {
   const navigate = useNavigate();
-  const [picked, setPicked] = useState([]); // customer ids as strings; [] = all
-  const [groups, setGroups] = useState([]); // [] = all groups
   const location = useLocation();
+  // Clicking a customer on a dashboard bucket card opens this page on just that customer (row expanded).
+  const [picked, setPicked] = useState(location.state?.customer ? [String(location.state.customer)] : []); // customer ids as strings; [] = all
+  const [groups, setGroups] = useState([]); // [] = all groups
+  // "View all" on a dashboard bucket card opens this page filtered to that aging bucket (b1/b2/b3).
+  const [bucketKey, setBucketKey] = useState(location.state?.bucket || "");
+  const bucket = BUCKETS.find((b) => b.key === bucketKey) || null;
   const { invoices, payments, followUps, loading, error, reminderError, reload } = useAccountantData();
   // Every invoice of each customer (paid ones too, cancelled left out), by due date, for the expanded row.
   const invoicesByCustomer = useMemo(() => {
@@ -54,18 +58,34 @@ export default function CustomerOutstanding() {
   const [view, setView] = useState("");
   const [sort, setSort] = useState("OUTSTANDING");
   const [minAmount, setMinAmount] = useState("");
-  const [open, setOpen] = useState(null); // id of the expanded row
+  const [open, setOpen] = useState(location.state?.customer || null); // id of the expanded row
 
-  const customers = useMemo(() => groupByCustomer(invoices, payments), [invoices, payments]);
-  const withDues = useMemo(() => customers.filter((c) => c.outstanding > 0), [customers]);
-  // Each customer's next open follow-up (their own, or one on any of their invoices), soonest first.
-  const nextFollowUp = useMemo(() => {
+  // Customer records that share a display name are one row (same as Record Payment), e.g. one
+  // record per outlet or floor. c.ids lists the records in the row.
+  const customers = useMemo(() => groupByCustomer(invoices, payments, { byName: true }), [invoices, payments]);
+  // With a bucket chosen the whole page is built from only that bucket's unpaid invoices, so every
+  // column, card, total and sort counts just those (e.g. B3 shows only invoices 0–30 days past due).
+  const bucketInvoiceIds = useMemo(() => (bucket
+    ? new Set(invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && bucketKeyOf(i.due_date) === bucket.key).map((i) => i.id))
+    : null), [bucket, invoices]);
+  const scopedCustomers = useMemo(() => (bucketInvoiceIds
+    ? groupByCustomer(invoices.filter((i) => bucketInvoiceIds.has(i.id)), payments, { byName: true })
+    : customers), [bucketInvoiceIds, customers, invoices, payments]);
+  const withDues = useMemo(() => scopedCustomers.filter((c) => c.outstanding > 0), [scopedCustomers]);
+  // Each customer record's next open follow-up (their own, or one on any of their invoices), soonest first.
+  const nextFollowUpOf = useMemo(() => {
     const map = new Map();
     for (const f of followUps.filter((x) => x.active).sort(byDue)) {
       if (f.customer_id && !map.has(f.customer_id)) map.set(f.customer_id, f);
     }
     return map;
   }, [followUps]);
+  // A row's next follow-up: the soonest one over all its customer records.
+  const nextFollowUp = (c) => c.ids.map((id) => nextFollowUpOf.get(id)).filter(Boolean).sort(byDue)[0];
+  // A row's invoices: every invoice of all its customer records, by due date.
+  const rowInvoices = (c) => c.ids.flatMap((id) => invoicesByCustomer.get(id) || [])
+    .filter((i) => !bucketInvoiceIds || bucketInvoiceIds.has(i.id))
+    .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""));
   const hasData = withDues.length > 0;
   const groupOf = useMemo(() => customerGroups(invoices), [invoices]);
   const groupOptions = useMemo(() => sortGroups(withDues.map((c) => groupOf.get(c.id))), [withDues, groupOf]);
@@ -117,7 +137,7 @@ export default function CustomerOutstanding() {
       { header: "Oldest Due", value: (c) => c.oldest_due },
       { header: "Unpaid Invoices", value: (c) => c.unpaid_count },
       { header: "Last Payment", value: (c) => c.last_payment_date },
-      { header: "Next Reminder", value: (c) => { const f = nextFollowUp.get(c.id); return f ? `${f.due_date} ${f.due_time}`.trim() : ""; } },
+      { header: "Next Reminder", value: (c) => { const f = nextFollowUp(c); return f ? `${f.due_date} ${f.due_time}`.trim() : ""; } },
     ], rows);
   }
 
@@ -155,6 +175,13 @@ export default function CustomerOutstanding() {
           <input className="ac-input" type="number" min="0" placeholder="Min. outstanding (₹)" value={minAmount} onChange={(e) => { setMinAmount(e.target.value); setPage(0); }} />
         </div>
 
+        {bucket && (
+          <div className={`ac-bucket-chip ${bucket.tone}`}>
+            <span>Bucket: <strong>{bucket.tag} · {bucket.range}</strong> — all amounts, counts and dates count only invoices in this bucket</span>
+            <button type="button" onClick={() => { setBucketKey(""); setPage(0); }} aria-label="Clear bucket filter" title="Show all customers"><FiX /></button>
+          </div>
+        )}
+
         <div className="ac-table-wrap">
           <table className="ac-table ac-stack">
             <thead>
@@ -170,6 +197,7 @@ export default function CustomerOutstanding() {
               {pageRows.length ? pageRows.map((c) => {
                 const expanded = open === c.id;
                 const d = daysOverdue(c.oldest_due);
+                const list = expanded ? rowInvoices(c) : [];
                 return (
                   <Fragment key={c.id}>
                     <tr>
@@ -182,8 +210,7 @@ export default function CustomerOutstanding() {
                       <td>{c.name}{c.code && <div className="ac-sub">{c.code}</div>}</td>
                       <td className="ac-num">{money(c.total_invoiced)}</td>
                       <td className="ac-num">{money(c.total_paid)}</td>
-                      <td className="ac-num ac-money-red">{money(c.outstanding)}</td>
-                      <td className="ac-num">{Number(c.overdue_amount) > 0 ? money(c.overdue_amount) : "—"}</td>
+                      <td className="ac-num ac-money-red">{money(c.outstanding)}</td>                      <td className="ac-num">{Number(c.overdue_amount) > 0 ? money(c.overdue_amount) : "—"}</td>
                       <td>
                         {showDate(c.oldest_due) || "—"}
                         {d != null && d > 0 && <div className="ac-due-late">{d} day{d > 1 ? "s" : ""} overdue</div>}
@@ -191,14 +218,14 @@ export default function CustomerOutstanding() {
                       <td className="ac-num">{c.unpaid_count}</td>
                       <td>{showDate(c.last_payment_date) || "—"}</td>
                       <td>
-                        <ReminderCell followUp={nextFollowUp.get(c.id)} customerName={c.name} onOpen={() => setPanel({ id: c.id, mode: "reminder" })} />
+                        <ReminderCell followUp={nextFollowUp(c)} customerName={c.name} onOpen={() => setPanel({ id: c.id, mode: "reminder" })} />
                       </td>
                       <td>
                         <ActionMenu
                           customerName={c.name}
                           expanded={expanded}
                           onViewDetails={() => setOpen(expanded ? null : c.id)}
-                          onRecordPayment={() => navigate("/accountant/payments/record", { state: { customerId: c.id } })}
+                          onRecordPayment={() => navigate("/accountant/payments/record", { state: { customerId: c.main_id } })}
                         />
                       </td>
                       <td>
@@ -214,7 +241,7 @@ export default function CustomerOutstanding() {
                         <td colSpan={11}>
                           <div className="ac-expand-box">
                             <h4>Invoices</h4>
-                            {invoicesByCustomer.get(c.id)?.length ? (
+                            {list.length ? (
                               // Fixed column widths so every row lines up under its heading.
                               <table className="ac-table" style={{ tableLayout: "fixed", width: "100%" }}>
                                 <colgroup>
@@ -229,7 +256,7 @@ export default function CustomerOutstanding() {
                                   </tr>
                                 </thead>
                                 <tbody>
-                                  {invoicesByCustomer.get(c.id).map((i) => (
+                                  {list.map((i) => (
                                     <tr key={i.id}>
                                       <td style={{ textAlign: "left" }}>
                                         <button type="button" className="ac-link" style={{ textAlign: "left" }} onClick={() => navigate(`/accountant/invoices/${i.id}`)}>
@@ -261,8 +288,7 @@ export default function CustomerOutstanding() {
                 <td colSpan={2}>Total for all {rows.length} customer{rows.length === 1 ? "" : "s"} shown</td>
                 <td className="ac-num">{money(sum(rows, "total_invoiced"))}</td>
                 <td className="ac-num">{money(sum(rows, "total_paid"))}</td>
-                <td className="ac-num ac-money-red">{money(sum(rows, "outstanding"))}</td>
-                <td className="ac-num">{money(sum(rows, "overdue_amount"))}</td>
+                <td className="ac-num ac-money-red">{money(sum(rows, "outstanding"))}</td>                <td className="ac-num">{money(sum(rows, "overdue_amount"))}</td>
                 <td colSpan={6} />
               </tr>
             </tfoot>

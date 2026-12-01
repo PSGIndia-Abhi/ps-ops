@@ -103,7 +103,7 @@ export function FieldLabel({ text, required }: { text: string; required?: boolea
 }
 
 export function Input({
-  label, required, value, onChangeText, placeholder, multiline, editable = true, keyboardType, maxLength,
+  label, required, value, onChangeText, placeholder, multiline, editable = true, keyboardType, maxLength, right,
 }: {
   label?: string;
   required?: boolean;
@@ -114,21 +114,31 @@ export function Input({
   editable?: boolean;
   keyboardType?: 'default' | 'phone-pad' | 'number-pad';
   maxLength?: number;
+  /** Optional button shown inside the box on the right (e.g. pick from contacts). */
+  right?: React.ReactNode;
 }) {
+  const input = (
+    <TextInput
+      value={value}
+      onChangeText={onChangeText}
+      placeholder={placeholder}
+      placeholderTextColor={colors.textMuted}
+      multiline={multiline}
+      editable={editable}
+      keyboardType={keyboardType}
+      maxLength={maxLength}
+      style={[styles.input, multiline && styles.inputMulti, !editable && styles.inputReadonly, right ? styles.inputWithRight : null]}
+    />
+  );
   return (
     <View style={styles.field}>
       {label ? <FieldLabel text={label} required={required} /> : null}
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
-        multiline={multiline}
-        editable={editable}
-        keyboardType={keyboardType}
-        maxLength={maxLength}
-        style={[styles.input, multiline && styles.inputMulti, !editable && styles.inputReadonly]}
-      />
+      {right ? (
+        <View style={styles.inputWrap}>
+          {input}
+          <View style={styles.inputRight}>{right}</View>
+        </View>
+      ) : input}
     </View>
   );
 }
@@ -478,6 +488,9 @@ const styles = StyleSheet.create({
     minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radii.md, backgroundColor: colors.surface,
     paddingHorizontal: spacing.sm, color: colors.textPrimary, fontSize: 15,
   },
+  inputWrap: { position: 'relative', justifyContent: 'center' },
+  inputWithRight: { paddingRight: 48 },
+  inputRight: { position: 'absolute', right: 8, top: 0, bottom: 0, justifyContent: 'center' },
   inputMulti: { minHeight: 96, paddingTop: spacing.sm, textAlignVertical: 'top' },
   inputReadonly: { backgroundColor: colors.surfaceAlt, color: colors.textMuted },
   select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

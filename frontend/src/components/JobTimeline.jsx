@@ -1,5 +1,22 @@
 import { useState, useEffect, useRef } from "react";
 import "./JobRow.css";
+import "./JobTimeline.css";
+
+// Status codes in history messages read as words ("IN_PROGRESS" -> "In progress"). Display only.
+const STATUS_WORDS = {
+  CREATED: "Created",
+  NOT_STARTED: "Not started",
+  IN_PROGRESS: "In progress",
+  PAUSED: "Paused",
+  COMPLETED: "Completed",
+  CANCELED: "Cancelled",
+  CANCELLED: "Cancelled",
+  SCHEDULED: "Scheduled",
+  AWAITING_APPROVAL: "Awaiting approval",
+  MISSED: "Missed",
+};
+const readableMessage = (text) =>
+  String(text ?? "").replace(/\b(CREATED|NOT_STARTED|IN_PROGRESS|PAUSED|COMPLETED|CANCELL?ED|SCHEDULED|AWAITING_APPROVAL|MISSED)\b/g, (w) => STATUS_WORDS[w] || w);
 import { API_BASE, apiFetch } from "../api";
 import { formatDateTime } from "../utils/date";
 
@@ -224,31 +241,29 @@ async function changeVisibility(itemId, newValue) {
               </div>
 
               <div className="timeline-message">
-                {item.message}
+                {readableMessage(item.message)}
               </div>
               {(role === "admin" || role === "supervisor") && (
-                <div className="timeline-visibility">
-                  <label>
-                    <input
-                      type="radio"
-                      name={`visibility-${item.id}`}
-                      checked={!item.visible_to_client}
-                      onClick={() => changeVisibility(item.id, false)}
-                    />
+                // Who sees this entry - same as the old Internal / Client Visible radios.
+                <div className="timeline-visibility" role="radiogroup" aria-label="Who can see this">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!item.visible_to_client}
+                    className={!item.visible_to_client ? "on" : ""}
+                    onClick={() => item.visible_to_client && changeVisibility(item.id, false)}
+                  >
                     Internal
-                  </label>
-
-                  <label style={{ marginLeft: 12 }}>
-                    <input
-                      type="radio"
-                      name={`visibility-${item.id}`}
-                      checked={item.visible_to_client}
-                      onClick={() => changeVisibility(item.id, true)}
-                    />
-                    Client Visible
-                  </label>
-
-
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!!item.visible_to_client}
+                    className={item.visible_to_client ? "on client" : ""}
+                    onClick={() => !item.visible_to_client && changeVisibility(item.id, true)}
+                  >
+                    Client visible
+                  </button>
                 </div>
               )}
 

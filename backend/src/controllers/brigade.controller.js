@@ -31,6 +31,7 @@ const {
   canOverrideVisit,
 } = require("../services/brigade.service");
 const PERMISSIONS = require("../access/permissions");
+const { brigadeDashboard, dashboardOptions } = require("../services/brigadeDashboard.service");
 
 const FLAT_FORMAT_MESSAGE =
   "Flat number must be one capital letter, a hyphen and 4 digits (e.g. L-0123)";
@@ -1289,8 +1290,8 @@ async function startPhotoUpload(req, res) {
 /* ------------------------------------------------------------------ */
 
 // A service is one job of a Brigade booking. Its PO is the one it was linked
-// to on the Billing page (brigade_po_lines), else the PO typed during booking
-// (brigade_booking_details, read only). Canceled jobs are left out.
+// to on the Billing page (brigade_po_lines -> customer_pos, source BRIGADE), else the PO typed
+// during booking (brigade_booking_details, read only). Canceled jobs are left out.
 const BILLING_PO_OF_JOB = "COALESCE(p.po_number, NULLIF(TRIM(bd.client_po_number), ''))";
 const BILLING_SERVICE_SELECT = `
   SELECT j.id AS job_id, j.code, j.sub_service, j.status, j.start_date, j.booking_id, j.address AS service_address,
@@ -1302,7 +1303,7 @@ const BILLING_SERVICE_SELECT = `
   JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
   LEFT JOIN companies co ON co.id = bd.company_id
   LEFT JOIN brigade_po_lines l ON l.job_id = j.id
-  LEFT JOIN brigade_pos p ON p.id = l.po_id
+  LEFT JOIN customer_pos p ON p.id = l.po_id
   WHERE j.status <> 'CANCELED'
 `;
 const BILLING_SERVICE_ORDER = "ORDER BY co.name ASC, bd.flat_number ASC, j.created_at ASC";
@@ -1369,11 +1370,17 @@ function gstOn(value) {
   return { base, cgst: half, sgst: half, gst: round2(half * 2), total: round2(base + half * 2) };
 }
 
-function billingTotals(poAmount, services, pendingValue = 0) {
+/**
+ * Totals of a PO. The PO amount (incl. GST) is used up only by tax invoices generated on it:
+ * balance = PO amount - invoiced (incl. GST). Services on the PO (assigned / completed) and pending
+ * flats are shown as what is still to come, not taken off the balance.
+ */
+function billingTotals(poAmount, services, pendingValue = 0, invoicedTotal = 0) {
   const billed = round2(services.reduce((sum, s) => sum + (s.amount || 0), 0));
   const booked = round2(services.reduce((sum, s) => sum + (s.booked_price || 0), 0));
   const tax = gstOn(billed);
   const pending = gstOn(pendingValue);
+  const invoiced = round2(invoicedTotal);
   return {
     po_amount: poAmount, // incl. GST
     booked,
@@ -1385,7 +1392,8 @@ function billingTotals(poAmount, services, pendingValue = 0) {
     // Pending flats on this PO, not scheduled yet (PO tab / booking form check).
     pending_value: pending.base,
     pending_incl: pending.total,
-    balance: poAmount === null ? null : round2(poAmount - tax.total),
+    invoiced, // tax invoices generated on this PO, incl. GST
+    balance: poAmount === null ? null : round2(poAmount - invoiced),
     services: services.length,
   };
 }
@@ -1429,8 +1437,11 @@ async function loadInvoicedJobs(db, number) {
   try {
     const [rows] = await db.query(
       `SELECT l.job_id, i.invoice_number
-       FROM brigade_invoice_lines l JOIN brigade_invoices i ON i.id = l.invoice_id
-       WHERE i.po_number = ?
+       FROM billing_invoice_lines l
+       JOIN billing_invoices i ON i.id = l.invoice_id AND i.source = 'BRIGADE' AND i.status = 'ISSUED'
+       JOIN billing_invoice_pos ip ON ip.invoice_id = i.id
+       JOIN customer_pos p ON p.id = ip.po_id AND p.source = 'BRIGADE'
+       WHERE p.brigade_po_key = LOWER(TRIM(?)) AND l.job_id IS NOT NULL
        ORDER BY i.created_at ASC`,
       [number]
     );
@@ -1448,7 +1459,7 @@ const PO_HEADER_COLUMNS = "po_source, DATE_FORMAT(po_date, '%Y-%m-%d') AS po_dat
 // PO details: saved on the Billing page, else from the latest booking with that PO.
 async function loadPoHeader(db, number) {
   const [[saved]] = await db.query(
-    `SELECT id, po_number, ${PO_HEADER_COLUMNS} FROM brigade_pos WHERE po_number = ?`,
+    `SELECT id, po_number, ${PO_HEADER_COLUMNS} FROM customer_pos WHERE source = 'BRIGADE' AND brigade_po_key = LOWER(TRIM(?))`,
     [number]
   );
   if (saved) return { ...saved, header_from: "billing" };
@@ -1465,6 +1476,25 @@ async function loadPoHeader(db, number) {
 
 // One PO: its details, services and totals. Billing sees completed services only; the PO tab
 // passes { allStatuses: true } to see every service assigned to the PO (not canceled).
+/** Invoiced total (incl. GST) per PO number (lower case): Map. Empty before the invoice tables exist. */
+async function loadInvoicedTotals(db, number = null) {
+  try {
+    const [rows] = await db.query(
+      `SELECT p.brigade_po_key AS po, COALESCE(SUM(i.total), 0) AS total
+         FROM billing_invoices i
+         JOIN billing_invoice_pos ip ON ip.invoice_id = i.id
+         JOIN customer_pos p ON p.id = ip.po_id AND p.source = 'BRIGADE'
+        WHERE i.source = 'BRIGADE' AND i.status = 'ISSUED' ${number ? "AND p.brigade_po_key = LOWER(TRIM(?))" : ""}
+        GROUP BY p.brigade_po_key`,
+      number ? [number] : []
+    );
+    return new Map(rows.map((r) => [r.po, Number(r.total) || 0]));
+  } catch (err) {
+    if (err.code === "ER_NO_SUCH_TABLE") return new Map();
+    throw err;
+  }
+}
+
 async function loadBillingPo(db, number, { allStatuses = false } = {}) {
   const header = await loadPoHeader(db, number);
   const [rows] = await db.query(
@@ -1476,8 +1506,10 @@ async function loadBillingPo(db, number, { allStatuses = false } = {}) {
   const pending = (await loadPendingByPo(db, number))[String(number).toLowerCase()] || null;
   const head = header || (pending ? { ...pending.header, header_from: "pending" } : null);
   const poAmount = toAmount(head?.po_amount);
+  const poNo = head?.po_number || rows[0]?.po_number || number;
+  const invoicedTotal = (await loadInvoicedTotals(db, poNo)).get(String(poNo).trim().toLowerCase()) || 0;
   return {
-    po_number: head?.po_number || rows[0]?.po_number || number,
+    po_number: poNo,
     is_new: !head && !services.length,
     header_from: head?.header_from || null, // "billing" | "booking" | "pending" | null
     po_source: head?.po_source ?? null,
@@ -1485,7 +1517,7 @@ async function loadBillingPo(db, number, { allStatuses = false } = {}) {
     po_amount: poAmount,
     services,
     pending_flats: pending?.flats || [],
-    totals: billingTotals(poAmount, services, pending?.value || 0),
+    totals: billingTotals(poAmount, services, pending?.value || 0, invoicedTotal),
   };
 }
 
@@ -1496,11 +1528,11 @@ function sendBillingError(res, err, fallback) {
   return sendError(res, err, fallback);
 }
 
-// Every PO with its totals: from Billing (brigade_pos) and from bookings that typed a PO.
+// Every PO with its totals: saved Brigade POs (customer_pos, source BRIGADE) and bookings that typed a PO.
 // Billing counts completed services only; the PO tab counts every assigned service.
 async function listPos({ allStatuses = false } = {}) {
   const [saved] = await pool.query(
-    `SELECT po_number, ${PO_HEADER_COLUMNS}, updated_at FROM brigade_pos`
+    `SELECT po_number, ${PO_HEADER_COLUMNS}, updated_at FROM customer_pos WHERE source = 'BRIGADE'`
   );
   const [booked] = await pool.query(
     `SELECT TRIM(client_po_number) AS po_number, ${PO_HEADER_COLUMNS}, created_at AS updated_at
@@ -1532,8 +1564,10 @@ async function listPos({ allStatuses = false } = {}) {
     e.pending = p;
   }
 
+  const invoicedBy = await loadInvoicedTotals(pool);
   const list = [...byPo.values()].map(({ header, services, pending }) => {
     const poAmount = toAmount(header?.po_amount);
+    const poNo = header?.po_number || services[0]?.po_number;
     return {
       po_number: header?.po_number || services[0]?.po_number,
       header_from: header?.header_from || null,
@@ -1542,7 +1576,7 @@ async function listPos({ allStatuses = false } = {}) {
       properties: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.property).filter(Boolean))],
       flats: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.flat_number).filter(Boolean))],
       updated_at: header?.updated_at ?? null,
-      totals: billingTotals(poAmount, services, pending?.value || 0),
+      totals: billingTotals(poAmount, services, pending?.value || 0, invoicedBy.get(String(poNo || "").trim().toLowerCase()) || 0),
       pending_flats: pending?.flats.length || 0,
       // How far the work has got: services done vs assigned (PO tab).
       completed: services.filter((s) => s.status === "COMPLETED").length,
@@ -1570,6 +1604,95 @@ async function listAllPos(req, res) {
     res.json(await listPos({ allStatuses: true }));
   } catch (err) {
     sendBillingError(res, err, "Failed to load POs");
+  }
+}
+
+// GET /api/brigade/dashboard?month=YYYY-MM - per property booked -> completed -> on PO -> invoiced -> paid,
+// the totals, and the POs that need attention (used up / over, nearly used up, no amount).
+async function getDashboard(req, res) {
+  try {
+    const q = req.query || {};
+    const month = trimString(q.month);
+    if (month && !/^\d{4}-\d{2}$/.test(month)) throw withStatus("month must be YYYY-MM", 400);
+    const day = (v, name) => {
+      const s = trimString(v);
+      if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw withStatus(`${name} must be YYYY-MM-DD`, 400);
+      return s || null;
+    };
+    const list = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100);
+    const po = ["with", "without"].includes(q.po) ? q.po : null;
+    const status = ["done", "open"].includes(q.status) ? q.status : null;
+    const companyIds = list(q.company_ids);
+    const data = await brigadeDashboard({
+      month: month || null, from: day(q.from, "from"), to: day(q.to, "to"),
+      companyIds, services: list(q.services), po, status,
+    });
+    // POs to watch: those with services of the chosen properties (all POs when no property is chosen)
+    let pos = await listPos({ allStatuses: true });
+    if (companyIds.length) {
+      const names = new Set(data.properties.map((p) => p.property));
+      pos = pos.filter((p) => (p.properties || []).some((n) => names.has(n)));
+    }
+    const alerts = [];
+    for (const p of pos) {
+      const amount = p.totals.po_amount;
+      if (amount === null || amount === undefined) {
+        if (p.totals.services) alerts.push({ po_number: p.po_number, kind: "NO_AMOUNT", properties: p.properties, po_amount: null, invoiced: p.totals.invoiced, balance: null });
+        continue;
+      }
+      const balance = p.totals.balance;
+      if (balance <= 0.5) alerts.push({ po_number: p.po_number, kind: balance < -0.5 ? "OVER" : "USED_UP", properties: p.properties, po_amount: amount, invoiced: p.totals.invoiced, balance });
+      else if (balance < amount * 0.1) alerts.push({ po_number: p.po_number, kind: "NEARLY_USED", properties: p.properties, po_amount: amount, invoiced: p.totals.invoiced, balance });
+    }
+    const order = { OVER: 0, USED_UP: 1, NEARLY_USED: 2, NO_AMOUNT: 3 };
+    alerts.sort((a, b) => order[a.kind] - order[b.kind] || String(a.po_number).localeCompare(String(b.po_number)));
+    // Every PO with its money (all incl. GST): amount, invoiced, on the PO but not invoiced yet
+    // (services on it + pending flats, with GST, less what is invoiced), balance (amount - invoiced)
+    // and what is free after the work already on it.
+    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    const state = (amount, balance, free) =>
+      amount === null || amount === undefined ? "NO_AMOUNT"
+        : balance < -0.5 ? "OVER" : balance <= 0.5 ? "USED_UP" : balance < amount * 0.1 ? "NEARLY_USED" : free < -0.5 ? "OVER_COMMITTED" : "OK";
+    const poList = pos.map((p) => {
+      const amount = p.totals.po_amount;
+      const invoiced = r2(p.totals.invoiced);
+      const onPo = r2((p.totals.billed_incl ?? 0) + (p.totals.pending_incl || 0));
+      const notInvoiced = r2(Math.max(onPo - invoiced, 0));
+      const balance = amount === null || amount === undefined ? null : r2(amount - invoiced);
+      const free = balance === null ? null : r2(balance - notInvoiced);
+      return {
+        po_number: p.po_number, po_date: p.po_date, properties: p.properties || [], services: p.totals.services,
+        po_amount: amount, invoiced, not_invoiced: notInvoiced, balance, free,
+        used_pct: amount ? Math.round((invoiced / amount) * 100) : null, state: state(amount, balance, free),
+      };
+    });
+    const withAmount = poList.filter((p) => p.po_amount !== null && p.po_amount !== undefined);
+    const sumOf = (rows, k) => r2(rows.reduce((t, p) => t + (Number(p[k]) || 0), 0));
+    const summary = {
+      count: poList.length,
+      with_amount: withAmount.length,
+      no_amount: poList.length - withAmount.length,
+      po_amount: sumOf(withAmount, "po_amount"),
+      invoiced: sumOf(withAmount, "invoiced"),
+      not_invoiced: sumOf(withAmount, "not_invoiced"),
+      balance: sumOf(withAmount, "balance"),
+      free: r2(withAmount.reduce((t, p) => t + Math.max(p.free, 0), 0)),
+      over: poList.filter((p) => ["OVER", "USED_UP"].includes(p.state)).length,
+      nearly: poList.filter((p) => p.state === "NEARLY_USED").length,
+      over_committed: poList.filter((p) => p.state === "OVER_COMMITTED").length,
+    };
+    res.json({ ...data, pos: { count: pos.length, value: summary.po_amount, alerts, summary, list: poList } });
+  } catch (err) {
+    sendBillingError(res, err, "Failed to load the dashboard");
+  }
+}
+
+// GET /api/brigade/dashboard/options - the properties and service names the dashboard filters offer.
+async function getDashboardOptions(req, res) {
+  try {
+    res.json(await dashboardOptions());
+  } catch (err) {
+    sendBillingError(res, err, "Failed to load the filters");
   }
 }
 
@@ -1611,7 +1734,7 @@ async function listUnassignedServices(req, res) {
       params.push(`%${flatNumber}%`);
     }
     const [rows] = await pool.query(
-      `${BILLING_SERVICE_SELECT} ${filter} ${BILLING_SERVICE_ORDER} LIMIT 500`,
+      `${BILLING_SERVICE_SELECT} ${filter} ${BILLING_SERVICE_ORDER} LIMIT 5000`,
       params
     );
     res.json(rows.map(toBillingService));
@@ -1644,6 +1767,28 @@ function readBillingLines(body) {
 
 // PUT /api/brigade/billing/po
 // { po_number, po_source, po_date, po_amount, lines: [{ job_id, amount }], remove_job_ids: [] }
+/**
+ * The id of the Brigade PO with this number, creating the PO (customer_pos, source BRIGADE) when the
+ * number was only typed on a booking / pending flat - with that booking's PO details. In the caller's
+ * transaction.
+ */
+async function ensureBrigadePo(conn, number, userId) {
+  const [[existing]] = await conn.query(
+    "SELECT id, po_number FROM customer_pos WHERE source = 'BRIGADE' AND brigade_po_key = LOWER(TRIM(?)) FOR UPDATE",
+    [number]
+  );
+  if (existing) return existing;
+  const header = await loadPoHeader(conn, number);
+  const id = uuid();
+  const poNumber = header?.po_number || String(number).trim();
+  await conn.query(
+    `INSERT INTO customer_pos (id, source, company_id, po_number, po_source, po_date, po_amount, po_kind, status, created_by, updated_by)
+     VALUES (?, 'BRIGADE', NULL, ?, ?, ?, ?, 'STANDARD', 'ACTIVE', ?, ?)`,
+    [id, poNumber, header?.po_source ?? null, header?.po_date ?? null, header?.po_amount ?? null, userId, userId]
+  );
+  return { id, po_number: poNumber };
+}
+
 async function saveBillingPo(req, res) {
   let conn;
   try {
@@ -1659,15 +1804,15 @@ async function saveBillingPo(req, res) {
 
     // Upsert the PO. A new one keeps the spelling typed during booking, if any.
     const [[existing]] = await conn.query(
-      "SELECT id, po_number FROM brigade_pos WHERE po_number = ? FOR UPDATE",
+      "SELECT id, po_number FROM customer_pos WHERE source = 'BRIGADE' AND brigade_po_key = LOWER(TRIM(?)) FOR UPDATE",
       [number]
     );
     let poId = existing?.id;
     let poNumber = existing?.po_number || number;
     if (poId) {
       await conn.query(
-        `UPDATE brigade_pos SET po_source = ?, po_date = ?, po_amount = ?, updated_by_user_id = ?
-         WHERE id = ?`,
+        `UPDATE customer_pos SET po_source = ?, po_date = ?, po_amount = ?, updated_by = ?
+         WHERE id = ? AND source = 'BRIGADE'`,
         [header.source, header.date, header.amount, req.user.id, poId]
       );
     } else {
@@ -1679,13 +1824,37 @@ async function saveBillingPo(req, res) {
       poNumber = booked?.po_number || number;
       poId = uuid();
       await conn.query(
-        `INSERT INTO brigade_pos
-         (id, po_number, po_source, po_date, po_amount, created_by_user_id, updated_by_user_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO customer_pos
+         (id, source, company_id, po_number, po_source, po_date, po_amount, po_kind, status, created_by, updated_by)
+         VALUES (?, 'BRIGADE', NULL, ?, ?, ?, ?, 'STANDARD', 'ACTIVE', ?, ?)`,
         [poId, poNumber, header.source, header.date, header.amount, req.user.id, req.user.id]
       );
     }
 
+    await upsertPoLines(conn, poId, poNumber, lines, req.user.id);
+
+    if (removeIds.length) {
+      await conn.query("DELETE FROM brigade_po_lines WHERE po_id = ? AND job_id IN (?)", [poId, removeIds]);
+    }
+
+    await conn.commit();
+    res.json(await loadBillingPo(pool, poNumber));
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    if (err?.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ error: "This PO or service was just changed by someone else. Please reload." });
+    }
+    sendBillingError(res, err, "Failed to save PO");
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+/**
+ * Puts services on a PO (or updates their price on it), in the caller's transaction. A service already
+ * under another PO, a canceled one or a non-Brigade job is refused.
+ */
+async function upsertPoLines(conn, poId, poNumber, lines, userId) {
     if (lines.length) {
       const [jobs] = await conn.query(
         `SELECT j.id, j.code, j.status, bd.booking_id AS brigade_booking,
@@ -1694,7 +1863,7 @@ async function saveBillingPo(req, res) {
          FROM jobs j
          LEFT JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
          LEFT JOIN brigade_po_lines l ON l.job_id = j.id
-         LEFT JOIN brigade_pos p ON p.id = l.po_id
+         LEFT JOIN customer_pos p ON p.id = l.po_id
          WHERE j.id IN (?)`,
         [lines.map((l) => l.jobId)]
       );
@@ -1711,30 +1880,40 @@ async function saveBillingPo(req, res) {
         if (job.line_id) {
           await conn.query(
             "UPDATE brigade_po_lines SET amount = ?, updated_by_user_id = ? WHERE id = ?",
-            [line.amount, req.user.id, job.line_id]
+            [line.amount, userId, job.line_id]
           );
         } else {
           await conn.query(
             `INSERT INTO brigade_po_lines (id, po_id, job_id, amount, updated_by_user_id)
              VALUES (?, ?, ?, ?, ?)`,
-            [uuid(), poId, line.jobId, line.amount, req.user.id]
+            [uuid(), poId, line.jobId, line.amount, userId]
           );
         }
       }
     }
+}
 
-    if (removeIds.length) {
-      await conn.query("DELETE FROM brigade_po_lines WHERE po_id = ? AND job_id IN (?)", [poId, removeIds]);
-    }
-
+// POST /api/brigade/billing/po/services { po_number, lines: [{ job_id, amount }] }
+// Services without a PO -> an existing PO (Brigade -> Services without PO). The PO's details are not
+// touched; a number only typed on a booking gets its PO row first.
+async function addServicesToPo(req, res) {
+  let conn;
+  try {
+    const number = readPoNumber(req.body?.po_number);
+    const { lines } = readBillingLines({ lines: req.body?.lines });
+    if (!lines.length) throw withStatus("Tick the services to add to the PO", 400);
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const po = await ensureBrigadePo(conn, number, req.user.id);
+    await upsertPoLines(conn, po.id, po.po_number, lines, req.user.id);
     await conn.commit();
-    res.json(await loadBillingPo(pool, poNumber));
+    res.json(await loadBillingPo(pool, po.po_number, { allStatuses: true }));
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     if (err?.code === "ER_DUP_ENTRY") {
-      return res.status(409).json({ error: "This PO or service was just changed by someone else. Please reload." });
+      return res.status(409).json({ error: "One of these services was just put on a PO by someone else. Please reload." });
     }
-    sendBillingError(res, err, "Failed to save PO");
+    sendBillingError(res, err, "Failed to add the services to the PO");
   } finally {
     if (conn) conn.release();
   }
@@ -1981,7 +2160,7 @@ async function getFlatsReport(req, res) {
     try {
       const [lines] = await pool.query(
         `SELECT l.job_id, l.amount, p.po_number
-         FROM brigade_po_lines l JOIN brigade_pos p ON p.id = l.po_id`
+         FROM brigade_po_lines l JOIN customer_pos p ON p.id = l.po_id`
       );
       for (const l of lines) billing.set(String(l.job_id), { po: l.po_number, amount: Number(l.amount) });
     } catch (err) {
@@ -2081,6 +2260,7 @@ module.exports = {
   listBillingPos,
   getBillingPo,
   listUnassignedServices,
+  addServicesToPo,
   saveBillingPo,
   getFlatHistory,
   getFlatsStatus,
@@ -2091,7 +2271,12 @@ module.exports = {
   listFlatRequests,
   cancelFlatRequest,
   listAllPos,
+  getDashboard,
+  getDashboardOptions,
   getPoDetail,
+  // Shared with brigadeInvoices.controller / brigadePoFiles.controller.
+  ensureBrigadePo,
+  loadInvoicedTotals,
   // Shared with brigadeInvoices.controller: a PO's details and services.
   loadBillingPo,
   loadInvoicedJobs,

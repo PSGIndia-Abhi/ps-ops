@@ -154,7 +154,9 @@ function formFrom(po) {
   };
 }
 
-export default function PoSheet({ number, mode, onBack, onOpen }) {
+export default function PoSheet({ number, mode, onBack, onOpen, inBilling = false }) {
+  // "Needs revision": work on the PO (incl. GST) is more than the PO amount.
+  const [newPoFor, setNewPoFor] = useState(null); // null | [] existing POs while the New PO dialog is open
   const manage = mode === "manage";
   const navigate = useNavigate();
   const [po, setPo] = useState(null);
@@ -209,11 +211,28 @@ export default function PoSheet({ number, mode, onBack, onOpen }) {
   const pendingValue = round2(pendingFlats.reduce((s, f) => s + (f.value || 0), 0)); // excl. GST
   const onPo = round2(servicesValue + pendingValue);
   const onPoIncl = gstOn(onPo).total;
-  const balance = poAmount === null ? null : round2(poAmount - onPoIncl);
+  // The PO amount (incl. GST) is used up only by tax invoices generated on it.
+  const invoiced = po?.totals?.invoiced || 0;
+  const balance = poAmount === null ? null : round2(poAmount - invoiced);
   const state = poState(poAmount, balance);
-  const pct = usedPct(onPoIncl, poAmount);
+  const pct = usedPct(invoiced, poAmount);
   // Everything on the PO (with GST) against the PO amount (incl. GST) - a message, never a block.
   const poCheck = po && (rows.length || pendingFlats.length) ? poMatch({ poAmount, value: onPo }) : null;
+  const shortBy = manage && poAmount !== null && onPoIncl > poAmount + 0.5 ? round2(onPoIncl - poAmount) : 0;
+
+  function raiseAmount() {
+    setForm((f) => ({ ...f, po_amount: String(round2(onPoIncl)) }));
+    setTimeout(() => document.getElementById("bgb-amount")?.focus(), 0);
+  }
+
+  async function startNewPo() {
+    try {
+      const list = await brigadeRequest("/api/brigade/pos");
+      setNewPoFor(Array.isArray(list) ? list : []);
+    } catch {
+      setNewPoFor([]);
+    }
+  }
   const invalidIds = new Set(
     rows.filter((r) => toNumber(r.amountText) === null || toNumber(r.amountText) < 0).map((r) => r.job_id)
   );
@@ -328,7 +347,7 @@ export default function PoSheet({ number, mode, onBack, onOpen }) {
           </div>
         </div>
         <div className="bgb-topbar-actions">
-          {!manage && (
+          {!manage && !inBilling && (
             po && (
               <button
                 type="button"
@@ -360,14 +379,39 @@ export default function PoSheet({ number, mode, onBack, onOpen }) {
             <div className={`bgb-doc-status ${state.key}`}>
               <span className="bgb-eyebrow">Balance</span>
               <strong>{balance === null ? "—" : formatInr(balance)}</strong>
-              <UsageBar billed={onPoIncl} poAmount={poAmount} />
+              <UsageBar billed={invoiced} poAmount={poAmount} />
               <span className="bgb-sub">
                 {pct === null
                   ? manage ? "Enter the PO amount to track it" : "No PO amount yet"
-                  : `${formatInr(onPoIncl)} incl. GST ${manage ? "on this PO" : "completed"} · ${pct}% of PO`}
+                  : `${formatInr(invoiced)} invoiced · ${pct}% of PO`}
               </span>
+              <span className="bgb-sub">{formatInr(onPoIncl)} incl. GST {manage ? "on this PO" : "completed"} (not taken off until invoiced)</span>
             </div>
           </header>
+
+          {shortBy > 0 && (
+            <section className="bgb-revise" role="status">
+              <div className="bgb-revise-text">
+                <strong>Needs revision · short by {formatInr(shortBy)}</strong>
+                <span>
+                  Work on this PO is {formatInr(onPoIncl)} incl. GST but the PO amount is {formatInr(poAmount)}.
+                  Revise it in one of two ways:
+                </span>
+              </div>
+              <div className="bgb-revise-actions">
+                <button type="button" onClick={raiseAmount}>
+                  <b>Edit this PO</b>
+                  <small>Set the amount to {formatInr(onPoIncl)}, then Save</small>
+                </button>
+                {onOpen && (
+                  <button type="button" className="add" onClick={startNewPo}>
+                    <b>+ Add a new PO</b>
+                    <small>For the extra work. Take those services off here, then add them to the new PO from Services without PO.</small>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* PO details */}
           <section className="bgb-doc-meta">
@@ -539,9 +583,13 @@ export default function PoSheet({ number, mode, onBack, onOpen }) {
                               <td>
                                 <div className="bgb-strong">{r.sub_service}</div>
                                 <div className="bgb-sub">
-                                  <button type="button" className="bgb-code" onClick={() => navigate(`${jobBase}/jobs/${r.job_id}`)}>
-                                    {r.code}
-                                  </button>
+                                  {inBilling ? (
+                                    <span className="bgb-code">{r.code}</span>
+                                  ) : (
+                                    <button type="button" className="bgb-code" onClick={() => navigate(`${jobBase}/jobs/${r.job_id}`)}>
+                                      {r.code}
+                                    </button>
+                                  )}
                                   {r.start_date && <> · {formatDate(r.start_date)}</>}
                                   {r.from_booking && <> · <span className="bgb-tag"><LockIcon /> Booked on this PO</span></>}
                                   {r.added && <> · <span className="bgb-tag new">New line</span></>}
@@ -629,8 +677,9 @@ export default function PoSheet({ number, mode, onBack, onOpen }) {
                 <div className="bgb-picked-total"><dt>Selected for invoice ({pickedRows.length}, incl. GST)</dt><dd>{formatInr(gstOn(pickedAmount).total)}</dd></div>
               )}
               <div><dt>PO amount (incl. GST)</dt><dd><Money value={poAmount} /></dd></div>
+              <div><dt>Invoiced so far (incl. GST)</dt><dd>{formatInr(invoiced)}</dd></div>
               <div className="grand">
-                <dt>Balance</dt>
+                <dt>Balance (PO amount - invoiced)</dt>
                 <dd><Money value={balance} signed /></dd>
               </div>
             </dl>
@@ -684,6 +733,15 @@ export default function PoSheet({ number, mode, onBack, onOpen }) {
         }}
         onCancel={() => setConfirmLeave(false)}
       />
+
+      {newPoFor && (
+        <NewPoDialog
+          initial=""
+          existing={newPoFor}
+          onClose={() => setNewPoFor(null)}
+          onCreate={(n) => { setNewPoFor(null); onOpen(n); }}
+        />
+      )}
 
       <StatusAlertModal status={status} onClose={() => setStatus(null)} />
     </div>

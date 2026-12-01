@@ -16,10 +16,23 @@ import {
   toTimeInputValue,
 } from "../utils/date";
 import Map from "../components/maps";
+import ReassignRescheduleDialog from "../components/ReassignRescheduleDialog";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { FiCheck, FiMap, FiPlay, FiSend } from "react-icons/fi";
 
+/* One visit per job for now. The multi-visit tools - "Edit Visit" on each visit card (Reschedule,
+   Change Technicians, Cancel Visit) and "Schedule Visit" at the bottom - are switched off, not removed.
+   Set to true to bring them back. Today the visit is changed from "Reassign / Reschedule" at the top. */
+const MULTI_VISIT_ENABLED = false;
 
-
-
+const VISIT_STATUS_LABEL = {
+  SCHEDULED: "Scheduled",
+  IN_PROGRESS: "In progress",
+  AWAITING_APPROVAL: "Awaiting approval",
+  COMPLETED: "Completed",
+  MISSED: "Missed",
+  CANCELED: "Cancelled",
+};
 
 export default function JobPage() {
   const { jobId } = useParams();
@@ -29,6 +42,21 @@ export default function JobPage() {
   const [job, setJob] = useState(null);
   const [history, setHistory] = useState([]);
   const [visits, setVisits] = useState([]);
+  const [reassignOpen, setReassignOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // { title, message, confirmLabel, run }
+  const [showMap, setShowMap] = useState(false); // the site map loads only after "View map"
+  // The visit action in flight ({ id, action }), so its button shows "Starting…" etc. and can't be
+  // pressed twice. Kept here (not in VisitCard, which is re-created on every render).
+  const [visitBusy, setVisitBusy] = useState(null);
+  const runVisitAction = async (id, action, fn) => {
+    if (visitBusy) return;
+    setVisitBusy({ id, action });
+    try {
+      await fn();
+    } finally {
+      setVisitBusy(null);
+    }
+  };
   const [loading, setLoading] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [dateForm, setDateForm] = useState({ start_date: "", end_date: "" });
@@ -267,6 +295,97 @@ export default function JobPage() {
     ["SCHEDULED", "IN_PROGRESS", "AWAITING_APPROVAL"].includes(v.status)
   );
 
+  // The job's visit that "Reassign / Reschedule" works on: the earliest one not done or cancelled.
+  const openVisit =
+    [...visits]
+      .filter((v) => !["COMPLETED", "CANCELED"].includes(String(v.status || "").toUpperCase()))
+      .sort((a, b) => compareDateValues(a.scheduled_date, b.scheduled_date))[0] || null;
+
+  // Office roles see the visit at the top (date, status, one-step "Mark completed" / "Approve") and no
+  // Visits section; technicians and supervisors keep the Visits section with Start / Submit / Approve.
+  const isOfficeRole = ["admin", "admin_assistant", "brigade_executive"].includes(role);
+  const summaryVisit =
+    openVisit || [...visits].sort((a, b) => compareDateValues(b.scheduled_date, a.scheduled_date))[0] || null;
+  const summaryKey = (() => {
+    if (!summaryVisit) return "";
+    const s = String(summaryVisit.status || "").toUpperCase();
+    const past = summaryVisit.scheduled_date && toDateOnly(summaryVisit.scheduled_date) < todayDate;
+    return s === "SCHEDULED" && past ? "MISSED" : s;
+  })();
+  const visitSummary =
+    isOfficeRole && summaryVisit
+      ? {
+          date: formatDate(summaryVisit.scheduled_date),
+          time: (() => {
+            const t = formatTime(summaryVisit.scheduled_date);
+            return t && t !== "-" ? t : "";
+          })(),
+          statusKey: summaryKey,
+          statusLabel: VISIT_STATUS_LABEL[summaryKey] || summaryKey.replace(/_/g, " "),
+        }
+      : null;
+  // Every top action asks first (confirmAction -> ConfirmDialog at the end of the page).
+  const visitAction = (() => {
+    if (!isOfficeRole) return null;
+    const jobState = String(job.status || "").toUpperCase();
+    if (!openVisit) {
+      // Visit done but the job still open (older jobs, or a recurring job's last visit): finish the job.
+      if (["IN_PROGRESS", "PAUSED"].includes(jobState) && !hasPendingVisits) {
+        const busy = visitBusy?.id === job.id;
+        return {
+          label: "Mark job completed",
+          busyLabel: "Completing…",
+          busy,
+          onClick: () =>
+            setConfirmAction({
+              title: "Mark this job completed?",
+              message: "The job will be closed as completed.",
+              confirmLabel: "Mark completed",
+              run: () => runVisitAction(job.id, "job", () => updateStatus("COMPLETED")),
+            }),
+        };
+      }
+      return null;
+    }
+    const s = String(openVisit.status || "").toUpperCase();
+    const busy = visitBusy?.id === openVisit.id;
+    if (s === "AWAITING_APPROVAL") {
+      return {
+        label: "Approve",
+        busyLabel: "Approving…",
+        busy,
+        onClick: () =>
+          setConfirmAction({
+            title: "Approve this visit?",
+            message: `Visit #${openVisit.visit_number} will be marked completed and the team will be told.`,
+            confirmLabel: "Approve",
+            run: () => runVisitAction(openVisit.id, "approve", async () => { await approveVisit(openVisit.id); await refreshAfterVisitChange(); }),
+          }),
+      };
+    }
+    if (["SCHEDULED", "MISSED", "IN_PROGRESS"].includes(s)) {
+      return {
+        label: "Mark completed",
+        busyLabel: "Completing…",
+        busy,
+        onClick: () =>
+          setConfirmAction({
+            title: "Mark this visit completed?",
+            message: `Visit #${openVisit.visit_number} on ${formatDate(openVisit.scheduled_date)} will be marked completed${visits.filter((v) => ["SCHEDULED", "IN_PROGRESS", "AWAITING_APPROVAL"].includes(v.status) && v.id !== openVisit.id).length ? "" : ", and the job will be closed"}. The client and the team will be told.`,
+            confirmLabel: "Mark completed",
+            run: () => runVisitAction(openVisit.id, "complete", () => completeVisitNow(openVisit.id)),
+          }),
+      };
+    }
+    return null;
+  })();
+
+  const hasSiteLocation =
+    Number.isFinite(Number(job.requestedBy?.company?.latitude)) &&
+    Number.isFinite(Number(job.requestedBy?.company?.longitude)) &&
+    job.requestedBy?.company?.latitude !== null &&
+    job.requestedBy?.company?.longitude !== null;
+
 
 
 
@@ -316,9 +435,10 @@ export default function JobPage() {
     });
   }
 
-  // Admin may start a visit from anywhere (the backend skips the location check for them), so the
-  // browser isn't asked for a position. Everyone else must share it, as before.
-  const locationForStart = () => (role === "admin" ? Promise.resolve({}) : getCurrentLocation());
+  // Admin and Admin Assistant may start a visit from anywhere (the backend skips the location check
+  // for them: admin always, the assistant through START_VISIT_ANYWHERE), so the browser isn't asked
+  // for a position - waiting for a GPS fix took up to 15 s on a desktop. Everyone else must share it.
+  const locationForStart = () => (role === "admin" || role === "admin_assistant" ? Promise.resolve({}) : getCurrentLocation());
 
   async function startVisit(visitId) {
     try {
@@ -423,6 +543,39 @@ export default function JobPage() {
     } catch (err) {
       console.error(err);
     }
+  }
+
+  // Office roles (top of the page): finish the visit in one step - POST /api/visits/:id/complete.
+  async function completeVisitNow(visitId) {
+    try {
+      const res = await apiFetch(`/api/visits/${visitId}/complete`, { method: "POST" });
+      if (!res.ok) {
+        let msg = "Could not complete the visit";
+        try {
+          msg = (await res.json()).error || msg;
+        } catch {
+          // keep the default message
+        }
+        alert(msg);
+        return;
+      }
+      await refreshAfterVisitChange();
+    } catch (err) {
+      console.error(err);
+      alert("Could not complete the visit. Please try again.");
+    }
+  }
+
+  // After a visit changes: its list, the job (status moves on) and the timeline.
+  async function refreshAfterVisitChange() {
+    await loadVisits();
+    try {
+      const jobRes = await apiFetch(`/api/jobs/${jobId}`);
+      if (jobRes.ok) setJob(await jobRes.json());
+    } catch {
+      // the visit list is already fresh
+    }
+    await reloadHistory();
   }
 
   async function approveVisit(visitId) {
@@ -542,83 +695,99 @@ export default function JobPage() {
       canManageVisitActions &&
       !["COMPLETED", "CANCELED"].includes(String(visit.status || "").toUpperCase());
 
-    async function handleStart() {
-      if (isMissed) {
-        await startVisitAnyway(visit.id);
-      } else {
-        await startVisit(visit.id);
-      }
+    const busyHere = visitBusy?.id === visit.id ? visitBusy.action : null;
+
+    function handleStart() {
+      return runVisitAction(visit.id, "start", () => (isMissed ? startVisitAnyway(visit.id) : startVisit(visit.id)));
     }
     const site = job.requestedBy?.company;
 
 
 
+    // A past-dated visit that never started shows as Missed; one already started keeps its real status.
+    const rawStatus = String(visit.status || "").toUpperCase();
+    const statusKey = isMissed && ["SCHEDULED", "MISSED"].includes(rawStatus) ? "MISSED" : rawStatus;
+    const statusLabel = VISIT_STATUS_LABEL[statusKey] || String(visit.status || "").replace(/_/g, " ");
+    const time = formatTime(visit.scheduled_date);
+    const people = [
+      ...(visit.technicians || []).map((t) => ({ id: `t${t.id}`, name: t.name })),
+      ...(visit.temporary_workers || []).map((w) => ({ id: `w${w.id}`, name: `${w.name} (Temp)` })),
+    ];
+
     return (
-      <div className="job-visit-card">
+      <div className="job-visit-card jv">
 
-        <div className="job-visit-header">
-          <strong>Visit #{visit.visit_number}</strong>
-          <span className={`job-visit-status ${visit.status}`}>
-            {isMissed ? "MISSED" : visit.status}
-          </span>
-        </div>
-
-        <div className="job-visit-schedule">
-          <div>{formatDate(visit.scheduled_date)}</div>
-
-          <div>{formatTime(visit.scheduled_date)}</div>
-        </div>
-
-        {visit.technicians?.length > 0 && (
-          <div className="job-visit-techs">
-            {visit.technicians.map((tech) => (
-              <span key={tech.id} className="job-visit-tech">
-                {tech.name}
-              </span>
-            ))}
+        <div className="jv-main">
+          <div className="jv-date">
+            <span className="jv-day">{formatDate(visit.scheduled_date)}</span>
+            {time && time !== "-" && <span className="jv-time">{time}</span>}
           </div>
-        )}
-
-        {visit.temporary_workers?.length > 0 && (
-          <div className="job-visit-techs">
-            {visit.temporary_workers.map((worker) => (
-              <span key={worker.id} className="job-visit-tech">
-                {worker.name} (Temp)
+          <div className="jv-info">
+            <div className="jv-title">
+              <strong>Visit #{visit.visit_number}</strong>
+              <span className={`jv-status ${statusKey}`}>
+                <i aria-hidden="true" />
+                {statusLabel}
               </span>
-            ))}
+            </div>
+            {people.length > 0 ? (
+              <div className="job-visit-techs">
+                {people.map((p) => (
+                  <span key={p.id} className="job-visit-tech">
+                    {p.name}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div className="jv-muted">No technician assigned</div>
+            )}
           </div>
-        )}
 
-        {/* 🔥 BUTTON LOGIC */}
+          {/* Visit actions: compact buttons on the right */}
+          <div className="jv-actions">
+            {["SCHEDULED", "MISSED"].includes(visit.status) && (
+              <button
+                className="jv-btn green"
+                onClick={handleStart}
+                disabled={!!visitBusy}
+                aria-busy={busyHere === "start"}
+              >
+                <FiPlay aria-hidden="true" />
+                {busyHere === "start" ? "Starting…" : isMissed ? "Start anyway" : "Start visit"}
+              </button>
+            )}
+
+            {/* SUBMIT (technician + supervisor) */}
+            {visit.status === "IN_PROGRESS" && (
+              <button
+                className="jv-btn blue"
+                onClick={() => runVisitAction(visit.id, "submit", () => submitVisit(visit.id))}
+                disabled={!!visitBusy}
+                aria-busy={busyHere === "submit"}
+              >
+                <FiSend aria-hidden="true" />
+                {busyHere === "submit" ? "Submitting…" : "Submit for approval"}
+              </button>
+            )}
+
+            {visit.status === "AWAITING_APPROVAL" && !isTechnician && !isTemporaryWorker && (
+              <button
+                className="jv-btn green"
+                onClick={() => runVisitAction(visit.id, "approve", () => approveVisit(visit.id))}
+                disabled={!!visitBusy}
+                aria-busy={busyHere === "approve"}
+              >
+                <FiCheck aria-hidden="true" />
+                {busyHere === "approve" ? "Approving…" : "Approve"}
+              </button>
+            )}
+          </div>
+        </div>
 
         <div className="job-visit-actions">
-          {["SCHEDULED", "MISSED"].includes(visit.status) && (
-            <button
-              className="visit-start-btn"
-              onClick={handleStart}
-            >
-              {isMissed ? "Start Anyway" : "Start Visit"}
-            </button>
-          )}
-
-          {/* SUBMIT (technician + supervisor) */}
-          {visit.status === "IN_PROGRESS" && (
-            <button
-              className="visit-start-btn"
-              onClick={() => submitVisit(visit.id)}>
-              Submit for Approval
-            </button>
-          )
-          }
-
-          {visit.status === "AWAITING_APPROVAL" && !isTechnician && !isTemporaryWorker && (
-            <button className="visit-start-btn" onClick={() => approveVisit(visit.id)}>
-              Approve
-            </button>
-          )}
-
-
-          {canManageVisit && (
+          {/* Multiple visits per job are switched off (MULTI_VISIT_ENABLED): one visit per job, changed
+              from "Reassign / Reschedule" at the top. Kept for when several visits come back. */}
+          {MULTI_VISIT_ENABLED && canManageVisit && (
             <>
               <button
                 className="visit-action-btn"
@@ -904,7 +1073,15 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
 
         {/* LEFT COLUMN */}
         <div className="job-left">
-          <JobHeader job={job} setIsAssignOpen={canAssign ? setIsAssignOpen : null} />
+          <JobHeader
+            job={job}
+            // Supervisor is plain text now: it is changed from "Reassign / Reschedule". (The old assign
+            // dialog, AssignWorkOrderModal, stays mounted below for when it is needed again.)
+            setIsAssignOpen={null}
+            onReassign={canAssign && !["COMPLETED", "CANCELED"].includes(String(job.status || "").toUpperCase()) ? () => setReassignOpen(true) : null}
+            visitSummary={visitSummary}
+            visitAction={visitAction}
+          />
 
           <BrigadeJobInfo jobId={job.id} />
 
@@ -955,6 +1132,54 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
                 </div>
               )}
             </section>
+          )}
+
+          {/* Visits------------------------------------------------------------------------------------------------------------------------------------- */}
+
+          {/* Office roles see the visit at the top of the page instead (JobHeader). */}
+          {!isOfficeRole && (
+          <div className="job-visits">
+            <h3>Visits</h3>
+
+            {/* MISSED */}
+            {missedVisits.length > 0 && (
+              <>
+                <h4>Missed Or Canceled</h4>
+                {missedVisits.map((visit) => (
+                  <VisitCard key={visit.id} visit={visit} type="missed" />
+                ))}
+              </>
+            )}
+
+            {/* TODAY */}
+            {todayVisits.length > 0 && (
+              <>
+                <h4>Today</h4>
+                {todayVisits.map((visit) => (
+                  <VisitCard key={visit.id} visit={visit} type="today" />
+                ))}
+              </>
+            )}
+
+            {/* UPCOMING */}
+            {upcomingVisits.length > 0 && (
+              <>
+                <h4>Upcoming</h4>
+                {upcomingVisits.map((visit) => (
+                  <VisitCard key={visit.id} visit={visit} type="upcoming" />
+                ))}
+              </>
+            )}
+
+
+
+            {/* EMPTY */}
+            {visibleVisits.length === 0 && (
+              <div className="job-visits-empty">
+                No visits assigned
+              </div>
+            )}
+          </div>
           )}
 
           {canGenerateRecurring && job?.booking_id && (
@@ -1156,7 +1381,11 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           )}
 
 
-          {canManageJobStatus && (
+          {/* "Start Job" is hidden with MULTI_VISIT_ENABLED: "Start visit" already moves the job to
+              In progress (backend startVisit). For a not-started job it was the only thing in this box,
+              so the box is hidden then too. Pause / Resume / Complete stay. */}
+          {/* Office roles finish from the top ("Mark completed"), so Pause / Complete are not shown to them. */}
+          {canManageJobStatus && !isOfficeRole && (MULTI_VISIT_ENABLED || jobstatus !== "NOT_STARTED") && (
             <div className="job-actions">
 
               {jobstatus === "CREATED" && (
@@ -1165,7 +1394,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
                 </div>
               )}
 
-              {canStart && (
+              {MULTI_VISIT_ENABLED && canStart && (
                 <button
                   className="job-btn job-btn-start"
                   onClick={() => updateStatus("IN_PROGRESS")}
@@ -1247,72 +1476,10 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
 
 
 
-{Number.isFinite(Number(job.requestedBy.company?.latitude)) &&
-  Number.isFinite(Number(job.requestedBy.company?.longitude)) && (
-    <Map
-      center={{
-        lat: Number(job.requestedBy.company.latitude),
-        lng: Number(job.requestedBy.company.longitude),
-      }}
-      zoom={16}
-      markers={[
-        {
-          id: "site",
-          lat: Number(job.requestedBy.company.latitude),
-          lng: Number(job.requestedBy.company.longitude),
-          title: job.requestedBy.company.site,
-        },
-      ]}
-    />
-  )}
-
-          {/* Visits------------------------------------------------------------------------------------------------------------------------------------- */}
-
-          <div className="job-visits">
-            <h3>Visits</h3>
-
-            {/* MISSED */}
-            {missedVisits.length > 0 && (
-              <>
-                <h4>Missed Or Canceled</h4>
-                {missedVisits.map((visit) => (
-                  <VisitCard key={visit.id} visit={visit} type="missed" />
-                ))}
-              </>
-            )}
-
-            {/* TODAY */}
-            {todayVisits.length > 0 && (
-              <>
-                <h4>Today</h4>
-                {todayVisits.map((visit) => (
-                  <VisitCard key={visit.id} visit={visit} type="today" />
-                ))}
-              </>
-            )}
-
-            {/* UPCOMING */}
-            {upcomingVisits.length > 0 && (
-              <>
-                <h4>Upcoming</h4>
-                {upcomingVisits.map((visit) => (
-                  <VisitCard key={visit.id} visit={visit} type="upcoming" />
-                ))}
-              </>
-            )}
 
 
-
-            {/* EMPTY */}
-            {visibleVisits.length === 0 && (
-              <div className="job-visits-empty">
-                No visits assigned
-              </div>
-            )}
-          </div>
-
-
-          {canScheduleVisits && (
+          {/* Switched off with MULTI_VISIT_ENABLED (one visit per job); kept for later. */}
+          {MULTI_VISIT_ENABLED && canScheduleVisits && (
             <div className="job-visits-actions">
               <button
                 className="job-btn job-btn-primary"
@@ -1368,7 +1535,77 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
 
 
           <JobTimeline history={history} />
+
+          {/* Site map: loads only when asked (each load uses Google Maps credit). */}
+          {hasSiteLocation && (
+            <div className="job-map-block">
+              {showMap ? (
+                <>
+                  <div className="job-map-head">
+                    <strong>Site location</strong>
+                    <button type="button" className="job-map-btn" onClick={() => setShowMap(false)}>
+                      Hide map
+                    </button>
+                  </div>
+                  <Map
+                    center={{
+                      lat: Number(job.requestedBy.company.latitude),
+                      lng: Number(job.requestedBy.company.longitude),
+                    }}
+                    zoom={16}
+                    markers={[
+                      {
+                        id: "site",
+                        lat: Number(job.requestedBy.company.latitude),
+                        lng: Number(job.requestedBy.company.longitude),
+                        title: job.requestedBy.company.site,
+                      },
+                    ]}
+                  />
+                </>
+              ) : (
+                <button type="button" className="job-map-btn" onClick={() => setShowMap(true)}>
+                  <FiMap aria-hidden="true" /> View map
+                </button>
+              )}
+            </div>
+          )}
         </div>
+
+        {confirmAction && (
+          <ConfirmDialog
+            title={confirmAction.title}
+            message={confirmAction.message}
+            confirmText={confirmAction.confirmLabel}
+            cancelText="Cancel"
+            onAnswer={(yes) => {
+              const action = confirmAction;
+              setConfirmAction(null);
+              if (yes) action.run();
+            }}
+          />
+        )}
+
+        {reassignOpen && (
+          <ReassignRescheduleDialog
+            job={job}
+            visit={openVisit}
+            initialDate={openVisit ? toDateInputValue(openVisit.scheduled_date) : ""}
+            initialTime={openVisit ? toTimeInputValue(openVisit.scheduled_date) : ""}
+            onClose={() => setReassignOpen(false)}
+            onDone={async () => {
+              setReassignOpen(false);
+              try {
+                const jobRes = await apiFetch(`/api/jobs/${job.id}`);
+                if (jobRes.ok) setJob(await jobRes.json());
+              } catch {
+                // the visit list below still refreshes
+              }
+              await loadVisits();
+              await reloadHistory();
+            }}
+          />
+        )}
 
         {canAssign && (
           <AssignWorkOrderModal

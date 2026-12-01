@@ -13,6 +13,7 @@ const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
+const { notifyServiceRequest, notifyComplaintResolved } = require("../services/clientNotify.service");
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -46,13 +47,14 @@ const LIST_SELECT = `
          s.address AS site_address, s.branch_id, b.name AS branch_name, r.service_type, r.sub_services,
          r.preferred_date, r.preferred_slot, r.notes, r.status, r.staff_note, r.booking_id, r.created_at, r.handled_at,
          u.name AS requested_by_name, u.email AS requested_by_email, u.phone AS requested_by_phone,
-         h.name AS handled_by_name
+         h.name AS handled_by_name, r.complaint_id, ct.subject AS complaint_subject
   FROM client_service_requests r
   JOIN sites s ON s.id = r.site_id
   LEFT JOIN companies c ON c.id = r.company_id
   LEFT JOIN branches b ON b.id = s.branch_id
   LEFT JOIN users u ON u.id = r.requested_by
-  LEFT JOIN users h ON h.id = r.handled_by`;
+  LEFT JOIN users h ON h.id = r.handled_by
+  LEFT JOIN job_tickets ct ON ct.id = r.complaint_id`;
 
 function shape(row) {
   return { ...row, sub_services: parseList(row.sub_services) };
@@ -115,6 +117,45 @@ router.get("/", auth, requirePermission(PERMISSIONS.VIEW_BOOKING), async (req, r
   }
 });
 
+// A revisit asked by the Feedback Desk for a complaint was booked: link the new job(s) to the
+// complaint, post the automatic message in the chat, mark the complaint RESOLVED (with the visit
+// day) and tell the client. Best effort: the booking itself is already saved.
+async function resolveComplaintRevisit(request, bookingId, adminId) {
+  try {
+    const ticketId = request.complaint_id;
+    const [jobs] = await pool.query(
+      `SELECT j.id, COALESCE((SELECT MIN(v.scheduled_date) FROM job_visits v WHERE v.job_id = j.id), j.start_date) AS scheduled_date
+       FROM jobs j WHERE j.booking_id = ? ORDER BY j.created_at`, [bookingId]
+    );
+    for (const j of jobs) {
+      const [[linked]] = await pool.query("SELECT 1 FROM job_ticket_links WHERE ticket_id = ? AND job_id = ? LIMIT 1", [ticketId, j.id]);
+      if (!linked) await pool.query("INSERT INTO job_ticket_links (id, ticket_id, job_id) VALUES (UUID(), ?, ?)", [ticketId, j.id]);
+    }
+    const first = jobs.filter((j) => j.scheduled_date).sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date))[0] || null;
+    const visitDay = first ? new Date(first.scheduled_date) : request.preferred_date ? new Date(request.preferred_date) : null;
+    const dayText = visitDay && !Number.isNaN(visitDay.getTime())
+      ? visitDay.toLocaleDateString("en-IN", { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })
+      : null;
+    const slot = { MORNING: "Morning", AFTERNOON: "Afternoon", EVENING: "Evening" }[request.preferred_slot] || "";
+    const when = [dayText, slot].filter(Boolean).join(", ");
+
+    const message = `Thank you for your patience. We have assigned a revisit for ${request.site_name || "your outlet"}`
+      + `${when ? ` on ${when}` : ""}. Our technician will take care of it. `
+      + "We have marked this complaint as resolved. If the problem continues after the visit, just reply here.";
+    await pool.query(
+      "INSERT INTO job_ticket_messages (id, ticket_id, message, created_by_user_id, created_at) VALUES (UUID(), ?, ?, ?, NOW())",
+      [ticketId, message, adminId]
+    );
+    await pool.query(
+      "UPDATE job_tickets SET status = 'RESOLVED', visit_date = ?, visit_slot = ?, updated_at = NOW() WHERE id = ?",
+      [visitDay && !Number.isNaN(visitDay.getTime()) ? visitDay.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : null, slot || null, ticketId]
+    );
+    notifyComplaintResolved(ticketId, adminId);
+  } catch (err) {
+    console.error("[service-requests] complaint revisit update failed:", err.message);
+  }
+}
+
 async function loadScopedRequest(req, id) {
   const scope = await scopeFor(req);
   const [[row]] = await pool.query(`${LIST_SELECT} WHERE r.id = ?${scope.sql}`, [id, ...scope.params]);
@@ -176,6 +217,8 @@ router.post("/:id/booked", auth, requirePermission(PERMISSIONS.CREATE_BOOKING), 
     );
     if (!result.affectedRows) throw httpError(409, "This request has already been handled");
     res.json({ success: true, other_outlet: booking.company_id && booking.company_id !== request.site_id });
+    if (request.complaint_id) resolveComplaintRevisit(request, booking.id, req.user.id);
+    else notifyServiceRequest(request.id, "ASSIGNED", note);
   } catch (err) {
     sendError(res, err, "Failed to update request");
   }
@@ -194,6 +237,15 @@ router.post("/:id/reject", auth, requirePermission(PERMISSIONS.CREATE_BOOKING), 
     );
     if (!result.affectedRows) throw httpError(409, "This request has already been handled");
     res.json({ success: true });
+    if (request.complaint_id) {
+      // Revisit declined: the complaint goes back to In progress (the desk sees Admin's note).
+      pool.query(
+        "UPDATE job_tickets SET status = 'IN_PROGRESS', visit_date = NULL, visit_slot = NULL, updated_at = NOW() WHERE id = ? AND status = 'VISIT_SCHEDULED'",
+        [request.complaint_id]
+      ).catch((err) => console.error("[service-requests] revisit decline update failed:", err.message));
+    } else {
+      notifyServiceRequest(request.id, "REJECTED", note);
+    }
   } catch (err) {
     sendError(res, err, "Failed to reject request");
   }

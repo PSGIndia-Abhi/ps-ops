@@ -453,6 +453,8 @@ async function updateVisitTechnicians(req, res) {
 async function rescheduleVisit(req, res) {
   const { visitId } = req.params;
   const { scheduled_date, scheduled_time } = req.body;
+  // Why it moved (job page "Reassign / Reschedule"; apps may not send one). Reports > Technicians.
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
   const actorUserId = req.user?.id;
   const scheduledDateTime = normalizeScheduledDateTime(
     scheduled_date,
@@ -465,11 +467,69 @@ async function rescheduleVisit(req, res) {
 
   try {
 
+    // Only before the visit starts: Scheduled, or Missed (its day passed without starting).
+    const [[visit]] = await pool.query(
+      `SELECT v.id, v.job_id, v.status, v.visit_number, v.scheduled_date, j.status AS job_status
+       FROM job_visits v JOIN jobs j ON j.id = v.job_id
+       WHERE v.id = ?`,
+      [visitId]
+    );
+    if (!visit) return res.status(404).json({ error: "Visit not found" });
+    if (!["SCHEDULED", "MISSED"].includes(String(visit.status).toUpperCase())) {
+      return res.status(409).json({ error: "This visit has already started and can't be rescheduled", code: "VISIT_STARTED" });
+    }
+
+    // A Missed visit is Scheduled again on its new date.
     await pool.query(
       `UPDATE job_visits
-       SET scheduled_date = ?, updated_at = NOW()
+       SET scheduled_date = ?,
+           status = IF(status = 'MISSED', 'SCHEDULED', status),
+           updated_at = NOW()
        WHERE id = ?`,
       [scheduledDateTime, visitId]
+    );
+
+    // The job's scheduled date (jobs.start_date: what the dashboard, job lists and the apps use)
+    // follows its first visit while the job has not started.
+    if (["CREATED", "NOT_STARTED"].includes(String(visit.job_status).toUpperCase())) {
+      await pool.query(
+        `UPDATE jobs j
+         JOIN (
+           SELECT job_id, MIN(scheduled_date) AS first_date
+           FROM job_visits
+           WHERE job_id = ? AND status <> 'CANCELED' AND scheduled_date IS NOT NULL
+           GROUP BY job_id
+         ) v ON v.job_id = j.id
+         SET j.start_date = v.first_date, j.updated_at = NOW()
+         WHERE j.id = ? AND j.status IN ('CREATED', 'NOT_STARTED')`,
+        [visit.job_id, visit.job_id]
+      );
+    }
+
+    // History (internal): old -> new date, reason, who, and the visit's technicians at that time.
+    const [techRows] = await pool.query("SELECT technician_id FROM visit_technicians WHERE visit_id = ?", [visitId]);
+    const fmt = (d) => {
+      if (!d) return "";
+      const x = new Date(d);
+      return Number.isNaN(x.getTime()) ? String(d) : x.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
+    };
+    await pool.query(
+      `INSERT INTO job_history (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
+       VALUES (?, ?, 'RESCHEDULED', ?, ?, ?, 0, NOW())`,
+      [
+        uuid(),
+        visit.job_id,
+        `Visit #${visit.visit_number || 1} rescheduled from ${fmt(visit.scheduled_date)} to ${fmt(scheduledDateTime)}${reason ? `. Reason: ${reason}` : ""}`,
+        JSON.stringify({
+          visit_id: visitId,
+          visit_number: visit.visit_number,
+          old_date: visit.scheduled_date,
+          new_date: scheduledDateTime,
+          reason: reason || null,
+          technician_ids: techRows.map((r) => Number(r.technician_id)),
+        }),
+        actorUserId || null,
+      ]
     );
 
     res.json({ success: true });
@@ -877,20 +937,20 @@ async function submitVisit(req, res) {
 
 //approve notifications and send notifications
 async function approveVisit(req, res) {
-  const { visitId } = req.params;
+  const visitId = String(req.params.visitId || "").trim();
 
   try {
 
-    // 1️⃣ Get visit + technicians
+    // 1️⃣ Get visit + technicians (v.id = ? so the primary key index is used)
     const [rows] = await pool.query(
-      `SELECT 
+      `SELECT
           v.visit_number,
           v.job_id,
           vt.technician_id
        FROM job_visits v
        LEFT JOIN visit_technicians vt ON vt.visit_id = v.id
-       WHERE TRIM(v.id) = ?`,
-      [visitId.trim()]
+       WHERE v.id = ?`,
+      [visitId]
     );
 
     if (!rows.length) {
@@ -910,25 +970,122 @@ async function approveVisit(req, res) {
        SET status = 'COMPLETED',
            completed_at = NOW(),
            updated_at = NOW()
-       WHERE TRIM(id) = ?`,
-      [visitId.trim()]
+       WHERE id = ?`,
+      [visitId]
     );
+
+    // Reply now; the notifications follow (as Submit does) - a failed notification never undoes
+    // the approval, and the person approving doesn't wait for every recipient to be written.
+    res.json({ success: true });
+
+    // The outlet's client logins: "Service completed".
+    require("../services/clientNotify.service").notifyVisitCompleted(visitId);
 
     // 3️⃣ Notify ALL technicians
     if (technicianIds.length > 0) {
       const { notifyVisitApproved } = require("../services/notifications.service");
 
-      await notifyVisitApproved({
+      notifyVisitApproved({
         visitId,
         actorUserId: req.user.id
-      });
+      }).catch((err) => console.error("Visit approve notification failed:", err));
     }
-
-    res.json({ success: true });
 
   } catch (err) {
     console.error("Approve visit failed:", err);
     res.status(500).json({ error: err.message });
+  }
+}
+
+// Office roles (web): finish a visit in one step instead of Start -> Submit -> Approve.
+// Technicians and supervisors keep the normal flow (they never reach this: role check below).
+const OFFICE_COMPLETE_ROLES = ["admin", "admin_assistant", "brigade_executive"];
+
+async function completeVisit(req, res) {
+  const visitId = String(req.params.visitId || "").trim();
+  // role_name = the real role (req.user.role is the data-scope role: admin_assistant -> branch_admin).
+  if (!OFFICE_COMPLETE_ROLES.includes(req.user?.role_name || req.user?.role)) {
+    return res.status(403).json({ error: "Only the office team can complete a visit in one step" });
+  }
+
+  try {
+    const [[visit]] = await pool.query(
+      `SELECT v.id, v.job_id, v.status FROM job_visits v WHERE v.id = ?`,
+      [visitId]
+    );
+    if (!visit) return res.status(404).json({ error: "Visit not found" });
+    const status = String(visit.status || "").toUpperCase();
+    if (status === "COMPLETED") return res.status(409).json({ error: "This visit is already completed" });
+    if (status === "CANCELED") return res.status(409).json({ error: "This visit was cancelled" });
+
+    // Same photo rule as ending a visit (Brigade jobs; skipped with END_VISIT_WITHOUT_PHOTOS).
+    if (!canOverrideVisit(req.user, PERMISSIONS.END_VISIT_WITHOUT_PHOTOS) && (await isBrigadeJob(pool, visit.job_id))) {
+      const counts = await getVisitPhotoCounts(pool, visitId);
+      if (counts.before < MIN_VISIT_PHOTOS || counts.after < MIN_VISIT_PHOTOS) {
+        return res.status(400).json({
+          error: `Please upload at least ${MIN_VISIT_PHOTOS} before and ${MIN_VISIT_PHOTOS} after work photo${MIN_VISIT_PHOTOS === 1 ? "" : "s"} before completing the visit`,
+          code: "PHOTOS_REQUIRED",
+          required: MIN_VISIT_PHOTOS,
+          before: counts.before,
+          after: counts.after,
+        });
+      }
+    }
+
+    // Start time kept if it was already started; otherwise now (an office completion).
+    await pool.query(
+      `UPDATE job_visits
+       SET status = 'COMPLETED',
+           started_at = COALESCE(started_at, NOW()),
+           completed_at = NOW(),
+           updated_at = NOW()
+       WHERE id = ? AND status NOT IN ('COMPLETED', 'CANCELED')`,
+      [visitId]
+    );
+    // The job moves on exactly as when a visit is started.
+    await pool.query(
+      `UPDATE jobs SET status = 'IN_PROGRESS', updated_at = NOW()
+       WHERE id = ? AND status IN ('CREATED', 'NOT_STARTED')`,
+      [visit.job_id]
+    );
+
+    // Its last pending visit done -> the job is completed too, the same way the job "Complete"
+    // button does it (PATCH /api/jobs/:id/status): approved + completed_at + a timeline entry.
+    // Recurring jobs with visits still to come stay In progress.
+    const [[pending]] = await pool.query(
+      `SELECT COUNT(*) AS n FROM job_visits
+       WHERE job_id = ? AND status IN ('SCHEDULED', 'IN_PROGRESS', 'AWAITING_APPROVAL')`,
+      [visit.job_id]
+    );
+    let jobCompleted = false;
+    if (!Number(pending.n)) {
+      const [done] = await pool.query(
+        `UPDATE jobs
+         SET status = 'COMPLETED', approval_status = 'APPROVED', approved_at = NOW(), completed_at = NOW(), updated_at = NOW()
+         WHERE id = ? AND status IN ('IN_PROGRESS', 'PAUSED')`,
+        [visit.job_id]
+      );
+      if (done.affectedRows) {
+        jobCompleted = true;
+        await pool.query(
+          `INSERT INTO job_history (id, job_id, action, message, created_by_user_id, created_at)
+           VALUES (UUID(), ?, 'STATUS_CHANGED', ?, ?, NOW())`,
+          [visit.job_id, "Status changed from IN_PROGRESS to COMPLETED (visit completed)", req.user.id]
+        );
+      }
+    }
+
+    res.json({ success: true, job_completed: jobCompleted });
+
+    // Same notifications as Approve: the outlet's client logins and the job team.
+    require("../services/clientNotify.service").notifyVisitCompleted(visitId);
+    const { notifyVisitApproved } = require("../services/notifications.service");
+    notifyVisitApproved({ visitId, actorUserId: req.user.id }).catch((err) =>
+      console.error("Visit complete notification failed:", err)
+    );
+  } catch (err) {
+    console.error("Complete visit failed:", err);
+    if (!res.headersSent) res.status(500).json({ error: "Failed to complete the visit" });
   }
 }
 
@@ -1031,4 +1188,4 @@ LIMIT 1;
 }
 
 
-module.exports = { startVisit, startVisitAnyway, submitVisit, approveVisit, createVisitController, getMyVisits, getJobVisits, updateVisitTechnicians, rescheduleVisit, cancelVisit, getClientUpcomingVisit };
+module.exports = { startVisit, startVisitAnyway, submitVisit, approveVisit, completeVisit, createVisitController, getMyVisits, getJobVisits, updateVisitTechnicians, rescheduleVisit, cancelVisit, getClientUpcomingVisit };

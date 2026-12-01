@@ -16,6 +16,7 @@ const {
   startVisit,
   submitVisit,
   approveVisit,
+  completeVisit,
   updateVisitTechnicians,
   rescheduleVisit,
   cancelVisit,
@@ -30,6 +31,8 @@ router.get("/jobs/:jobId/visits", auth, requireTemporaryJobScope((req) => req.pa
 router.patch("/:visitId/start", auth, requireTemporaryVisitScope("visitId"), requirePermission(PERMISSIONS.START_VISIT), brigadeVisitOnly("visitId"), startVisit);
 router.patch("/:visitId/submit", auth, requireTemporaryVisitScope("visitId"), requirePermission(PERMISSIONS.SUBMIT_VISIT), brigadeVisitOnly("visitId"), submitVisit);
 router.patch("/:visitId/approve", auth, requireTemporaryVisitScope("visitId"), requirePermission(PERMISSIONS.APPROVE_VISIT), brigadeVisitOnly("visitId"), approveVisit);
+// Office roles only (admin, admin assistant, brigade executive): Start + Submit + Approve in one step.
+router.post("/:visitId/complete", auth, requireTemporaryVisitScope("visitId"), requirePermission(PERMISSIONS.APPROVE_VISIT), brigadeVisitOnly("visitId"), completeVisit);
 
 router.patch("/:visitId/technicians", auth, requireTemporaryVisitScope("visitId"), requirePermission(PERMISSIONS.UPDATE_VISIT), brigadeVisitOnly("visitId"), updateVisitTechnicians);
 router.patch("/:visitId/reschedule", auth, requireTemporaryVisitScope("visitId"), requirePermission(PERMISSIONS.UPDATE_VISIT), brigadeVisitOnly("visitId"), rescheduleVisit);

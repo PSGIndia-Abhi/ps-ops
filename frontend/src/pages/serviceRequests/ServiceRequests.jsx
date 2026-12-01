@@ -147,7 +147,10 @@ export default function ServiceRequests() {
                 <span className={`sr-badge ${r.status.toLowerCase()}`}>{r.status === "NEW" ? "New" : r.status === "REJECTED" ? "Declined" : r.status.charAt(0) + r.status.slice(1).toLowerCase()}</span>
               </div>
 
-              <div className="sr-type">{TYPE_LABEL[r.service_type] || r.service_type}</div>
+              <div className="sr-type">
+                {TYPE_LABEL[r.service_type] || r.service_type}
+                {r.complaint_id && <span className="sr-revisit" title={r.complaint_subject || ""}>Revisit · Complaint{r.complaint_subject ? `: ${r.complaint_subject}` : ""}</span>}
+              </div>
               <div className="sr-pills">{r.sub_services.map((s) => <span key={s}>{s}</span>)}</div>
 
               <div className="sr-meta">
@@ -159,7 +162,7 @@ export default function ServiceRequests() {
               {r.notes && <p className="sr-notes"><HiOutlineChatBubbleLeftEllipsis aria-hidden="true" /> {r.notes}</p>}
               {r.staff_note && r.status !== "NEW" && (
                 <p className={`sr-staff-note ${r.status === "REJECTED" ? "bad" : ""}`}>
-                  {r.status === "REJECTED" ? "Declined" : "Note to client"}: {r.staff_note}{r.handled_by_name ? ` — ${r.handled_by_name}` : ""}
+                  {r.status === "REJECTED" ? "Declined" : r.complaint_id ? "Note" : "Note to client"}: {r.staff_note}{r.handled_by_name ? ` — ${r.handled_by_name}` : ""}
                 </p>
               )}
               {r.status === "ASSIGNED" && !r.staff_note && r.handled_by_name && (

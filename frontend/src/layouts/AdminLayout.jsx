@@ -13,13 +13,15 @@ import {
   subscribePendingGroupManagementCounts,
 } from "../utils/groupManagementNotice";
 
-/* admin_assistant: this panel with only Dashboard, Bookings, Companies, Contacts and Group Management.
-   Its data is limited to its own branch by the backend (Branch Admin rules). These are the pages it
-   may open - the five sections plus the pages they link to (job, site contacts, profile, tracking). */
+/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Companies, Contacts and
+   Group Management. Its data is limited to its own branch by the backend (Branch Admin rules). These are
+   the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
 const ASSISTANT_PATHS = [
   /^\/admin\/?$/,
   /^\/admin\/jobs\//,
   /^\/admin\/bookings(\/|$)/,
+  /^\/admin\/service-requests(\/|$)/,
+  /^\/admin\/reports(\/|$)/,
   /^\/admin\/companies(\/|$)/,
   /^\/admin\/contacts(\/|$)/,
   /^\/admin\/sites\/[^/]+\/contacts/,
@@ -187,13 +189,22 @@ export default function AdminLayout() {
                 Bookings
               </button>
 
-              {!isAssistant && (
-                <button
-                  className={`nav-btn ${isActive("/admin/service-requests") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/service-requests")}
-                >
-                  Service Requests
-                  {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
+              {/* Admin and Admin Assistant (the assistant sees its own branch's requests only). */}
+              <button
+                className={`nav-btn ${isActive("/admin/service-requests") ? "active" : ""}`}
+                onClick={() => navigate("/admin/service-requests")}
+              >
+                Service Requests
+                {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
+              </button>
+
+              {/* Reports > Technicians: admin and admin assistant (own branch) */}
+              {(isAdmin || isAssistant) && (
+                <button  
+                  className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}  
+                  onClick={() => navigate("/admin/reports")}  
+                >  
+                  Reports  
                 </button>
               )}
 
@@ -371,15 +382,23 @@ export default function AdminLayout() {
           >
             Bookings
           </button>
-          {!isAssistant && (
-            <button
-              onClick={() => {
-                setMobilePanel(null);
-                navigate("/admin/service-requests");
-              }}
-            >
-              Service Requests
-              {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
+          <button
+            onClick={() => {
+              setMobilePanel(null);
+              navigate("/admin/service-requests");
+            }}
+          >
+            Service Requests
+            {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
+          </button>
+          {(isAdmin || isAssistant) && (
+            <button  
+              onClick={() => {  
+                setMobilePanel(null);  
+                navigate("/admin/reports");  
+              }}  
+            >  
+              Reports  
             </button>
           )}
           <button

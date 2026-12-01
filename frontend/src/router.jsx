@@ -29,7 +29,11 @@ import PortalComplaints from "./clientPortal/PortalComplaints";
 import PortalComplaintDetail from "./clientPortal/PortalComplaintDetail";
 import PortalDocuments from "./clientPortal/PortalDocuments";
 import PortalAudits from "./clientPortal/PortalAudits";
+import PortalPhotos from "./clientPortal/PortalPhotos";
 import PortalRequestService from "./clientPortal/PortalRequestService";
+import PortalRequestSent from "./clientPortal/PortalRequestSent";
+import PortalMyRequests from "./clientPortal/PortalMyRequests";
+import PortalRequestDetail from "./clientPortal/PortalRequestDetail";
 import PortalProfile from "./clientPortal/PortalProfile";
 import AccountantLayout from "./layouts/AccountantLayout";
 import AccountantPlaceholder from "./pages/AccountantPlaceholder";
@@ -62,6 +66,7 @@ import AdminUserManagement from "./pages/AdminUserManagement";
 import AdminGroupManagement from "./pages/AdminGroupManagement";
 import ClientAccounts from "./pages/clientAccounts/ClientAccounts";
 import ServiceRequests from "./pages/serviceRequests/ServiceRequests";
+import TechnicianReports from "./pages/reports/TechnicianReports";
 import AdminUserHierarchy from "./pages/AdminUserHierarchy";
 import AdminDepartments from "./pages/AdminDepartments";
 import AdminUserActivity from "./pages/AdminUserActivity";
@@ -87,6 +92,8 @@ import { ResidentialDashboard, ResidentialLeadPage, ResidentialNewLead } from ".
 import { FollowUps, LeadFollowUps, Meetings, Providers, SubmitLead } from "./pages/leads/Pages";
 import LeadsPerformance, { TargetsPage as LeadsTargets } from "./pages/leads/Performance";
 import LeadSources from "./pages/leads/LeadSources";
+import IndustryTypes from "./pages/leads/IndustryTypes";
+import MySignature from "./pages/leads/MySignature";
 import QuoteMaster from "./pages/leads/QuoteMaster";
 import TeamVisits from "./pages/leads/TeamVisits";
 import FieldTracking from "./pages/leads/FieldTracking";
@@ -102,16 +109,24 @@ import AuditDetail from "./pages/audits/AuditDetail";
 import BrigadeLayout from "./pages/brigade/BrigadeLayout";
 import BrigadeDashboard from "./pages/brigade/BrigadeDashboard";
 import BrigadeMasters from "./pages/brigade/BrigadeMasters";
+import BrigadeContacts from "./pages/brigade/BrigadeContacts";
+import BrigadeLocations from "./pages/brigade/BrigadeLocations";
+import BrigadeInvoices from "./pages/brigade/BrigadeInvoices";
 import BrigadeBilling from "./pages/brigade/BrigadeBilling";
 import BrigadePos from "./pages/brigade/BrigadePos";
 import BrigadeImport from "./pages/brigade/BrigadeImport";
+import BrigadeNoPo from "./pages/brigade/BrigadeNoPo";
+import BrigadeHome from "./pages/brigade/BrigadeHome";
 // Customer Feedback desk + the customer's form — see pages/feedback/
 import FeedbackLayout from "./pages/feedback/FeedbackLayout";
 import FeedbackCallList from "./pages/feedback/CallList";
 import FeedbackCallPage from "./pages/feedback/CallPage";
 import FeedbackTicketList from "./pages/feedback/TicketList";
+import FeedbackComplaintList from "./pages/feedback/complaints/ComplaintList";
+import FeedbackComplaintPage from "./pages/feedback/complaints/ComplaintPage";
 import FeedbackTicketPage from "./pages/feedback/TicketPage";
 import FeedbackCustomerReport from "./pages/feedback/CustomerReport";
+import FeedbackAlerts from "./pages/feedback/Alerts";
 import FeedbackQuestions from "./pages/feedback/QuestionsMaster";
 import FeedbackIssues from "./pages/feedback/IssuesMaster";
 import FeedbackTicketsShell from "./pages/feedback/FeedbackTicketsShell";
@@ -192,6 +207,7 @@ const router = createBrowserRouter([
       { path: "companies", element: <AdminCompanies /> },
       { path: "client-accounts", element: <ClientAccounts /> },
       { path: "service-requests", element: <ServiceRequests /> },
+      { path: "reports", element: <TechnicianReports /> },
       { path: "branches", element: <AdminBranches /> },
       { path: "map", element: <MapView /> },
       { path: "jobs/:jobId", element: <JobPage /> },
@@ -225,13 +241,15 @@ const router = createBrowserRouter([
     children: [
       // Jobs (same dashboard as admin, limited to Brigade Group by the backend) + Flats view.
       { index: true, element: <BrigadeDashboard /> },
-      { path: "companies", element: <AdminCompanies /> },
-      { path: "group-management", element: <AdminGroupManagement /> },
-      { path: "contacts", element: <ContactsPage /> },
-      { path: "contacts/:contactId", element: <ContactsPage /> },
       { path: "masters", element: <BrigadeMasters /> },
+      // Master Settings: contacts and locations of the Brigade properties.
+      { path: "masters/contacts", element: <BrigadeContacts /> },
+      { path: "masters/locations", element: <BrigadeLocations /> },
       { path: "pos", element: <BrigadePos /> },
+      { path: "no-po", element: <BrigadeNoPo /> },
+      { path: "dashboard", element: <BrigadeHome /> },
       { path: "billing", element: <BrigadeBilling /> },
+      { path: "invoices", element: <BrigadeInvoices /> },
       { path: "import", element: <BrigadeImport /> },
       { path: "jobs/:jobId", element: <JobPage /> },
       { path: "profile", element: <ProfilePage /> },
@@ -300,7 +318,11 @@ const router = createBrowserRouter([
       { path: "tickets", element: <Navigate to="/client/complaints" replace /> },
       { path: "documents", element: <PortalDocuments /> },
       { path: "audits", element: <PortalAudits /> },
+      { path: "photos", element: <PortalPhotos /> },
       { path: "request-service", element: <PortalRequestService /> },
+      { path: "request-service/sent", element: <PortalRequestSent /> },
+      { path: "requests", element: <PortalMyRequests /> },
+      { path: "requests/:requestId", element: <PortalRequestDetail /> },
       { path: "profile", element: <PortalProfile /> },
     ],
   },
@@ -391,6 +413,8 @@ const router = createBrowserRouter([
       { path: "performance", element: <LeadsPerformance /> },
       { path: "targets", element: <LeadsTargets /> },
       { path: "sources", element: <LeadSources /> },
+      { path: "industry-types", element: <IndustryTypes /> },
+      { path: "my-signature", element: <MySignature /> },
       { path: "quote-master", element: <QuoteMaster /> },
       // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
       {
@@ -481,6 +505,8 @@ const router = createBrowserRouter([
       { path: "drafts", element: <BillingDraftInvoices /> },
       // Generate Invoice (manual): an extra bill from the contract's prices, issued at once.
       { path: "generate", element: <BillingManualInvoice /> },
+      // Brigade invoices for Accounts: the Brigade Billing screens (POs -> completed services -> generate).
+      { path: "brigade", element: <BrigadeBilling inBilling /> },
       { path: "drafts/manual", element: <Navigate to="/billing/generate" replace /> },
       { path: "drafts/:id", element: <BillingDraftEditor /> },
       { path: "invoices", element: <BillingIssuedInvoices /> },
@@ -517,7 +543,10 @@ const router = createBrowserRouter([
       { path: "calls/:id", element: <FeedbackCallPage /> },
       { path: "tickets", element: <FeedbackTicketList /> },
       { path: "tickets/:id", element: <FeedbackTicketPage /> },
+      { path: "complaints", element: <FeedbackComplaintList /> },
+      { path: "complaints/:id", element: <FeedbackComplaintPage /> },
       { path: "report", element: <FeedbackCustomerReport /> },
+      { path: "alerts", element: <FeedbackAlerts /> },
       { path: "questions", element: <FeedbackQuestions /> },
       { path: "issues", element: <FeedbackIssues /> },
           { path: "schedule", element: <FeedbackSchedule /> },
