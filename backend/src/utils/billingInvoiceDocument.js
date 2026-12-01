@@ -1,6 +1,15 @@
 const path = require("path");
 const PDFDocument = require("pdfkit");
-const { amountInWords, SELLER, BANK, TERMS, LOGO, STAMP, FONT_DIR, FONTS } = require("./brigadeInvoiceDocument");
+const { amountInWords, SELLER, BANK, TERMS, LOGO, STAMP, FONT_DIR, FONTS: BRIGADE_FONTS } = require("./brigadeInvoiceDocument");
+
+// The billing invoice is printed in Arial. Arial itself cannot be bundled (Microsoft licence), so it
+// uses Liberation Sans (SIL Open Font License): the same shapes and widths as Arial. The "₹" stays in
+// Plus Jakarta Sans (RS / RSB), as on the Brigade invoice. The Brigade invoice keeps its own fonts.
+const FONTS = {
+  ...BRIGADE_FONTS,
+  R: "LiberationSans-Regular.ttf",
+  B: "LiberationSans-Bold.ttf",
+};
 
 // ---------------------------------------------------------------------------
 // The Invoice Generation (Billing) invoice PDF. Same layout and company details as the
