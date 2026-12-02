@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  FiBarChart2,
   FiCheckSquare,
   FiClipboard,
   FiEdit3,
@@ -38,6 +39,7 @@ import "./billing.css";
 const PAGE_PERMISSION = {
   dashboard: "VIEW_BILLING",
   sos: ["VIEW_SERVICE_TRACKER", "VIEW_BILLING"],
+  "my-report": ["MANAGE_SERVICE_PLANS", "VIEW_SERVICE_TRACKER"],
   run: "VIEW_BILLING",
   generate: "GENERATE_INVOICE",
   drafts: "VIEW_BILLING",
@@ -88,7 +90,11 @@ function navFor(can, drafts) {
     sections.push({
       key: "coordinator",
       heading: "", // no heading: just the Monthly SOS item
-      items: [{ key: "sos", label: "Monthly SOS", icon: FiCheckSquare }],
+      items: [
+        { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
+        // Their own report (SOS, service start / stop) with Excel download.
+        { key: "my-report", label: "My report", icon: FiBarChart2 },
+      ],
     });
   }
   return sections;

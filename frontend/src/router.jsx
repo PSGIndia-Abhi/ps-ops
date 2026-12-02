@@ -67,6 +67,10 @@ import AdminGroupManagement from "./pages/AdminGroupManagement";
 import ClientAccounts from "./pages/clientAccounts/ClientAccounts";
 import ServiceRequests from "./pages/serviceRequests/ServiceRequests";
 import TechnicianReports from "./pages/reports/TechnicianReports";
+import ReportsHub from "./pages/reports/ReportsHub";
+import RoleReport from "./pages/reports/RoleReport";
+import ServiceCoordinatorReport from "./pages/reports/ServiceCoordinatorReport";
+import FeedbackReport from "./pages/reports/FeedbackReport";
 import AdminUserHierarchy from "./pages/AdminUserHierarchy";
 import AdminDepartments from "./pages/AdminDepartments";
 import AdminUserActivity from "./pages/AdminUserActivity";
@@ -207,7 +211,12 @@ const router = createBrowserRouter([
       { path: "companies", element: <AdminCompanies /> },
       { path: "client-accounts", element: <ClientAccounts /> },
       { path: "service-requests", element: <ServiceRequests /> },
-      { path: "reports", element: <TechnicianReports /> },
+      // Reports hub: one card per role; Technician is live, the others are being built.
+      { path: "reports", element: <ReportsHub /> },
+      { path: "reports/technicians", element: <TechnicianReports /> },
+      { path: "reports/service-coordinators", element: <ServiceCoordinatorReport /> },
+      { path: "reports/feedback", element: <FeedbackReport /> },
+      { path: "reports/:role", element: <RoleReport /> },
       { path: "branches", element: <AdminBranches /> },
       { path: "map", element: <MapView /> },
       { path: "jobs/:jobId", element: <JobPage /> },
@@ -497,6 +506,8 @@ const router = createBrowserRouter([
       // Accounts: the billing dashboard (one-click generate / issue / download, late alerts).
       { path: "dashboard", element: <BillingAccountsDashboard /> },
       { path: "sos", element: <BillingSosList /> },
+      // Service Coordinator: their own report (SOS, service start / stop) with Excel download.
+      { path: "my-report", element: <ServiceCoordinatorReport mine /> },
       { path: "sos/:companyId", element: <BillingSosEntry /> },
       // Old Service Tracker / Service Plans pages: replaced by the monthly SOS.
       { path: "tracker", element: <Navigate to="/billing/sos" replace /> },
@@ -552,6 +563,8 @@ const router = createBrowserRouter([
           { path: "schedule", element: <FeedbackSchedule /> },
       { path: "requests", element: <FeedbackRequests /> },
       { path: "settings", element: <FeedbackTemplatesSettings /> },
+      // A feedback collector's own report (their calls and tickets) with Excel download.
+      { path: "my-report", element: <FeedbackReport mine /> },
     ],
   },
   // The customer's feedback form from the WhatsApp link — no login, the token is the key.

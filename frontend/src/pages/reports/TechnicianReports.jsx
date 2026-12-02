@@ -147,7 +147,9 @@ export default function TechnicianReports() {
               <FiArrowLeft aria-hidden="true" /> All technicians
             </button>
           ) : (
-            <p className="tr-kicker">Reports</p>
+            <button type="button" className="tr-back" onClick={() => navigate("/admin/reports")}>
+              <FiArrowLeft aria-hidden="true" /> All reports
+            </button>
           )}
           <h2>{selected ? detail?.technician?.name || "Technician" : "Technicians"}</h2>
           <p className="tr-sub">{periodLabel}{selected && detail?.technician?.branch ? ` · ${detail.technician.branch}` : ""}</p>

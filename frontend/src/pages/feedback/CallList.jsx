@@ -226,7 +226,7 @@ export default function CallList() {
 
   return (
     <>
-      <PageHead title="Dashboard" />
+      <PageHead title="Home page" />
 
       <PeriodFilter mode={mode} ahead={ahead} month={month} from={from} to={to} onChange={setParam} />
 
