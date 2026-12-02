@@ -58,13 +58,10 @@ export const REPORTS = [
     title: "Collection Executive",
     icon: FiDollarSign,
     tone: "amber",
-    summary: "Follow-ups and collections done by each collection executive.",
-    metrics: [
-      ["Follow-ups made", "Payment reminders and calls logged"],
-      ["Amount collected", "Payments recorded in the period"],
-      ["Overdue handled", "Overdue invoices followed up"],
-      ["Outstanding", "Amount still to be collected"],
-    ],
+    // Live: the Accountant Panel's Collection Report (pages/accountant/reports), opened in admin mode.
+    ready: true,
+    summary: "Target vs collection, overdue ageing, payments received, customers and invoice uploads per collection executive.",
+    metrics: [],
   },
   {
     key: "feedback",

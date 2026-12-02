@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { FiAlertTriangle, FiBarChart2, FiDownload, FiTarget } from "react-icons/fi";
+import { FiAlertTriangle, FiArrowLeft, FiBarChart2, FiDownload, FiTarget } from "react-icons/fi";
 import DateInput from "../../../components/accountant/DateInput";
 import { DataError, EmptyRow, Skeleton } from "../ui";
 import { money } from "../format";
 import { showDate, todayYmd, useAccountantData } from "../data";
-import { BUSINESSES } from "../business";
+import { BUSINESSES, useBusiness } from "../business";
 import {
   PRESETS, addMonths, buildCollectionReport, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchTargets,
   longDate, modeLabel, monthOf, presetRange, short,
@@ -14,7 +14,7 @@ import {
 import "./reports.css";
 
 // Rows each list shows on the report; "View all" opens the full page.
-const PREVIEW = 6;
+const PREVIEW = 5;
 
 const lakhs = (v) => (v === 0 ? "0" : `${Number((v / 100000).toFixed(1))}L`);
 
@@ -26,9 +26,20 @@ const STATUS_CHIP = {
   NONE: { text: "No target", cls: "grey" },
 };
 
-export default function CollectionReport() {
+// Opened two ways:
+//   Accountant Panel  /accountant/reports/collection            (the Collection Executive)
+//   Admin Panel       /admin/reports/collection-executives      (admin=true, from the Team reports hub)
+// In the Admin Panel the Accountant Panel pages cannot be opened, so "View all" shows the full list
+// here instead, and the Pest Control / Deep Clean switch sits on this page (the admin header has none).
+export default function CollectionReport({ admin = false }) {
   const navigate = useNavigate();
   const { invoices, payments, business, loading, error, reload } = useAccountantData();
+  const [, setBusiness] = useBusiness();
+  const targetsPath = admin ? "/admin/reports/collection-executives/targets" : "/accountant/reports/targets";
+  // Admin Panel only: which lists are opened in full ("payments", "customers", "uploads", "bucket-<key>").
+  const [showAll, setShowAll] = useState({});
+  const toggleAll = (key) => setShowAll((s) => ({ ...s, [key]: !s[key] }));
+  const rowsOf = (key, list, preview = PREVIEW) => (showAll[key] ? list : list.slice(0, preview));
 
   const [preset, setPreset] = useState("month");
   const [range, setRange] = useState(() => presetRange("month"));
@@ -106,6 +117,11 @@ export default function CollectionReport() {
     <div className="ac-page ac-cr">
       <div className="ac-head">
         <div>
+          {admin && (
+            <button type="button" className="ac-link ac-cr-back" onClick={() => navigate("/admin/reports")}>
+              <FiArrowLeft aria-hidden="true" /> All reports
+            </button>
+          )}
           <h2 className="ac-title ac-title-icon"><FiBarChart2 /> Collection Report</h2>
           <p className="ac-sub">
             {businessLabel} · {executiveLabel} · {validRange ? `${longDate(from)} – ${longDate(to)}` : "choose the dates"}
@@ -115,7 +131,7 @@ export default function CollectionReport() {
           <button type="button" className="ac-btn" disabled={!r || busy} onClick={() => downloadReportXlsx(r, { businessLabel, executiveLabel })}>
             <FiDownload /> Export Excel
           </button>
-          <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate("/accountant/reports/targets")}>
+          <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate(targetsPath)}>
             <FiTarget /> Set Targets
           </button>
         </div>
@@ -129,6 +145,7 @@ export default function CollectionReport() {
           <span className={`ac-cr-chip static${preset === "custom" ? " on" : ""}`}>Custom</span>
         </div>
         <div className="ac-cr-fields">
+          {admin && <BusinessSwitch value={business} onChange={setBusiness} />}
           <div className="ac-date-field"><span>From</span><DateInput value={from} onChange={setDate("from")} ariaLabel="From date" /></div>
           <div className="ac-date-field"><span>To</span><DateInput value={to} onChange={setDate("to")} ariaLabel="To date" /></div>
           <select className="ac-select" value={executiveId} onChange={(e) => setExecutiveId(e.target.value)} aria-label="Collection executive">
@@ -184,7 +201,14 @@ export default function CollectionReport() {
                       <li key={c.name}><span title={c.name}>{c.name}</span><span>{short(c.amount)}</span></li>
                     )) : <li className="ac-cr-empty">Nothing in this bucket</li>}
                   </ul>
-                  {b.customers.length > 3 && (
+                  {b.customers.length > 3 && admin && (
+                    // Admin Panel: opens the Bucket Details page, carrying the report's dates and executive.
+                    <button type="button" className="ac-link"
+                      onClick={() => navigate(`/admin/reports/collection-executives/buckets/${b.slug}?${new URLSearchParams({ from, to, ...(executiveId ? { exec: executiveId } : {}) })}`)}>
+                      View all {b.customers.length} customers →
+                    </button>
+                  )}
+                  {b.customers.length > 3 && !admin && (
                     // Opens Customer Outstanding showing only this bucket's customers and invoices.
                     <button type="button" className="ac-link"
                       onClick={() => navigate("/accountant/payments/customer-outstanding", {
@@ -252,7 +276,7 @@ export default function CollectionReport() {
           <div className="ac-cr-row ac-cr-row-b">
             <div className="ac-card">
               <div className="ac-card-head">
-                <h3 className="ac-card-title ac-title-icon"><FiAlertTriangle /> Pain Points</h3>
+                <h3 className="ac-card-title ac-title-icon"><FiAlertTriangle /> Attention Required</h3>
                 <span className="ac-sub">worked out from these dates</span>
               </div>
               {busy ? <Skeleton height={120} /> : r.pains.map((p) => (
@@ -296,7 +320,7 @@ export default function CollectionReport() {
                   <tr><th>Date</th><th>Payment No</th><th>Customer</th><th>Mode</th><th>Reference</th><th>Invoices Paid</th><th className="ac-num">Amount</th><th>Recorded By</th></tr>
                 </thead>
                 <tbody>
-                  {r.paymentRows.length ? r.paymentRows.slice(0, PREVIEW).map((p) => (
+                  {r.paymentRows.length ? rowsOf("payments", r.paymentRows).map((p) => (
                     <tr key={p.id}>
                       <td>{showDate(p.payment_date)}</td>
                       <td>{p.payment_number}</td>
@@ -311,8 +335,8 @@ export default function CollectionReport() {
                 </tbody>
               </table>
             </div>
-            <ViewAll shown={Math.min(PREVIEW, r.paymentRows.length)} total={r.paymentRows.length} what="payments"
-              onClick={() => navigate("/accountant/payments/list", { state: { from, to } })} />
+            <ViewAll total={r.paymentRows.length} what="payments" expanded={admin && showAll.payments}
+              onClick={() => (admin ? toggleAll("payments") : navigate("/accountant/payments/list", { state: { from, to } }))} />
           </div>
 
           <div className="ac-cr-row ac-cr-row-c">
@@ -339,8 +363,11 @@ export default function CollectionReport() {
                   </tbody>
                 </table>
               </div>
-              <ViewAll shown={Math.min(PREVIEW, r.customers.length)} total={r.customers.length} what="customers"
-                onClick={() => navigate("/accountant/payments/customer-outstanding")} />
+              {/* Admin Panel: the Customer-wise Summary page, with the report's dates and executive. */}
+              <ViewAll total={r.customers.length} what="customers"
+                onClick={() => navigate(admin
+                  ? `/admin/reports/collection-executives/customers?${new URLSearchParams({ from, to, ...(executiveId ? { exec: executiveId } : {}) })}`
+                  : "/accountant/payments/customer-outstanding")} />
             </div>
 
             <div className="ac-card">
@@ -354,7 +381,7 @@ export default function CollectionReport() {
                     <tr><th>Date</th><th>Source</th><th className="ac-num">Rows</th><th className="ac-num">Added</th><th className="ac-num">Errors</th><th className="ac-num">Value</th></tr>
                   </thead>
                   <tbody>
-                    {uploadRows.length ? uploadRows.slice(0, PREVIEW).map((f) => (
+                    {uploadRows.length ? rowsOf("uploads", uploadRows).map((f) => (
                       <tr key={f.key}>
                         <td>{f.source === "EXCEL" ? showDate(f.created_date) : "—"}</td>
                         <td title={f.created_by_name ? `Uploaded by ${f.created_by_name}` : undefined}>
@@ -369,8 +396,8 @@ export default function CollectionReport() {
                   </tbody>
                 </table>
               </div>
-              <ViewAll shown={Math.min(PREVIEW, uploadRows.length)} total={uploadRows.length} what="uploads"
-                onClick={() => navigate("/accountant/invoices/upload")} />
+              <ViewAll total={uploadRows.length} what="uploads" expanded={admin && showAll.uploads}
+                onClick={() => (admin ? toggleAll("uploads") : navigate("/accountant/invoices/upload"))} />
             </div>
           </div>
         </>
@@ -390,12 +417,26 @@ function Kpi({ tone, label, value, note, busy }) {
 }
 
 // "Showing 6 of 233 · View all →" under a list, only when there is more than fits.
-function ViewAll({ shown, total, what, onClick }) {
-  if (total <= shown) return null;
+// With expanded (Admin Panel, list opened in full) it offers "Show less" instead.
+function ViewAll({ total, what, onClick, expanded = false }) {
+  if (total <= PREVIEW) return null;
   return (
     <div className="ac-cr-viewall">
-      <span className="ac-sub">Showing {shown} of {total} {what}</span>
-      <button type="button" className="ac-btn" onClick={onClick}>View all →</button>
+      <span className="ac-sub">Showing {expanded ? total : PREVIEW} of {total} {what}</span>
+      <button type="button" className="ac-btn" onClick={onClick}>{expanded ? "Show less ↑" : "View all →"}</button>
+    </div>
+  );
+}
+
+// Pest Control / Deep Clean, for the Admin Panel (the Accountant Panel has this switch in its header).
+export function BusinessSwitch({ value, onChange, disabled = false }) {
+  return (
+    <div className="ac-cr-switch" role="group" aria-label="Business">
+      {BUSINESSES.map((b) => (
+        <button key={b.key} type="button" className={value === b.key ? "on" : ""} aria-pressed={value === b.key} disabled={disabled} onClick={() => onChange(b.key)}>
+          {b.label}
+        </button>
+      ))}
     </div>
   );
 }

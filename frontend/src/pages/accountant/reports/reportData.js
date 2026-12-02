@@ -99,10 +99,10 @@ export function presetRange(key, today = todayYmd()) {
 // Buckets: overdue invoices by days past their due date (counted today).
 // ---------------------------------------------------------------------------
 export const REPORT_BUCKETS = [
-  { key: "120", name: "Critical", tone: "red", range: "120+ days", color: "#991b1b", soft: "#fef2f2", min: 121, max: Infinity },
-  { key: "91", name: "High Risk", tone: "red", range: "91–120 days", color: "#dc2626", soft: "#fef2f2", min: 91, max: 120 },
-  { key: "31", name: "Follow-up Needed", tone: "orange", range: "31–90 days", color: "#ea580c", soft: "#fff7ed", min: 31, max: 90 },
-  { key: "1", name: "Recently Due", tone: "teal", range: "1–30 days", color: "#0d9488", soft: "#f0fdfa", min: 1, max: 30 },
+  { key: "120", slug: "critical", name: "Critical", tone: "red", range: "120+ days", color: "#991b1b", soft: "#fef2f2", min: 121, max: Infinity },
+  { key: "91", slug: "high-risk", name: "High Risk", tone: "red", range: "91–120 days", color: "#dc2626", soft: "#fef2f2", min: 91, max: 120 },
+  { key: "31", slug: "follow-up-needed", name: "Follow-up Needed", tone: "orange", range: "31–90 days", color: "#ea580c", soft: "#fff7ed", min: 31, max: 90 },
+  { key: "1", slug: "recently-due", name: "Recently Due", tone: "teal", range: "1–30 days", color: "#0d9488", soft: "#f0fdfa", min: 1, max: 30 },
 ];
 const bucketOfDays = (d) => REPORT_BUCKETS.find((b) => d >= b.min && d <= b.max) || null;
 
@@ -378,6 +378,142 @@ export function buildCollectionReport({ invoices, payments, details, targets, bu
     added, addedValue, manual, imports, uploadErrors,
     pains,
   };
+}
+
+export const bucketBySlug = (slug) => REPORT_BUCKETS.find((b) => b.slug === slug) || null;
+
+/**
+ * One overdue bucket in full, for the Bucket Details page (Admin Panel). Counted exactly like the
+ * report's bucket card: open invoices (not cancelled, pending > 0) whose days past due today fall in
+ * the bucket, grouped by customer name.
+ * "Collected this period" = money the payments in from..to (recorded by executiveId, if given) put on
+ * invoices that were this many days late on the day they were paid - the card's figure.
+ */
+export function buildBucketDetails({ invoices, payments, details, bucket, from, to, executiveId }) {
+  const inBucket = (due) => {
+    const d = daysOverdue(due) ?? 0;
+    return d >= bucket.min && d <= bucket.max;
+  };
+  const list = invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && inBucket(i.due_date));
+
+  const lastPaid = new Map();
+  for (const p of payments) {
+    if (p.status === "CANCELLED" || !p.payment_date) continue;
+    const k = nameKey(p.customer_name);
+    if (p.payment_date > (lastPaid.get(k) || "")) lastPaid.set(k, p.payment_date);
+  }
+
+  const custs = new Map();
+  for (const i of list) {
+    const k = nameKey(i.customer_name);
+    if (!custs.has(k)) custs.set(k, { key: k, name: String(i.customer_name || "").trim() || "—", invoices: [], pending: 0, oldestDays: 0, lastPaid: lastPaid.get(k) || "" });
+    const c = custs.get(k);
+    const days = daysOverdue(i.due_date) ?? 0;
+    c.invoices.push({ ...i, days });
+    c.pending += i.pending_amount;
+    c.oldestDays = Math.max(c.oldestDays, days);
+  }
+  const customers = [...custs.values()];
+  for (const c of customers) c.invoices.sort((a, b) => b.days - a.days);
+
+  // Collected this period from this bucket (needs the report's dates).
+  let collected = null;
+  if (from && to && details) {
+    const ids = new Set(payments
+      .filter((p) => p.status !== "CANCELLED" && within(p.payment_date, from, to) && (!executiveId || String(p.created_by_id ?? "") === String(executiveId)))
+      .map((p) => p.id));
+    collected = sum((details.allocations || []).filter((a) => {
+      if (!ids.has(a.payment_id)) return false;
+      const late = a.due_date && a.payment_date ? daysBetween(a.due_date, a.payment_date) : 0;
+      return late >= bucket.min && late <= bucket.max;
+    }), (a) => a.allocated_amount);
+  }
+
+  return {
+    customers,
+    pending: sum(list, (i) => i.pending_amount),
+    invoiceCount: list.length,
+    oldestDays: customers.reduce((m, c) => Math.max(m, c.oldestDays), 0),
+    collected,
+  };
+}
+
+// Excel of the Customer-wise Summary page: the customers shown (after search / filter / sort),
+// their unpaid invoices today, and their payments in the dates.
+export function downloadCustomersXlsx(customers, byCustomer, { from, to, businessLabel }) {
+  const m = (v) => ({ money: Math.round((Number(v) || 0) * 100) / 100 });
+  const d = (v) => (v ? { dmy: v } : "");
+  const of = (c) => byCustomer.get(c.key) || { invoices: [], payments: [] };
+  const sheets = [
+    {
+      name: "Customers",
+      columns: [
+        { label: "Customer", width: 44 }, { label: "Collected", width: 15 }, { label: "Outstanding", width: 15 },
+        { label: "Overdue", width: 15 }, { label: "Last Paid", width: 13 }, { label: "Oldest Overdue (days)", width: 20 },
+      ],
+      rows: customers.map((c) => [c.name, m(c.collected), m(c.outstanding), m(c.overdue), d(c.lastPaid), c.oldestDays || ""]),
+    },
+    {
+      name: "Unpaid Invoices",
+      columns: [
+        { label: "Customer", width: 44 }, { label: "Invoice No", width: 24 }, { label: "Invoice Date", width: 13 }, { label: "Due Date", width: 13 },
+        { label: "Days Overdue", width: 13 }, { label: "Amount", width: 15 }, { label: "Paid", width: 15 }, { label: "Pending", width: 15 },
+      ],
+      rows: customers.flatMap((c) => of(c).invoices.map((i) => [c.name, i.invoice_number, d(i.invoice_date), d(i.due_date), i.days, m(i.invoice_amount), m(i.paid_amount), m(i.pending_amount)])),
+    },
+    {
+      name: "Payments",
+      columns: [
+        { label: "Customer", width: 44 }, { label: "Date", width: 13 }, { label: "Payment No", width: 16 }, { label: "Mode", width: 14 },
+        { label: "Reference", width: 20 }, { label: "Invoices Paid", width: 36 }, { label: "Amount", width: 15 }, { label: "Recorded By", width: 20 },
+      ],
+      rows: customers.flatMap((c) => of(c).payments.map((p) => [c.name, d(p.payment_date), p.payment_number, modeLabel(p.payment_mode), p.reference_number, p.invoices.join(", "), m(p.received_amount), p.created_by])),
+    },
+  ];
+  const fileName = `Customer-wise Summary ${from} to ${to} - ${businessLabel}.xlsx`;
+  const href = URL.createObjectURL(buildXlsx(sheets));
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(href);
+  apiFetch("/api/audit-logs/export-event", {
+    method: "POST",
+    body: JSON.stringify({ report: "Customer-wise Summary", file_name: fileName, rows: customers.length, format: "XLSX", filters: { from, to, business: businessLabel } }),
+  }).catch(() => {});
+}
+
+// Excel of one bucket: a customer sheet and an invoice sheet.
+export function downloadBucketXlsx(bucket, data, { businessLabel }) {
+  const m = (v) => ({ money: Math.round((Number(v) || 0) * 100) / 100 });
+  const d = (v) => (v ? { dmy: v } : "");
+  const customers = [...data.customers].sort((a, b) => b.pending - a.pending);
+  const sheets = [
+    {
+      name: "Customers",
+      columns: [{ label: "Customer", width: 44 }, { label: "Invoices", width: 10 }, { label: "Pending", width: 15 }, { label: "Oldest Overdue (days)", width: 20 }, { label: "Last Paid", width: 13 }],
+      rows: customers.map((c) => [c.name, c.invoices.length, m(c.pending), c.oldestDays, d(c.lastPaid)]),
+    },
+    {
+      name: "Invoices",
+      columns: [
+        { label: "Customer", width: 44 }, { label: "Invoice No", width: 24 }, { label: "Invoice Date", width: 13 }, { label: "Due Date", width: 13 },
+        { label: "Days Overdue", width: 13 }, { label: "Amount", width: 15 }, { label: "Paid", width: 15 }, { label: "Pending", width: 15 },
+      ],
+      rows: customers.flatMap((c) => c.invoices.map((i) => [c.name, i.invoice_number, d(i.invoice_date), d(i.due_date), i.days, m(i.invoice_amount), m(i.paid_amount), m(i.pending_amount)])),
+    },
+  ];
+  const fileName = `${bucket.name} (${bucket.range} overdue) - ${businessLabel}.xlsx`;
+  const href = URL.createObjectURL(buildXlsx(sheets));
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(href);
+  apiFetch("/api/audit-logs/export-event", {
+    method: "POST",
+    body: JSON.stringify({ report: `Overdue Bucket - ${bucket.name}`, file_name: fileName, rows: data.invoiceCount, format: "XLSX", filters: { bucket: bucket.range, business: businessLabel } }),
+  }).catch(() => {});
 }
 
 // "₹ 3,75,500" (same as money() in format.js, kept here so the pain-point text has no import cycle).

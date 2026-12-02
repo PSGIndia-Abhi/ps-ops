@@ -4,16 +4,21 @@ import { FiArrowLeft, FiCopy, FiSave, FiTarget } from "react-icons/fi";
 import { DataError, Skeleton } from "../ui";
 import { money } from "../format";
 import { todayYmd, useAccountantData } from "../data";
-import { BUSINESSES } from "../business";
+import { BUSINESSES, useBusiness } from "../business";
+import { BusinessSwitch } from "./CollectionReport";
 import { fetchExecutives, fetchTargets, fyLabel, fyMonths, fyOf, monthLabel, monthOf, saveTarget } from "./reportData";
 import "./reports.css";
 
 // Monthly collection targets: one amount per Collection Executive, per month, for the business
 // chosen in the header (Pest Control / Deep Clean). Shown a financial year (April - March) at a time,
 // next to what was actually collected, so a target can be set with last months' numbers in view.
-export default function SetTargets() {
+// Opened from the Accountant Panel (/accountant/reports/targets) or, with admin=true, from the
+// Admin Panel (/admin/reports/collection-executives/targets), where the business switch sits on the page.
+export default function SetTargets({ admin = false }) {
   const navigate = useNavigate();
   const { payments, business, loading: dataLoading } = useAccountantData();
+  const [, setBusiness] = useBusiness();
+  const reportPath = admin ? "/admin/reports/collection-executives" : "/accountant/reports/collection";
   const currentFy = fyOf(monthOf(todayYmd()));
   const [fy, setFy] = useState(currentFy);
   const [executives, setExecutives] = useState([]);
@@ -119,10 +124,10 @@ export default function SetTargets() {
       <div className="ac-head">
         <div>
           <h2 className="ac-title ac-title-icon"><FiTarget /> Set Targets</h2>
-          <p className="ac-sub">Monthly collection target per Collection Executive · {businessLabel} (switch the business in the header)</p>
+          <p className="ac-sub">Monthly collection target per Collection Executive · {businessLabel}{admin ? "" : " (switch the business in the header)"}</p>
         </div>
         <div className="ac-actions">
-          <button type="button" className="ac-btn" onClick={() => navigate("/accountant/reports/collection")}><FiArrowLeft /> Collection Report</button>
+          <button type="button" className="ac-btn" onClick={() => navigate(reportPath)}><FiArrowLeft /> Collection Report</button>
           <button type="button" className="ac-btn ac-btn-primary" onClick={saveAll} disabled={!changed.length || invalid.length > 0 || saving}>
             <FiSave /> {saving ? "Saving…" : changed.length ? `Save ${changed.length} change${changed.length === 1 ? "" : "s"}` : "Save"}
           </button>
@@ -131,6 +136,7 @@ export default function SetTargets() {
 
       <div className="ac-card ac-cr-filters">
         <div className="ac-cr-fields">
+          {admin && <BusinessSwitch value={business} onChange={setBusiness} disabled={changed.length > 0} />}
           <select className="ac-select" value={executiveId} onChange={(e) => setExecutiveId(e.target.value)} aria-label="Collection executive" disabled={changed.length > 0}>
             {!executives.length && <option value="">No Collection Executives found</option>}
             {executives.map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}
