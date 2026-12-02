@@ -8,6 +8,7 @@ export const AUDIT_MODULES = [
   { value: "IMPORT", label: "Import" },
   { value: "CONTACT", label: "Contact" },
   { value: "EXPORT", label: "Export" },
+  { value: "TARGET", label: "Target" },
 ];
 
 export const AUDIT_ACTIONS = {
@@ -26,6 +27,9 @@ export const AUDIT_ACTIONS = {
   CONTACT_RESTORED: "Contact restored",
   CSV_EXPORTED: "CSV exported",
   PDF_EXPORTED: "PDF exported",
+  TARGET_SET: "Target set",
+  TARGET_UPDATED: "Target changed",
+  TARGET_CLEARED: "Target cleared",
 };
 
 // Existing badge colours (accountant.css .ac-badge.*) per module.
@@ -36,6 +40,7 @@ const MODULE_BADGE = {
   TDS: "upcoming",
   CONTACT: "partial",
   EXPORT: "void",
+  TARGET: "upcoming",
 };
 
 const FIELD_LABELS = {
@@ -53,9 +58,10 @@ const FIELD_LABELS = {
   phone: "Phone",
   email: "Email",
   is_primary: "Primary",
+  target_amount: "Target amount",
 };
 
-const MONEY_FIELDS = new Set(["invoice_amount", "pending_amount", "taxable_amount"]);
+const MONEY_FIELDS = new Set(["invoice_amount", "pending_amount", "taxable_amount", "target_amount"]);
 const TDS_BASIS_LABEL = { TAXABLE: "Taxable TDS", INVOICE: "Invoice TDS" };
 
 export const actionLabel = (action) => AUDIT_ACTIONS[action] || String(action || "").replace(/_/g, " ").toLowerCase();

@@ -37,6 +37,7 @@ const shiftRoutes = require("./src/routes/shifts.routes");
 const invoicesRoutes = require("./src/routes/invoices.routes");
 const paymentsRoutes = require("./src/routes/payments.routes");
 const auditRoutes = require("./src/routes/audit.routes");
+const reportsRoutes = require("./src/routes/reports.routes");
 const tasksRoutes = require("./src/routes/tasks.routes");
 const designationsRoutes = require("./src/routes/designations.routes");
 const orgUnitsRoutes = require("./src/routes/org-units.routes");
@@ -107,6 +108,8 @@ app.use("/api/shifts", shiftRoutes);
 app.use("/api/invoices", invoicesRoutes);
 app.use("/api/payments", paymentsRoutes);
 app.use("/api/audit-logs", auditRoutes);
+// Accountant Panel > Reports (Collection Report, monthly collection targets).
+app.use("/api/reports", reportsRoutes);
 app.use("/api/tasks", tasksRoutes);
 app.use("/api/designations", designationsRoutes);
 app.use("/api/org-units", orgUnitsRoutes);

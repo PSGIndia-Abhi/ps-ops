@@ -38,7 +38,13 @@ export default function CustomerOutstanding() {
   const [customer, setCustomer] = useState(location.state?.customer || "");
   // "View all" on a dashboard bucket card opens this page filtered to that aging bucket (b1/b2/b3).
   const [bucketKey, setBucketKey] = useState(location.state?.bucket || "");
-  const bucket = BUCKETS.find((b) => b.key === bucketKey) || null;
+  // "+N more" on a Collection Report bucket card opens this page filtered to that card's days-overdue
+  // range: { min, max (null = no upper limit), label, tone }.
+  const [ageRange, setAgeRange] = useState(location.state?.ageRange || null);
+  const dashboardBucket = BUCKETS.find((b) => b.key === bucketKey) || null;
+  // The filter shown in the chip: a report range wins over a dashboard bucket.
+  const bucket = ageRange ? { tag: ageRange.name || "Overdue", range: ageRange.range || ageRange.label, tone: ageRange.tone || "red" } : dashboardBucket;
+  const clearBucket = () => { setBucketKey(""); setAgeRange(null); };
   const { invoices, payments, followUps, loading, error, reminderError, reload } = useAccountantData();
   // Every invoice of each customer (paid ones too, cancelled left out), by due date, for the expanded row.
   const invoicesByCustomer = useMemo(() => {
@@ -64,9 +70,20 @@ export default function CustomerOutstanding() {
   const customers = useMemo(() => groupByCustomer(invoices, payments, { byName: true }), [invoices, payments]);
   // With a bucket chosen the whole page is built from only that bucket's unpaid invoices, so every
   // column, card, total and sort counts just those (e.g. B3 shows only invoices 0–30 days past due).
-  const bucketInvoiceIds = useMemo(() => (bucket
-    ? new Set(invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && bucketKeyOf(i.due_date) === bucket.key).map((i) => i.id))
-    : null), [bucket, invoices]);
+  const bucketInvoiceIds = useMemo(() => {
+    let inBucket = null;
+    if (ageRange) {
+      inBucket = (due) => {
+        const d = daysOverdue(due) ?? 0;
+        return d >= ageRange.min && (ageRange.max == null || d <= ageRange.max);
+      };
+    } else if (dashboardBucket) {
+      inBucket = (due) => bucketKeyOf(due) === dashboardBucket.key;
+    }
+    return inBucket
+      ? new Set(invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && inBucket(i.due_date)).map((i) => i.id))
+      : null;
+  }, [ageRange, dashboardBucket, invoices]);
   const scopedCustomers = useMemo(() => (bucketInvoiceIds
     ? groupByCustomer(invoices.filter((i) => bucketInvoiceIds.has(i.id)), payments, { byName: true })
     : customers), [bucketInvoiceIds, customers, invoices, payments]);
@@ -165,8 +182,8 @@ export default function CustomerOutstanding() {
 
         {bucket && (
           <div className={`ac-bucket-chip ${bucket.tone}`}>
-            <span>Bucket: <strong>{bucket.tag} · {bucket.range}</strong> — all amounts, counts and dates count only invoices in this bucket</span>
-            <button type="button" onClick={() => { setBucketKey(""); setPage(0); }} aria-label="Clear bucket filter" title="Show all customers"><FiX /></button>
+            <span>Showing: <strong>{bucket.tag} · {bucket.range} overdue</strong> — amounts and counts include only these invoices</span>
+            <button type="button" onClick={() => { clearBucket(); setPage(0); }} aria-label="Clear bucket filter" title="Show all customers"><FiX /></button>
           </div>
         )}
 

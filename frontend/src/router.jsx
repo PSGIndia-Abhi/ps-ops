@@ -33,6 +33,8 @@ import PaymentTracking from "./pages/accountant/PaymentTracking";
 import Outstanding from "./pages/accountant/Outstanding";
 import PaymentList from "./pages/accountant/PaymentList";
 import CustomerOutstanding from "./pages/accountant/CustomerOutstanding";
+import CollectionReport from "./pages/accountant/reports/CollectionReport";
+import SetTargets from "./pages/accountant/reports/SetTargets";
 import TdsSettings from "./pages/accountant/TdsSettings";
 import FollowUpDetails from "./pages/accountant/FollowUpDetails";
 import CustomerContactsPage from "./pages/accountant/CustomerContactsPage";
@@ -262,6 +264,10 @@ const router = createBrowserRouter([
       { path: "follow-ups/:taskId", element: <FollowUpDetails /> },
       { path: "contacts", element: <CustomerContactsPage /> },
       { path: "settings", element: <TdsSettings /> },
+      // Reports: the Collection Report and the monthly collection targets behind it.
+      { path: "reports", element: <Navigate to="/accountant/reports/collection" replace /> },
+      { path: "reports/collection", element: <CollectionReport /> },
+      { path: "reports/targets", element: <SetTargets /> },
     ],
   },
 

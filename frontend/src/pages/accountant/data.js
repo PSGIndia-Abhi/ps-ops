@@ -94,6 +94,7 @@ function cleanPayment(row) {
     remarks: row.remarks || "",
     status: row.status,
     created_by: row.created_by_name || "",
+    created_by_id: row.created_by == null ? null : String(row.created_by), // for the Collection Report's executive filter
   };
 }
 

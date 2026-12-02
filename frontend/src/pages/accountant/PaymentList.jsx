@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { FiCalendar, FiCheckCircle, FiChevronDown, FiChevronRight, FiCreditCard, FiDownload, FiPlusCircle, FiSearch } from "react-icons/fi";
 import { MdEventAvailable } from "react-icons/md";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
@@ -23,13 +23,15 @@ const sum = (list, key) => list.reduce((s, p) => s + (Number(p[key]) || 0), 0);
 
 export default function PaymentList() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { payments, loading, error, reload } = useAccountantData();
   const [search, setSearch] = useState("");
   const [customer, setCustomer] = useState("");
   const [mode, setMode] = useState("");
   const [status, setStatus] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  // "View all" on the Collection Report opens this page already filtered to the report's dates.
+  const [from, setFrom] = useState(location.state?.from || "");
+  const [to, setTo] = useState(location.state?.to || "");
   const [open, setOpen] = useState(null); // id of the expanded row
   const [details, setDetails] = useState({}); // payment id -> { allocations } or { error }
 
