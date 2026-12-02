@@ -20,6 +20,7 @@ function truncateText(value, maxLength = 110) {
   return `${text.slice(0, maxLength).trim()}...`;
 }
 
+
 function IconBadge({ name }) {
   const icons = {
     calendar: (
@@ -221,7 +222,7 @@ export default function JobDetails({ job, onDelete }) {
 
             <DetailTile
               icon="team"
-              label="Team Members"
+              label="Technician"
               value={
                 teamLoading
                   ? "Loading..."

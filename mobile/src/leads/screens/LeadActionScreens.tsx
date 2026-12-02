@@ -3,18 +3,30 @@ import { Pressable, Switch, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
-import { CalendarIcon, ClockIcon, DocumentIcon, PersonIcon } from '../../components/icons';
+import { GlossyBadge } from '../../components/GlossyBadge';
+import {
+  CalendarIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  DocumentIcon,
+  PersonIcon,
+  UsersIcon,
+} from '../../components/icons';
+import { IconTile } from '../../crm/ui/IconTile';
+import { RupeeIcon } from '../../crm/ui/crmIcons';
 import { formatINR } from '../../crm/format';
 import { useLeads } from '../../crm/LeadsContext';
+import { useAuth } from '../../auth/AuthContext';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { Option } from '../../crm/types';
 import { CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { SelectField } from '../../crm/ui/SelectField';
-import { addDays, fmtDateShort, fmtTime, todayStr } from '../../tasks/format';
+import { toneColors } from '../../crm/ui/StatusBadge';
+import { addDays, fmtDateShort, fmtTime, initials, todayStr } from '../../tasks/format';
 import { DateSheet, PeopleSheet, TimeSheet } from '../../tasks/ui/sheets';
-import { spacing, typography } from '../../theme';
+import { radii, spacing, typography } from '../../theme';
 import { openFollowUpsFor } from '../../reminders-engine/personal';
 import { getCurrentLocation } from '../../utils/location';
 import { reverseGeocode } from '../../utils/reverseGeocode';
@@ -23,9 +35,8 @@ import type { WorkTask } from '../../tasks/types';
 import { ClashNotice, confirmClash, loadAllReminderItems, useClashes } from './RemindersScreens';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
-import { SOURCE_LABELS } from '../stage';
 import type { CallOutcome, LocalFile, MeetingType, NamedOption, Person, PipelineLead, Qualification } from '../types';
-import { Card, errorMessage, FieldLabel, FieldRow, InfoLine, LeadHeader, PickField, RadioRow, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { Card, errorMessage, FieldLabel, FieldRow, InfoLine, LeadHeader, personTone, PickField, RadioRow, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
 
 /**
  * The small forms that act on one lead: log a call, schedule a meeting or a
@@ -39,6 +50,44 @@ const factory = (t: CrmTheme) => ({
   body: { padding: spacing.lg, paddingBottom: spacing.xxl },
   section: { ...typography.overline, color: t.textMuted, marginBottom: spacing.xs },
   help: { ...typography.caption, color: t.textMuted, marginBottom: spacing.md },
+  // Assign lead: people to choose from
+  nowChip: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    alignSelf: 'flex-start' as const,
+    gap: 6,
+    backgroundColor: t.primarySoftBg,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    marginBottom: spacing.md,
+  },
+  nowChipText: { ...typography.captionMedium, color: t.primary },
+  pickSection: { marginTop: spacing.md },
+  pick: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.md,
+    minHeight: 64,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.sm,
+    borderRadius: radii.lg,
+    backgroundColor: t.surface,
+    borderWidth: 1.5,
+    borderColor: t.border,
+  },
+  pickOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
+  pickPressed: { opacity: 0.8 },
+  pickAvatar: { width: 42, height: 42, borderRadius: 21, alignItems: 'center' as const, justifyContent: 'center' as const },
+  pickInitials: { ...typography.bodyMedium, fontWeight: '700' as const },
+  pickBody: { flex: 1 },
+  pickName: { ...typography.bodyMedium, color: t.textPrimary },
+  pickTags: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 2 },
+  pickRole: { ...typography.caption, color: t.textMuted },
+  pickNow: { backgroundColor: t.successBg, borderRadius: radii.pill, paddingHorizontal: 6, paddingVertical: 1 },
+  pickNowText: { ...typography.overline, fontSize: 10, color: t.successText },
+  pickRing: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: t.border },
   switchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, minHeight: 48 },
   switchLabel: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
   gap: { height: spacing.md },
@@ -642,7 +691,7 @@ export function LeadResidentialConvertScreen() {
  */
 export function LeadAssignScreen() {
   const { leadId, name, salesId, telecallerId } = useRoute<RouteProp<LeadStackParamList, 'LeadAssign'>>().params;
-  const { styles } = useCrmStyles(factory);
+  const { styles, theme } = useCrmStyles(factory);
   const { myIdNum } = useMe();
   const { saving, error, setError, submit } = useSubmit();
   const [people, setPeople] = useState<Person[] | null>(null);
@@ -668,7 +717,7 @@ export function LeadAssignScreen() {
   const groups: { title: string; list: Person[] }[] = people
     ? [
         { title: 'SALES EXECUTIVES', list: people.filter((p) => p.role === 'Sales Executive') },
-        { title: 'SALES MANAGERS', list: people.filter((p) => p.role === 'sales_manager' && p.id !== myIdNum) },
+        { title: 'SALES MANAGERS', list: people.filter((p) => api.isManagerRole(p.role) && p.id !== myIdNum) },
       ].filter((g) => g.list.length > 0)
     : [];
 
@@ -680,29 +729,62 @@ export function LeadAssignScreen() {
 
   return (
     <FormShell title="Assign lead" subtitle={name} error={error} submitLabel="Assign lead" onSubmit={onSave} saving={saving}>
-      <Text style={styles.help}>
-        {currentName ? `Now with ${currentName}. ` : 'Not assigned to anyone yet. '}Only the person you choose (and the managers) will see this lead.
-      </Text>
+      <View style={styles.nowChip}>
+        <UsersIcon size={14} color={theme.primary} />
+        <Text style={styles.nowChipText} numberOfLines={1}>
+          {currentName ? `Now with ${currentName}` : 'Not assigned yet'}
+        </Text>
+      </View>
       {!people ? (
         <CrmSkeleton height={180} radius={16} />
       ) : (
         <>
-          <Card style={styles.reviewCard}>
-            <RadioRow label={current === myIdNum ? 'Myself (now)' : 'Myself'} selected={picked === myIdNum} onPress={() => setPicked(myIdNum)} />
-          </Card>
+          <PersonPick name="Myself" me now={current === myIdNum} selected={picked === myIdNum} onPress={() => setPicked(myIdNum)} />
           {groups.map((g) => (
             <React.Fragment key={g.title}>
-              <Text style={styles.section}>{g.title}</Text>
-              <Card style={styles.reviewCard}>
-                {g.list.map((p) => (
-                  <RadioRow key={p.id} label={p.id === current ? `${p.name} (now)` : p.name} selected={picked === p.id} onPress={() => setPicked(p.id)} />
-                ))}
-              </Card>
+              <Text style={[styles.section, styles.pickSection]}>{g.title}</Text>
+              {g.list.map((p) => (
+                <PersonPick key={p.id} name={p.name} role={p.role} now={p.id === current} selected={picked === p.id} onPress={() => setPicked(p.id)} />
+              ))}
             </React.Fragment>
           ))}
         </>
       )}
     </FormShell>
+  );
+}
+
+/** One person to give the lead to: a coloured initials avatar, the name and role, a tick when chosen. */
+function PersonPick({ name, role, me, now, selected, onPress }: { name: string; role?: string; me?: boolean; now?: boolean; selected: boolean; onPress: () => void }) {
+  const { styles, theme } = useCrmStyles(factory);
+  const tone = me ? { fg: theme.primary, bg: theme.primarySoftBg } : toneColors(theme, personTone(name));
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      style={({ pressed }) => [styles.pick, selected && styles.pickOn, pressed && styles.pickPressed]}
+    >
+      <View style={[styles.pickAvatar, { backgroundColor: tone.bg }]}>
+        <Text style={[styles.pickInitials, { color: tone.fg }]}>{me ? 'ME' : initials(name)}</Text>
+      </View>
+      <View style={styles.pickBody}>
+        <Text style={styles.pickName} numberOfLines={1}>
+          {name}
+        </Text>
+        {(!!role || now) && (
+          <View style={styles.pickTags}>
+            {!!role && <Text style={styles.pickRole}>{role}</Text>}
+            {now && (
+              <View style={styles.pickNow}>
+                <Text style={styles.pickNowText}>NOW</Text>
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+      {selected ? <CheckCircleIcon size={24} color={theme.primary} /> : <View style={styles.pickRing} />}
+    </Pressable>
   );
 }
 
@@ -1006,28 +1088,61 @@ export function LeadCloseScreen() {
 
 export function LeadConvertScreen() {
   const { leadId, name } = useRoute<RouteProp<LeadStackParamList, 'LeadConvert'>>().params;
-  const { styles } = useCrmStyles(factory);
+  const { styles: cs, theme } = useCrmStyles(convertFactory);
   const { saving, error, setError, submit } = useSubmit();
   const [notes, setNotes] = useState('');
   const [lead, setLead] = useState<PipelineLead | null>(null);
-  // The deal amount, filled with the approximate quote and changeable before converting.
+  // The deal (closure) amount - what this conversion counts for in targets. Filled with the latest
+  // quotation (else the approximate quote) and changeable before converting.
   const [amount, setAmount] = useState('');
+  // The sales manager converting a sales executive's lead chooses who it counts for: that sales
+  // person (picked to start with) or themselves.
+  const { persona, myIdNum } = useMe();
+  const manager = persona === 'sales_manager';
+  const [owner, setOwner] = useState<Person | null>(null);
+  const [creditTo, setCreditTo] = useState<number | null>(null);
+  // A one-time service or an AMC - asked here, when the deal is won.
+  const [contractType, setContractType] = useState<'ONE_TIME' | 'AMC' | null>(null);
+  // The conversion date: today, unless the Managing Director / Personal Assistant picks the day the
+  // customer really converted (customers converted before the app was in use).
+  const { user } = useAuth();
+  const askDate = api.canSetConversionDate(user?.role);
+  const today = api.todayYmd();
+  const [convertedOn, setConvertedOn] = useState(today);
+  const [dateSheet, setDateSheet] = useState(false);
 
   useEffect(() => {
     let alive = true;
     // Only to show what the customer record will contain; converting does not depend on it.
     api
       .getLead(leadId)
-      .then((l) => {
+      .then(async (l) => {
         if (!alive) return;
         setLead(l);
-        setAmount((a) => a || (l.amount > 0 ? String(Math.round(l.amount)) : ''));
+        // The closure amount starts as the latest quotation sent (what was offered), else the
+        // approximate quote; the person can still change it to the final agreed amount.
+        const quotes = await api.getQuotations(leadId).catch(() => []);
+        const latest = quotes
+          .filter((q) => q.status !== 'CANCELLED' && q.total > 0)
+          .sort((a, b) => String(b.sentAt ?? '').localeCompare(String(a.sentAt ?? '')))[0];
+        if (!alive) return;
+        const start = latest ? latest.total : l.amount;
+        setAmount((a) => a || (start > 0 ? String(Math.round(start)) : ''));
+        if (!manager) return;
+        // Whose lead it is: its sales person, else the sales executive who added it.
+        const people = await api.salesEmployees().catch(() => [] as Person[]);
+        const byId = (id: string | null) => (id ? people.find((p) => String(p.id) === String(id)) : undefined);
+        const who = byId(l.salesEmployeeId) ?? byId(l.createdById);
+        if (alive && who && who.id !== myIdNum) {
+          setOwner(who);
+          setCreditTo(who.id);
+        }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [leadId]);
+  }, [leadId, manager, myIdNum]);
 
   return (
     <FormShell
@@ -1039,53 +1154,359 @@ export function LeadConvertScreen() {
       onSubmit={() => {
         const total = amount ? Number(amount) : undefined;
         if (total !== undefined && (!Number.isFinite(total) || total <= 0)) return setError('Enter a valid amount, or leave it empty.');
+        if (!contractType) return setError('Choose One-time or AMC.');
+        if (askDate && convertedOn > today) return setError('The conversion date cannot be in the future.');
         submit(async () => {
-          await api.convertLead(leadId, notes.trim(), total);
+          await api.convertLead(
+            leadId,
+            notes.trim(),
+            contractType,
+            total,
+            owner && creditTo !== null ? creditTo : undefined,
+            askDate && convertedOn !== today ? convertedOn : undefined,
+          );
         });
       }}
     >
-      <Text style={styles.help}>
-        This creates a customer record for {name} and closes the lead as converted. It cannot be undone from the app.
-      </Text>
+      {/* What happens: a customer is created and the lead closes as won. */}
+      <View style={cs.hero}>
+        <GlossyBadge color={theme.success} size={52} icon={<CheckCircleIcon size={26} color={WHITE} />} />
+        <View style={cs.flex1}>
+          <Text style={cs.heroTitle} numberOfLines={2}>
+            {lead?.companyName || name}
+          </Text>
+          {!!lead?.leadNumber && <Text style={cs.heroSub}>{lead.leadNumber}</Text>}
+        </View>
+      </View>
+      {/* <View style={cs.warn}>
+        <AlertTriangleIcon size={16} color={theme.warningText} />
+        <Text style={cs.warnText}>This closes the lead as converted and cannot be undone from the app.</Text>
+      </View> */}
+
       {!lead ? (
-        <CrmSkeleton height={220} radius={16} />
+        <CrmSkeleton height={260} radius={16} />
       ) : (
         <>
-          <Text style={styles.section}>COMPANY</Text>
-          <Card style={styles.reviewCard}>
-            <InfoLine label="Customer (company)" value={lead.companyName || name} />
-            {!!lead.leadNumber && <InfoLine label="Lead no." value={lead.leadNumber} />}
-            <InfoLine label="Address" value={lead.address} />
-            <InfoLine label="Lead source" value={lead.source ? SOURCE_LABELS[lead.source] ?? lead.source : ''} />
-            <InfoLine label="Added by" value={lead.createdByName} />
-          </Card>
-          <Text style={styles.section}>CONTACT</Text>
-          <Card style={styles.reviewCard}>
-            <InfoLine label="Contact person" value={lead.contactPerson} />
-            <InfoLine label="Phone" value={lead.phone ? `+91 ${lead.phone}` : ''} />
-            {!!lead.alternatePhone && <InfoLine label="Alternate phone" value={`+91 ${lead.alternatePhone}`} />}
-            <InfoLine label="Email" value={lead.email} />
-          </Card>
-          <Text style={styles.section}>DEAL</Text>
-          <Card style={styles.reviewCard}>
-            <InfoLine label="Approximate quote" value={lead.amount > 0 ? formatINR(lead.amount) : ''} />
-            {!!lead.notes && <InfoLine label="Requirement" value={lead.notes} />}
-          </Card>
-          <CrmTextField
-            label="Deal amount (₹)"
-            value={amount}
-            onChangeText={(v) => setAmount(v.replace(/\D/g, ''))}
-            prefix="₹"
-            keyboardType="number-pad"
-            maxLength={9}
-            hint={lead.amount > 0 && Number(amount) !== Math.round(lead.amount) ? `Changed from ${formatINR(lead.amount)}` : 'The approximate quote - change it if the final amount is different.'}
-          />
+          {/* The closure amount - what this conversion adds to the target. */}
+          <View style={cs.card}>
+            <View style={cs.cardHead}>
+              <IconTile icon={<RupeeIcon />} color={theme.success} size={32} />
+              <View style={cs.flex1}>
+                <Text style={cs.cardTitle}>Deal amount</Text>
+              </View>
+            </View>
+            <CrmTextField
+              value={amount}
+              onChangeText={(v) => setAmount(v.replace(/\D/g, ''))}
+              prefix="₹"
+              keyboardType="number-pad"
+              maxLength={9}
+              placeholder="0"
+            />
+            {!!lead.notes && (
+              <View style={cs.req}>
+                <Text style={cs.reqLabel}>REQUIREMENT</Text>
+                <Text style={cs.reqText}>{lead.notes}</Text>
+              </View>
+            )}
+          </View>
+
+          {/* One-time service or AMC */}
+          <View style={cs.card}>
+            <View style={cs.cardHead}>
+              <IconTile icon={<DocumentIcon />} color={theme.primary} size={32} />
+              <View style={cs.flex1}>
+                <Text style={cs.cardTitle}>Service type</Text>
+              </View>
+            </View>
+            <View style={cs.kindRow}>
+              {(
+                [
+                  { key: 'ONE_TIME', label: 'One-time', sub: 'A single service', Icon: ClockIcon, color: theme.warning },
+                  { key: 'AMC', label: 'AMC', sub: 'Annual contract', Icon: CalendarIcon, color: theme.accent },
+                ] as const
+              ).map((o) => {
+                const on = contractType === o.key;
+                return (
+                  <Pressable
+                    key={o.key}
+                    onPress={() => {
+                      setContractType(o.key);
+                      setError(null);
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    style={({ pressed }) => [cs.kind, on && cs.choiceOn, pressed && cs.pressed]}
+                  >
+                    <View style={cs.kindTop}>
+                      <GlossyBadge color={o.color} size={36} icon={<o.Icon size={18} color={WHITE} />} />
+                      <View style={[cs.radio, on && cs.radioOn]}>{on && <View style={cs.radioDot} />}</View>
+                    </View>
+                    <Text style={[cs.choiceTitle, on && cs.kindTitleOn]}>{o.label}</Text>
+                    <Text style={cs.choiceSub}>{o.sub}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* The conversion date - Managing Director / Personal Assistant only. */}
+          {askDate && (
+            <View style={cs.card}>
+              <View style={cs.cardHead}>
+                <IconTile icon={<CalendarIcon />} color={theme.primary} size={32} />
+                <View style={cs.flex1}>
+                  <Text style={cs.cardTitle}>Conversion date</Text>
+                </View>
+              </View>
+              <PickField
+                label="Converted on"
+                value={fmtDateShort(convertedOn)}
+                placeholder="Pick a date"
+                icon={<CalendarIcon size={18} color={theme.textMuted} />}
+                onPress={() => setDateSheet(true)}
+              />
+            </View>
+          )}
+
+          {!!owner && (
+            <View style={cs.card}>
+              <View style={cs.cardHead}>
+                <IconTile icon={<UsersIcon />} color={theme.accent} size={32} />
+                <View style={cs.flex1}>
+                  <Text style={cs.cardTitle}>Count this conversion for</Text>
+                </View>
+              </View>
+              {[
+                {
+                  id: owner.id,
+                  title: owner.name,
+                  sub: `${api.roleName(owner.role)} · ${String(lead.salesEmployeeId) === String(owner.id) ? 'assigned' : 'added this lead'}`,
+                },
+                { id: myIdNum, title: 'Me', sub: 'Count it towards my own target' },
+              ].map((o) => {
+                const on = creditTo === o.id;
+                return (
+                  <Pressable
+                    key={o.id}
+                    onPress={() => setCreditTo(o.id)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    style={({ pressed }) => [cs.choice, on && cs.choiceOn, pressed && cs.pressed]}
+                  >
+                    <View style={[cs.avatar, on && cs.avatarOn]}>
+                      <Text style={[cs.avatarText, on && cs.avatarTextOn]}>{o.title.slice(0, 1).toUpperCase()}</Text>
+                    </View>
+                    <View style={cs.flex1}>
+                      <Text style={cs.choiceTitle}>{o.title}</Text>
+                      <Text style={cs.choiceSub}>{o.sub}</Text>
+                    </View>
+                    <View style={[cs.radio, on && cs.radioOn]}>{on && <View style={cs.radioDot} />}</View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
         </>
       )}
       <NotesField label="Notes (optional)" value={notes} onChangeText={setNotes} placeholder="e.g. Annual contract agreed" />
+      {askDate && (
+        <DateSheet
+          visible={dateSheet}
+          onClose={() => setDateSheet(false)}
+          value={convertedOn}
+          maxDate={today}
+          title="Conversion date"
+          onPick={(d) => {
+            setConvertedOn(d);
+            setDateSheet(false);
+          }}
+        />
+      )}
     </FormShell>
   );
 }
+
+const WHITE = '#FFFFFF';
+
+// ---------------------------------------------------------------------------
+// Edit a saved conversion
+// ---------------------------------------------------------------------------
+
+/**
+ * Corrects a conversion that is already saved: the conversion date (Managing Director / Personal
+ * Assistant only - e.g. a customer converted before the app was in use; never in the future) and
+ * who it counts for (the heads of sales). Targets and reports follow the change; the server keeps
+ * it in the lead's history and checks the same rules.
+ */
+export function LeadEditConversionScreen() {
+  const { leadId, name, convertedOn, creditedTo, creditedToName } = useRoute<RouteProp<LeadStackParamList, 'LeadEditConversion'>>().params;
+  const { theme } = useCrmStyles(factory);
+  const { saving, error, setError, submit } = useSubmit();
+  const { persona, myIdNum } = useMe();
+  const { user } = useAuth();
+  const canDate = api.canSetConversionDate(user?.role);
+  const canPerson = persona === 'sales_manager';
+  const today = api.todayYmd();
+  const [date, setDate] = useState(convertedOn);
+  const [personId, setPersonId] = useState<number | null>(creditedTo);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [sheet, setSheet] = useState<'date' | 'person' | null>(null);
+
+  useEffect(() => {
+    if (!canPerson) return;
+    let alive = true;
+    api
+      .leadAssignees()
+      .then((list) => alive && setPeople(list.filter((p) => (p.role || '').toLowerCase() !== 'telecaller')))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [canPerson]);
+
+  const personName = personId === creditedTo ? creditedToName : people.find((p) => p.id === personId)?.name ?? '';
+  const dateChanged = canDate && !!date && date !== convertedOn;
+  const personChanged = canPerson && personId !== null && personId !== creditedTo;
+
+  return (
+    <FormShell
+      title="Edit conversion"
+      subtitle={name}
+      error={error}
+      submitLabel="Save"
+      saving={saving}
+      onSubmit={() => {
+        if (canDate && date > today) return setError('The conversion date cannot be in the future.');
+        if (!dateChanged && !personChanged) return setError('Nothing has changed.');
+        submit(async () => {
+          await api.updateConversion(leadId, {
+            convertedOn: dateChanged ? date : undefined,
+            creditTo: personChanged && personId !== null ? personId : undefined,
+          });
+        });
+      }}
+    >
+      <Card>
+        {canDate && (
+          <PickField
+            label="Conversion date"
+            value={fmtDateShort(date)}
+            placeholder="Pick a date"
+            icon={<CalendarIcon size={18} color={theme.textMuted} />}
+            onPress={() => setSheet('date')}
+          />
+        )}
+        {canDate && canPerson && <View style={{ height: spacing.md }} />}
+        {canPerson && (
+          <PickField
+            label="Counts for"
+            value={personName || null}
+            placeholder="Choose a sales person"
+            icon={<UsersIcon size={18} color={theme.textMuted} />}
+            onPress={() => setSheet('person')}
+          />
+        )}
+      </Card>
+      <View style={{ height: spacing.md }} />
+      <InfoLine label="Note" value="Targets, the Converted count and reports move to the new date and person. The change is kept in the lead's history." />
+
+      {canDate && (
+        <DateSheet
+          visible={sheet === 'date'}
+          onClose={() => setSheet(null)}
+          value={date}
+          maxDate={today}
+          title="Conversion date"
+          onPick={(d) => {
+            setDate(d);
+            setSheet(null);
+          }}
+        />
+      )}
+      {canPerson && (
+        <PeopleSheet
+          visible={sheet === 'person'}
+          onClose={() => setSheet(null)}
+          people={people}
+          selectedId={personId}
+          meId={myIdNum}
+          title="Counts for"
+          onPick={(p) => {
+            setPersonId(p.id);
+            setSheet(null);
+          }}
+        />
+      )}
+    </FormShell>
+  );
+}
+
+/** The Convert to customer screen's own look: a clear header, the deal amount first, tidy detail cards. */
+const convertFactory = (t: CrmTheme) => ({
+  flex1: { flex: 1 },
+  pressed: { opacity: 0.85 },
+  hero: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md, marginBottom: spacing.sm },
+  heroTitle: { ...typography.title, color: t.textPrimary },
+  heroSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
+  warn: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.xs,
+    backgroundColor: t.warningBg,
+    borderRadius: radii.md,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  warnText: { ...typography.caption, color: t.warningText, flex: 1 },
+  card: {
+    backgroundColor: t.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: t.border,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    ...t.cardShadow,
+  },
+  cardHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginBottom: spacing.sm },
+  cardTitle: { ...typography.bodyMedium, color: t.textPrimary },
+  cardSub: { ...typography.caption, color: t.textMuted, marginTop: 1 },
+  req: { backgroundColor: t.surfaceAlt, borderRadius: radii.md, padding: spacing.sm },
+  reqLabel: { ...typography.overline, color: t.textMuted },
+  reqText: { ...typography.body, color: t.textSecondary, marginTop: 2 },
+  choice: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radii.lg,
+    borderWidth: 1.5,
+    borderColor: t.border,
+    marginTop: spacing.xs,
+  },
+  choiceOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
+  // One-time / AMC: two big cards side by side
+  kindRow: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.xs },
+  kind: { flex: 1, minHeight: 112, padding: spacing.md, borderRadius: radii.lg, borderWidth: 1.5, borderColor: t.border, gap: 2 },
+  kindTop: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, marginBottom: spacing.sm },
+  kindTitleOn: { color: t.primary },
+  avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: t.surfaceAlt, alignItems: 'center' as const, justifyContent: 'center' as const },
+  avatarOn: { backgroundColor: t.primary },
+  avatarText: { ...typography.bodyMedium, color: t.textSecondary },
+  avatarTextOn: { color: WHITE },
+  choiceTitle: { ...typography.bodyMedium, color: t.textPrimary },
+  choiceSub: { ...typography.caption, color: t.textMuted },
+  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: t.border, alignItems: 'center' as const, justifyContent: 'center' as const },
+  radioOn: { borderColor: t.primary },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: t.primary },
+  row: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: spacing.sm, paddingVertical: spacing.sm },
+  rowLine: { borderTopWidth: 1, borderTopColor: t.border },
+  rowLabel: { ...typography.caption, color: t.textMuted },
+  rowValue: { ...typography.body, color: t.textPrimary, marginTop: 1 },
+  rowEmpty: { color: t.textMuted },
+});
 
 // ---------------------------------------------------------------------------
 // Upload a quotation (PDF)

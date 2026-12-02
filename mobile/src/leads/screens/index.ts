@@ -4,6 +4,7 @@ import {
   LeadCallScreen,
   LeadCloseScreen,
   LeadConvertScreen,
+  LeadEditConversionScreen,
   LeadFeedbackScreen,
   LeadFollowUpScreen,
   LeadMeetingNewScreen,
@@ -23,11 +24,15 @@ import { LeadNewCommercialScreen } from './LeadNewCommercialScreen';
 import { LeadNotificationsScreen } from './LeadNotificationsScreen';
 import { LeadProfileScreen } from './LeadProfileScreen';
 import { LeadWorkScreen } from './LeadWorkScreen';
+import { LeadAgreementsScreen } from './LeadAgreementsScreen';
+import { LeadQuotationsScreen } from './LeadQuotationsScreen';
 import { MeetingScreen, MeetingsScreen } from './MeetingScreens';
 import { ReminderEditScreen, RemindersScreen, ReminderTimeScreen } from './RemindersScreens';
-import { PerformanceScreen, TeamScreen } from './ReportScreens';
+import { PerformanceItemsScreen } from './PerformanceItemsScreen';
+import { AchievementHistoryScreen, PerformanceScreen, TeamScreen } from './ReportScreens';
 import { ResidentialLeadsScreen } from './ResidentialLeadsScreen';
 import { TeamVisitsScreen } from './TeamVisitsScreen';
+import { ConversationScreen, MyDayScreen, UnplannedVisitScreen } from './FieldDayScreens';
 
 /**
  * Every pushed lead screen, in one list, so the two navigators that host them
@@ -41,6 +46,8 @@ export const LEAD_STACK_SCREENS: {
 }[] = [
   { name: 'LeadDetail', component: LeadDetailScreen },
   { name: 'LeadWork', component: LeadWorkScreen },
+  { name: 'LeadAgreements', component: LeadAgreementsScreen },
+  { name: 'LeadQuotations', component: LeadQuotationsScreen },
   { name: 'LeadList', component: LeadListScreen },
   // The production commercial form (see LeadNewCommercialScreen).
   { name: 'LeadNew', component: LeadNewCommercialScreen, modal: true },
@@ -55,6 +62,7 @@ export const LEAD_STACK_SCREENS: {
   { name: 'LeadFollowUpsList', component: LeadFollowUpsScreen },
   { name: 'LeadClose', component: LeadCloseScreen, modal: true },
   { name: 'LeadConvert', component: LeadConvertScreen, modal: true },
+  { name: 'LeadEditConversion', component: LeadEditConversionScreen, modal: true },
   { name: 'LeadQuote', component: LeadQuoteScreen, modal: true },
   { name: 'LeadQuoteBuild', component: LeadQuoteBuilderScreen, modal: true },
   { name: 'LeadFeedback', component: LeadFeedbackScreen, modal: true },
@@ -62,9 +70,14 @@ export const LEAD_STACK_SCREENS: {
   { name: 'LeadMeeting', component: MeetingScreen },
   { name: 'LeadTasks', component: LeadTasksScreen },
   { name: 'LeadPerformance', component: PerformanceScreen },
+  { name: 'LeadPerformanceItems', component: PerformanceItemsScreen },
+  { name: 'LeadAchievementHistory', component: AchievementHistoryScreen },
   { name: 'LeadNotifications', component: LeadNotificationsScreen },
   { name: 'LeadProfile', component: LeadProfileScreen },
   { name: 'LeadTeamVisits', component: TeamVisitsScreen },
+  { name: 'LeadMyDay', component: MyDayScreen },
+  { name: 'LeadUnplannedVisit', component: UnplannedVisitScreen, modal: true },
+  { name: 'LeadConversation', component: ConversationScreen, modal: true },
   { name: 'LeadTeam', component: TeamScreen },
   { name: 'LeadResidential', component: ResidentialLeadsScreen },
   { name: 'LeadReminders', component: RemindersScreen },

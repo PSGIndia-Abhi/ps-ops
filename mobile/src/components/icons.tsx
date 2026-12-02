@@ -607,3 +607,71 @@ export function ShieldIcon({ size = 20, color = '#6B7280' }: IconProps) {
     </Svg>
   );
 }
+
+/** An arrow up out of a tray - uploading a file. */
+export function UploadIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function PencilIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function DownloadIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 4v11M7 10.5l5 5 5-5M4.5 19.5h15"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function TrashIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12.5a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5L17.5 7M10 11v6M14 11v6"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+/** A company / office building - used for customers (every customer is a company). */
+export function BuildingIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x={4} y={3} width={11} height={18} rx={1.5} stroke={color} strokeWidth={1.8} />
+      <Path d="M15 9h3.5A1.5 1.5 0 0120 10.5V21" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      <Line x1={2.5} y1={21} x2={21.5} y2={21} stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Line x1={7.5} y1={7} x2={8.5} y2={7} stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Line x1={10.5} y1={7} x2={11.5} y2={7} stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Line x1={7.5} y1={11} x2={8.5} y2={11} stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Line x1={10.5} y1={11} x2={11.5} y2={11} stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Path d="M8 21v-4h3v4" stroke={color} strokeWidth={1.8} strokeLinejoin="round" />
+    </Svg>
+  );
+}

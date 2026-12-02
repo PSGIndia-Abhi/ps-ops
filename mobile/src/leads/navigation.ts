@@ -12,6 +12,10 @@ export type LeadStackParamList = {
   /** A tap on a lead opens this first: details, contact buttons, then Manage lead / Follow-up. */
   LeadDetail: { leadId: string };
   LeadWork: { leadId: string };
+  /** A customer's service agreements (made on the web; viewed here). */
+  LeadAgreements: { leadId: string; name: string };
+  /** A lead's quotations on their own page (opened from Manage lead). */
+  LeadQuotations: { leadId: string; name: string };
   LeadList: { group?: StageGroup } | undefined;
   LeadNew: undefined;
   /** `canQualify`: the lead is at a stage where the call can also mark it genuine / not genuine. */
@@ -33,10 +37,13 @@ export type LeadStackParamList = {
   LeadResidentialConvert: { leadId: string; name: string; amount: number };
   LeadClose: { leadId: string; name: string; mode: 'reject' | 'lost' };
   LeadConvert: { leadId: string; name: string };
+  /** Correct a saved conversion: its date (MD / PA) and who it counts for (heads of sales). */
+  LeadEditConversion: { leadId: string; name: string; convertedOn: string; creditedTo: number | null; creditedToName: string };
   /** `amount` pre-fills the total with the lead's approximate quote. */
   LeadQuote: { leadId: string; name: string; amount: number };
   /** Build a quotation from the quotation master (services, plans, prices, terms) - the PDF is made by the server. */
-  LeadQuoteBuild: { leadId: string; name: string };
+  /** `fromId` + `mode`: open a saved quotation - "edit" saves a replacement, "duplicate" a new one. */
+  LeadQuoteBuild: { leadId: string; name: string; fromId?: string; mode?: 'edit' | 'duplicate' };
   LeadFeedback: { leadId: string; name: string };
   LeadMeetings: undefined;
   LeadMeeting: { meetingId: string };
@@ -51,6 +58,12 @@ export type LeadStackParamList = {
   LeadTeam: undefined;
   /** Sales manager: one day's visits by the team, with start / end times and GPS. */
   LeadTeamVisits: undefined;
+  /** Sales executive: today's field day - shift, visits, km tracked, unplanned visit. */
+  LeadMyDay: undefined;
+  /** Sales executive: pick the client they are at (no meeting booked) and punch in. */
+  LeadUnplannedVisit: undefined;
+  /** Sales executive: unplanned visit that is just a conversation (anyone, not a lead) - who + note, punch in. */
+  LeadConversation: undefined;
   /** Sales manager: residential (home-service) leads, read-only. */
   LeadResidential: undefined;
   /** More -> Profile in the sales apps (CRM and Lead Management). */
@@ -58,7 +71,23 @@ export type LeadStackParamList = {
   /** The bell on Home: lead notifications, newest first. */
   LeadNotifications: undefined;
   /** No employeeId = the signed-in user's own numbers. */
-  LeadPerformance: { employeeId?: number; name?: string } | undefined;
+  /** `team`: "All team" on the Team report - everyone's numbers added up. */
+  LeadPerformance: { employeeId?: number; name?: string; team?: import('./teamTotals').TeamMember[] } | undefined;
+  /** The records behind one number of a performance report (a tapped tile). */
+  /** One person's achievement over time: lifetime, last month, month by month (no employeeId = mine). */
+  LeadAchievementHistory: { employeeId?: number; name?: string; team?: import('./teamTotals').TeamMember[] } | undefined;
+  LeadPerformanceItems: {
+    metric: import('./api').PerformanceMetric;
+    label: string;
+    from: string;
+    to: string;
+    employeeId?: number;
+    /** "All team": everyone's records together. */
+    team?: import('./teamTotals').TeamMember[];
+    /** Whose numbers - shown under the title. */
+    name: string;
+    periodLabel: string;
+  };
 };
 
 /** "NewLeadTab" is the raised centre action and never renders a screen (it opens LeadNew). */
@@ -73,6 +102,8 @@ export type LeadTabParamList = {
 
 export type LeadRootStackParamList = {
   LeadTabs: NavigatorScreenParams<LeadTabParamList> | undefined;
+  /** Customer Feedback tickets for a salesperson, opened from More. */
+  FeedbackTickets: undefined;
   /** The residential lead's details and its edit form - the CRM's own screens. */
   CrmLeadDetail: { leadId: string };
   CrmNewLead: { editLeadId?: string } | undefined;

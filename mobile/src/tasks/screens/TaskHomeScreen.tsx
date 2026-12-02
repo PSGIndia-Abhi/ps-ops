@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SwitchCountBadge } from '../../navigation/SwitchCountBadge';
 import { Animated, Easing, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
+import { useRawRole } from '../../auth/role';
+import { StarIcon } from '../../crm/ui/crmIcons';
+import { FEEDBACK_ROLE, listFeedback } from '../feedbackApi';
+import { SectionTitle } from '../../leads/homeParts';
 import { TaskBrandMark } from '../ui/TaskBrandMark';
-import { AlertTriangleIcon, BellIcon, CalendarIcon, ChevronRightIcon, PlayIcon } from '../../components/icons';
+import { AlertTriangleIcon, BellIcon, CalendarIcon, PlayIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
@@ -17,6 +22,7 @@ import { TONE_GRADIENT } from '../theme';
 import type { WorkTask } from '../types';
 import { GradientBlock, TaskRow } from '../ui/parts';
 import { CheckIcon, ClipboardIcon, FlagIcon, RepeatIcon, SwapIcon } from '../ui/taskIcons';
+import { showRole } from '../../utils/roleDisplay';
 
 const RECENT_LIMIT = 3;
 /** How far the stat tiles hang below the header band. */
@@ -194,7 +200,7 @@ export function QuickAction({
 }: {
   icon: React.ReactNode;
   label: string;
-  tone: 'info' | 'accent' | 'success' | 'danger';
+  tone: 'info' | 'accent' | 'success' | 'danger' | 'warning';
   count: number;
   onPress: () => void;
 }) {
@@ -266,14 +272,29 @@ export function TaskHomeScreen() {
   const insets = useSafeAreaInsets();
   const { styles, theme } = useCrmStyles(factory);
   const { viewer, tasks, ready, refreshing, refresh, error, unreadCount } = useTasks();
-  // Managing Director / Personal Assistant also have the Sales app: for them the logo and the
-  // avatar open "Switch app" (with a link on to the profile). Everyone else: the profile, as before.
+  // People with another app (Sales, Customer Feedback...): the avatar opens "Switch app" (with a
+  // link on to the profile). Everyone else: the profile, as before. The logo opens nothing.
   const { canSwitch, openSwitcher } = useAppSwitch();
   const openProfile = () => navigation.navigate('Profile');
   const openSwitchSheet = () => openSwitcher(openProfile);
   // Only offered to people who manage someone; everyone else only ever sees their own work.
   const hasTeam = viewer.team.length > 0;
   const [scope, setScope] = useState<'my' | 'team'>('my');
+  // Managing Director: the first Quick Action is Employee feedback (with how many they've written).
+  const isMD = useRawRole() === FEEDBACK_ROLE;
+  const [feedbackCount, setFeedbackCount] = useState(0);
+  useFocusEffect(
+    useCallback(() => {
+      if (!isMD) return;
+      let live = true;
+      listFeedback()
+        .then((list) => live && setFeedbackCount(list.length))
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+    }, [isMD]),
+  );
   const inScope = useCallback(
     (t: WorkTask) => !hasTeam || (scope === 'my' ? t.assigned_to === viewer.id : t.assigned_to !== viewer.id),
     [hasTeam, scope, viewer.id],
@@ -317,16 +338,10 @@ export function TaskHomeScreen() {
         <View style={[styles.band, { paddingTop: insets.top + spacing.md }]}>
           <BandBackground />
           <View style={styles.ident}>
-            <Pressable
-              onPress={canSwitch ? openSwitchSheet : undefined}
-              disabled={!canSwitch}
-              style={styles.logo}
-              accessibilityRole={canSwitch ? 'button' : undefined}
-              accessibilityLabel={canSwitch ? 'Switch app' : undefined}
-              testID="header-logo"
-            >
+            {/* The logo is only a picture; the avatar on the right opens Switch app / Profile. */}
+            <View style={styles.logo} testID="header-logo">
               <TaskBrandMark size={40} />
-            </Pressable>
+            </View>
             <View style={styles.flex1}>
               <Text style={styles.hi}>Welcome back</Text>
               <Text style={styles.name} numberOfLines={2}>
@@ -334,7 +349,7 @@ export function TaskHomeScreen() {
               </Text>
               {!!viewer.role && (
                 <View style={styles.roleChip}>
-                  <Text style={styles.roleText}>{viewer.role.toUpperCase()}</Text>
+                  <Text style={styles.roleText}>{showRole(viewer.role).toUpperCase()}</Text>
                 </View>
               )}
             </View>
@@ -359,6 +374,7 @@ export function TaskHomeScreen() {
               testID="header-avatar"
             >
               <Text style={styles.meText}>{initials(viewer.name)}</Text>
+              <SwitchCountBadge />
               {canSwitch && (
                 <View style={styles.switchBadge}>
                   <SwapIcon size={11} color={theme.primary} />
@@ -425,25 +441,12 @@ export function TaskHomeScreen() {
         <View style={styles.body}>
           <CrmErrorBanner message={ready && tasks.length === 0 ? error : null} onRetry={refresh} />
 
-          <View style={styles.sectionRow}>
-            <View>
-              <View style={styles.sectionTitleRow}>
-                <Text style={styles.sectionTitle}>{scope === 'team' ? 'Team Recent Tasks' : 'Recent Tasks'}</Text>
-                {/* {ready && recent.length > 0 && (
-                  <View style={styles.countBubble}>
-                    <Text style={styles.countText}>{recent.length}</Text>
-                  </View>
-                )} */}
-              </View>
-              <View style={styles.underline} />
-            </View>
-            {ready && recent.length > 0 && (
-              <Pressable style={styles.sectionAction} onPress={() => openList(scope === 'team' ? 'team' : 'my', false, true)} hitSlop={10} accessibilityRole="button">
-                <Text style={styles.sectionActionText}>View all</Text>
-                <ChevronRightIcon size={16} color={theme.primary} />
-              </Pressable>
-            )}
-          </View>
+          <SectionTitle
+            title={scope === 'team' ? 'Team Recent Tasks' : 'Recent Tasks'}
+            icon="tasks"
+            subtitle={scope === 'team' ? "Your team's newest tasks" : 'Your newest tasks'}
+            onViewAll={ready && recent.length > 0 ? () => openList(scope === 'team' ? 'team' : 'my', false, true) : undefined}
+          />
 
           {!ready && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={84} radius={radii.lg} style={styles.skeletonRow} />)}
           {ready && recent.length === 0 && !error && scope === 'team' && (
@@ -462,24 +465,29 @@ export function TaskHomeScreen() {
             />
           )}
           {recent.map((x, i) => (
-            <TaskRow key={x.id} index={i} task={x} showAssignee={x.assigned_to !== viewer.id} onPress={() => openTask(x.id)} />
+            <TaskRow key={x.id} index={i} task={x} showAssignee={x.assigned_to !== viewer.id} meId={viewer.id} onPress={() => openTask(x.id)} />
           ))}
 
           <View style={styles.quickSection}>
-            <View style={styles.sectionRow}>
-              <View>
-                <Text style={styles.sectionTitle}>Quick Actions</Text>
-                <View style={styles.underline} />
-              </View>
-            </View>
+            <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
             <View style={styles.quickRow}>
-              <QuickAction
-                icon={<PlayIcon size={18} color="#FFFFFF" />}
-                label="In Progress"
-                tone="accent"
-                count={quick.progress}
-                onPress={() => openList('progress', scope === 'team')}
-              />
+              {isMD ? (
+                <QuickAction
+                  icon={<StarIcon size={20} color="#FFFFFF" />}
+                  label="Feedback"
+                  tone="warning"
+                  count={feedbackCount}
+                  onPress={() => navigation.navigate('EmployeeFeedback')}
+                />
+              ) : (
+                <QuickAction
+                  icon={<PlayIcon size={18} color="#FFFFFF" />}
+                  label="In Progress"
+                  tone="accent"
+                  count={quick.progress}
+                  onPress={() => openList('progress', scope === 'team')}
+                />
+              )}
               <QuickAction
                 icon={<FlagIcon size={19} color="#FFFFFF" />}
                 label="High Priority"

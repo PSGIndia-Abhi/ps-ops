@@ -1,5 +1,22 @@
 import { useState, useEffect, useRef } from "react";
 import "./JobRow.css";
+import "./JobTimeline.css";
+
+// Status codes in history messages read as words ("IN_PROGRESS" -> "In progress"). Display only.
+const STATUS_WORDS = {
+  CREATED: "Created",
+  NOT_STARTED: "Not started",
+  IN_PROGRESS: "In progress",
+  PAUSED: "Paused",
+  COMPLETED: "Completed",
+  CANCELED: "Cancelled",
+  CANCELLED: "Cancelled",
+  SCHEDULED: "Scheduled",
+  AWAITING_APPROVAL: "Awaiting approval",
+  MISSED: "Missed",
+};
+const readableMessage = (text) =>
+  String(text ?? "").replace(/\b(CREATED|NOT_STARTED|IN_PROGRESS|PAUSED|COMPLETED|CANCELL?ED|SCHEDULED|AWAITING_APPROVAL|MISSED)\b/g, (w) => STATUS_WORDS[w] || w);
 import { API_BASE, apiFetch } from "../api";
 import { formatDateTime } from "../utils/date";
 
@@ -224,31 +241,29 @@ async function changeVisibility(itemId, newValue) {
               </div>
 
               <div className="timeline-message">
-                {item.message}
+                {readableMessage(item.message)}
               </div>
               {(role === "admin" || role === "supervisor") && (
-                <div className="timeline-visibility">
-                  <label>
-                    <input
-                      type="radio"
-                      name={`visibility-${item.id}`}
-                      checked={!item.visible_to_client}
-                      onClick={() => changeVisibility(item.id, false)}
-                    />
+                // Who sees this entry - same as the old Internal / Client Visible radios.
+                <div className="timeline-visibility" role="radiogroup" aria-label="Who can see this">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!item.visible_to_client}
+                    className={!item.visible_to_client ? "on" : ""}
+                    onClick={() => item.visible_to_client && changeVisibility(item.id, false)}
+                  >
                     Internal
-                  </label>
-
-                  <label style={{ marginLeft: 12 }}>
-                    <input
-                      type="radio"
-                      name={`visibility-${item.id}`}
-                      checked={item.visible_to_client}
-                      onClick={() => changeVisibility(item.id, true)}
-                    />
-                    Client Visible
-                  </label>
-
-
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!!item.visible_to_client}
+                    className={item.visible_to_client ? "on client" : ""}
+                    onClick={() => !item.visible_to_client && changeVisibility(item.id, true)}
+                  >
+                    Client visible
+                  </button>
                 </div>
               )}
 
@@ -259,30 +274,33 @@ async function changeVisibility(itemId, newValue) {
                     const fileInfo = attachmentMap[att.id];
 
                     if (att.type === "IMAGE") {
-                      if (!fileInfo?.url) {
-                        return (
-                          <button
-                            key={att.id}
-                            type="button"
-                            className="attachment-load-btn"
-                            onClick={() => fetchAttachment(att)}
-                          >
-                            Load image
-                          </button>
-                        );
-                      }
-
-
-
-
+                      // Photo + its own Download button (the download fetches the file if not loaded yet).
                       return (
-                        <img
-                          key={att.id}
-                          src={fileInfo.url}
-                          alt={att.file_name}
-                          className="attachment-thumb"
-                          onClick={() => setActiveImage(fileInfo.url)}
-                        />
+                        <div key={att.id} className="attachment-photo">
+                          {fileInfo?.url ? (
+                            <img
+                              src={fileInfo.url}
+                              alt={att.file_name}
+                              className="attachment-thumb"
+                              onClick={() => setActiveImage(fileInfo.url)}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className="attachment-load-btn"
+                              onClick={() => fetchAttachment(att)}
+                            >
+                              Load image
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="attachment-download-btn"
+                            onClick={() => handleDownload(att)}
+                          >
+                            Download
+                          </button>
+                        </div>
                       );
                     }
 

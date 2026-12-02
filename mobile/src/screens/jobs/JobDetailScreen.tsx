@@ -34,7 +34,9 @@ import {
   TagIcon,
   UsersIcon,
 } from '../../components/icons';
-import { jobsApi, visitsApi, ApiError } from '../../api';
+import { jobsApi, visitsApi, brigadeApi, ApiError } from '../../api';
+import type { BrigadeJobDetails, VisitPhotoStatus } from '../../api/brigade';
+import { BrigadeWorkPhotos, photoCount } from '../../components/BrigadeWorkPhotos';
 import type { ReassignScope } from '../../api/jobs';
 import { useAuth } from '../../auth/AuthContext';
 import { useUserRole } from '../../auth/role';
@@ -60,6 +62,24 @@ interface Feedback {
 }
 
 /** Turns any thrown error into the right Banner variant + a safe, short message. */
+/**
+ * The technician's single "what do I do next" visit for this job: the first
+ * of their visits that is scheduled / missed / in progress, else awaiting
+ * approval, else completed. Drives the docked bottom action bar.
+ */
+/** Brigade before/after photo updates - shown in the Work photos card, so left out of Activity there. */
+const WORK_PHOTO_ACTIONS = ['BEFORE_PHOTOS', 'AFTER_PHOTOS'];
+
+function pickPrimaryVisit(visits: JobVisit[] | null, userId: unknown): JobVisit | null {
+  const mine = (visits ?? []).filter((v) => v.technicians.some((t) => String(t.id) === String(userId)));
+  return (
+    mine.find((v) => (['SCHEDULED', 'MISSED', 'IN_PROGRESS'] as VisitStatus[]).includes(v.status)) ??
+    mine.find((v) => v.status === 'AWAITING_APPROVAL') ??
+    mine.find((v) => v.status === 'COMPLETED') ??
+    null
+  );
+}
+
 function feedbackFromError(err: unknown, fallback: string): Feedback {
   if (err instanceof ApiError) {
     if (err.isNetworkError) {
@@ -140,6 +160,11 @@ export function JobDetailScreen({ route, navigation }: Props) {
 
   const [commentSubmitting, setCommentSubmitting] = useState(false);
 
+  // Brigade bookings only: before/after work photos gate End Visit. Null
+  // (or is_brigade false) = every other job, whose flow is unchanged.
+  const [brigade, setBrigade] = useState<BrigadeJobDetails | null>(null);
+  const [photoStatus, setPhotoStatus] = useState<VisitPhotoStatus | null>(null);
+
   const load = useCallback(
     async (isRefresh = false) => {
       if (isRefresh) setRefreshing(true);
@@ -151,6 +176,13 @@ export function JobDetailScreen({ route, navigation }: Props) {
         ]);
         setJob(jobData);
         setHistory(historyData);
+
+        // Any failure here just means "not a Brigade job" - never blocks the screen.
+        try {
+          setBrigade(await brigadeApi.getJobDetails(jobId));
+        } catch {
+          setBrigade(null);
+        }
 
         // Visits require VIEW_VISIT, which not every role/deployment may
         // grant - a failure here just means the Visits section is omitted,
@@ -207,7 +239,13 @@ export function JobDetailScreen({ route, navigation }: Props) {
       await (isMissed
         ? visitsApi.startVisitAnyway(visit.id, location)
         : visitsApi.startVisit(visit.id, location));
-      setFeedback({ message: 'Visit started successfully', variant: 'success' });
+      setFeedback({
+        message:
+          isTechnician && brigade?.is_brigade
+            ? `Visit started. Please upload at least ${photoCount(brigade.min_visit_photos ?? 1)} before you start your work.`
+            : 'Visit started successfully',
+        variant: 'success',
+      });
       await load();
     } catch (err) {
       if (err instanceof LocationServicesDisabledError || err instanceof LocationError) {
@@ -246,7 +284,10 @@ export function JobDetailScreen({ route, navigation }: Props) {
     setFeedback(null);
     try {
       await visitsApi.submitVisit(visit.id);
-      setFeedback({ message: 'Visit submitted for approval', variant: 'success' });
+      setFeedback({
+        message: brigade?.is_brigade ? 'Visit ended and sent for approval' : 'Visit submitted for approval',
+        variant: 'success',
+      });
       await load();
     } catch (err) {
       setFeedback(feedbackFromError(err, 'Unable to submit this visit.'));
@@ -374,6 +415,27 @@ export function JobDetailScreen({ route, navigation }: Props) {
     }
   }
 
+  // Brigade bookings: before/after photo counts for the technician's current
+  // visit. Kept above the loading return below so hooks always run in order.
+  const isBrigadeJob = isTechnician && !!brigade?.is_brigade;
+  const photoVisit = isBrigadeJob ? pickPrimaryVisit(visits, user?.id) : null;
+  const photoVisitId = photoVisit?.id ?? null;
+  const photoVisitState = photoVisit?.status;
+  const loadPhotoStatus = useCallback(async () => {
+    if (!photoVisitId) {
+      setPhotoStatus(null);
+      return;
+    }
+    try {
+      setPhotoStatus(await brigadeApi.getVisitPhotos(photoVisitId));
+    } catch {
+      setPhotoStatus(null);
+    }
+  }, [photoVisitId]);
+  useEffect(() => {
+    loadPhotoStatus();
+  }, [loadPhotoStatus, photoVisitState]);
+
   if (!job && !error) {
     return (
       <View style={styles.screenFlex}>
@@ -400,14 +462,142 @@ export function JobDetailScreen({ route, navigation }: Props) {
   // applies, not a new capability. Admin/Supervisor never see this bar (they
   // already have their own status-management card above); a technician with
   // no visit on this job at all sees no bar rather than a dead one.
-  const myVisits = isTechnician
-    ? (visits ?? []).filter((v) => v.technicians.some((t) => String(t.id) === String(user?.id)))
-    : [];
-  const primaryVisit =
-    myVisits.find((v) => (['SCHEDULED', 'MISSED', 'IN_PROGRESS'] as VisitStatus[]).includes(v.status)) ??
-    myVisits.find((v) => v.status === 'AWAITING_APPROVAL') ??
-    myVisits.find((v) => v.status === 'COMPLETED') ??
-    null;
+  const primaryVisit = isTechnician ? pickPrimaryVisit(visits, user?.id) : null;
+
+  const showWorkPhotos = isBrigadeJob && !!primaryVisit && !!brigade && primaryVisit.status !== 'CANCELED';
+  // End Visit (= submit) waits for the before + after photos; the backend enforces the same.
+  const minPhotos = photoStatus?.required || brigade?.min_visit_photos || 1;
+  const endVisitBlocked =
+    isBrigadeJob && primaryVisit?.status === 'IN_PROGRESS' && !(photoStatus?.before_done && photoStatus?.after_done);
+
+  // Technician layout: before the visit starts, Location sits on top (they need to get there);
+  // once started, Activity (photos / voice / updates) moves up and Location drops to the bottom.
+  const visitStarted =
+    isTechnician &&
+    !!primaryVisit &&
+    (['IN_PROGRESS', 'AWAITING_APPROVAL', 'COMPLETED'] as VisitStatus[]).includes(primaryVisit.status);
+  const hasCoords = company?.latitude != null && company?.longitude != null;
+  const openMaps = () =>
+    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${company?.latitude},${company?.longitude}`);
+
+  const locationSection =
+    job && (company?.site || company?.address || company?.name) ? (
+      <Section
+        key="location"
+        title="Location"
+        titleIcon={<PinIcon size={15} color={colors.textMuted} />}
+        iconAction={
+          hasCoords
+            ? { icon: <ExternalLinkIcon size={15} color={colors.primary} />, onPress: openMaps }
+            : undefined
+        }
+      >
+        {!!company?.name && <Row label="Company" value={company.name} />}
+        {!!company?.site && <Row label="Site" value={company.site} />}
+        {!!company?.address && <Row label="Address" value={company.address} />}
+        {hasCoords && (
+          <Pressable
+            style={isTechnician && !visitStarted ? styles.navigateButton : styles.viewLocationButton}
+            onPress={openMaps}
+            accessibilityRole="button"
+          >
+            <PinIcon size={16} color={isTechnician && !visitStarted ? colors.textOnPrimary : colors.primary} />
+            <Text style={isTechnician && !visitStarted ? styles.navigateText : styles.viewLocationText}>
+              {isTechnician && !visitStarted ? 'Navigate' : 'View Location'}
+            </Text>
+          </Pressable>
+        )}
+      </Section>
+    ) : null;
+
+  const notesSection = job?.notes ? (
+    <Section key="notes" title="Notes">
+      <Text style={styles.notes}>{job.notes}</Text>
+    </Section>
+  ) : null;
+
+  const visitsSection =
+    !!visits && visits.length > 0 ? (
+      <Section key="visits" title="Visits">
+        {visits.map((visit) => (
+          <VisitRow
+            key={visit.id}
+            visit={visit}
+            isTechnician={isTechnician}
+            canManage={canReassign}
+            isMine={visit.technicians.some((t) => String(t.id) === String(user?.id))}
+            isPrimaryVisit={isTechnician && visit.id === primaryVisit?.id}
+            actionLoading={visitActionId === visit.id}
+            anyActionLoading={!!visitActionId}
+            locationPhase={visitActionId === visit.id ? locationPhase : null}
+            onStart={() => handleStartVisit(visit)}
+            onSubmit={() => handleSubmitVisit(visit)}
+            onApprove={() => handleApproveVisit(visit)}
+            onReschedule={() => setRescheduleTarget(visit)}
+            onChangeTechnicians={() => setTechnicianPickerTarget(visit)}
+            onCancel={() => setCancelVisitTarget(visit)}
+          />
+        ))}
+      </Section>
+    ) : null;
+
+  const activitySection = (
+    <View key="activity" style={styles.section}>
+      <Text style={[styles.sectionTitle, styles.activityTitle]}>Activity</Text>
+      {/* A technician can only post updates/photos while their own visit is actually underway
+          (IN_PROGRESS) or already submitted (AWAITING_APPROVAL) - never before they've tapped
+          Start Visit, and never again once it's COMPLETED. Supervisor/admin keep the composer
+          always, since they aren't gated by any visit of their own. */}
+      {isTechnician && primaryVisit?.status !== 'IN_PROGRESS' && primaryVisit?.status !== 'AWAITING_APPROVAL' ? (
+        <View style={styles.composerLocked}>
+          <View style={styles.composerLockedIcon}>
+            <LockIcon size={18} color={colors.textMuted} />
+          </View>
+          <Text style={styles.composerLockedText}>
+            {primaryVisit?.status === 'COMPLETED'
+              ? 'This visit is complete - no further updates needed.'
+              : 'Start your visit to post updates and attach photos.'}
+          </Text>
+        </View>
+      ) : (
+        <CommentComposer onSubmit={handleAddComment} submitting={commentSubmitting} />
+      )}
+
+      <View style={styles.timeline}>
+        {history === null ? (
+          <Skeleton height={60} radius={12} style={styles.skeletonGap} />
+        ) : (() => {
+            const shown = history.filter(
+              (entry) =>
+                !(showWorkPhotos && WORK_PHOTO_ACTIONS.includes(entry.action)) &&
+                // Technicians don't need the back-office "Job created" entry.
+                !(isTechnician && entry.action === 'CREATED'),
+            );
+            return shown.length === 0 ? (
+              <Text style={styles.emptyText}>No activity yet.</Text>
+            ) : (
+              shown.map((entry) => <HistoryRow key={entry.id} entry={entry} />)
+            );
+          })()}
+      </View>
+    </View>
+  );
+
+  const workPhotosSection =
+    showWorkPhotos && primaryVisit && brigade ? (
+      <BrigadeWorkPhotos
+        key="workPhotos"
+        jobId={jobId}
+        visit={primaryVisit}
+        details={brigade}
+        status={photoStatus}
+        history={history}
+        onUploaded={async () => {
+          await Promise.all([loadPhotoStatus(), load()]);
+        }}
+        onMessage={(message, variant) => setFeedback({ message, variant })}
+      />
+    ) : null;
 
   return (
     <View style={styles.screenFlex}>
@@ -431,7 +621,7 @@ export function JobDetailScreen({ route, navigation }: Props) {
 
       {job && (
         <>
-          <GradientCard color={colors.primary} style={styles.hero}>
+          <GradientCard color={colors.primary} style={[styles.hero, isTechnician && styles.heroCompact]}>
             <View style={[styles.heroNavRow, { paddingTop: insets.top + spacing.sm }]}>
               <Pressable onPress={() => navigation.goBack()} hitSlop={8} style={styles.heroIconButton}>
                 <ChevronLeftIcon size={20} color={colors.textOnPrimary} />
@@ -458,8 +648,15 @@ export function JobDetailScreen({ route, navigation }: Props) {
               </Text>
             )}
             <Text style={styles.heroCode}>Job ID: {job.code}</Text>
+            {isTechnician && (
+              <View style={styles.heroChip}>
+                <CalendarIcon size={13} color={colors.textOnPrimary} />
+                <Text style={styles.heroChipText}>Start {formatDate(job.start_date)}</Text>
+              </View>
+            )}
           </GradientCard>
 
+          {!isTechnician && (
           <Card style={styles.factsCard}>
             <View style={styles.factsRow}>
               <FactItem
@@ -477,6 +674,7 @@ export function JobDetailScreen({ route, navigation }: Props) {
               <FactItem icon={<TagIcon size={16} color={colors.primary} />} value={job.service_type} label="Category" />
             </View>
           </Card>
+          )}
 
           {/* Below the hero/facts, not above them - with the native header
               hidden for this screen's full-bleed gradient, a banner at the
@@ -534,152 +732,79 @@ export function JobDetailScreen({ route, navigation }: Props) {
             </View>
           )}
 
-          {(company?.site || company?.address || company?.name) && (
+          {isTechnician ? (
+            visitStarted ? (
+              <>
+                {workPhotosSection}
+                {activitySection}
+                {visitsSection}
+                {notesSection}
+                {locationSection}
+              </>
+            ) : (
+              <>
+                {locationSection}
+                {visitsSection}
+                {notesSection}
+                {activitySection}
+              </>
+            )
+          ) : (
+            <>
+              {locationSection}
+
+            {!!supervisor && (
+              <Section title="Supervisor" titleIcon={<PersonIcon size={15} color={colors.textMuted} />}>
+                <PersonRow
+                  name={supervisor.name}
+                  accentColor={colors.crestBlue}
+                  trailing={
+                    supervisor.phone ? (
+                      <Pressable
+                        onPress={() => Linking.openURL(`tel:${supervisor.phone}`)}
+                        style={styles.callButton}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Call ${supervisor.name}`}
+                      >
+                        <PhoneIcon size={16} color={colors.primary} />
+                      </Pressable>
+                    ) : undefined
+                  }
+                />
+              </Section>
+            )}
+
             <Section
-              title="Location"
-              titleIcon={<PinIcon size={15} color={colors.textMuted} />}
-              iconAction={
-                company?.latitude != null && company?.longitude != null
-                  ? {
-                      icon: <ExternalLinkIcon size={15} color={colors.primary} />,
-                      onPress: () =>
-                        Linking.openURL(
-                          `https://www.google.com/maps/search/?api=1&query=${company.latitude},${company.longitude}`,
-                        ),
-                    }
+              title="Assigned team"
+              titleIcon={<UsersIcon size={15} color={colors.textMuted} />}
+              action={
+                canReassign
+                  ? { label: 'Change', onPress: () => setReassignVisible(true) }
                   : undefined
               }
             >
-              {!!company?.name && <Row label="Company" value={company.name} />}
-              {!!company?.site && <Row label="Site" value={company.site} />}
-              {!!company?.address && <Row label="Address" value={company.address} />}
-              {company?.latitude != null && company?.longitude != null && (
-                <Pressable
-                  style={styles.viewLocationButton}
-                  onPress={() =>
-                    Linking.openURL(
-                      `https://www.google.com/maps/search/?api=1&query=${company.latitude},${company.longitude}`,
-                    )
-                  }
-                  accessibilityRole="button"
-                >
-                  <PinIcon size={16} color={colors.primary} />
-                  <Text style={styles.viewLocationText}>View Location</Text>
-                </Pressable>
-              )}
-            </Section>
-          )}
-
-          {!!supervisor && (
-            <Section title="Supervisor" titleIcon={<PersonIcon size={15} color={colors.textMuted} />}>
-              <PersonRow
-                name={supervisor.name}
-                accentColor={colors.crestBlue}
-                trailing={
-                  supervisor.phone ? (
-                    <Pressable
-                      onPress={() => Linking.openURL(`tel:${supervisor.phone}`)}
-                      style={styles.callButton}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Call ${supervisor.name}`}
-                    >
-                      <PhoneIcon size={16} color={colors.primary} />
-                    </Pressable>
-                  ) : undefined
-                }
-              />
-            </Section>
-          )}
-
-          <Section
-            title="Assigned team"
-            titleIcon={<UsersIcon size={15} color={colors.textMuted} />}
-            action={
-              canReassign
-                ? { label: 'Change', onPress: () => setReassignVisible(true) }
-                : undefined
-            }
-          >
-            {job.team.length > 0 ? (
-              job.team.map((member) => (
-                <PersonRow key={member.id} name={member.name} accentColor={colors.success} />
-              ))
-            ) : (
-              <Text style={styles.emptyText}>No technicians assigned yet.</Text>
-            )}
-          </Section>
-
-          {!!job.requestedBy && (
-            <Section title="Requested by">
-              <Row label="Name" value={job.requestedBy.name} />
-              {!!job.requestedBy.phone && <Row label="Phone" value={job.requestedBy.phone} />}
-            </Section>
-          )}
-
-          {!!job.notes && (
-            <Section title="Notes">
-              <Text style={styles.notes}>{job.notes}</Text>
-            </Section>
-          )}
-
-          {!!visits && visits.length > 0 && (
-            <Section title="Visits">
-              {visits.map((visit) => (
-                <VisitRow
-                  key={visit.id}
-                  visit={visit}
-                  isTechnician={isTechnician}
-                  canManage={canReassign}
-                  isMine={visit.technicians.some((t) => String(t.id) === String(user?.id))}
-                  isPrimaryVisit={isTechnician && visit.id === primaryVisit?.id}
-                  actionLoading={visitActionId === visit.id}
-                  anyActionLoading={!!visitActionId}
-                  locationPhase={visitActionId === visit.id ? locationPhase : null}
-                  onStart={() => handleStartVisit(visit)}
-                  onSubmit={() => handleSubmitVisit(visit)}
-                  onApprove={() => handleApproveVisit(visit)}
-                  onReschedule={() => setRescheduleTarget(visit)}
-                  onChangeTechnicians={() => setTechnicianPickerTarget(visit)}
-                  onCancel={() => setCancelVisitTarget(visit)}
-                />
-              ))}
-            </Section>
-          )}
-
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Activity</Text>
-            {/* A technician can only post updates/photos while their own visit is actually underway
-                (IN_PROGRESS) or already submitted (AWAITING_APPROVAL) - never before they've tapped
-                Start Visit, and never again once it's COMPLETED. Attaching "proof of work" photos to a
-                visit that was never started would be exactly backwards. Supervisor/admin keep the
-                composer always, since they can still add follow-up notes after a technician's work is
-                done and aren't gated by any visit of their own. */}
-            {isTechnician && primaryVisit?.status !== 'IN_PROGRESS' && primaryVisit?.status !== 'AWAITING_APPROVAL' ? (
-              <View style={styles.composerLocked}>
-                <View style={styles.composerLockedIcon}>
-                  <LockIcon size={18} color={colors.textMuted} />
-                </View>
-                <Text style={styles.composerLockedText}>
-                  {primaryVisit?.status === 'COMPLETED'
-                    ? 'This visit is complete - no further updates needed.'
-                    : 'Start your visit to post updates and attach photos.'}
-                </Text>
-              </View>
-            ) : (
-              <CommentComposer onSubmit={handleAddComment} submitting={commentSubmitting} />
-            )}
-
-            <View style={styles.timeline}>
-              {history === null ? (
-                <Skeleton height={60} radius={12} style={styles.skeletonGap} />
-              ) : history.length === 0 ? (
-                <Text style={styles.emptyText}>No activity yet.</Text>
+              {job.team.length > 0 ? (
+                job.team.map((member) => (
+                  <PersonRow key={member.id} name={member.name} accentColor={colors.success} />
+                ))
               ) : (
-                history.map((entry) => <HistoryRow key={entry.id} entry={entry} />)
+                <Text style={styles.emptyText}>No technicians assigned yet.</Text>
               )}
-            </View>
-          </View>
+            </Section>
+
+            {!!job.requestedBy && (
+              <Section title="Requested by">
+                <Row label="Name" value={job.requestedBy.name} />
+                {!!job.requestedBy.phone && <Row label="Phone" value={job.requestedBy.phone} />}
+              </Section>
+            )}
+
+              {notesSection}
+              {visitsSection}
+              {activitySection}
+            </>
+          )}
         </>
       )}
 
@@ -744,6 +869,12 @@ export function JobDetailScreen({ route, navigation }: Props) {
         locationPhase={visitActionId === primaryVisit.id ? locationPhase : null}
         onStart={() => handleStartVisit(primaryVisit)}
         onSubmit={() => handleSubmitVisit(primaryVisit)}
+        submitLabel={isBrigadeJob ? 'End Visit' : 'Submit for Approval'}
+        submitBlockedReason={
+          endVisitBlocked
+            ? `Upload ${minPhotos} before and ${minPhotos} after work ${minPhotos === 1 ? 'photo' : 'photos'} to end the visit.`
+            : null
+        }
       />
     )}
     </View>
@@ -889,6 +1020,10 @@ interface TechnicianActionBarProps {
   locationPhase: 'locating' | 'verifying' | null;
   onStart: () => void;
   onSubmit: () => void;
+  /** "Submit for Approval", or "End Visit" for Brigade bookings. */
+  submitLabel?: string;
+  /** When set, the submit action is shown disabled with this reason (Brigade work photos missing). */
+  submitBlockedReason?: string | null;
 }
 
 /**
@@ -901,7 +1036,15 @@ interface TechnicianActionBarProps {
 /** Defined once at module scope, not inline in the render below - an inline arrow function passed as a prop gets a new identity every render, which is exactly what `react/no-unstable-nested-components` flags. */
 const renderPlayIcon = (color: string) => <PlayIcon size={16} color={color} />;
 
-function TechnicianActionBar({ visit, loading, locationPhase, onStart, onSubmit }: TechnicianActionBarProps) {
+function TechnicianActionBar({
+  visit,
+  loading,
+  locationPhase,
+  onStart,
+  onSubmit,
+  submitLabel = 'Submit for Approval',
+  submitBlockedReason = null,
+}: TechnicianActionBarProps) {
   const insets = useSafeAreaInsets();
   const containerStyle = [styles.bottomBar, { paddingBottom: insets.bottom + spacing.sm }];
 
@@ -936,13 +1079,16 @@ function TechnicianActionBar({ visit, loading, locationPhase, onStart, onSubmit 
   return (
     <View style={containerStyle}>
       <ArrowButton
-        label={isSubmit ? 'Submit for Approval' : isMissed ? 'Start Anyway' : 'Start Visit'}
+        label={isSubmit ? submitLabel : isMissed ? 'Start Anyway' : 'Start Visit'}
         onPress={isSubmit ? onSubmit : onStart}
         loading={loading}
-        disabled={loading}
+        disabled={loading || (isSubmit && !!submitBlockedReason)}
         style={styles.bottomBarButton}
         icon={isSubmit ? undefined : renderPlayIcon}
       />
+      {isSubmit && !!submitBlockedReason && (
+        <Text style={styles.bottomBarHint}>{submitBlockedReason}</Text>
+      )}
       {!isSubmit && <LocationPhaseNote phase={locationPhase} />}
     </View>
   );
@@ -1119,7 +1265,7 @@ function Row({ label, value }: { label: string; value: string }) {
     <View style={styles.row}>
       <Text style={styles.rowLabel}>{label}</Text>
       {!!value && (
-        <Text style={styles.rowValue} numberOfLines={2}>
+        <Text style={styles.rowValue} numberOfLines={3}>
           {value}
         </Text>
       )}
@@ -1138,6 +1284,12 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
+  },
+  bottomBarHint: {
+    ...typography.caption,
+    color: colors.textMuted,
+    textAlign: 'center',
+    marginTop: spacing.xxs,
   },
   bottomBarButton: {
     // Half-width and centered, not a full-bleed bar - it's a single
@@ -1252,6 +1404,43 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: 'rgba(255,255,255,0.7)',
     marginTop: spacing.xs,
+  },
+  // Technician view has no overlapping facts card, so the hero doesn't need the extra bottom room.
+  heroCompact: {
+    paddingBottom: spacing.lg,
+    marginBottom: spacing.lg,
+  },
+  heroChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: spacing.xxs,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  heroChipText: {
+    ...typography.captionMedium,
+    color: colors.textOnPrimary,
+  },
+  activityTitle: {
+    marginBottom: spacing.xs,
+  },
+  navigateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    minHeight: 48,
+    borderRadius: radii.md,
+    backgroundColor: colors.primary,
+  },
+  navigateText: {
+    ...typography.bodyMedium,
+    color: colors.textOnPrimary,
   },
   factsCard: {
     marginTop: -spacing.xxl,
@@ -1379,12 +1568,12 @@ const styles = StyleSheet.create({
   rowLabel: {
     ...typography.body,
     color: colors.textSecondary,
-    flexShrink: 1,
+    flexShrink: 0,
   },
   rowValue: {
     ...typography.bodyMedium,
     color: colors.textPrimary,
-    flexShrink: 1,
+    flex: 1,
     marginLeft: spacing.md,
     textAlign: 'right',
   },

@@ -2,9 +2,10 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiFileText, FiX, FiZap } from "react-icons/fi";
 import CustomerReminderPanel from "../../components/accountant/CustomerReminderPanel";
+import MultiSelect from "../../components/accountant/MultiSelect";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
 import { money } from "./format";
-import { BUCKETS, bucketKeyOf, byDue, daysOverdue, groupByCustomer, showDate, useAccountantData, usePaged } from "./data";
+import { BUCKETS, bucketKeyOf, byDue, customerGroups, daysOverdue, groupByCustomer, showDate, sortGroups, useAccountantData, usePaged } from "./data";
 import { showDue } from "./followups";
 import { exportCsv } from "./exportCsv";
 import { downloadCustomerStatement } from "./customerStatement";
@@ -35,7 +36,8 @@ export default function CustomerOutstanding() {
   const navigate = useNavigate();
   const location = useLocation();
   // Clicking a customer on a dashboard bucket card opens this page on just that customer (row expanded).
-  const [customer, setCustomer] = useState(location.state?.customer || "");
+  const [picked, setPicked] = useState(location.state?.customer ? [String(location.state.customer)] : []); // customer ids as strings; [] = all
+  const [groups, setGroups] = useState([]); // [] = all groups
   // "View all" on a dashboard bucket card opens this page filtered to that aging bucket (b1/b2/b3).
   const [bucketKey, setBucketKey] = useState(location.state?.bucket || "");
   // "+N more" on a Collection Report bucket card opens this page filtered to that card's days-overdue
@@ -106,11 +108,25 @@ export default function CustomerOutstanding() {
   // customer records (ignores the bucket filter -- the customer rechecks everything they owe).
   const downloadStatement = (c) => downloadCustomerStatement(c.name, c.ids.flatMap((id) => invoicesByCustomer.get(id) || []));
   const hasData = withDues.length > 0;
-  const customerOptions = [...withDues].sort(compare("NAME"));
+  const groupOf = useMemo(() => customerGroups(invoices), [invoices]);
+  const groupOptions = useMemo(() => sortGroups(withDues.map((c) => groupOf.get(c.id))), [withDues, groupOf]);
+  const inGroups = (c) => !groups.length || groups.includes(groupOf.get(c.id));
+  // Only the customers of the ticked groups.
+  const customerOptions = withDues.filter(inGroups).sort(compare("NAME"));
+  // Ticking groups unticks customers that are not in them.
+  const changeGroups = (list) => {
+    setGroups(list);
+    if (list.length) {
+      const keep = picked.filter((id) => withDues.some((c) => String(c.id) === id && list.includes(groupOf.get(c.id))));
+      if (keep.length !== picked.length) setPicked(keep);
+    }
+    setPage(0);
+  };
 
   const rows = withDues
     .filter((c) => {
-      if (customer && String(c.id) !== customer) return false;
+      if (!inGroups(c)) return false;
+      if (picked.length && !picked.includes(String(c.id))) return false;
       if (minAmount && Number(c.outstanding) < Number(minAmount)) return false;
       const q = search.trim().toLowerCase();
       return !q || `${c.name} ${c.code || ""}`.toLowerCase().includes(q);
@@ -132,6 +148,7 @@ export default function CustomerOutstanding() {
 
   function exportRows() {
     exportCsv("customer-outstanding.csv", [
+      { header: "Group", value: (c) => groupOf.get(c.id) },
       { header: "Customer", value: (c) => c.name },
       { header: "Code", value: (c) => c.code },
       { header: "Total Invoiced", value: (c) => c.total_invoiced },
@@ -168,12 +185,11 @@ export default function CustomerOutstanding() {
       </div>
 
       <div className="ac-card">
-        <div className="ac-filters" style={{ marginBottom: 14 }}>
+        <div className="ac-filters-5" style={{ marginBottom: 14 }}>
           <input className="ac-input" placeholder="Search customer name or code" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} />
-          <select className="ac-select" value={customer} onChange={(e) => { setCustomer(e.target.value); setPage(0); }}>
-            <option value="">All Customers</option>
-            {customerOptions.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
-          </select>
+          <MultiSelect options={groupOptions} value={groups} onChange={changeGroups} allLabel="All Groups" ariaLabel="Groups" />
+          <MultiSelect options={customerOptions.map((c) => ({ value: String(c.id), label: c.name }))} value={picked}
+            onChange={(list) => { setPicked(list); setPage(0); }} allLabel="All Customers" ariaLabel="Customers" />
           <select className="ac-select" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort by">
             {SORTS.map(([v, l]) => <option key={v} value={v}>Sort: {l}</option>)}
           </select>

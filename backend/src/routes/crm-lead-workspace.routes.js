@@ -5,6 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   hasPerm, resolveVisibleUserIds, salesOwnLeadFilter, LEAD_ASSIGNEE_ROLES, loadQuoteServices, quoteServiceNames,
+  leadTemperatures, temperatureFields,
 } = require("../utils/crmLeadManagement");
 
 function sendError(res, err, fallback) {
@@ -61,15 +62,27 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
               l.provider_id, l.created_by_user_id, l.assigned_telecaller_id, l.assigned_sales_employee_id,
               l.created_at, l.updated_at, lr.name AS loss_reason,
               l.competitor_name, l.competitor_amount, DATE_FORMAT(l.competitor_contract_end, '%Y-%m-%d') AS competitor_contract_end,
-              l.competitor_notes, l.industry_type, l.services_requested
+              l.competitor_notes, l.industry_type, l.services_requested,
+              -- One-time or AMC: chosen at conversion; for leads converted earlier (or not yet), the
+              -- latest quotation that still stands (where it used to be chosen)
+              COALESCE((SELECT c.contract_type FROM crm_lead_conversions c WHERE c.lead_id = l.id),
+              (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType'))
+                 FROM crm_lead_quotations q JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+                WHERE q.lead_id = l.id AND q.status <> 'CANCELLED'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) IN ('ONE_TIME', 'AMC')
+                ORDER BY q.created_at DESC LIMIT 1)) AS contract_type,
+              -- The day it became a customer (may be backdated by the MD / PA); null when not converted
+              DATE_FORMAT(cv.converted_at, '%Y-%m-%d') AS converted_on
          FROM crm_leads l
          LEFT JOIN crm_lead_loss_reasons lr ON lr.id = l.loss_reason_id
+         LEFT JOIN crm_lead_conversions cv ON cv.lead_id = l.id
         WHERE ${where.join(" AND ")}
         ORDER BY l.created_at DESC
         LIMIT ${LEAD_LIMIT}`,
       params
     );
     const leadIds = leadRows.map((l) => l.id);
+    const temps = await leadTemperatures(pool, leadIds); // Hot / Warm / Cold
 
     let meetings = [];
     let history = [];
@@ -137,6 +150,9 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       industry_type: l.industry_type || null,
       services_requested: l.services_requested ? String(l.services_requested).split(",").filter(Boolean) : [],
       services_requested_names: l.services_requested ? quoteServiceNames(String(l.services_requested).split(",")) : [],
+      contract_type: l.contract_type || null,
+      converted_on: l.converted_on || null,
+      ...temperatureFields(temps, l.id),
       created_at: l.created_at,
       updated_at: l.updated_at,
     }));

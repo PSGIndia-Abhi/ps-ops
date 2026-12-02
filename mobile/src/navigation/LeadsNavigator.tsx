@@ -17,6 +17,7 @@ import { CrmNewLeadScreen } from '../crm/screens/CrmNewLeadScreen';
 import { CrmNewCommercialLeadScreen } from '../crm/screens/CrmNewCommercialLeadScreen';
 import { useCrmTheme } from '../crm/theme';
 import { ClipboardListIcon } from '../crm/ui/crmIcons';
+import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
 import type { LeadRootStackParamList, LeadTabParamList } from '../leads/navigation';
 import { LEAD_STACK_SCREENS } from '../leads/screens';
 import { LeadListScreen } from '../leads/screens/LeadBrowseScreens';
@@ -24,6 +25,7 @@ import { LeadHomeScreen } from '../leads/screens/LeadHomeScreen';
 import { LeadFollowUpsScreen } from '../leads/screens/LeadFollowUpsScreen';
 import { useMe } from '../leads/ui';
 import { radii, shadows } from '../theme';
+import { salesTabIcon } from './salesTabIcon';
 
 const Tab = createBottomTabNavigator<LeadTabParamList>();
 const Stack = createNativeStackNavigator<LeadRootStackParamList>();
@@ -31,11 +33,10 @@ const Stack = createNativeStackNavigator<LeadRootStackParamList>();
 const BASE_HEIGHT = 60;
 const BASE_PADDING_BOTTOM = 6;
 
-type TabIconProps = { color: string; size: number };
-const homeIcon = ({ color, size }: TabIconProps) => <HomeIcon size={size} color={color} />;
-const leadsIcon = ({ color, size }: TabIconProps) => <ClipboardListIcon size={size} color={color} />;
-const tasksIcon = ({ color, size }: TabIconProps) => <ClockIcon size={size} color={color} />;
-const moreIcon = ({ color, size }: TabIconProps) => <MoreHorizontalIcon size={size} color={color} />;
+const homeIcon = salesTabIcon(HomeIcon);
+const leadsIcon = salesTabIcon(ClipboardListIcon, 'accent');
+const tasksIcon = salesTabIcon(ClockIcon, 'warning');
+const moreIcon = salesTabIcon(MoreHorizontalIcon, 'info');
 
 /** The centre slot never shows a screen - tapping it opens the New Lead form instead. */
 function NewLeadPlaceholder() {
@@ -135,6 +136,8 @@ export function LeadsNavigator() {
     <LeadsProvider>
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}>
         <Stack.Screen name="LeadTabs" component={LeadTabs} />
+        {/* Customer Feedback tickets for a salesperson (More > Tickets). */}
+        <Stack.Screen name="FeedbackTickets" component={FeedbackTicketsPage} />
         {LEAD_STACK_SCREENS.map((s) => (
           <Stack.Screen key={s.name} name={s.name} component={s.component} options={s.modal ? { animation: 'slide_from_bottom' } : undefined} />
         ))}

@@ -1,4 +1,6 @@
 import { httpClient } from '../api/httpClient';
+import { proposalFileName } from './proposalName';
+import { showRole } from '../utils/roleDisplay';
 import type {
   CallOutcome,
   Conversion,
@@ -6,6 +8,7 @@ import type {
   HomeSummary,
   LocalFile,
   LeadTask,
+  LeadTemperature,
   Meeting,
   MeetingType,
   NamedOption,
@@ -45,6 +48,7 @@ function toLead(row: Row): PipelineLead {
     alternatePhone: str(row.alternate_phone),
     email: str(row.email),
     address: str(row.location),
+    industry: str(row.industry_type),
     source: idOrNull(row.lead_source),
     amount: Number(row.amount) || 0,
     notes: str(row.notes),
@@ -57,6 +61,10 @@ function toLead(row: Row): PipelineLead {
     salesEmployeeId: idOrNull(row.assigned_sales_employee_id),
     services: Array.isArray(row.services_requested) ? (row.services_requested as unknown[]).map(String) : [],
     createdAt: str(row.created_at),
+    contractType: row.contract_type === 'AMC' || row.contract_type === 'ONE_TIME' ? row.contract_type : null,
+    temperature: row.lead_temperature === 'HOT' || row.lead_temperature === 'WARM' || row.lead_temperature === 'COLD' ? row.lead_temperature : null,
+    temperatureBy: str(row.temperature_set_by_name),
+    temperatureAt: idOrNull(row.temperature_set_at),
   };
 }
 
@@ -118,6 +126,11 @@ export async function createLead(input: NewCommercialLead, clientRef: string): P
   return toLead(data);
 }
 
+/** POST /api/crm/leads/:id/temperature - Hot / Warm / Cold, or null to clear. */
+export async function setLeadTemperature(id: string, temperature: LeadTemperature | null): Promise<void> {
+  await httpClient.post(`/api/crm/leads/${id}/temperature`, { temperature });
+}
+
 export async function getTimeline(id: string): Promise<TimelineEntry[]> {
   const { data } = await httpClient.get<Row[]>(`/api/crm/leads/${id}/timeline`);
   return data.map((r) => ({
@@ -136,11 +149,76 @@ const toQuotation = (r: Row): Quotation => ({
   status: str(r.status),
   sentAt: idOrNull(r.sent_at),
   hasPdf: !!r.pdf_object_key,
+  contractType: r.contract_type === 'AMC' || r.contract_type === 'ONE_TIME' ? r.contract_type : null,
+  clientName: str(r.client_name),
+  fileName: str(r.file_name) || proposalFileName(str(r.client_name)),
+  hasContent: !!r.has_content,
+  createdBy: str(r.created_by),
 });
 
 export async function getQuotations(id: string): Promise<Quotation[]> {
   const { data } = await httpClient.get<Row[]>(`/api/crm/leads/${id}/quotations`);
   return data.map(toQuotation);
+}
+
+/** A customer's service agreement (made on the web by the sales manager). */
+export type Agreement = {
+  id: string;
+  number: string;
+  /** CREATED / SIGNED: the active one (the newest). CANCELLED: a newer one was made. */
+  status: 'CREATED' | 'SIGNED' | 'CANCELLED';
+  clientName: string;
+  monthly: number;
+  termStart: string; // YYYY-MM-DD
+  termEnd: string;
+  hasSigned: boolean;
+  fileName: string;
+  signedFileName: string;
+};
+
+/** The customer's one final agreement: the uploaded signed copy. */
+export type FinalAgreement = { agreementId: string; number: string; fileName: string; uploadedAt: string; uploadedBy: string };
+
+export type Agreements = { agreements: Agreement[]; final: FinalAgreement | null; canUpload: boolean };
+
+/** GET /api/crm/leads/:id/agreements - newest first, and the final one. Sales managers only. */
+export async function getAgreements(id: string): Promise<Agreements> {
+  const { data } = await httpClient.get<{ agreements?: Row[]; final?: Row | null; can_manage?: boolean }>(`/api/crm/leads/${id}/agreements`);
+  const f = data.final;
+  return {
+    agreements: (data.agreements || []).map((r) => ({
+      id: str(r.id),
+      number: str(r.agreement_number),
+      status: r.status === 'SIGNED' || r.status === 'CANCELLED' ? r.status : 'CREATED',
+      clientName: str(r.client_name),
+      monthly: Number(r.monthly_amount) || 0,
+      termStart: str(r.term_start),
+      termEnd: str(r.term_end),
+      hasSigned: !!r.has_signed,
+      fileName: str(r.file_name) || 'Agreement.pdf',
+      signedFileName: str(r.signed_file_name) || 'Agreement_signed.pdf',
+    })),
+    final: f
+      ? {
+          agreementId: str(f.agreement_id),
+          number: str(f.agreement_number),
+          fileName: str(f.file_name) || 'Agreement_signed.pdf',
+          uploadedAt: str(f.uploaded_at),
+          uploadedBy: str(f.uploaded_by_name),
+        }
+      : null,
+    canUpload: !!data.can_manage,
+  };
+}
+
+/** POST /api/crm/leads/:id/agreements/final - THE final (signed) agreement as a PDF; replaces the earlier one. */
+export async function uploadFinalAgreement(leadId: string, file: LocalFile): Promise<void> {
+  const form = new FormData();
+  form.append('file', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+  await httpClient.post(`/api/crm/leads/${leadId}/agreements/final`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: PDF_UPLOAD_TIMEOUT_MS,
+  });
 }
 
 /** A PDF can be several MB on a slow mobile connection - the default 15s is not enough. */
@@ -174,7 +252,44 @@ const toConversion = (r: Row): Conversion => ({
   companyName: str(r.company_name),
   convertedBy: str(r.converted_by_name),
   convertedAt: str(r.converted_at),
+  recordedAt: str(r.recorded_at),
+  creditedTo: r.credited_to === null || r.credited_to === undefined || r.credited_to === '' ? null : Number(r.credited_to),
+  creditedToName: str(r.credited_to_name),
+  contractType: r.contract_type === 'AMC' || r.contract_type === 'ONE_TIME' ? r.contract_type : null,
 });
+
+/** The Managing Director, Personal Assistant, sales manager and admin may give a new lead an earlier date. */
+export const canSetLeadDate = (role?: string) => ['Managing Director', 'Personal Assistant', 'sales_manager', 'admin'].includes(role || '');
+
+/** Only the Managing Director / Personal Assistant (and admin) choose or change a conversion date. */
+export const canSetConversionDate = (role?: string) => ['Managing Director', 'Personal Assistant', 'admin'].includes(role || '');
+
+/** Today as "YYYY-MM-DD" on this phone - the latest conversion date allowed. */
+export const todayYmd = () => {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/**
+ * PUT /api/crm/leads/:id/conversion - corrects a saved conversion: `convertedOn` ("YYYY-MM-DD",
+ * MD / PA) and / or `creditTo` (who it counts for, heads of sales). Only the fields given are sent.
+ */
+export async function updateConversion(id: string, body: { convertedOn?: string; creditTo?: number }): Promise<Conversion> {
+  const { data } = await httpClient.put<Row>(`/api/crm/leads/${id}/conversion`, {
+    ...(body.convertedOn ? { converted_on: body.convertedOn } : {}),
+    ...(body.creditTo ? { credit_to: body.creditTo } : {}),
+  });
+  return toConversion(data);
+}
+
+/**
+ * PUT /api/crm/leads/:id/conversion/contract-type - One-time or AMC for a customer converted before
+ * it was asked at conversion (sales manager; only fills an empty one).
+ */
+export async function setConversionContractType(id: string, contractType: 'ONE_TIME' | 'AMC'): Promise<void> {
+  await httpClient.put(`/api/crm/leads/${id}/conversion/contract-type`, { contract_type: contractType });
+}
 
 // ---- Lead actions --------------------------------------------------------
 
@@ -204,8 +319,24 @@ export async function markLost(id: string, reason: string, lossReasonId?: number
 }
 
 /** `amount`: the final deal amount agreed at conversion (replaces the approximate quote). */
-export async function convertLead(id: string, notes: string, amount?: number): Promise<Conversion> {
-  const { data } = await httpClient.post<Row>(`/api/crm/leads/${id}/convert-to-customer`, { notes, amount });
+/** `creditTo`: who the conversion counts for (the sales manager converting a sales executive's lead). */
+/** `contractType`: a one-time service or an AMC - asked at conversion. */
+export async function convertLead(
+  id: string,
+  notes: string,
+  contractType: 'ONE_TIME' | 'AMC',
+  amount?: number,
+  creditTo?: number,
+  /** "YYYY-MM-DD" - the day it really converted (MD / PA only); not sent = today. */
+  convertedOn?: string,
+): Promise<Conversion> {
+  const { data } = await httpClient.post<Row>(`/api/crm/leads/${id}/convert-to-customer`, {
+    notes,
+    contract_type: contractType,
+    amount,
+    credit_to: creditTo,
+    ...(convertedOn ? { converted_on: convertedOn } : {}),
+  });
   return toConversion(data);
 }
 
@@ -243,6 +374,8 @@ export interface SalesTarget {
   /** The amounts of the leads they converted that month. */
   achieved: number;
   converted: number;
+  /** Whether you may set this person's target (only the Managing Director sets the Personal Assistant's). */
+  canSet: boolean;
 }
 
 /** GET /api/crm/targets - this month's (or `month`'s): the sales manager gets the team, others themselves. */
@@ -256,6 +389,7 @@ export async function listTargets(month?: string): Promise<SalesTarget[]> {
     target: r.target === null || r.target === undefined ? null : Number(r.target),
     achieved: Number(r.achieved) || 0,
     converted: Number(r.converted) || 0,
+    canSet: r.can_set !== false,
   }));
 }
 
@@ -598,6 +732,65 @@ export async function performance(from: string, to: string, employeeId?: number)
   return data;
 }
 
+/** The numbers of the performance report that open a list of their records. */
+export type PerformanceMetric = Exclude<keyof Performance, 'locationsVisited'>;
+
+/** One record behind a number of the performance report: the lead, when, and a short line. */
+export interface PerformanceItem {
+  leadId: string;
+  leadNumber: string | null;
+  company: string;
+  contact: string;
+  stage: PipelineStage | null;
+  at: string;
+  detail: string;
+  amount: number | null;
+  /** Converted leads only: One-time or AMC (null = not known). */
+  contractType: 'ONE_TIME' | 'AMC' | null;
+}
+
+/** GET /api/crm/reports/sales-performance/items - the records behind one number, by the same rules. */
+export async function performanceItems(metric: PerformanceMetric, from: string, to: string, employeeId?: number): Promise<PerformanceItem[]> {
+  const { data } = await httpClient.get<{ items: Row[] }>('/api/crm/reports/sales-performance/items', {
+    params: { metric, from, to, employeeId },
+  });
+  return (data.items || []).map((r) => ({
+    leadId: str(r.lead_id),
+    leadNumber: r.lead_number ? str(r.lead_number) : null,
+    company: str(r.company),
+    contact: str(r.contact),
+    stage: (r.stage as PipelineStage | null) ?? null,
+    at: str(r.at),
+    detail: str(r.detail),
+    amount: r.amount === null || r.amount === undefined ? null : Number(r.amount),
+    contractType: r.contract_type === 'AMC' || r.contract_type === 'ONE_TIME' ? r.contract_type : null,
+  }));
+}
+
+/** One sales person's achievement: the last months against their targets, and everything so far. */
+export interface AchievementHistory {
+  months: { month: string; target: number | null; achieved: number; converted: number }[];
+  lifetime: { achieved: number; converted: number; since: string | null };
+}
+
+/** GET /api/crm/targets/history - no userId = the signed-in user. Months are oldest first. */
+export async function targetHistory(userId?: number, months = 6): Promise<AchievementHistory> {
+  const { data } = await httpClient.get<{ months: Row[]; lifetime: Row }>('/api/crm/targets/history', { params: { userId, months } });
+  return {
+    months: (data.months || []).map((m) => ({
+      month: str(m.month),
+      target: m.target === null || m.target === undefined ? null : Number(m.target),
+      achieved: Number(m.achieved) || 0,
+      converted: Number(m.converted) || 0,
+    })),
+    lifetime: {
+      achieved: Number(data.lifetime?.achieved) || 0,
+      converted: Number(data.lifetime?.converted) || 0,
+      since: data.lifetime?.since ? str(data.lifetime.since) : null,
+    },
+  };
+}
+
 /** GET /api/crm/lead-assignees - who the sales manager can give a lead to (sales executives, telecallers, managers). */
 export async function leadAssignees(): Promise<Person[]> {
   const { data } = await httpClient.get<Row[]>('/api/crm/lead-assignees');
@@ -611,7 +804,10 @@ export async function assignLead(id: string, userId: number): Promise<void> {
 
 /** "Sales Executive" / "Telecaller" / "Sales Manager" for a person's role. */
 export const roleName = (role?: string) =>
-  (role || '').toLowerCase() === 'telecaller' ? 'Telecaller' : (role || '').toLowerCase() === 'sales_manager' ? 'Sales Manager' : role || '';
+  (role || '').toLowerCase() === 'telecaller' ? 'Telecaller' : (role || '').toLowerCase() === 'sales_manager' ? 'Sales Manager' : showRole(role);
+
+/** Sales managers, and the Managing Director / Personal Assistant who work leads as sales managers. */
+export const isManagerRole = (role?: string) => ['sales_manager', 'Managing Director', 'Personal Assistant'].includes(role || '');
 
 /** GET /api/crm/sales-employees - who a meeting can be assigned to. */
 export async function salesEmployees(): Promise<Person[]> {

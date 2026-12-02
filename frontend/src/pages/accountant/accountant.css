@@ -252,7 +252,7 @@
 
 /* payment list */
 /* the last column holds the From and To date boxes side by side, so it gets the extra room */
-.ac-filters-pl { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
+.ac-filters-pl { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
 .ac-expand-row td { background: #f8fafc; }
 .ac-expand-box { padding: 4px 4px 8px; }
 .ac-expand-box h4 { margin: 0 0 8px; font-size: 13px; color: #334155; }
@@ -975,6 +975,10 @@ a.ac-contact-call:hover { background: #dcfce7; }
   .ac-audit-table tr:not(.ac-audit-row):not(.ac-audit-expand) td { display: block; }
 
 }
+
+/* Expanded rows (Payment List, Customer Outstanding): the inner invoice table scrolls inside its
+   box on small screens instead of pushing the page wider. */
+.ac-expand-box { overflow-x: auto; }
 
 /* ---- TDS basis: Taxable TDS / Invoice TDS (TDS Settings) ---- */
 .ac-badge.tds-taxable { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }

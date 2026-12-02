@@ -6,6 +6,7 @@ import {
   type BottomTabNavigationOptions,
 } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator, type NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useReminders } from '../reminders-engine/useReminders';
@@ -26,6 +27,7 @@ import { useCrmTheme } from '../crm/theme';
 import { LEAD_STACK_SCREENS } from '../leads/screens';
 import { ClipboardListIcon, WalletIcon } from '../crm/ui/crmIcons';
 import { radii, shadows } from '../theme';
+import { salesTabIcon } from './salesTabIcon';
 
 const Tab = createBottomTabNavigator<CrmTabParamList>();
 const Stack = createNativeStackNavigator<CrmStackParamList>();
@@ -33,11 +35,10 @@ const Stack = createNativeStackNavigator<CrmStackParamList>();
 const BASE_HEIGHT = 60;
 const BASE_PADDING_BOTTOM = 6;
 
-type TabIconProps = { color: string; size: number };
-const homeIcon = ({ color, size }: TabIconProps) => <HomeIcon size={size} color={color} />;
-const leadsIcon = ({ color, size }: TabIconProps) => <ClipboardListIcon size={size} color={color} />;
-const paymentsIcon = ({ color, size }: TabIconProps) => <WalletIcon size={size} color={color} />;
-const moreIcon = ({ color, size }: TabIconProps) => <MoreHorizontalIcon size={size} color={color} />;
+const homeIcon = salesTabIcon(HomeIcon);
+const leadsIcon = salesTabIcon(ClipboardListIcon, 'accent');
+const paymentsIcon = salesTabIcon(WalletIcon, 'success');
+const moreIcon = salesTabIcon(MoreHorizontalIcon, 'info');
 
 /** The centre slot never shows a screen - tapping it opens the New Lead form instead. */
 function NewLeadPlaceholder() {
@@ -147,6 +148,8 @@ export function CrmNavigator() {
         screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}
       >
         <Stack.Screen name="CrmTabs" component={CrmTabs} />
+        {/* Customer Feedback tickets (More > Tickets). */}
+        <Stack.Screen name="FeedbackTickets" component={FeedbackTicketsPage} />
         <Stack.Screen name="CrmNewLead" component={CrmNewLeadScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="CrmNewCommercialLead" component={CrmNewCommercialLeadScreen} options={{ animation: 'none' }} />
         <Stack.Screen name="CrmLeadDetail" component={CrmLeadDetailScreen} />

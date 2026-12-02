@@ -1,15 +1,34 @@
-import { Outlet, useNavigate, useLocation } from "react-router-dom";
+import { Navigate, Outlet, useNavigate, useLocation } from "react-router-dom";
 import logo from "../assets/logo.png";
 import useMe from "../hooks/useMe";
 import { useState, useEffect } from "react";
 import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
+import AuditsNav from "../pages/audits/AuditsNav";
+import useServiceRequestCount from "../pages/serviceRequests/useServiceRequestCount";
 import {
   getPendingGroupManagementCounts,
   getPendingGroupManagementTotal,
   subscribePendingGroupManagementCounts,
 } from "../utils/groupManagementNotice";
+
+/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Companies, Contacts and
+   Group Management. Its data is limited to its own branch by the backend (Branch Admin rules). These are
+   the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
+const ASSISTANT_PATHS = [
+  /^\/admin\/?$/,
+  /^\/admin\/jobs\//,
+  /^\/admin\/bookings(\/|$)/,
+  /^\/admin\/service-requests(\/|$)/,
+  /^\/admin\/reports(\/|$)/,
+  /^\/admin\/companies(\/|$)/,
+  /^\/admin\/contacts(\/|$)/,
+  /^\/admin\/sites\/[^/]+\/contacts/,
+  /^\/admin\/group-management(\/|$)/,
+  /^\/admin\/profile(\/|$)/,
+  /^\/admin\/tracking\/history\//,
+];
 
 export default function AdminLayout() {
 
@@ -17,6 +36,7 @@ export default function AdminLayout() {
   const location = useLocation();
   const { user } = useMe();
   const role = localStorage.getItem("role");
+  const isAssistant = role === "admin_assistant";
 
   /* ---------------- GROUP MANAGEMENT NOTIFICATION BADGE ---------------- */
   const [groupMgmtCount, setGroupMgmtCount] = useState(() =>
@@ -28,6 +48,9 @@ export default function AdminLayout() {
       setGroupMgmtCount(getPendingGroupManagementTotal(counts))
     );
   }, []);
+
+  /* ---------------- CLIENT SERVICE REQUESTS BADGE ---------------- */
+  const serviceRequestCount = useServiceRequestCount(location.pathname);
 
   /* ---------------- MOBILE DETECTION ---------------- */
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -103,6 +126,10 @@ export default function AdminLayout() {
 
 
 
+  if (isAssistant && !ASSISTANT_PATHS.some((re) => re.test(location.pathname))) {
+    return <Navigate to="/admin" replace />;
+  }
+
   return (
     <div className="app-shell">
 
@@ -111,7 +138,7 @@ export default function AdminLayout() {
         <button
           type="button"
           className="header-left header-left-btn"
-          onClick={() => navigate("/admin/analysis")}
+          onClick={() => navigate(isAssistant ? "/admin" : "/admin/analysis")}
         >
           <img src={logo} alt="BestServe" className="logo" />
           <span className="header-title">Admin Panel</span>
@@ -146,12 +173,14 @@ export default function AdminLayout() {
                 Dashboard
               </button>
 
-              <button
-                className={`nav-btn ${isActive("/admin/analysis") ? "active" : ""}`}
-                onClick={() => navigate("/admin/analysis")}
-              >
-                Analysis
-              </button>
+              {!isAssistant && (
+                <button
+                  className={`nav-btn ${isActive("/admin/analysis") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/analysis")}
+                >
+                  Analysis
+                </button>
+              )}
 
               <button
                 className={`nav-btn ${isActive("/admin/bookings") ? "active" : ""}`}
@@ -160,12 +189,40 @@ export default function AdminLayout() {
                 Bookings
               </button>
 
+              {/* Admin and Admin Assistant (the assistant sees its own branch's requests only). */}
+              <button
+                className={`nav-btn ${isActive("/admin/service-requests") ? "active" : ""}`}
+                onClick={() => navigate("/admin/service-requests")}
+              >
+                Service Requests
+                {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
+              </button>
+
+              {/* Reports > Technicians: admin and admin assistant (own branch) */}
+              {(isAdmin || isAssistant) && (
+                <button  
+                  className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}  
+                  onClick={() => navigate("/admin/reports")}  
+                >  
+                  Reports  
+                </button>
+              )}
+
               <button
                 className={`nav-btn ${isActive("/admin/companies") ? "active" : ""}`}
                 onClick={() => navigate("/admin/companies")}
               >
                 Companies
               </button>
+
+              {!isAssistant && (
+                <button
+                  className={`nav-btn ${isActive("/admin/client-accounts") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/client-accounts")}
+                >
+                  Client Accounts
+                </button>
+              )}
 
               <button
                 className={`nav-btn ${isActive("/admin/contacts") ? "active" : ""}`}
@@ -182,23 +239,27 @@ export default function AdminLayout() {
                   Branches
                 </button>)}
 
-              <button
-                className={`nav-btn ${isActive("/admin/team") ? "active" : ""}`}
-                onClick={() => navigate("/admin/team")}
-              >
-                Team Management
-              </button>
+              {!isAssistant && (
+                <button
+                  className={`nav-btn ${isActive("/admin/team") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/team")}
+                >
+                  Team Management
+                </button>
+              )}
 
-              <button
-                className={`nav-btn ${inUsersGroup ? "parent-active" : ""}`}
-                onClick={() => setUsersOpen((open) => !open)}
-                aria-expanded={usersOpen}
-              >
-                Users
-                <span className="nav-chevron">{usersOpen ? "▾" : "▸"}</span>
-              </button>
+              {!isAssistant && (
+                <button
+                  className={`nav-btn ${inUsersGroup ? "parent-active" : ""}`}
+                  onClick={() => setUsersOpen((open) => !open)}
+                  aria-expanded={usersOpen}
+                >
+                  Users
+                  <span className="nav-chevron">{usersOpen ? "▾" : "▸"}</span>
+                </button>
+              )}
 
-              {usersOpen && (
+              {usersOpen && !isAssistant && (
                 <div className="nav-sub">
                   <button
                     className={`nav-btn nav-sub-btn ${isActive("/admin/user-management") ? "active" : ""}`}
@@ -227,6 +288,16 @@ export default function AdminLayout() {
                 </div>
               )}
 
+              {/* Logins and daily app usage of every user - admin only (the API refuses other roles). */}
+              {isAdmin && (
+                <button
+                  className={`nav-btn ${isActive("/admin/user-activity") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/user-activity")}
+                >
+                  User Activity
+                </button>
+              )}
+
               <button
                 className={`nav-btn ${isActive("/admin/group-management") ? "active" : ""}`}
                 onClick={() => navigate("/admin/group-management")}
@@ -235,26 +306,25 @@ export default function AdminLayout() {
                 {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
               </button>
 
-              <button
-                className={`nav-btn ${isActive("/admin/map") ? "active" : ""}`}
-                onClick={() => navigate("/admin/map")}
-              >
-                Map
-              </button>
+              {!isAssistant && (
+                <button
+                  className={`nav-btn ${isActive("/admin/map") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/map")}
+                >
+                  Map
+                </button>
+              )}
 
-              <button
-                className={`nav-btn ${isActive("/admin/tickets") ? "active" : ""}`}
-                onClick={() => navigate("/admin/tickets")}
-              >
-                Tickets
-              </button>
+              {!isAssistant && (
+                <button
+                  className={`nav-btn ${isActive("/admin/tickets") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/tickets")}
+                >
+                  Tickets
+                </button>
+              )}
 
-              <button
-                className={`nav-btn ${isActive("/admin/tasks") ? "active" : ""}`}
-                onClick={() => navigate("/admin/tasks")}
-              >
-                Tasks
-              </button>
+              {isAdmin && <AuditsNav base="/admin" />}
 
               {/* Audit Log: who changed what in the Accountant Panel (admin only). */}
               {isAdmin && (
@@ -273,6 +343,13 @@ export default function AdminLayout() {
                 </button>
               )}
 
+              {/* Customer Feedback desk is its own area (pages/feedback). */}
+              {role === "admin" && (
+                <button className="nav-btn" onClick={() => navigate("/feedback-desk")}>
+                  Customer Feedback
+                </button>
+              )}
+
             </nav>
           </aside>
         )}
@@ -287,14 +364,16 @@ export default function AdminLayout() {
 
       {isMobile && mobilePanel === "menu" && (
         <div className="mobile-panel mobile-panel-menu">
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/analysis");
-            }}
-          >
-            Analysis
-          </button>
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/analysis");
+              }}
+            >
+              Analysis
+            </button>
+          )}
           <button
             onClick={() => {
               setMobilePanel(null);
@@ -306,11 +385,40 @@ export default function AdminLayout() {
           <button
             onClick={() => {
               setMobilePanel(null);
+              navigate("/admin/service-requests");
+            }}
+          >
+            Service Requests
+            {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
+          </button>
+          {(isAdmin || isAssistant) && (
+            <button  
+              onClick={() => {  
+                setMobilePanel(null);  
+                navigate("/admin/reports");  
+              }}  
+            >  
+              Reports  
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setMobilePanel(null);
               navigate("/admin/companies");
             }}
           >
             Companies
           </button>
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/client-accounts");
+              }}
+            >
+              Client Accounts
+            </button>
+          )}
           <button
             onClick={() => {
               setMobilePanel(null);
@@ -329,22 +437,26 @@ export default function AdminLayout() {
               Branches
             </button>
           )}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/team");
-            }}
-          >
-            Team Management
-          </button>
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/user-management");
-            }}
-          >
-            User Management
-          </button>
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/team");
+              }}
+            >
+              Team Management
+            </button>
+          )}
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/user-management");
+              }}
+            >
+              User Management
+            </button>
+          )}
           {isAdmin && (
             <>
               <button
@@ -363,6 +475,14 @@ export default function AdminLayout() {
               >
                 Departments
               </button>
+              <button
+                onClick={() => {
+                  setMobilePanel(null);
+                  navigate("/admin/user-activity");
+                }}
+              >
+                User Activity
+              </button>
             </>
           )}
           <button
@@ -374,30 +494,48 @@ export default function AdminLayout() {
             Group Management
             {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
           </button>
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/map");
-            }}
-          >
-            Map
-          </button>
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/map");
+              }}
+            >
+              Map
+            </button>
+          )}
 
-          <button
-            className={`nav-btn ${isActive("/admin/tickets") ? "active" : ""}`}
-            onClick={() => navigate("/admin/tickets")}
-          >
-            Tickets
-          </button>
+          {!isAssistant && (
+            <button
+              className={`nav-btn ${isActive("/admin/tickets") ? "active" : ""}`}
+              onClick={() => navigate("/admin/tickets")}
+            >
+              Tickets
+            </button>
+          )}
 
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/tasks");
-            }}
-          >
-            Tasks
-          </button>
+
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/audits");
+              }}
+            >
+              Site Audits
+            </button>
+          )}
+
+          {role === "admin" && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/feedback-desk");
+              }}
+            >
+              Customer Feedback
+            </button>
+          )}
 
           {isAdmin && (
             <button

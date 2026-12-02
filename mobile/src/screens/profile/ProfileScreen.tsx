@@ -16,8 +16,12 @@ import {
 } from '../../components/icons';
 import { useAuth } from '../../auth/AuthContext';
 import { useUserRole, normalizeRole, roleLabel } from '../../auth/role';
+import { showRole } from '../../utils/roleDisplay';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
+import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useTicketsTab } from '../../feedback/ticketsTabContext';
+import { ClipboardListIcon } from '../../crm/ui/crmIcons';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList>;
 
@@ -43,7 +47,10 @@ export function ProfileScreen() {
   const { user, logout } = useAuth();
   const role = useUserRole();
   const navigation = useNavigation<Nav>();
+  // Customer Feedback tickets (supervisor and others who work tickets): a tile here, not a tab.
+  const tickets = useTicketsTab();
   const name = user?.name ?? 'BestServe user';
+  const help = useHelpRow('More menu');
 
   return (
     <ScreenContainer edges={['top', 'bottom']}>
@@ -83,6 +90,38 @@ export function ProfileScreen() {
           label="Phone number"
         />
       </View>
+
+      {tickets.show && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <ClipboardListIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle}>Customer feedback</Text>
+          </View>
+          <RichActionTile
+            title="Tickets"
+            description={tickets.count ? `${tickets.count} waiting for you` : 'Customer feedback tickets for you'}
+            icon={<ClipboardListIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<ClipboardListIcon size={56} color={colors.danger} />}
+            accentColor={colors.danger}
+            style={styles.accountTile}
+            onPress={() => navigation.navigate('FeedbackTickets')}
+          />
+        </>
+      )}
+
+      <View style={styles.sectionHeaderRow}>
+        <help.Icon size={14} color={colors.textMuted} />
+        <Text style={styles.sectionTitle}>Support</Text>
+      </View>
+      <RichActionTile
+        title={help.label}
+        description={help.hint}
+        icon={<help.Icon size={20} color={colors.textOnPrimary} />}
+        ghostIcon={<help.Icon size={56} color={colors.info} />}
+        accentColor={colors.info}
+        style={styles.accountTile}
+        onPress={help.open}
+      />
 
       <View style={styles.sectionHeaderRow}>
         <SettingsIcon size={14} color={colors.textMuted} />
@@ -138,7 +177,9 @@ function ContactRow({
 function formatRoleLabel(role: string | undefined): string {
   if (!role) return '—';
   const known = normalizeRole(role);
-  return known ? roleLabel(known) : role.charAt(0).toUpperCase() + role.slice(1);
+  if (known) return roleLabel(known);
+  const shown = showRole(role);
+  return shown.charAt(0).toUpperCase() + shown.slice(1);
 }
 
 const styles = StyleSheet.create({

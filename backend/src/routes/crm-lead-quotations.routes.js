@@ -4,13 +4,15 @@ const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
-  uuid, logLeadHistory, nextQuotationNumber, hasPerm, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
+  uuid, logLeadHistory, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
+  findLeadAssignee, isValidDate,
 } = require("../utils/crmLeadManagement");
 const { nextCompanyId } = require("../utils/crmCustomerCompany");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const multer = require("multer");
 const minioClient = require("../lib/minio");
 const { normalizeQuotationContent, renderQuotationPdf, QuotationInputError } = require("../utils/crmQuotationDocument");
+const { MAX_SIGNATURE_BYTES, signatureImageType, streamToBuffer, findSignature, loadSignatureImage } = require("../utils/userSignature");
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -45,6 +47,9 @@ async function inTransaction(fn) {
 }
 
 const TERMINAL_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
+// A new quotation moves the lead to QUOTATION_SENT - except a lead that is already a customer, which stays one.
+const LEAD_TO_QUOTATION_SENT_SQL =
+  "UPDATE crm_leads SET pipeline_stage = IF(pipeline_stage IN ('WON', 'CONVERTED'), pipeline_stage, 'QUOTATION_SENT'), row_version = row_version + 1 WHERE id = ?";
 // Still with the telecaller (null = a lead from before pipeline stages existed).
 const UNVERIFIED_STAGES = [null, "NEW", "TO_CALL", "NEED_MORE_INFO"];
 
@@ -56,6 +61,17 @@ const QUOTATION_COLUMNS = `
   DATE_FORMAT(responded_at, '%Y-%m-%d %H:%i:%s') AS responded_at,
   created_by, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
 `;
+
+// Who a quotation is for when it carries no name of its own (an uploaded PDF).
+const leadClientName = (lead) => lead.company_name || lead.customer_name || "Customer";
+
+// The file a quotation PDF downloads as: CLIENTNAME_PROPOSAL_YEAR.pdf, e.g.
+// ABC_Foods_Pvt_Ltd_PROPOSAL_2026.pdf (the year the quotation was made).
+function proposalFileName(clientName, createdAt) {
+  const name = String(clientName || "Customer").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "Customer";
+  const year = /^\d{4}/.test(String(createdAt || "")) ? String(createdAt).slice(0, 4) : String(new Date().getFullYear());
+  return `${name}_PROPOSAL_${year}.pdf`;
+}
 
 async function loadVisibleLead(req, leadId) {
   const [[lead]] = await pool.query("SELECT * FROM crm_leads WHERE id = ? AND lead_type = 'commercial'", [leadId]);
@@ -93,9 +109,16 @@ const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
 async function precheckQuotationWrite(req, res, next) {
   try {
     const lead = await loadVisibleLead(req, req.params.id);
-    if (!canManageLead(req, lead)) throw new HttpError(403, "You cannot create a quotation for this lead");
-    if (TERMINAL_STAGES.includes(lead.pipeline_stage)) {
-      throw new HttpError(400, `Cannot create a quotation for a lead that is ${lead.pipeline_stage}`);
+    if (isConvertedLead(lead)) {
+      // A customer can still get a (revised) quotation, but only from the heads of sales.
+      if (!isLeadHead(req)) {
+        throw new HttpError(403, "Only a sales manager, the Managing Director or the Personal Assistant can create a quotation for a converted lead");
+      }
+    } else {
+      if (!canManageLead(req, lead)) throw new HttpError(403, "You cannot create a quotation for this lead");
+      if (TERMINAL_STAGES.includes(lead.pipeline_stage)) {
+        throw new HttpError(400, `Cannot create a quotation for a lead that is ${lead.pipeline_stage}`);
+      }
     }
     req.lead = lead;
     next();
@@ -144,7 +167,7 @@ async function createPdfQuotation(req, res) {
          VALUES (?, ?, ?, ?, 'SENT', ?, NOW(), ?)`,
         [quotationId, lead.id, quotationNumber, totalAmount, objectKey, req.user.id]
       );
-      await conn.query("UPDATE crm_leads SET pipeline_stage = 'QUOTATION_SENT', row_version = row_version + 1 WHERE id = ?", [lead.id]);
+      await conn.query(LEAD_TO_QUOTATION_SENT_SQL, [lead.id]);
       await logLeadHistory(conn, lead.id, "QUOTATION_SENT", {
         note: `${quotationNumber} for Rs. ${totalAmount} (PDF)${notes ? `: ${notes}` : ""}`.slice(0, 500),
         changedBy: req.user.id,
@@ -196,7 +219,7 @@ router.post("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), p
           [uuid(), quotationId, item.description, item.quantity, item.unitPrice]
         );
       }
-      await conn.query("UPDATE crm_leads SET pipeline_stage = 'QUOTATION_SENT', row_version = row_version + 1 WHERE id = ?", [lead.id]);
+      await conn.query(LEAD_TO_QUOTATION_SENT_SQL, [lead.id]);
       await logLeadHistory(conn, lead.id, "QUOTATION_SENT", { note: `${quotationNumber} for Rs. ${totalAmount}`, changedBy: req.user.id });
     });
 
@@ -262,7 +285,8 @@ router.post("/leads/:id/quotations/preview", auth, requirePermission("CRM_VIEW_L
   try {
     const content = await readContent(req);
     const by = await preparedBy(req.user.id);
-    const pdf = await renderQuotationPdf(content, { number: "", date: new Date(), leadNumber: req.lead.lead_number, draft: true, preparedBy: by });
+    const signature = await loadSignatureImage(req.user.id); // their own, printed above their name
+    const pdf = await renderQuotationPdf(content, { number: "", date: new Date(), leadNumber: req.lead.lead_number, draft: true, preparedBy: { ...by, signature } });
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", "inline; filename=\"quotation-preview.pdf\"");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -272,12 +296,32 @@ router.post("/leads/:id/quotations/preview", auth, requirePermission("CRM_VIEW_L
   }
 });
 
+// Body: the quotation content, plus optional replacesQuotationId when it is an edit of an existing
+// quotation. An edit never changes the old one: the new quotation gets its own number and the old
+// one is marked CANCELLED ("replaced by QT-..."), in the same transaction. Replacing needs the same
+// right as cancelling (whoever sent it, a lead manager or admin).
 router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_LEAD"), precheckQuotationWrite, async (req, res) => {
   const lead = req.lead;
   let objectKey = null;
   try {
+    let replaces = null;
+    if (req.body?.replacesQuotationId) {
+      const [[old]] = await pool.query(
+        "SELECT id, quotation_number, status, created_by FROM crm_lead_quotations WHERE id = ? AND lead_id = ?",
+        [String(req.body.replacesQuotationId), lead.id]
+      );
+      if (!old) throw new HttpError(404, "The quotation being edited was not found");
+      if (old.status === "CANCELLED") throw new HttpError(400, "A cancelled quotation cannot be edited");
+      const uploader = Number(old.created_by) === Number(req.user.id);
+      if (!uploader && req.user.role !== "admin" && !hasPerm(req, "MANAGE_LEADS") && !(isConvertedLead(lead) && isLeadHead(req))) {
+        throw new HttpError(403, "Only the person who sent this quotation or a sales manager can edit it");
+      }
+      replaces = old;
+    }
     const content = await readContent(req);
     content.preparedBy = await preparedBy(req.user.id); // saved with the quotation's content
+    // Their own signature image, printed above their name - drawn into the PDF only, not saved in the content.
+    const signature = await loadSignatureImage(req.user.id);
     const quotationId = uuid();
     objectKey = `crm-quotations/${lead.id}/${quotationId}.pdf`;
     if (!(await minioClient.bucketExists(process.env.MINIO_BUCKET))) {
@@ -287,7 +331,7 @@ router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_
     const total = content.totals.final; // after any special discount
     const quotationNumber = await inTransaction(async (conn) => {
       const number = await nextQuotationNumber(conn);
-      const pdf = await renderQuotationPdf(content, { number, date: new Date(), leadNumber: lead.lead_number, draft: false, preparedBy: content.preparedBy });
+      const pdf = await renderQuotationPdf(content, { number, date: new Date(), leadNumber: lead.lead_number, draft: false, preparedBy: { ...content.preparedBy, signature } });
       await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, pdf, pdf.length, { "Content-Type": "application/pdf" });
       await conn.query(
         `INSERT INTO crm_lead_quotations (id, lead_id, quotation_number, total_amount, status, pdf_object_key, sent_at, created_by)
@@ -295,12 +339,20 @@ router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_
         [quotationId, lead.id, number, total, objectKey, req.user.id]
       );
       await conn.query("INSERT INTO crm_lead_quotation_documents (quotation_id, content) VALUES (?, ?)", [quotationId, JSON.stringify(content)]);
-      await conn.query("UPDATE crm_leads SET pipeline_stage = 'QUOTATION_SENT', row_version = row_version + 1 WHERE id = ?", [lead.id]);
+      await conn.query(LEAD_TO_QUOTATION_SENT_SQL, [lead.id]);
       const per = { MONTHLY: " per month", YEARLY: " per year", ONE_TIME: "" }[content.totals.primaryBilling];
       await logLeadHistory(conn, lead.id, "QUOTATION_SENT", {
-        note: `${number} for Rs. ${total}${per}${content.totals.discount ? ` (after Rs. ${content.totals.discount} discount)` : ""}: ${content.services.map((s) => s.name).join(", ")}`.slice(0, 500),
+        note: `${number}${replaces ? ` (revised, replaces ${replaces.quotation_number})` : ""} for Rs. ${total}${per}${content.totals.discount ? ` (after Rs. ${content.totals.discount} discount)` : ""}: ${content.services.map((s) => s.name).join(", ")}`.slice(0, 500),
         changedBy: req.user.id,
       });
+      if (replaces) {
+        const [done] = await conn.query("UPDATE crm_lead_quotations SET status = 'CANCELLED' WHERE id = ? AND status <> 'CANCELLED'", [replaces.id]);
+        if (done.affectedRows === 0) throw new HttpError(409, "The quotation being edited was cancelled meanwhile");
+        await logLeadHistory(conn, lead.id, "QUOTATION_CANCELLED", {
+          note: `${replaces.quotation_number} cancelled: replaced by ${number}`,
+          changedBy: req.user.id,
+        });
+      }
       return number;
     });
 
@@ -318,10 +370,49 @@ router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_
 router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
     const lead = await loadVisibleLead(req, req.params.id);
-    const [rows] = await pool.query(`SELECT ${QUOTATION_COLUMNS} FROM crm_lead_quotations WHERE lead_id = ? ORDER BY created_at DESC`, [lead.id]);
-    res.json(rows.map((r) => ({ ...r, total_amount: Number(r.total_amount) })));
+    // has_content: built with Create Quotation, so it can be opened again to edit or duplicate.
+    // client_name: the name on the quotation (else the lead's), shown in place of the number.
+    const [rows] = await pool.query(
+      `SELECT ${QUOTATION_COLUMNS},
+              (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) FROM crm_lead_quotation_documents d
+                WHERE d.quotation_id = crm_lead_quotations.id) AS client_name,
+              (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) FROM crm_lead_quotation_documents d
+                WHERE d.quotation_id = crm_lead_quotations.id) AS contract_type
+       FROM crm_lead_quotations WHERE lead_id = ? ORDER BY created_at DESC`,
+      [lead.id]
+    );
+    res.json(
+      rows.map(({ client_name: name, contract_type: kind, ...r }) => ({
+        ...r,
+        // One-time or AMC, chosen when it was saved (null for older and uploaded quotations).
+        contract_type: kind === "ONE_TIME" || kind === "AMC" ? kind : null,
+        total_amount: Number(r.total_amount),
+        has_content: name !== null,
+        client_name: name || leadClientName(lead),
+        file_name: proposalFileName(name || leadClientName(lead), r.created_at),
+      }))
+    );
   } catch (err) {
     sendError(res, err, "Failed to load quotations");
+  }
+});
+
+// GET /api/crm/leads/:id/quotations/:quotationId/content -- what went into a quotation built
+// with Create Quotation (customer, services, prices, clauses), to open it again in the builder.
+// Uploaded-PDF quotations have none (404).
+router.get("/leads/:id/quotations/:quotationId/content", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    const [[row]] = await pool.query(
+      `SELECT d.content FROM crm_lead_quotation_documents d
+       JOIN crm_lead_quotations q ON q.id = d.quotation_id
+       WHERE q.id = ? AND q.lead_id = ?`,
+      [req.params.quotationId, lead.id]
+    );
+    if (!row) throw new HttpError(404, "This quotation has no saved details to open");
+    res.json(typeof row.content === "string" ? JSON.parse(row.content) : row.content);
+  } catch (err) {
+    sendError(res, err, "Failed to load the quotation");
   }
 });
 
@@ -383,15 +474,21 @@ router.get("/leads/:id/quotations/:quotationId/pdf", auth, requirePermission("CR
   try {
     const lead = await loadVisibleLead(req, req.params.id);
     const [[row]] = await pool.query(
-      "SELECT quotation_number, pdf_object_key FROM crm_lead_quotations WHERE id = ? AND lead_id = ?",
+      `SELECT q.pdf_object_key, DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+              JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) AS client_name
+       FROM crm_lead_quotations q
+       LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+       WHERE q.id = ? AND q.lead_id = ?`,
       [req.params.quotationId, lead.id]
     );
     if (!row) throw new HttpError(404, "Quotation not found");
     if (!row.pdf_object_key) throw new HttpError(404, "This quotation has no PDF");
 
     const stream = await minioClient.getObject(process.env.MINIO_BUCKET, row.pdf_object_key);
+    const fileName = proposalFileName(row.client_name || leadClientName(lead), row.created_at);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(`${row.quotation_number}.pdf`)}`);
+    res.setHeader("Content-Disposition", `inline; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+    res.setHeader("Access-Control-Expose-Headers", "Content-Disposition");
     res.setHeader("X-Content-Type-Options", "nosniff");
     stream.on("error", (err) => {
       console.error("Quotation PDF stream failed:", err.message);
@@ -440,12 +537,51 @@ router.post("/leads/:id/mark-lost", auth, requirePermission("CRM_VIEW_LEAD"), as
 });
 
 // ---------------------------------------------------------------------------
+// Conversion date. converted_at is the business date a conversion counts on (targets, reports,
+// Excel); recorded_at is when it was really entered and never changes. Only the Managing Director /
+// Personal Assistant (and admin) may choose a date other than today - for customers converted
+// before the app was in use. Any past date is allowed, never a future one. A chosen date is stored
+// at noon, so it never slips into the day before.
+// ---------------------------------------------------------------------------
+const CONVERSION_DATE_ROLES = ["Managing Director", "Personal Assistant"];
+const canSetConversionDate = (req) => req.user.role === "admin" || CONVERSION_DATE_ROLES.includes(req.user.role);
+const istToday = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const prettyDate = (ymd) =>
+  new Date(`${ymd}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** "YYYY-MM-DD" from the request, or null when not given. Throws 400 for a bad or future date. */
+function readConversionDate(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const ymd = String(value).slice(0, 10);
+  if (!isValidDate(ymd)) throw new HttpError(400, "Enter a valid conversion date");
+  if (ymd > istToday()) throw new HttpError(400, "The conversion date cannot be in the future");
+  return ymd;
+}
+
+const CONVERSION_SELECT = `
+  SELECT c.id, c.lead_id, c.company_id, c.converted_by, u.name AS converted_by_name,
+         DATE_FORMAT(c.converted_at, '%Y-%m-%d %H:%i:%s') AS converted_at,
+         DATE_FORMAT(c.recorded_at, '%Y-%m-%d %H:%i:%s') AS recorded_at,
+         c.notes, c.contract_type, co.name AS company_name,
+         l.assigned_sales_employee_id AS credited_to, cu.name AS credited_to_name
+    FROM crm_lead_conversions c
+    LEFT JOIN users u ON u.id = c.converted_by
+    LEFT JOIN companies co ON co.id = c.company_id
+    LEFT JOIN crm_leads l ON l.id = c.lead_id
+    LEFT JOIN users cu ON cu.id = l.assigned_sales_employee_id`;
+
+// ---------------------------------------------------------------------------
 // POST /api/crm/leads/:id/convert-to-customer -- the deliberate conversion
 // action. Creates a real companies row (type CORPORATE, since this is always
 // a commercial/business lead), links it via crm_lead_conversions (UNIQUE on
 // lead_id enforces one conversion per lead), and moves the lead to CONVERTED.
 // Gated by CONVERT_LEAD specifically -- a step up from ordinary lead
 // management, since it creates a real customer record.
+//
+// credit_to (optional): who the conversion counts for - the sales manager converting a sales
+// executive's lead picks them or themselves. The lead's sales person becomes that person, so their
+// target, Converted count and achievement show it (see CONVERTED_LEADS_SQL in the reports).
 // ---------------------------------------------------------------------------
 router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
@@ -460,12 +596,46 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
     const [[already]] = await pool.query("SELECT id FROM crm_lead_conversions WHERE lead_id = ?", [lead.id]);
     if (already) throw new HttpError(409, "This lead has already been converted");
     const notes = optionalText(req.body?.notes, 500);
-    // Optional: the deal's final amount, agreed at conversion - it replaces the lead's approximate quote.
+    // One-time service or AMC, chosen at conversion. Optional, so app builds that do not ask it still convert.
+    let contractType = null;
+    if (req.body?.contract_type !== undefined && req.body?.contract_type !== null && req.body?.contract_type !== "") {
+      if (!["ONE_TIME", "AMC"].includes(req.body.contract_type)) throw new HttpError(400, "contract_type must be ONE_TIME or AMC");
+      contractType = req.body.contract_type;
+    }
+    // The closure amount: the deal's final amount, agreed at conversion - it replaces the lead's
+    // approximate quote and is what the conversion counts for in targets / reports. Not given (the
+    // web form) = the latest quotation's total, when a quotation was sent; else the lead keeps its amount.
     let amount = null;
     if (req.body?.amount !== undefined && req.body?.amount !== null && req.body?.amount !== "") {
       amount = Number(req.body.amount);
       if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) throw new HttpError(400, "Enter a valid amount");
       amount = Math.round(amount * 100) / 100;
+    } else {
+      const [[latest]] = await pool.query(
+        `SELECT total_amount FROM crm_lead_quotations
+          WHERE lead_id = ? AND status <> 'CANCELLED' ORDER BY sent_at DESC, created_at DESC LIMIT 1`,
+        [lead.id]
+      );
+      if (latest && Number(latest.total_amount) > 0) amount = Number(latest.total_amount);
+    }
+
+    // Who it counts for. Only someone who manages leads may credit another person.
+    let creditTo = null;
+    if (req.body?.credit_to !== undefined && req.body?.credit_to !== null && req.body?.credit_to !== "") {
+      const wanted = Number(req.body.credit_to);
+      if (wanted !== Number(req.user.id) && req.user.role !== "admin" && !hasPerm(req, "MANAGE_LEADS")) {
+        throw new HttpError(403, "You cannot count this conversion for someone else");
+      }
+      creditTo = await findLeadAssignee(pool, wanted, req.user.id);
+      if (!creditTo) throw new HttpError(400, "Choose who this conversion counts for");
+    }
+
+    // converted_on (optional): the date the customer really converted. Today (or not given) = now,
+    // as before; another date only from the Managing Director / Personal Assistant.
+    let convertedOn = readConversionDate(req.body?.converted_on);
+    if (convertedOn === istToday()) convertedOn = null;
+    if (convertedOn && !canSetConversionDate(req)) {
+      throw new HttpError(403, "Only the Managing Director or Personal Assistant can choose the conversion date");
     }
 
     const conversionId = uuid();
@@ -479,10 +649,17 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
         "INSERT INTO companies (id, name, type, is_active, created_at) VALUES (?, ?, 'CORPORATE', 1, NOW())",
         [newCompanyId, companyName]
       );
-      await conn.query(
-        "INSERT INTO crm_lead_conversions (id, lead_id, company_id, converted_by, notes) VALUES (?, ?, ?, ?, ?)",
-        [conversionId, lead.id, newCompanyId, req.user.id, notes]
-      );
+      if (convertedOn) {
+        await conn.query(
+          "INSERT INTO crm_lead_conversions (id, lead_id, company_id, converted_by, converted_at, notes, contract_type) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [conversionId, lead.id, newCompanyId, req.user.id, `${convertedOn} 12:00:00`, notes, contractType]
+        );
+      } else {
+        await conn.query(
+          "INSERT INTO crm_lead_conversions (id, lead_id, company_id, converted_by, notes, contract_type) VALUES (?, ?, ?, ?, ?, ?)",
+          [conversionId, lead.id, newCompanyId, req.user.id, notes, contractType]
+        );
+      }
       const [upd] = await conn.query(
         "UPDATE crm_leads SET pipeline_stage = 'CONVERTED', lead_status = 'converted', row_version = row_version + 1 WHERE id = ? AND row_version = ?",
         [lead.id, lead.row_version]
@@ -491,21 +668,21 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
       if (amount !== null && amount !== Number(lead.amount)) {
         await conn.query("UPDATE crm_leads SET amount = ? WHERE id = ?", [amount, lead.id]);
       }
+      if (creditTo && Number(lead.assigned_sales_employee_id) !== creditTo.id) {
+        await conn.query("UPDATE crm_leads SET assigned_sales_employee_id = ? WHERE id = ?", [creditTo.id, lead.id]);
+      }
       const amountNote = amount !== null && amount !== Number(lead.amount) ? ` (amount ${Number(lead.amount) || 0} -> ${amount})` : "";
-      await logLeadHistory(conn, lead.id, "CONVERTED", { note: `Converted to company "${companyName}"${amountNote}${notes ? `: ${notes}` : ""}`.slice(0, 500), changedBy: req.user.id });
+      const creditNote = creditTo && creditTo.id !== Number(req.user.id) ? ` - counted for ${creditTo.name}` : "";
+      const kindNote = contractType ? ` (${contractType === "AMC" ? "AMC" : "one-time"})` : "";
+      const dateNote = convertedOn ? ` - converted on ${prettyDate(convertedOn)}` : "";
+      await logLeadHistory(conn, lead.id, "CONVERTED", {
+        note: `Converted to company "${companyName}"${kindNote}${amountNote}${creditNote}${dateNote}${notes ? `: ${notes}` : ""}`.slice(0, 500),
+        changedBy: req.user.id,
+      });
       return newCompanyId;
     });
 
-    const [[conversion]] = await pool.query(
-      `SELECT c.id, c.lead_id, c.company_id, c.converted_by, u.name AS converted_by_name,
-              DATE_FORMAT(c.converted_at, '%Y-%m-%d %H:%i:%s') AS converted_at, c.notes,
-              co.name AS company_name
-         FROM crm_lead_conversions c
-         LEFT JOIN users u ON u.id = c.converted_by
-         LEFT JOIN companies co ON co.id = c.company_id
-        WHERE c.id = ?`,
-      [conversionId]
-    );
+    const [[conversion]] = await pool.query(`${CONVERSION_SELECT} WHERE c.id = ?`, [conversionId]);
     notifyLead(lead.id, "CONVERTED", { actorId: req.user.id });
     res.status(201).json(conversion);
   } catch (err) {
@@ -513,24 +690,178 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
   }
 });
 
+// PUT /api/crm/leads/:id/conversion/contract-type { contract_type: ONE_TIME | AMC } -- for a customer
+// converted before One-time / AMC was asked at conversion: the sales manager sets it once. Only an
+// empty one is filled; a type already chosen is never changed here.
+router.put("/leads/:id/conversion/contract-type", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    if (req.user.role !== "admin" && !hasPerm(req, "MANAGE_LEADS")) throw new HttpError(403, "Only a sales manager can set this");
+    const kind = req.body?.contract_type;
+    if (!["ONE_TIME", "AMC"].includes(kind)) throw new HttpError(400, "contract_type must be ONE_TIME or AMC");
+    const [[conversion]] = await pool.query("SELECT id, contract_type FROM crm_lead_conversions WHERE lead_id = ?", [lead.id]);
+    if (!conversion) throw new HttpError(400, "This lead has not been converted");
+    if (conversion.contract_type) throw new HttpError(409, "One-time / AMC is already set for this customer");
+
+    await inTransaction(async (conn) => {
+      const [upd] = await conn.query("UPDATE crm_lead_conversions SET contract_type = ? WHERE id = ? AND contract_type IS NULL", [kind, conversion.id]);
+      if (!upd.affectedRows) throw new HttpError(409, "One-time / AMC is already set for this customer");
+      await logLeadHistory(conn, lead.id, "CONTRACT_TYPE_SET", {
+        note: `Service type set: ${kind === "AMC" ? "AMC" : "One-time"}`,
+        changedBy: req.user.id,
+      });
+    });
+    res.json({ lead_id: lead.id, contract_type: kind });
+  } catch (err) {
+    sendError(res, err, "Failed to set One-time / AMC");
+  }
+});
+
 // GET /api/crm/leads/:id/conversion
 router.get("/leads/:id/conversion", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
     const lead = await loadVisibleLead(req, req.params.id);
-    const [[conversion]] = await pool.query(
-      `SELECT c.id, c.lead_id, c.company_id, c.converted_by, u.name AS converted_by_name,
-              DATE_FORMAT(c.converted_at, '%Y-%m-%d %H:%i:%s') AS converted_at, c.notes,
-              co.name AS company_name
-         FROM crm_lead_conversions c
-         LEFT JOIN users u ON u.id = c.converted_by
-         LEFT JOIN companies co ON co.id = c.company_id
-        WHERE c.lead_id = ?`,
-      [lead.id]
-    );
+    const [[conversion]] = await pool.query(`${CONVERSION_SELECT} WHERE c.lead_id = ?`, [lead.id]);
     if (!conversion) throw new HttpError(404, "This lead has not been converted");
     res.json(conversion);
   } catch (err) {
     sendError(res, err, "Failed to load conversion");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PUT /api/crm/leads/:id/conversion { converted_on?, credit_to? } -- corrects a conversion that is
+// already saved (e.g. converted in the app last month, but the customer really converted earlier).
+//   converted_on: the conversion date - Managing Director / Personal Assistant / admin only; never
+//                 in the future. Moves the conversion into that day's month in targets and reports.
+//   credit_to:    who the conversion counts for (the lead's sales person) - the heads of sales
+//                 (sales manager, MD, PA, admin), as at conversion.
+// Each change is written to the lead's history. recorded_at is never changed.
+// ---------------------------------------------------------------------------
+router.put("/leads/:id/conversion", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    const [[conversion]] = await pool.query(
+      "SELECT id, DATE_FORMAT(converted_at, '%Y-%m-%d') AS converted_on FROM crm_lead_conversions WHERE lead_id = ?",
+      [lead.id]
+    );
+    if (!conversion) throw new HttpError(400, "This lead has not been converted");
+
+    const wantsDate = req.body?.converted_on !== undefined && req.body?.converted_on !== null && req.body?.converted_on !== "";
+    const wantsPerson = req.body?.credit_to !== undefined && req.body?.credit_to !== null && req.body?.credit_to !== "";
+    if (!wantsDate && !wantsPerson) throw new HttpError(400, "Nothing to change");
+
+    let newDate = null;
+    if (wantsDate) {
+      if (!canSetConversionDate(req)) throw new HttpError(403, "Only the Managing Director or Personal Assistant can change the conversion date");
+      newDate = readConversionDate(req.body.converted_on);
+      if (newDate === conversion.converted_on) newDate = null;
+    }
+
+    let creditTo = null;
+    if (wantsPerson) {
+      if (!isLeadHead(req)) throw new HttpError(403, "Only a sales manager, the Managing Director or the Personal Assistant can change who this conversion counts for");
+      creditTo = await findLeadAssignee(pool, Number(req.body.credit_to), req.user.id);
+      if (!creditTo) throw new HttpError(400, "Choose who this conversion counts for");
+      if (Number(lead.assigned_sales_employee_id) === creditTo.id) creditTo = null;
+    }
+
+    if (!newDate && !creditTo) throw new HttpError(400, "Nothing has changed");
+
+    await inTransaction(async (conn) => {
+      if (newDate) {
+        await conn.query("UPDATE crm_lead_conversions SET converted_at = ? WHERE id = ?", [`${newDate} 12:00:00`, conversion.id]);
+        await logLeadHistory(conn, lead.id, "CONVERSION_DATE_CHANGED", {
+          note: `Conversion date changed from ${prettyDate(conversion.converted_on)} to ${prettyDate(newDate)}`,
+          changedBy: req.user.id,
+        });
+      }
+      if (creditTo) {
+        const [upd] = await conn.query(
+          "UPDATE crm_leads SET assigned_sales_employee_id = ?, row_version = row_version + 1 WHERE id = ? AND row_version = ?",
+          [creditTo.id, lead.id, lead.row_version]
+        );
+        if (!upd.affectedRows) throw new HttpError(409, "This lead was just changed by someone else. Reload and try again.");
+        const [[before]] = lead.assigned_sales_employee_id
+          ? await conn.query("SELECT name FROM users WHERE id = ?", [lead.assigned_sales_employee_id])
+          : [[null]];
+        await logLeadHistory(conn, lead.id, "CONVERSION_CREDIT_CHANGED", {
+          note: `Conversion now counts for ${creditTo.name}${before?.name ? ` (was ${before.name})` : ""}`.slice(0, 500),
+          changedBy: req.user.id,
+        });
+      }
+    });
+
+    const [[updated]] = await pool.query(`${CONVERSION_SELECT} WHERE c.lead_id = ?`, [lead.id]);
+    res.json(updated);
+  } catch (err) {
+    sendError(res, err, "Failed to update the conversion");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// GET / PUT / DELETE /api/crm/my-signature -- the caller's OWN signature image, printed above
+// their name on the quotations they generate. Nobody can see or change anyone else's.
+// PUT: multipart field "file", a PNG or JPG photo up to 2 MB.
+// ---------------------------------------------------------------------------
+const signatureUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_SIGNATURE_BYTES, files: 1 } });
+
+router.get("/my-signature", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const row = await findSignature(req.user.id);
+    if (!row) throw new HttpError(404, "No signature uploaded yet");
+    const buffer = await streamToBuffer(await minioClient.getObject(process.env.MINIO_BUCKET, row.object_key));
+    res.setHeader("Content-Type", signatureImageType(buffer) || "application/octet-stream");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Uploaded-At", new Date(row.uploaded_at).toISOString());
+    res.setHeader("Access-Control-Expose-Headers", "X-Uploaded-At");
+    res.send(buffer);
+  } catch (err) {
+    sendError(res, err, "Failed to load your signature");
+  }
+});
+
+router.put("/my-signature", auth, requirePermission("CRM_VIEW_LEAD"), (req, res) => {
+  signatureUpload.single("file")(req, res, async (uploadErr) => {
+    try {
+      if (uploadErr) {
+        throw new HttpError(400, uploadErr.code === "LIMIT_FILE_SIZE" ? "The photo is too large (max 2 MB)" : "Could not read the uploaded photo");
+      }
+      const buffer = req.file?.buffer;
+      if (!buffer?.length) throw new HttpError(400, "Choose a photo of your signature");
+      const type = signatureImageType(buffer);
+      if (!type) throw new HttpError(400, "Upload a PNG or JPG photo");
+      if (!(await minioClient.bucketExists(process.env.MINIO_BUCKET))) {
+        await minioClient.makeBucket(process.env.MINIO_BUCKET, process.env.MINIO_REGION || "us-east-1");
+      }
+      const objectKey = `user-signatures/${req.user.id}/${uuid()}.${type === "image/png" ? "png" : "jpg"}`;
+      await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, buffer, buffer.length, { "Content-Type": type });
+      const old = await findSignature(req.user.id);
+      await pool.query(
+        `INSERT INTO user_signatures (user_id, object_key, content_type) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE object_key = VALUES(object_key), content_type = VALUES(content_type), uploaded_at = CURRENT_TIMESTAMP`,
+        [req.user.id, objectKey, type]
+      );
+      // The replaced image is no longer used anywhere (generated PDFs carry their own copy).
+      if (old?.object_key) await minioClient.removeObject(process.env.MINIO_BUCKET, old.object_key).catch(() => {});
+      res.json({ ok: true, uploaded_at: new Date().toISOString() });
+    } catch (err) {
+      sendError(res, err, "Failed to save your signature");
+    }
+  });
+});
+
+router.delete("/my-signature", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const old = await findSignature(req.user.id);
+    if (old) {
+      await pool.query("DELETE FROM user_signatures WHERE user_id = ?", [req.user.id]);
+      await minioClient.removeObject(process.env.MINIO_BUCKET, old.object_key).catch(() => {});
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    sendError(res, err, "Failed to remove your signature");
   }
 });
 

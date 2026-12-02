@@ -52,10 +52,95 @@ function billing(value) {
   if (!BILLINGS.includes(value)) throw new QuotationInputError("Billing must be ONE_TIME, MONTHLY or YEARLY");
   return value;
 }
+// "Contract Period" on the PDF: the builder's text for a one-time / fixed service, else the months.
+const DEFAULT_ONE_TIME_TEXT = "One-time Service";
+function contractPeriodLabel(q) {
+  if (q.oneTimeService) return q.contractPeriodText || DEFAULT_ONE_TIME_TEXT;
+  return `${q.contractMonths} Month${q.contractMonths > 1 ? "s" : ""}`;
+}
+// What kind of contract the quotation is for - asked when it is saved, shown on the lead (not on the PDF).
+const CONTRACT_TYPES = ["ONE_TIME", "AMC"];
+function contractType(value) {
+  if (value === undefined || value === null || value === "") return null;
+  if (!CONTRACT_TYPES.includes(value)) throw new QuotationInputError("Choose One-time or AMC");
+  return value;
+}
 function clauseList(list, label) {
   if (list === undefined || list === null) return [];
   if (!Array.isArray(list) || list.length > 25) throw new QuotationInputError(`Too many ${label}`);
   return list.map((c) => text(c, `${label} line`, 500, { min: 3 })).filter(Boolean);
+}
+
+/**
+ * The salesperson's own price table (optional - some clients want the price laid out their way):
+ * rows of cells, the first row the headings, the last row the total - a label in the first cell and
+ * the amount in the last, which becomes the package price. -> { header, body, totalLabel, total } or null.
+ */
+function priceTable(t) {
+  if (t === undefined || t === null || t === false) return null;
+  const rows = Array.isArray(t?.rows) ? t.rows : null;
+  if (!rows || rows.length < 2 || rows.length > 20) throw new QuotationInputError("The price table needs 2 to 20 rows");
+  const cols = Array.isArray(rows[0]) ? rows[0].length : 0;
+  if (cols < 2 || cols > 6) throw new QuotationInputError("The price table needs 2 to 6 columns");
+  const clean = rows.map((r, i) => {
+    if (!Array.isArray(r) || r.length !== cols) throw new QuotationInputError(`Price table row ${i + 1} has the wrong number of cells`);
+    // A cell can hold several lines (points like "1. ... / 2. ..."): tidy the line breaks, drop blank
+    // lines at the ends. Headings take up to 300 characters, the other cells up to 5000 (a row too
+    // tall for one page carries on to the next).
+    return r.map((c) => {
+      const lines = typeof c === "string" ? c.replace(/\r\n?/g, "\n").split("\n").map((l) => l.replace(/\s+$/, "")) : null;
+      const value = lines ? lines.join("\n").replace(/\n{3,}/g, "\n\n") : c;
+      return text(value, `price table cell (row ${i + 1})`, i === 0 ? 300 : 5000);
+    });
+  });
+  if (!clean[0].some(Boolean)) throw new QuotationInputError("Fill in the headings (first row) of the price table");
+  const last = clean[clean.length - 1];
+  // The total adds up the Amount column (the last one); amounts print with thousands separators.
+  const toNumber = (v) => {
+    const raw = String(v || "").replace(/[₹,\s]/g, "");
+    return raw && /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : null;
+  };
+  const body = clean.slice(1, -1).map((r) => {
+    const n = toNumber(r[cols - 1]);
+    return n === null ? r : [...r.slice(0, -1), inr0.format(n)];
+  });
+  const sum = clean.slice(1, -1).reduce((t, r) => t + (toNumber(r[cols - 1]) || 0), 0);
+  // A table saved before the total added itself up: its typed total.
+  const total = Math.round((sum > 0 ? sum : toNumber(last[cols - 1]) || 0) * 100) / 100;
+  if (total <= 0) throw new QuotationInputError("Enter the amounts in the last column of the price table");
+  if (total > 99999999) throw new QuotationInputError("The price table total is too large");
+  // The heading printed above the table (older tables have none: the default).
+  const title = text(t.title, "price table heading", 80) || "Price details";
+  return { title, header: clean[0], body, totalLabel: last[0] || "Total", total, widths: columnWidths(t.widths, cols) };
+}
+
+/**
+ * The column widths the salesperson set by dragging (percent of the table, one per column), tidied to
+ * add up to 100 with every column at least 3%. null when none were set (or they do not fit the table):
+ * the PDF then sizes the columns from their text.
+ */
+function columnWidths(widths, cols) {
+  if (!Array.isArray(widths) || widths.length !== cols) return null;
+  const nums = widths.map(Number);
+  if (nums.some((w) => !Number.isFinite(w) || w <= 0)) return null;
+  const floor = nums.map((w) => Math.max(w, 3));
+  const sum = floor.reduce((a, w) => a + w, 0);
+  return floor.map((w) => Math.round((w / sum) * 1000) / 10);
+}
+
+/**
+ * The date printed at the top of the quotation, chosen in the builder: 'YYYY-MM-DD', or null (not
+ * chosen - older apps): the PDF then shows the day it is made. Any real calendar date is accepted.
+ * Only the printed date - "Valid Until" and the record's own created/sent times are not changed.
+ */
+function quotationDate(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+  if (!d || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3] || +m[1] < 2000 || +m[1] > 2100) {
+    throw new QuotationInputError("Quotation date must be a valid date");
+  }
+  return String(value);
 }
 
 /**
@@ -78,7 +163,9 @@ function normalizeQuotationContent(body) {
   if (!Array.isArray(b.services) || b.services.length === 0) throw new QuotationInputError("Pick at least one service");
   if (b.services.length > 20) throw new QuotationInputError("A quotation can have at most 20 services");
 
-  const mode = b.pricing?.mode === "PACKAGE" ? "PACKAGE" : "PER_SERVICE";
+  // A price table sets one package price: its total.
+  const table = priceTable(b.priceTable);
+  const mode = table || b.pricing?.mode === "PACKAGE" ? "PACKAGE" : "PER_SERVICE";
   const services = b.services.map((s, i) => {
     const where = `Service ${i + 1}: `;
     try {
@@ -112,7 +199,7 @@ function normalizeQuotationContent(body) {
   let totals;
   if (mode === "PACKAGE") {
     const p = b.pricing || {};
-    const pkgAmount = amount(p.amount, "package amount");
+    const pkgAmount = table ? table.total : amount(p.amount, "package amount");
     if (pkgAmount <= 0) throw new QuotationInputError("Enter the package amount");
     pricing = {
       mode,
@@ -151,10 +238,19 @@ function normalizeQuotationContent(body) {
     customer,
     subject,
     revised: Boolean(b.revised),
+    quotationDate: quotationDate(b.quotationDate),
     validDays: int(b.validDays, "Valid for (days)", 1, 180, 30),
     contractMonths: int(b.contractMonths, "Contract period (months)", 1, 60, 12),
+    // A one-time / fixed number of services: the PDF shows contractPeriodText instead of the months.
+    ...(b.oneTimeService
+      ? { oneTimeService: true, contractPeriodText: text(b.contractPeriodText, "contract period text", 30) || DEFAULT_ONE_TIME_TEXT }
+      : {}),
     services,
     pricing,
+    priceTable: table,
+    // The price is for one outlet (a client with several branches pays it for each).
+    perOutlet: Boolean(b.perOutlet),
+    contractType: contractType(b.contractType),
     valueAdded: clauseList(b.valueAdded, "value added services"),
     terms: clauseList(b.terms, "terms and conditions"),
     totals,
@@ -354,14 +450,16 @@ function draw(doc, q, meta) {
   const tagW = doc.widthOfString(tagText, { characterSpacing: 1.8 }) + 30;
   doc.roundedRect(L, y, tagW, 22, 11).fill(C.red);
   font("B", 8, "#ffffff").text(tagText, L, y + 7, { width: tagW, align: "center", characterSpacing: 1.8, lineBreak: false });
-  font("B", 10, C.ink).text(longDate(meta.date), R - 200, y + 5, { width: 200, align: "right", lineBreak: false });
+  // the date chosen in the builder (noon IST, so it prints as that day), else the day it is made
+  const shownDate = q.quotationDate ? new Date(`${q.quotationDate}T12:00:00+05:30`) : meta.date;
+  font("B", 10, C.ink).text(longDate(shownDate), R - 200, y + 5, { width: 200, align: "right", lineBreak: false });
 
   // particulars, in a light card under the tag (a preview has no quotation number yet, so it is left out)
   y += 36;
   const particulars = [
     ...(meta.draft ? [] : [["Quotation No", meta.number]]),
     ["Valid Until", longDate(validUntil)],
-    ["Contract Period", `${q.contractMonths} Month${q.contractMonths > 1 ? "s" : ""}`],
+    ["Contract Period", contractPeriodLabel(q)],
     ...(meta.leadNumber ? [["Reference", meta.leadNumber]] : []),
   ];
   doc.roundedRect(L, y, W, 48, 10).fillAndStroke(C.card, C.line);
@@ -501,8 +599,245 @@ function draw(doc, q, meta) {
     }
   });
 
-  // package line (one price for everything)
-  if (q.pricing.mode === "PACKAGE") {
+  // the salesperson's own price table, as a card like the service cards above it: a numbered navy badge with
+  // the table's heading and its total on a pill, then the table - white box, grey heading row, ruled
+  // lines, the total row tinted at the bottom, the amount column on the right. Empty rows are left
+  // out. A long table runs on to the next page with its heading row again.
+  if (q.priceTable) {
+    const t = q.priceTable;
+    const cols = t.header.length;
+    const HEAD_H = 60; // the card's heading band (badge, title, pill)
+    const tx1 = L + 10;
+    const tx2 = R - 10;
+    const TW = tx2 - tx1;
+    const body = t.body.filter((cells) => cells.some((c) => String(c || "").trim()));
+    let rows = [
+      { kind: "head", cells: t.header.map((h) => String(h || "").toUpperCase()) },
+      ...body.map((cells) => ({ kind: "body", cells })),
+      { kind: "total", cells: [t.totalLabel, ...Array(cols - 2).fill(""), rupees(t.total)] },
+    ];
+    const style = {
+      head: { name: "B", size: 7.6, spacing: 0.9 },
+      body: { name: "SB", size: 9.4, spacing: 0 },
+      total: { name: "XB", size: 10.5, spacing: 0 },
+    };
+    const PAD = 18; // a cell's left + right padding
+    const SLACK = 3; // spare room so text measured to fit exactly is not wrapped by rounding
+
+    // A cell is one or more lines; a line starting "1." / "2)" is a numbered point, printed with its
+    // text indented after the number so a long point wraps neatly under its own text, as in Word.
+    // ("1.5 kg" is not a point: the number must not run on into another digit.)
+    const POINT_RE = /^(\d{1,3}[.)])(?!\d)\s*(.*)$/;
+    const isAmountCol = (c) => c === cols - 1;
+    const cellParts = (v, c) =>
+      String(v || "").split("\n").map((line) => {
+        const m = isAmountCol(c) ? null : POINT_RE.exec(line.trim());
+        return m ? { marker: m[1], text: m[2] } : { marker: "", text: line };
+      });
+    const markerW = (parts, st) => {
+      font(st.name, st.size);
+      const w = Math.max(0, ...parts.filter((p) => p.marker).map((p) => doc.widthOfString(p.marker, { characterSpacing: st.spacing })));
+      return w ? w + 4 : 0;
+    };
+
+    // Column widths from what is typed in them: each column gets at least its longest word, a short
+    // column (e.g. "Sl No" holding "1") stays narrow, and the spare width goes to the columns with
+    // the longest text.
+    const minW = Array(cols).fill(0); // longest single word (+ number indent)
+    const wantW = Array(cols).fill(0); // longest line, unwrapped
+    rows.forEach((r) => {
+      const st = style[r.kind];
+      r.cells.forEach((v, c) => {
+        const parts = cellParts(v, c);
+        const ind = markerW(parts, st);
+        font(st.name, st.size);
+        const opt = { characterSpacing: st.spacing };
+        for (const p of parts) {
+          const words = p.text.split(/\s+/).filter(Boolean);
+          // A heading stays on one line when it is short (e.g. "SL NO"); other text may wrap between words.
+          const longest = r.kind === "head" ? Math.min(doc.widthOfString(p.text, opt), 150) : Math.max(0, ...words.map((w) => doc.widthOfString(w, opt)));
+          minW[c] = Math.max(minW[c], longest + (p.marker ? ind : 0) + PAD + SLACK);
+          wantW[c] = Math.max(wantW[c], doc.widthOfString(p.text, opt) + (p.marker ? ind : 0) + PAD + SLACK);
+        }
+      });
+    });
+    const floor = minW.map((w) => Math.max(w, 44));
+    const want = wantW.map((w, c) => Math.max(w, floor[c]));
+    let cw;
+    const wantSum = want.reduce((a, w) => a + w, 0);
+    const floorSum = floor.reduce((a, w) => a + w, 0);
+    if (wantSum <= TW) {
+      // Everything fits on one line: spread the spare width in proportion to each column's text.
+      cw = want.map((w) => w + (TW - wantSum) * (w / wantSum));
+    } else if (floorSum <= TW) {
+      // Some text wraps: each column keeps its longest word; the rest goes to the columns that need it.
+      const need = want.map((w, c) => w - floor[c]);
+      const needSum = need.reduce((a, w) => a + w, 0) || 1;
+      cw = floor.map((w, c) => w + (TW - floorSum) * (need[c] / needSum));
+    } else {
+      cw = floor.map((w) => (w / floorSum) * TW); // very long words: scale down to fit
+    }
+    // Widths the salesperson set by dragging the columns in the editor are used exactly.
+    // Each column still gets at least its longest word (so "Total" or "SL NO" never breaks mid-word);
+    // the others give up that room in proportion to their size.
+    if (Array.isArray(t.widths) && t.widths.length === cols) {
+      const set = t.widths.map((w) => (w / 100) * TW);
+      const need = set.map((w, c) => Math.max(w, Math.min(minW[c], TW / cols)));
+      const extra = need.reduce((a, w) => a + w, 0) - TW;
+      const give = need.map((w, c) => (w > set[c] ? 0 : w - Math.min(minW[c], TW / cols)));
+      const giveSum = give.reduce((a, w) => a + w, 0) || 1;
+      cw = need.map((w, c) => w - Math.max(0, extra) * (give[c] / giveSum));
+    }
+    const cx = [];
+    cw.reduce((x, w) => (cx.push(x), x + w), tx1);
+
+    // Height of one cell, and drawing it, line by line with numbered points indented.
+    const cellHeight = (v, c, st) => {
+      const parts = cellParts(v, c);
+      const ind = markerW(parts, st);
+      font(st.name, st.size);
+      const opt = (w) => ({ width: w, lineGap: 1, characterSpacing: st.spacing });
+      return parts.reduce((h, p) => h + doc.heightOfString(p.text || " ", opt(cw[c] - PAD - (p.marker ? ind : 0))), 0);
+    };
+    const drawCell = (v, c, x, yy, st, color, align) => {
+      const parts = cellParts(v, c);
+      const ind = markerW(parts, st);
+      let ly = yy;
+      for (const p of parts) {
+        const w = cw[c] - PAD - (p.marker ? ind : 0);
+        const opt = { width: w, align, lineGap: 1, characterSpacing: st.spacing };
+        font(st.name, st.size, color);
+        if (p.marker) doc.text(p.marker, x, ly, { lineBreak: false, characterSpacing: st.spacing });
+        doc.text(p.text || " ", x + (p.marker ? ind : 0), ly, opt);
+        ly += doc.heightOfString(p.text || " ", opt);
+      }
+    };
+    const heightOf = (r) => {
+      const st = style[r.kind];
+      const h = Math.max(...r.cells.map((v, k) => cellHeight(v, k, st)));
+      return h + (r.kind === "head" ? 16 : 18);
+    };
+
+    // A row too tall for one page is cut into pieces that each fit a page; its text carries on in the
+    // next piece (lines kept whole where possible, else split between words).
+    const pageRoom = BOTTOM - (47 + 30) - HEAD_H - heightOf(rows[0]) - 14 - 18 - 6;
+    const splitCell = (v, c, st) => {
+      const fits = (s) => cellHeight(s, c, st) <= pageRoom;
+      if (fits(v)) return [v];
+      const out = [];
+      let cur = "";
+      for (const line of String(v).split("\n")) {
+        const joined = cur ? `${cur}\n${line}` : line;
+        if (fits(joined)) {
+          cur = joined;
+          continue;
+        }
+        if (cur) out.push(cur);
+        cur = "";
+        if (fits(line)) {
+          cur = line;
+          continue;
+        }
+        let part = "";
+        for (const word of line.split(" ")) {
+          const next = part ? `${part} ${word}` : word;
+          if (!part || fits(next)) part = next;
+          else {
+            out.push(part);
+            part = word;
+          }
+        }
+        cur = part;
+      }
+      if (cur) out.push(cur);
+      return out.length ? out : [v];
+    };
+    rows = rows.flatMap((r) => {
+      if (r.kind !== "body" || heightOf(r) <= pageRoom) return [r];
+      const pieces = r.cells.map((v, c) => splitCell(v, c, style.body));
+      const n = Math.max(...pieces.map((p) => p.length));
+      return Array.from({ length: n }, (_, k) => ({ kind: "body", cells: pieces.map((p) => p[k] || "") }));
+    });
+    const heights = rows.map(heightOf);
+    const whole = heights.reduce((a, h) => a + h, 0);
+    // Keep the heading band with at least the first rows; move the whole card on when it fits a page.
+    if (y + HEAD_H + heights[0] + (heights[1] || 0) + 20 > BOTTOM) newPage();
+    else if (HEAD_H + whole + 14 <= BOTTOM - 140 && y + HEAD_H + whole + 14 > BOTTOM) newPage();
+
+    const rule = "#d5dbe5";
+    let i = 0;
+    let first = true;
+    while (i < rows.length) {
+      const headH = first ? HEAD_H : 14;
+      // the rows that fit on this page; after a page break the heading row comes again
+      const seg = i === 0 ? [] : [0];
+      let used = i === 0 ? 0 : heights[0];
+      let j = i;
+      while (j < rows.length && y + headH + used + heights[j] + 14 <= BOTTOM) used += heights[j], seg.push(j++);
+      if (j === i) {
+        // Even on a fresh page it does not fit (should not happen after the split): draw it anyway
+        // rather than turning pages forever.
+        if (y > 90) {
+          newPage();
+          continue;
+        }
+        used += heights[j];
+        seg.push(j++);
+      }
+      const top = y;
+      const segH = headH + used + 14;
+      doc.roundedRect(L, top, W, segH, 12).fillAndStroke(C.card, C.line);
+
+      if (first) {
+        // numbered on from the service cards (01, 02 ... then the table), whatever its heading says;
+        // the total on a navy pill
+        doc.roundedRect(L + 16, top + 15, 30, 30, 8).fill(C.navy);
+        font("XB", 10.5, C.sky).text(pad2(q.services.length + 1), L + 16, top + 25, { width: 30, align: "center", lineBreak: false });
+        font("XB", 14, C.ink).text(t.title || "Price details", L + 58, top + 22, { width: W - 250, lineBreak: false });
+        const pillText = `Total ${rupees(t.total)}`;
+        font("B", 9.6);
+        const pillW = doc.widthOfString(pillText) + 28;
+        doc.roundedRect(R - 16 - pillW, top + 17.5, pillW, 25, 12.5).fill(C.navy);
+        font("B", 9.6, "#ffffff").text(pillText, R - 16 - pillW, top + 25, { width: pillW, align: "center", lineBreak: false });
+      }
+
+      const tTop = top + headH;
+      const tBottom = tTop + used;
+      doc.roundedRect(tx1, tTop, TW, used, 6).fill("#ffffff");
+      doc.save();
+      doc.roundedRect(tx1, tTop, TW, used, 6).clip();
+      let ry = tTop;
+      seg.forEach((k) => {
+        const r = rows[k];
+        if (r.kind === "head") doc.rect(tx1, ry, TW, heights[k]).fill("#e4e9f1");
+        if (r.kind === "total") doc.rect(tx1, ry, TW, heights[k]).fill(C.pillSoft);
+        ry += heights[k];
+      });
+      doc.restore();
+      ry = tTop;
+      seg.forEach((k, n) => {
+        const r = rows[k];
+        const st = style[r.kind];
+        if (n > 0) hLine(ry, rule, 0.7, tx1, tx2);
+        r.cells.forEach((v, c) => {
+          const last = c === cols - 1;
+          const color = r.kind === "total" && last ? C.navy : C.ink;
+          drawCell(v, c, cx[c] + 9, ry + (r.kind === "head" ? 8 : 9), st, color, last && cols > 1 ? "right" : "left");
+        });
+        ry += heights[k];
+      });
+      for (let c = 1; c < cols; c++) doc.moveTo(cx[c], tTop).lineTo(cx[c], tBottom).lineWidth(0.7).strokeColor(rule).stroke();
+      doc.roundedRect(tx1, tTop, TW, used, 6).lineWidth(0.8).strokeColor(rule).stroke();
+
+      y = top + segH + 12;
+      i = j;
+      first = false;
+      if (i < rows.length) newPage();
+    }
+  }
+
+  // package line (one price for everything) - a price table already says it
+  if (q.pricing.mode === "PACKAGE" && !q.priceTable) {
     const text = `${q.pricing.description}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}`;
     paragraph(text, { fontName: "SB", size: 9.4, color: C.body, after: 10 });
   }
@@ -519,7 +854,7 @@ function draw(doc, q, meta) {
   const countText = q.pricing.mode === "PACKAGE" ? "One package price for all services" : `${q.services.length} service${q.services.length > 1 ? "s" : ""}`;
   const discount = q.totals.discount || 0;
   const final = q.totals.final ?? q.totals.primary;
-  const perWord = PER_WORD[main];
+  const perWord = `${PER_WORD[main]}${q.perOutlet ? " + per outlet" : ""}`;
   if (discount > 0) {
     // With a discount the eye should land on it: subtotal small and struck through, the discount on
     // a green bar, then the final amount large.
@@ -561,7 +896,7 @@ function draw(doc, q, meta) {
     font("R", 8.6, C.onNavy).text(perWord, R - 280, y + 50, { width: 258, align: "right", lineBreak: false });
     y += cardH + 12;
   }
-  const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}.`;
+  const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}${q.perOutlet ? " + per outlet" : ""}.`;
   paragraph(`All charges are exclusive of GST.  ${words}`, { size: 8.4, color: C.muted, after: 6 });
 
   // ================= 3. closing =================
@@ -602,8 +937,10 @@ function draw(doc, q, meta) {
     "We do not work from standard rates or packages: our in-house team of experts shapes each service around the client's needs.";
   font("R", 10);
   const commitmentH = doc.heightOfString(commitment, { width: W, lineGap: 3 });
+  // Room above the acceptance line: a little more when a signature image is printed there.
+  const signGap = Buffer.isBuffer(by.signature) ? 66 : 54;
   // "Our commitment" and "Acceptance" stay together, on the last page above the contact band.
-  const closingH = 28 + 15 + 28 + commitmentH + 6 + 22 + 22 + 54 + 40;
+  const closingH = 28 + 15 + 28 + commitmentH + 6 + 22 + 22 + signGap + 40;
   if (y + closingH > PAGE_H - BAND_H - 16) newPage();
   const atTop = y < 120;
   y += atTop ? 0 : 28;
@@ -619,13 +956,23 @@ function draw(doc, q, meta) {
   hLine(y);
   y += 22;
   eyebrow("Acceptance", L, y);
-  y += 54;
+  y += signGap;
   const aw = (W - 40) / 2;
   [
     [`For ${COMPANY.name}`, [by.name, by.designation].filter(Boolean).join("  ·  ")],
     [`For ${q.customer.name}`, "Name, signature & date"],
   ].forEach(([who, sub], i) => {
     const x = L + i * (aw + 40);
+    // BestServe's side: the signature of whoever made the quotation, if they uploaded one, just
+    // above the line. A bad image never stops the PDF - the line is then left to sign by hand.
+    if (i === 0 && Buffer.isBuffer(by.signature)) {
+      try {
+        // Centred over the line, at most 42pt tall (the width follows the signature's shape).
+        doc.image(by.signature, x, y - 46, { fit: [aw, 42], align: "center", valign: "bottom" });
+      } catch (err) {
+        console.error("Quotation signature could not be drawn:", err?.message || err);
+      }
+    }
     hLine(y, "#9aa1ad", 0.8, x, x + aw);
     font("B", 9.6, C.ink).text(who, x, y + 9, { width: aw, lineBreak: false });
     font("R", 8.8, C.muted).text(sub, x, y + 24, { width: aw, lineBreak: false });

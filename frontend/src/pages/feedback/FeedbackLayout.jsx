@@ -1,0 +1,335 @@
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FiArrowLeft, FiCheckSquare, FiClipboard, FiFileText, FiLogOut } from "react-icons/fi";
+import logo from "../../assets/logo.png";
+import useMe from "../../hooks/useMe";
+import UserMenu from "../../components/UserMenu";
+import NotificationsMenu from "../../components/NotificationsMenu";
+import { complaintRequest } from "./complaints/complaintApi";
+import { FEEDBACK_HOME, feedbackBackLink } from "./access";
+import { getBadges, getDepartments, getMyAccess, getSchedules } from "./feedbackApi";
+import { taskSwitchCount } from "../taskpro/tasksApi";
+import { useUnseenCounts } from "./unseenCounts";
+import { TASKPRO_HOME } from "../taskpro/access";
+import { BILLING_HOME } from "../billing/access";
+import { FeedbackContext } from "./feedbackContext";
+import { ErrorBox, Loading } from "./ui";
+import "./feedback.css";
+
+// Customer Feedback desk. Same shell classes as the admin panel; the sidebar shows only the
+// screens the user's FEEDBACK_* permissions allow (from GET /api/feedback/me).
+const DESK = ["FEEDBACK_VIEW", "FEEDBACK_MANAGE", "FEEDBACK_ADMIN"];
+// A department member (Operations / Accounts team, FEEDBACK_DEPT only) works their tickets only.
+const WORKERS = ["FEEDBACK_COLLECT", ...DESK];
+const NAV = [
+  { path: FEEDBACK_HOME, label: "Home page", exact: true, match: [`${FEEDBACK_HOME}/calls`], needs: WORKERS },
+  // FEEDBACK_ASSIGNED: a supervisor / salesperson with a ticket's next step assigned to them.
+  { path: `${FEEDBACK_HOME}/tickets`, label: "Tickets", needs: [...WORKERS, "FEEDBACK_DEPT", "FEEDBACK_ASSIGNED"], badge: "open_tickets" },
+  // Wrong numbers: collectors ask, service coordinators (and desk managers) add the right number.
+  { path: `${FEEDBACK_HOME}/requests`, label: "Requests", needs: [...WORKERS, "FEEDBACK_ISSUES", "FEEDBACK_SCHEDULE"], badge: "open_requests" },
+  { path: `${FEEDBACK_HOME}/report`, label: "Customer report", needs: DESK },
+  // A feedback collector's own calls and tickets for a month, with Excel download.
+  { path: `${FEEDBACK_HOME}/my-report`, label: "My report", needs: ["FEEDBACK_COLLECT"] },
+  // Ended call schedules to schedule again or close; the number stays until each one is dealt with.
+  { path: `${FEEDBACK_HOME}/alerts`, label: "Alerts", needs: ["FEEDBACK_ADMIN", "FEEDBACK_SCHEDULE"], alerts: true },
+  { group: "MASTERS", needs: ["FEEDBACK_ADMIN", "FEEDBACK_ISSUES", "FEEDBACK_SCHEDULE"] },
+  // Which customers / sites get calls, and how often: admin, service coordinators, operations managers.
+  { path: `${FEEDBACK_HOME}/schedule`, label: "Call schedule", needs: ["FEEDBACK_ADMIN", "FEEDBACK_SCHEDULE"] },
+  { path: `${FEEDBACK_HOME}/questions`, label: "Questions", needs: ["FEEDBACK_ADMIN"] },
+  { path: `${FEEDBACK_HOME}/issues`, label: "Issues", needs: ["FEEDBACK_ADMIN", "FEEDBACK_ISSUES"] },
+  { path: `${FEEDBACK_HOME}/settings`, label: "Templates & settings", needs: ["FEEDBACK_ADMIN"] },
+];
+
+export default function FeedbackLayout() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user } = useMe();
+  const role = localStorage.getItem("role");
+  const back = feedbackBackLink(role);
+
+  const [access, setAccess] = useState(null);
+  const [departmentList, setDepartmentList] = useState([]);
+  const [error, setError] = useState("");
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const load = useCallback(() => {
+    getMyAccess()
+      .then((a) => {
+        setAccess(a);
+        setError("");
+      })
+      .catch((err) => setError(err.status === 403 ? "Your account has no access to Customer Feedback. Ask an admin to give your role a FEEDBACK permission." : err.message));
+  }, []);
+
+  useEffect(load, [load]);
+  const loadDepartments = useCallback(() => {
+    getDepartments()
+      .then((d) => setDepartmentList(d.departments || []))
+      .catch(() => {});
+  }, []);
+  useEffect(loadDepartments, [loadDepartments]);
+  // The numbers on the menu (Requests waiting), reloaded on each page and every minute.
+  const [badges, setBadges] = useState({});
+  const [endedSchedules, setEndedSchedules] = useState(0); // the Alerts count
+  const seesAlerts = Boolean(access) && ["FEEDBACK_ADMIN", "FEEDBACK_SCHEDULE"].some((p) => (access.permissions || []).includes(p));
+  const loadBadges = useCallback(() => {
+    getBadges()
+      .then(setBadges)
+      .catch(() => {});
+    if (seesAlerts) {
+      getSchedules()
+        .then((d) => setEndedSchedules((d.schedules || []).filter((x) => x.ended).length))
+        .catch(() => {});
+    }
+  }, [seesAlerts]);
+  useEffect(() => {
+    if (!access) return undefined;
+    loadBadges();
+    const timer = setInterval(loadBadges, 60000);
+    return () => clearInterval(timer);
+  }, [access, loadBadges, location.pathname]);
+
+  // Complaints menu: shown when /api/complaint-desk lets this user in; the number = open complaints.
+  const [complaintDesk, setComplaintDesk] = useState(null);
+  useEffect(() => {
+    if (!access) return undefined;
+    let live = true;
+    const load = () =>
+      complaintRequest("/me")
+        .then((d) => live && setComplaintDesk(d))
+        .catch(() => live && setComplaintDesk({ allowed: false }));
+    load();
+    const timer = setInterval(load, 60000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [access, location.pathname]);
+
+  // The number on the "Task Management" switch: its menu's red numbers added up (Overdue + Requests).
+  const switchesToTasks = back?.path === TASKPRO_HOME;
+  const [taskUpdates, setTaskUpdates] = useState(null);
+  useEffect(() => {
+    if (!access || !switchesToTasks) return undefined;
+    let live = true;
+    const load = () =>
+      taskSwitchCount()
+        .then((n) => live && setTaskUpdates(n))
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 60000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [access, switchesToTasks, location.pathname]);
+
+  // Each red number clears once its item is opened, and only new ones show after (see unseenCounts).
+  const { unseen, markSeen } = useUnseenCounts(access?.user_id ? `${access.user_id}.desk` : null, {
+    open_tickets: badges.open_tickets ?? null,
+    open_requests: badges.open_requests ?? null,
+    tasks: taskUpdates,
+  });
+
+  // A department member opens straight on their tickets; a service coordinator (Issues only) on Issues.
+  const deptOnly = Boolean(access) && !WORKERS.some((p) => (access.permissions || []).includes(p));
+  const issuesOnly = deptOnly && !["FEEDBACK_DEPT", "FEEDBACK_ASSIGNED"].some((p) => (access.permissions || []).includes(p));
+  useEffect(() => {
+    if (deptOnly && location.pathname === FEEDBACK_HOME) navigate(`${FEEDBACK_HOME}/${issuesOnly ? "issues" : "tickets"}`, { replace: true });
+  }, [deptOnly, issuesOnly, location.pathname, navigate]);
+
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const context = useMemo(() => {
+    const permissions = access?.permissions || [];
+    return {
+      permissions,
+      userId: access?.user_id ?? null,
+      role: access?.role ?? role,
+      can: (p) => permissions.includes(p),
+      isDesk: DESK.some((p) => permissions.includes(p)),
+      // departments: the keys of the departments this user works in (["ACCOUNTS"]); departmentList: every active one.
+      departments: access?.departments || [],
+      departmentList,
+      reloadDepartments: loadDepartments,
+      reloadBadges: loadBadges,
+      deptOnly: !WORKERS.some((p) => permissions.includes(p)),
+      // Where the ticket pages link to (Task Management shows them under its own path).
+      ticketsBase: `${FEEDBACK_HOME}/tickets`,
+    };
+  }, [access, role, departmentList, loadDepartments, loadBadges]);
+
+  const navByPermission = NAV.filter((item) => !item.needs || item.needs.some((p) => context.permissions.includes(p)));
+  // Complaints (client complaints): feedback collector and service coordinator only, after Tickets.
+  const nav = complaintDesk?.allowed
+    ? (() => {
+        const item = { path: `${FEEDBACK_HOME}/complaints`, label: "Complaints", count: complaintDesk.open };
+        const at = navByPermission.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
+        const list = [...navByPermission];
+        list.splice(at >= 0 ? at + 1 : list.length, 0, item);
+        return list;
+      })()
+    : navByPermission;
+
+  function go(path) {
+    setMenuOpen(false);
+    navigate(path);
+  }
+
+  function logout() {
+    localStorage.removeItem("token");
+    localStorage.removeItem("role");
+    navigate("/login");
+  }
+
+  const isActive = (item) =>
+    item.exact
+      ? location.pathname === item.path || (item.match || []).some((m) => location.pathname.startsWith(m))
+      : location.pathname.startsWith(item.path);
+
+  // Being on an item's page counts as opening it (also when reached from a link, not the menu).
+  const openBadge = nav.find((item) => item.badge && isActive(item))?.badge;
+  const openBadgeCount = openBadge ? unseen(openBadge) : 0;
+  useEffect(() => {
+    if (openBadge && openBadgeCount > 0) markSeen(openBadge);
+  });
+
+  const showSos = (access?.role ?? role) === "Service Coordinator";
+  // The Accounts department: Billing one click away (next to Task Management, their own panel).
+  const showBilling = ["Accounts Head", "Accounts Executive"].includes(access?.role ?? role);
+
+  function openSwitch() {
+    if (switchesToTasks) markSeen("tasks");
+    go(back.path);
+  }
+
+  return (
+    <div className="app-shell fb-shell">
+      <header className="app-header">
+        <button type="button" className="header-left header-left-btn" onClick={() => navigate(FEEDBACK_HOME)}>
+          <img src={logo} alt="BestServe" className="logo" />
+          <span className="header-title">Feedback Desk</span>
+        </button>
+
+        <div className="header-right">
+          <NotificationsMenu iconOnly />
+          <UserMenu user={user} onLogout={logout} actions={back ? [{ label: back.label, onClick: () => navigate(back.path) }] : []} />
+        </div>
+      </header>
+
+      <div className="app-body">
+        {!isMobile && (
+          <aside className="sidebar">
+            <nav className="nav" aria-label="Customer Feedback">
+              {access &&
+                nav.map((item) =>
+                  item.group ? (
+                    <div key={item.group} className="fb-nav-group">
+                      {item.group}
+                    </div>
+                  ) : (
+                    <button
+                      key={item.path}
+                      className={`nav-btn ${isActive(item) ? "active" : ""} ${item.alerts ? "fb-nav-alert" : ""}`}
+                      aria-current={isActive(item) ? "page" : undefined}
+                      onClick={() => {
+                        if (item.badge) markSeen(item.badge);
+                        navigate(item.path);
+                      }}
+                    >
+                      <span>{item.label}</span>
+                      {item.badge && unseen(item.badge) > 0 && <span className="fb-nav-count">{unseen(item.badge)}</span>}
+                      {item.count > 0 && <span className="fb-nav-count">{item.count}</span>}
+                      {item.alerts && endedSchedules > 0 && <span className="fb-nav-count">{endedSchedules}</span>}
+                    </button>
+                  ),
+                )}
+            </nav>
+            {/* Switch to the user's other panel, at the bottom like Task Management's own switches. */}
+            <div className="fb-nav-switch">
+              {/* The Service Coordinator fills the Monthly SOS in the Billing area: one click from here. */}
+              {showSos && (
+                <button type="button" className="nav-btn" onClick={() => go(`${BILLING_HOME}/sos`)}>
+                  <FiClipboard aria-hidden="true" />
+                  <span>Monthly SOS</span>
+                </button>
+              )}
+              {back && (
+                <button type="button" className="nav-btn" onClick={openSwitch}>
+                  {switchesToTasks ? <FiCheckSquare aria-hidden="true" /> : <FiArrowLeft aria-hidden="true" />}
+                  <span>{back.label}</span>
+                  {unseen("tasks") > 0 && <span className="fb-nav-count">{unseen("tasks")}</span>}
+                </button>
+              )}
+              {showBilling && (
+                <button type="button" className="nav-btn" onClick={() => go(BILLING_HOME)}>
+                  <FiFileText aria-hidden="true" />
+                  <span>Billing</span>
+                </button>
+              )}
+              <button type="button" className="nav-btn" onClick={logout}>
+                <FiLogOut aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        <main className="main-content fb-main">
+          {error ? (
+            <ErrorBox error={error} onRetry={load} />
+          ) : !access ? (
+            <Loading />
+          ) : (
+            <FeedbackContext.Provider value={context}>
+              <Outlet />
+            </FeedbackContext.Provider>
+          )}
+        </main>
+      </div>
+
+      {isMobile && menuOpen && (
+        <div className="mobile-panel mobile-panel-menu">
+          {nav
+            .filter((item) => !item.group)
+            .map((item) => (
+              <button key={item.path} onClick={() => go(item.path)}>
+                {item.label}
+                {item.alerts && endedSchedules > 0 ? ` (${endedSchedules})` : ""}
+              </button>
+            ))}
+          {showSos && <button onClick={() => go(`${BILLING_HOME}/sos`)}>Monthly SOS</button>}
+          {back && (
+            <button onClick={openSwitch}>
+              {back.label}
+              {unseen("tasks") > 0 ? ` (${unseen("tasks")})` : ""}
+            </button>
+          )}
+          {showBilling && <button onClick={() => go(BILLING_HOME)}>Billing</button>}
+          <button onClick={logout}>Logout</button>
+        </div>
+      )}
+
+      {isMobile && (
+        <div className="mobile-tabbar three-col">
+          {!deptOnly && (
+            <button onClick={() => go(FEEDBACK_HOME)} className={isActive(NAV[0]) && !menuOpen ? "active" : ""}>
+              Home page
+            </button>
+          )}
+          <button onClick={() => go(`${FEEDBACK_HOME}/tickets`)} className={isActive(NAV[1]) && !menuOpen ? "active" : ""}>
+            Tickets
+          </button>
+          <button onClick={() => setMenuOpen((open) => !open)} className={menuOpen ? "active" : ""}>
+            Menu
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -21,9 +21,10 @@ import {
   FiPhoneCall,
   FiPlus,
   FiSend,
+  FiShare2,
   FiSmartphone,
+  FiThermometer,
   FiThumbsDown,
-  FiUploadCloud,
   FiUser,
   FiUserCheck,
   FiUsers,
@@ -35,18 +36,25 @@ import {
   CallVerifyModal,
   CancelQuotationModal,
   CloseLeadModal,
+  EditConversionModal,
   EditLeadModal,
   FollowUpModal,
   MeetingChangeModal,
   ProviderUpdateModal,
-  QuotationModal,
   ScheduleMeetingModal,
   VisitModal,
 } from "./dialogs";
-import { getConversion, listQuotations, openQuotationPdf, providerName, useLeadData, userName } from "./leadsApi";
-import QuotationBuilder from "./QuotationBuilder";
+import { canSetConversionDate, canSetTemperature, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, setConversionContractType, useLeadData, userName } from "./leadsApi";
+import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
+import { downloadQuotationWord } from "./quotationWord";
+import { AgreementsTab } from "./Agreements";
+import { ShareFallback } from "./ShareQuotation";
+import { download, shareFile } from "./shareFile";
+import { downloadCompanyProfile, gmailCompose, proposalEmail } from "./proposalEmail";
+import useMe from "../../hooks/useMe";
 import { useToast } from "./hooks";
-import { dateTime, money, stageOf } from "./format";
+import { TemperaturePicker } from "./temperature";
+import { dateTime, dayLabel, money, stageOf } from "./format";
 import { Alert, Badge, Button, Card, Empty, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
 import { ReminderPopup } from "./Reminders";
@@ -62,7 +70,9 @@ const EVENT = {
   VISIT: { icon: <FiMapPin />, tone: "teal" },
   QUOTATION: { icon: <FiFileText />, tone: "violet" },
   WON: { icon: <FiAward />, tone: "success" },
+  AGREEMENT: { icon: <FiFileText />, tone: "teal" },
   LOST: { icon: <FiThumbsDown />, tone: "danger" },
+  TEMPERATURE: { icon: <FiThermometer />, tone: "warn" },
 };
 
 /**
@@ -87,13 +97,20 @@ function stepTimes(lead, timeline) {
   if (lead.milestones) return lead.milestones;
   const first = (test) => timeline.find(test);
   const at = (a) => (a ? { at: a.at, by: a.by } : undefined);
+  // Converted: the conversion date (the MD / PA may have backdated it), not when it was entered.
+  // Entered on another day -> only that day is shown (no time of day is known for it).
+  const won = at(first((a) => a.type === "WON"));
+  const closed =
+    lead.stage === "WON" && lead.convertedOn && (!won?.at || String(won.at).slice(0, 10) !== lead.convertedOn)
+      ? { at: `${lead.convertedOn}T12:00:00`, by: won?.by, dayOnly: true }
+      : at(first((a) => a.type === "WON" || a.type === "LOST"));
   return {
     submitted: at(first((a) => a.type === "CREATED")) || { at: lead.createdAt },
     verified: at(first((a) => a.type === "QUALIFIED" || a.type === "REJECTED")),
     meeting: at(first((a) => a.type === "MEETING")),
     visit: at(first((a) => a.type === "VISIT" && a.text.startsWith("Site visit completed"))),
     quotation: at(first((a) => a.type === "QUOTATION")),
-    closed: at(first((a) => a.type === "WON" || a.type === "LOST")),
+    closed,
   };
 }
 
@@ -124,7 +141,7 @@ function Journey({ lead, timeline, showWho }) {
     if (st === "fail") return lead.stage === "NOT_GENUINE" ? "Not genuine" : "Lost";
     if (st === "now") return i === 1 ? NOW_TEXT[lead.stage] || "In progress" : NEXT_TEXT[step.key];
     const t = when(step.key);
-    if (st === "done" && t?.at) return `${dateTime(t.at)}${showWho && t.by ? ` · ${t.by}` : ""}`;
+    if (st === "done" && t?.at) return `${t.dayOnly ? dayLabel(t.at) : dateTime(t.at)}${showWho && t.by ? ` · ${t.by}` : ""}`;
     if (st === "done") return i === 1 ? "Genuine" : "Done";
     return "";
   };
@@ -146,12 +163,24 @@ function Journey({ lead, timeline, showWho }) {
   );
 }
 
-/** A lead's quotations: what has been sent, each one's PDF, and the button to upload another. */
-function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refreshKey }) {
+/**
+ * A lead's quotations: what has been sent, each one's PDF, and the button to create another.
+ * A standing quotation made with Create Quotation can be duplicated (a new one from its details)
+ * or edited (a new one that replaces it - the old one stays, marked Cancelled).
+ */
+function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = canCancel, onCancel, refreshKey }) {
   const toast = useToast();
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(null);
+  const [viewing, setViewing] = useState(null); // { url, fileName } of the PDF on screen
+  const [sharing, setSharing] = useState(null); // quotation id being fetched to share
+  const [wording, setWording] = useState(null); // quotation id whose Word file is being made
+  const [fallback, setFallback] = useState(null); // { file, text } when the browser cannot share files
+  const [mailing, setMailing] = useState(null); // quotation id whose PDF is being fetched for the email
+  const { user: signedIn } = useMe();
+  // The default proposal email, signed by whoever is signed in.
+  const draft = () => proposalEmail(lead, signedIn);
 
   // The lead's history grows with every upload or cancellation, which is what brings the change in.
   useEffect(() => {
@@ -164,10 +193,62 @@ function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refr
     };
   }, [lead.id, lead.updatedAt, refreshKey]);
 
+  // The system share sheet with the PDF attached (WhatsApp, Mail...), else WhatsApp / Email / Download.
+  async function share(q) {
+    setSharing(q.id);
+    try {
+      const url = await fetchQuotationPdf(lead.id, q.id);
+      const blob = await (await fetch(url)).blob();
+      URL.revokeObjectURL(url);
+      const file = new File([blob], q.fileName, { type: "application/pdf" });
+      const text = `Quotation for ${q.clientName || lead.company} - Bestserve Pest Management Pvt. Ltd.`;
+      const shared = await shareFile(file, { title: q.fileName, text });
+      if (!shared) setFallback({ file, text });
+    } catch (err) {
+      toast(err.message || "Could not share the quotation.", true);
+    } finally {
+      setSharing(null);
+    }
+  }
+
+  // Email: Gmail opens with the proposal email written, and the quotation PDF and the company profile
+  // download to attach (a browser
+  // cannot attach a file to an email by itself). Gmail opens first, while the click still allows it.
+  async function email(q) {
+    window.open(gmailCompose(lead.email, draft()), "_blank", "noopener");
+    setMailing(q.id);
+    try {
+      const url = await fetchQuotationPdf(lead.id, q.id);
+      const blob = await (await fetch(url)).blob();
+      URL.revokeObjectURL(url);
+      download(new File([blob], q.fileName, { type: "application/pdf" }));
+      downloadCompanyProfile();
+      toast("The quotation and the company profile are downloaded - attach both to the email in Gmail.");
+    } catch (err) {
+      toast(err.message || "Could not download the quotation.", true);
+    } finally {
+      setMailing(null);
+    }
+  }
+
+  // The quotation as an editable Word file, made from its saved details (same layout as the PDF).
+  async function word(q) {
+    setWording(q.id);
+    try {
+      const content = await getQuotationContent(lead.id, q.id);
+      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName });
+    } catch (err) {
+      toast(err.message || "Could not make the Word file.", true);
+    } finally {
+      setWording(null);
+    }
+  }
+
   async function open(q) {
     setOpening(q.id);
     try {
-      await openQuotationPdf(lead.id, q.id);
+      const url = await fetchQuotationPdf(lead.id, q.id);
+      setViewing({ url, fileName: q.fileName });
     } catch (err) {
       toast(err.message || "Could not open the quotation.", true);
     } finally {
@@ -175,22 +256,17 @@ function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refr
     }
   }
 
-  // Build one from the quotation master, or upload a PDF prepared elsewhere.
+  // Built from the quotation master.
   const add = canAdd && (
-    <span style={{ display: "inline-flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
-      <Button icon={<FiFileText />} onClick={onBuild}>
-        Create Quotation
-      </Button>
-      <Button variant="ghost" icon={<FiUploadCloud />} onClick={onAdd}>
-        Upload PDF
-      </Button>
-    </span>
+    <Button icon={<FiFileText />} onClick={onBuild}>
+      Create Quotation
+    </Button>
   );
 
   if (error) return <Empty title="Could not load quotations" text={error} icon={<FiFileText />} />;
   if (!rows) return <Empty title="Loading quotations..." icon={<FiFileText />} />;
   if (rows.length === 0) {
-    return <Empty title="No quotations yet" text={canAdd ? "Create the quotation from the services the customer wants, or upload a PDF prepared elsewhere." : "A quotation appears here once the sales team sends one."} icon={<FiFileText />} action={add} />;
+    return <Empty title="No quotations yet" text={canAdd ? "Create the quotation from the services the customer wants." : "A quotation appears here once the sales team sends one."} icon={<FiFileText />} action={add} />;
   }
 
   return (
@@ -200,7 +276,8 @@ function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refr
         <table className="lm-table">
           <thead>
             <tr>
-              <th>Quotation No</th>
+              <th>Client</th>
+              <th>Type</th>
               <th>Amount</th>
               <th>Sent</th>
               <th>Status</th>
@@ -211,8 +288,9 @@ function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refr
             {rows.map((q, i) => (
               <tr key={q.id} style={{ "--i": i, cursor: "default", opacity: q.status === "CANCELLED" ? 0.6 : 1 }}>
                 <td>
-                  <strong style={q.status === "CANCELLED" ? { textDecoration: "line-through" } : undefined}>{q.number}</strong>
+                  <strong style={q.status === "CANCELLED" ? { textDecoration: "line-through" } : undefined}>{q.clientName || lead.company || lead.contact}</strong>
                 </td>
+                <td>{q.contractType === "AMC" ? <Badge tone="info">AMC</Badge> : q.contractType === "ONE_TIME" ? <Badge tone="teal">One-time</Badge> : <span className="muted">-</span>}</td>
                 <td className="num">{money(q.total)}</td>
                 <td className="muted">{dateTime(q.sentAt)}</td>
                 <td>
@@ -221,11 +299,39 @@ function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refr
                 <td style={{ textAlign: "right" }}>
                   <span style={{ display: "inline-flex", gap: 8, justifyContent: "flex-end" }}>
                     {q.hasPdf ? (
-                      <Button size="sm" variant="ghost" icon={<FiFileText />} busy={opening === q.id} onClick={() => open(q)}>
-                        View PDF
-                      </Button>
+                      <>
+                        <Button size="sm" variant="ghost" icon={<FiFileText />} busy={opening === q.id} onClick={() => open(q)}>
+                          View PDF
+                        </Button>
+                        {/* Only quotations made with Create Quotation have the details a Word file is made from. */}
+                        {q.hasContent && (
+                          <Button size="sm" variant="ghost" icon={<FiFileText />} busy={wording === q.id} onClick={() => word(q)}>
+                            Download Word
+                          </Button>
+                        )}
+                        {q.status !== "CANCELLED" && (
+                          <Button size="sm" icon={<FiShare2 />} busy={sharing === q.id} onClick={() => share(q)}>
+                            Share
+                          </Button>
+                        )}
+                        {q.status !== "CANCELLED" && (
+                          <Button size="sm" variant="ghost" icon={<FiMail />} busy={mailing === q.id} onClick={() => email(q)}>
+                            Email
+                          </Button>
+                        )}
+                      </>
                     ) : (
                       <span className="muted">No PDF</span>
+                    )}
+                    {q.status !== "CANCELLED" && q.hasContent && canAdd && canEdit?.(q) && (
+                      <Button size="sm" variant="ghost" icon={<FiEdit2 />} onClick={() => onReopen(q, "edit")}>
+                        Edit
+                      </Button>
+                    )}
+                    {q.status !== "CANCELLED" && q.hasContent && canAdd && (
+                      <Button size="sm" variant="ghost" icon={<FiCopy />} onClick={() => onReopen(q, "duplicate")}>
+                        Duplicate
+                      </Button>
                     )}
                     {q.status !== "CANCELLED" && canCancel?.(q) && (
                       <Button size="sm" variant="danger" icon={<FiXCircle />} onClick={() => onCancel(q)}>
@@ -239,13 +345,91 @@ function QuotationsTab({ lead, canAdd, onAdd, onBuild, canCancel, onCancel, refr
           </tbody>
         </table>
       </div>
+      {fallback && <ShareFallback file={fallback.file} text={fallback.text} phone={lead.phone} email={lead.email} draft={draft()} onClose={() => setFallback(null)} />}
+      {viewing && (
+        <PreviewOverlay
+          url={viewing.url}
+          fileName={viewing.fileName}
+          title={viewing.fileName}
+          onClose={() => {
+            URL.revokeObjectURL(viewing.url);
+            setViewing(null);
+          }}
+        />
+      )}
     </>
   );
 }
 
 /** The customer record a converted lead became (GET /leads/{id}/conversion). */
-function ConversionCard({ leadId, isAdmin }) {
+/**
+ * A customer converted before One-time / AMC was asked at conversion: the sales manager sets it once,
+ * so the customer counts in the right tab of the target card.
+ */
+function SetContractType({ lead }) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(null); // "ONE_TIME" | "AMC"
+  const [busy, setBusy] = useState(false);
+  const label = (k) => (k === "AMC" ? "AMC" : "One-time");
+
+  async function save(close) {
+    setBusy(true);
+    try {
+      await setConversionContractType(lead.id, asking);
+      toast(`${lead.company} set as ${label(asking)}`);
+      close();
+    } catch (err) {
+      toast(err.message || "Could not save.", true);
+      setBusy(false);
+    }
+  }
+
+  const pill = { border: 0, borderRadius: 999, padding: "7px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer", background: "#fff", color: "var(--lm-navy)" };
+  return (
+    <div className="lm-stop" style={{ flexWrap: "wrap" }}>
+      <FiAlertTriangle />
+      <span style={{ flex: 1, minWidth: 220 }}>One-time or AMC is not set for this customer (converted before it was asked).</span>
+      <span style={{ display: "inline-flex", gap: 8 }}>
+        <button type="button" style={pill} onClick={() => setAsking("ONE_TIME")}>
+          One-time
+        </button>
+        <button type="button" style={pill} onClick={() => setAsking("AMC")}>
+          AMC
+        </button>
+      </span>
+      {asking && (
+        <Alert
+          icon={<FiCheck />}
+          title={`Set ${lead.company} as ${label(asking)}?`}
+          onClose={() => {
+            setAsking(null);
+            setBusy(false);
+          }}
+          actions={(close) => (
+            <>
+              <Button variant="ghost" onClick={close} disabled={busy}>
+                Back
+              </Button>
+              <Button busy={busy} onClick={() => save(close)}>
+                Set {label(asking)}
+              </Button>
+            </>
+          )}
+        >
+          It counts in the {label(asking)} tab of the sales target from now on. It cannot be changed afterwards.
+        </Alert>
+      )}
+    </div>
+  );
+}
+
+function ConversionCard({ lead, isAdmin, canPerson }) {
+  const leadId = lead.id;
   const [state, setState] = useState({ leadId: null, data: null, error: "" });
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
+  // The Managing Director / Personal Assistant change the date; the heads of sales the person.
+  const canDate = canSetConversionDate();
 
   useEffect(() => {
     let alive = true;
@@ -255,10 +439,12 @@ function ConversionCard({ leadId, isAdmin }) {
     return () => {
       alive = false;
     };
-  }, [leadId]);
+  }, [leadId, reload]);
 
   if (state.leadId !== leadId || (!state.data && !state.error)) return null;
   const c = state.data;
+  // Entered on another day than the conversion date = backdated.
+  const backdated = c && c.recordedAt && c.convertedAt && c.recordedAt.slice(0, 10) !== c.convertedAt.slice(0, 10);
 
   return (
     <div className="lm-stop">
@@ -269,7 +455,8 @@ function ConversionCard({ leadId, isAdmin }) {
         <span>
           Customer created: <b>{c.companyName}</b> ({c.companyId})
           {c.convertedBy ? ` by ${c.convertedBy}` : ""}
-          {c.convertedAt ? `, ${dateTime(c.convertedAt)}` : ""}
+          {c.convertedAt ? (backdated ? `, converted on ${dayLabel(c.convertedAt)} (entered ${dateTime(c.recordedAt)})` : `, ${dateTime(c.convertedAt)}`) : ""}
+          {c.creditedToName ? ` - counts for ${c.creditedToName}` : ""}
           {c.notes ? ` - ${c.notes}` : ""}
           {isAdmin && (
             <>
@@ -279,7 +466,29 @@ function ConversionCard({ leadId, isAdmin }) {
               </Link>
             </>
           )}
+          {(canDate || canPerson) && (
+            <>
+              {" "}
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                style={{ border: 0, background: "none", padding: 0, color: "inherit", textDecoration: "underline", cursor: "pointer", font: "inherit", fontWeight: 700 }}
+              >
+                Edit conversion
+              </button>
+            </>
+          )}
         </span>
+      )}
+      {editing && c && (
+        <EditConversionModal
+          lead={lead}
+          conversion={c}
+          canDate={canDate}
+          canPerson={canPerson}
+          onClose={() => setEditing(false)}
+          onSaved={() => setReload((n) => n + 1)}
+        />
       )}
     </div>
   );
@@ -490,6 +699,11 @@ export default function LeadDetail() {
   const canManage = !provider && (viewer.canPick || !!me?.canManage || [lead.createdBy, lead.telecallerId, lead.salesId].some((uid) => uid && String(uid) === myId));
   const myOpenMeeting = leadMeetings.find((m) => m.status !== "COMPLETED" && (viewer.canPick || String(m.salesId) === myId));
   const canConvert = viewer.canPick || !!me?.canConvert;
+  const seesAgreements = viewer.canPick || !!me?.canManage;
+  // The heads of sales (sales manager, Managing Director, Personal Assistant, admin) can still quote for
+  // and edit a lead after it became a customer; the server checks the same.
+  const isHead = persona === "sales_manager" || viewer.canPick;
+  const headOnCustomer = isHead && lead.stage === "WON";
 
   // The provider sees only the lead's details: its activity would tell them its status.
   const events = provider ? [] : timeline;
@@ -501,6 +715,8 @@ export default function LeadDetail() {
         { key: "activity", label: "Activities", count: events.length },
         { key: "meetings", label: "Site Visits", count: leadMeetings.length },
         { key: "quotations", label: "Quotations" },
+        // A customer's service agreements - sales managers only (sales executives never see them).
+        ...(lead.stage === "WON" && seesAgreements ? [{ key: "agreements", label: "Agreements" }] : []),
       ];
 
   // Back to wherever the lead was opened from; a page opened directly goes to the lead list.
@@ -512,7 +728,14 @@ export default function LeadDetail() {
         <FiArrowLeft /> Back
       </button>
 
-      <section className="lm-hero">
+      <section className={`lm-hero${!provider && lead.contractType ? " tagged" : ""}`}>
+        {/* One-time or AMC, from the latest quotation */}
+        {!provider && lead.contractType && (
+          <span className={`lm-contract-tag ${lead.contractType === "AMC" ? "amc" : "once"}`} title={lead.contractType === "AMC" ? "AMC contract (latest quotation)" : "One-time service (latest quotation)"}>
+            <i />
+            {lead.contractType === "AMC" ? "AMC" : "One-time"}
+          </span>
+        )}
         <div className="lm-hero-top">
           <div>
             {!provider && <StageBadge stage={lead.stage} />}
@@ -567,8 +790,14 @@ export default function LeadDetail() {
           </div>
         )}
 
-        {lead.stage === "WON" && !provider && <ConversionCard leadId={lead.id} isAdmin={viewer.canPick} />}
+        {lead.stage === "WON" && !provider && <ConversionCard lead={lead} isAdmin={viewer.canPick} canPerson={isHead} />}
+        {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
+
+      {/* Hot / Warm / Cold: set by sales executives (own leads) and the heads of sales; others just see it. */}
+      {!provider && (
+        <TemperaturePicker lead={lead} canSet={canSetTemperature(lead, { role: localStorage.getItem("role"), myId, isHead })} />
+      )}
 
       {!provider && !closed && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
@@ -638,6 +867,15 @@ export default function LeadDetail() {
         </div>
       )}
 
+      {/* A customer's details stay editable for the heads of sales. */}
+      {!provider && headOnCustomer && (
+        <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
+          <Button variant="ghost" icon={<FiEdit2 />} onClick={() => setDialog("edit")}>
+            Edit Details
+          </Button>
+        </div>
+      )}
+
       <Card flush index={1} className="lm-detail">
         {!provider && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
         {/* `key` replays the panel entrance when the tab changes. */}
@@ -684,22 +922,25 @@ export default function LeadDetail() {
           {tab === "quotations" && (
             <QuotationsTab
               lead={lead}
-              canAdd={canSell && !closed}
-              onAdd={() => setDialog("quotation")}
-              onBuild={() => setDialog("buildQuote")}
+              canAdd={(canSell && !closed) || headOnCustomer}
+              onBuild={() => setDialog({ buildQuote: {} })}
+              onReopen={(q, mode) => setDialog({ buildQuote: { from: q, mode } })}
               // The server's rule: whoever sent it, a lead manager or admin, while the lead is open.
               canCancel={(q) => !closed && (q.createdBy === myId || viewer.canPick || !!me?.canManage)}
+              // Editing makes a revised quotation; on a customer only the heads of sales can.
+              canEdit={(q) => headOnCustomer || (!closed && (q.createdBy === myId || viewer.canPick || !!me?.canManage))}
               onCancel={(q) => setDialog({ cancelQuote: q })}
               refreshKey={timeline.length}
             />
           )}
+
+          {tab === "agreements" && lead.stage === "WON" && seesAgreements && <AgreementsTab lead={lead} refreshKey={timeline.length} />}
         </div>
       </Card>
 
       {dialog === "call" && <CallVerifyModal lead={lead} onClose={() => setDialog(null)} onScheduleMeeting={() => setDialog("meeting")} />}
       {dialog === "meeting" && <ScheduleMeetingModal lead={lead} onClose={() => setDialog(null)} />}
-      {dialog === "quotation" && <QuotationModal lead={lead} onClose={() => setDialog(null)} />}
-      {dialog === "buildQuote" && <QuotationBuilder lead={lead} onClose={() => setDialog(null)} />}
+      {dialog?.buildQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
       {dialog === "won" && <CloseLeadModal lead={lead} won onClose={() => setDialog(null)} />}
       {dialog === "lost" && <CloseLeadModal lead={lead} won={false} onClose={() => setDialog(null)} />}
       {dialog?.visit && <VisitModal meeting={dialog.visit} lead={lead} onClose={() => setDialog(null)} />}

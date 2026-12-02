@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 
-export type AppKind = 'tasks' | 'sales' | 'leads' | 'reminders' | 'residential';
+export type AppKind = 'tasks' | 'sales' | 'leads' | 'reminders' | 'residential' | 'feedback';
 
 /**
  * Some Task Management roles (Managing Director, Personal Assistant) also work in the Sales app,
@@ -19,12 +19,18 @@ export interface AppSwitchValue {
    * Home passes its own way of opening the profile, since the sheet replaces that tap.
    */
   openSwitcher: (onProfile?: () => void) => void;
+  /** What waits in each of the person's other apps, not seen yet (the numbers in "Switch app"). */
+  badges: Partial<Record<AppKind, number>>;
+  /** All of them added up - the red number on the avatar. */
+  badgeTotal: number;
 }
 
 const AppSwitchContext = createContext<AppSwitchValue>({
   canSwitch: false,
   current: 'tasks',
   openSwitcher: () => undefined,
+  badges: {},
+  badgeTotal: 0,
 });
 
 export const AppSwitchProvider = AppSwitchContext.Provider;

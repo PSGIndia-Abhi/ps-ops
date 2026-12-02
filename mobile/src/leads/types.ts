@@ -30,6 +30,8 @@ export interface PipelineLead {
   alternatePhone: string;
   email: string;
   address: string;
+  /** Industry code ("restaurant", "hospital"...), '' when not set. */
+  industry?: string;
   source: string | null;
   /** Approximate quote. */
   amount: number;
@@ -46,7 +48,16 @@ export interface PipelineLead {
   /** Services asked for: Quotation Master service ids (the quotation starts with them ticked). */
   services: string[];
   createdAt: string;
+  /** One-time or AMC (the lead list's tag): chosen at conversion, else the latest quotation's. */
+  contractType?: 'ONE_TIME' | 'AMC' | null;
+  /** Hot / Warm / Cold - how interested the customer is (null = not marked), and who set it last. */
+  temperature?: LeadTemperature | null;
+  temperatureBy?: string;
+  /** 'YYYY-MM-DD HH:MM:SS' wall clock. */
+  temperatureAt?: string | null;
 }
+
+export type LeadTemperature = 'HOT' | 'WARM' | 'COLD';
 
 export type MeetingStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
 export type MeetingType = 'SITE_VISIT' | 'OFFICE';
@@ -92,6 +103,16 @@ export interface Quotation {
   sentAt: string | null;
   /** True when the quotation was uploaded as a PDF. */
   hasPdf: boolean;
+  /** One-time or AMC, chosen when it was saved (null for older / uploaded ones). */
+  contractType: 'ONE_TIME' | 'AMC' | null;
+  /** The name on the quotation (else the lead's). */
+  clientName: string;
+  /** What its PDF is shown and saved as: CLIENTNAME_PROPOSAL_YEAR.pdf. */
+  fileName: string;
+  /** Built with Create Quotation (its details are saved), so it can be edited or duplicated. */
+  hasContent: boolean;
+  /** Who made it (user id) - they, or a sales manager, may edit it. */
+  createdBy: string;
 }
 
 /** A file picked on this phone, in the shape React Native's FormData uploads from. */
@@ -106,6 +127,13 @@ export interface Conversion {
   companyName: string;
   convertedBy: string;
   convertedAt: string;
+  /** When it was really entered; another day than convertedAt = the date was backdated. */
+  recordedAt: string;
+  /** Who the conversion counts for (the lead's sales person). */
+  creditedTo: number | null;
+  creditedToName: string;
+  /** One-time or AMC, chosen at conversion (null for customers converted before it was asked). */
+  contractType: 'ONE_TIME' | 'AMC' | null;
 }
 
 /** A lead-related task due today (GET /api/crm/my-tasks/today). */
@@ -137,6 +165,10 @@ export interface Performance {
   leadsConverted: number;
   leadsLost: number;
   followUpsDue: number;
+  /** Hot / Warm / Cold: open leads they own by today's tag (not limited to the dates). */
+  hotLeads?: number;
+  warmLeads?: number;
+  coldLeads?: number;
 }
 
 export interface Person {

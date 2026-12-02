@@ -11,7 +11,8 @@ export type LeadSource = string;
  * Commercial = a business enquiry with a quote and photos, no payment.
  */
 export type LeadType = 'consumer' | 'commercial';
-export type IndustryType = 'restaurant' | 'apartment' | 'hospital' | 'it' | 'qsr' | 'builder' | 'other';
+/** An Industry Types master code ('restaurant', ...) - see crm/industryTypes.ts. */
+export type IndustryType = string;
 /** A Quotation Master service id (crm_quote_services) - see crm/quoteServices.ts. */
 export type CommercialService = string;
 
@@ -91,6 +92,8 @@ export interface Lead {
 export type NewLeadInput = Omit<Lead, 'id' | 'createdAt' | 'pendingSync' | 'syncError' | 'localPhotos'> & {
   /** Sales manager only, new commercial leads: who the lead is given to (a sales executive, a telecaller, themselves). */
   assignTo?: number;
+  /** MD / PA / sales manager / admin, new commercial leads: an earlier lead date ("YYYY-MM-DD"); not set = today. */
+  leadDate?: string;
 };
 
 export const isCommercial = (lead: Pick<Lead, 'leadType'>): boolean => lead.leadType === 'commercial';
@@ -110,6 +113,7 @@ export const LEAD_SOURCES: Option<LeadSource>[] = [
   { value: 'other', label: 'Other' },
 ];
 
+/** The built-in industry types - only the fallback until the master (crm/industryTypes.ts) loads. */
 export const INDUSTRY_TYPES: Option<IndustryType>[] = [
   { value: 'restaurant', label: 'Restaurant' },
   { value: 'apartment', label: 'Apartment' },

@@ -16,7 +16,7 @@
 import { useSyncExternalStore } from "react";
 import { API_BASE, apiFetch, safeJson } from "../../api";
 import { PERSONAS, ROLE_ALIASES } from "./access";
-import { KNOWN_VISIT_OUTCOMES, PROVIDER_SOURCE, sourceLabel } from "./constants";
+import { KNOWN_VISIT_OUTCOMES, PROVIDER_SOURCE, setIndustryTypes, sourceLabel } from "./constants";
 
 const EMPTY = { ready: false, error: "", me: null, leads: [], meetings: [], activities: [], providers: [], people: [], leadSources: [], lossReasons: [] };
 
@@ -111,6 +111,12 @@ function toLead(row, closingNote) {
     industry: row.industry_type || "",
     services: Array.isArray(row.services_requested) ? row.services_requested : [], // Quotation Master service ids
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
+    contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
+    convertedOn: row.converted_on || null, // "YYYY-MM-DD" - the day it became a customer
+    // Hot / Warm / Cold - how interested the customer is (null = not set), and who set it last.
+    temperature: TEMPERATURE_KEYS.includes(row.lead_temperature) ? row.lead_temperature : null,
+    temperatureBy: row.temperature_set_by_name || "",
+    temperatureAt: row.temperature_set_at || null,
     stage: stageOf(row.pipeline_stage),
     providerId: row.provider_id,
     createdBy: row.created_by_user_id,
@@ -210,8 +216,24 @@ function toActivity(row) {
       return { ...base, type: "STATUS", text: "Feedback sent to the lead provider", note };
     case "MARK_LOST":
       return { ...base, type: "LOST", text: `Marked as Lost${note ? ` - ${note}` : ""}` };
+    case "TEMPERATURE_SET": {
+      // Saved as "Hot", "Warm (was Hot)" or "Cleared (was Cold)".
+      const [now] = note.split(" (was ");
+      const text = now === "Cleared" ? `Hot / Warm / Cold cleared${who}` : `Marked ${now}${who}`;
+      return { ...base, type: "TEMPERATURE", temperature: now.toUpperCase(), text, note: note.includes(" (was ") ? `Was ${note.split(" (was ")[1].replace(/\)$/, "")}` : "" };
+    }
     case "CONVERTED":
       return { ...base, type: "WON", text: "Lead converted to customer", note };
+    case "AGREEMENT_CREATED":
+      // Saved as "AG-2026-000001: Customer, 2026-10-01 to 2027-09-30, Rs. 30000 per month".
+      return { ...base, type: "AGREEMENT", text: `Agreement ${note.split(":")[0]} created${who}`, note: note.split(": ").slice(1).join(": ") };
+    case "CONTRACT_TYPE_SET":
+      return { ...base, type: "WON", text: `${note || "Service type set"}${who}` };
+    case "CONVERSION_DATE_CHANGED":
+    case "CONVERSION_CREDIT_CHANGED":
+      return { ...base, type: "WON", text: `${note || "Conversion updated"}${who}` };
+    case "AGREEMENT_SIGNED":
+      return { ...base, type: "AGREEMENT", text: `Signed agreement ${note.split(":")[0]} uploaded${who}` };
     default:
       return { ...base, type: "STATUS", text: String(row.action || "Updated").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()), note };
   }
@@ -220,12 +242,14 @@ function toActivity(row) {
 // ---- loading ----------------------------------------------------------------
 
 async function loadStaff() {
-  const [data, lossReasons, leadSources] = await Promise.all([
+  const [data, lossReasons, leadSources, industryTypes] = await Promise.all([
     request("/api/crm/lead-workspace"),
-    // The reason and source pickers fall back to their own lists if these cannot be read.
+    // The reason, source and industry pickers fall back to their own lists if these cannot be read.
     request("/api/crm/lead-loss-reasons").catch(() => []),
     request("/api/crm/lead-sources").catch(() => []),
+    request("/api/crm/industry-types").catch(() => []),
   ]);
+  setIndustryTypes(industryTypes);
 
   // Why a lead was closed, for a lead closed with a typed reason rather than one from the list.
   const closingNote = new Map();
@@ -399,8 +423,31 @@ export async function assignLead(leadId, userId) {
   await loadWorkspace();
 }
 
+// ---- Hot / Warm / Cold ---------------------------------------------------------
+
+export const TEMPERATURE_KEYS = ["HOT", "WARM", "COLD"];
+export const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
+/** Who may set it: the roles that own leads (the server checks the same, plus own-leads-only for a sales executive). */
+export const TEMPERATURE_ROLES = ["Sales Executive", "sales_manager", "Managing Director", "Personal Assistant", "admin"];
+
+/** True when this signed-in person may set it on this lead (the server checks the same). */
+export function canSetTemperature(lead, { role, myId, isHead }) {
+  if (!TEMPERATURE_ROLES.includes(role) || ["WON", "NOT_GENUINE", "LOST"].includes(lead.stage)) return false;
+  if (isHead || role === "admin") return true;
+  return [lead.createdBy, lead.salesId].some((id) => id && String(id) === String(myId));
+}
+
+/** POST /leads/{id}/temperature - "HOT" | "WARM" | "COLD", or null to clear; the lists reload. */
+export async function setLeadTemperature(leadId, temperature) {
+  await request(`/api/crm/leads/${leadId}/temperature`, { method: "POST", body: { temperature } });
+  await loadWorkspace();
+}
+
 /** "Sales Executive" / "Telecaller" / "Sales Manager" for an assignee's role. */
 export const assigneeRole = (role) => (role === "telecaller" ? "Telecaller" : role === "sales_manager" ? "Sales Manager" : role || "");
+
+/** Sales managers, and the Managing Director / Personal Assistant who work leads as sales managers. */
+export const MANAGER_ROLES = ["sales_manager", "Managing Director", "Personal Assistant"];
 
 /** The active sources from the lead source master - what the lead forms offer. */
 export const providerSources = () => state.leadSources.map((s) => s.name);
@@ -427,6 +474,63 @@ export async function updateSource(id, { name, active }) {
   });
   await loadWorkspace();
 }
+
+// ---- industry type master (sales manager / MD / PA / admin) ------------------
+
+/** GET /industry-types?all=1 - every type, switched-off ones too, with how many leads use each. */
+export async function listAllIndustryTypes() {
+  const rows = await request("/api/crm/industry-types?all=1");
+  return rows.map((r) => ({
+    id: r.id,
+    code: r.code,
+    name: r.name,
+    word: r.agreement_word,
+    order: Number(r.sort_order) || 0,
+    active: r.is_active !== false,
+    leads: Number(r.lead_count) || 0,
+  }));
+}
+
+/** POST /industry-types - a new type, active straight away. The agreement word defaults to the name. */
+export async function addIndustryType({ name, word }) {
+  await request("/api/crm/industry-types", { method: "POST", body: { name: name.trim(), ...(word?.trim() ? { agreement_word: word.trim() } : {}) } });
+  await loadWorkspace(); // the lead forms pick it up
+}
+
+/** PATCH /industry-types/{id} - rename, change the agreement word or order, switch on or off. */
+export async function updateIndustryType(id, { name, word, order, active }) {
+  await request(`/api/crm/industry-types/${id}`, {
+    method: "PATCH",
+    body: {
+      ...(name !== undefined ? { name: name.trim() } : {}),
+      ...(word !== undefined ? { agreement_word: word.trim() } : {}),
+      ...(order !== undefined ? { sort_order: order } : {}),
+      ...(active !== undefined ? { is_active: active } : {}),
+    },
+  });
+  await loadWorkspace();
+}
+
+// ---- my signature (printed on the quotations I generate) ----------------------
+
+/** GET /my-signature - { url (blob URL - revoke it when done), uploadedAt }, or null when none is uploaded. */
+export async function getMySignature() {
+  const res = await apiFetch("/api/crm/my-signature");
+  if (!res) throw new Error("Your session has ended. Please sign in again.");
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error((await safeJson(res))?.error || "Could not load your signature.");
+  return { url: URL.createObjectURL(await res.blob()), uploadedAt: res.headers.get("X-Uploaded-At") };
+}
+
+/** PUT /my-signature - upload (or replace) my signature: a PNG or JPG photo up to 2 MB. */
+export async function uploadMySignature(file) {
+  const form = new FormData();
+  form.append("file", file);
+  await request("/api/crm/my-signature", { method: "PUT", form });
+}
+
+/** DELETE /my-signature - my quotations go back to a blank line to sign by hand. */
+export const deleteMySignature = () => request("/api/crm/my-signature", { method: "DELETE" });
 
 // ---- quotation master (sales manager / admin) --------------------------------
 
@@ -529,6 +633,8 @@ export async function submitLead(input, actor) {
         services_requested: input.services || [],
         // Sales manager: who the lead goes to (a sales executive, or themselves).
         assign_to: input.assignTo || undefined,
+        // MD / PA / sales manager / admin: an earlier lead date (not sent = today).
+        ...(input.leadDate ? { lead_date: input.leadDate } : {}),
         ...competitorBody(input),
       },
     });
@@ -633,6 +739,61 @@ export async function leadVisits(leadId) {
 }
 
 /** GET /team-visits?date= - one day's visits by the team (sales managers only). */
+// ---- Field Tracking (sales executive's field day) ---------------------------
+// backend/src/routes/sales-field-tracking.routes.js. Times come back as wall-clock
+// "YYYY-MM-DD HH:MM:SS" strings; `wall` turns them into values `new Date()` reads locally.
+
+/** Sales executives the manager / admin may see. */
+export async function fieldExecutives() {
+  const data = await request("/api/field-tracking/executives");
+  return data.executives || [];
+}
+
+/** One day for every executive the manager may see: shift status, visits, GPS km. */
+export async function fieldTeam(date) {
+  const data = await request(`/api/field-tracking/team?date=${encodeURIComponent(date)}`);
+  return (data.team || []).map((t) => ({ ...t, firstStart: wall(t.firstStart), lastEnd: wall(t.lastEnd) }));
+}
+
+/** A day's petrol legs with their times read as local wall-clock values. */
+const toPetrol = (p) => (p ? { ...p, legs: (p.legs || []).map((l) => ({ ...l, fromAt: wall(l.fromAt), toAt: wall(l.toAt) })) } : p);
+
+/**
+ * Send the direct road metres of each petrol leg (measured once with Google, in the order of
+ * petrol.waypoints) and the road route line. The server works the petrol out and returns it; a
+ * closed day is also saved, so no later view asks Google again. `fingerprint` is the one
+ * fieldDay() returned for that day.
+ */
+export async function saveFieldRoute(userId, date, { fingerprint, legRoadMeters, roadPath }) {
+  const data = await request(`/api/field-tracking/day/${userId}/route?date=${encodeURIComponent(date)}`, {
+    method: "PUT",
+    body: { fingerprint, legRoadMeters, roadPath },
+  });
+  return { ...data, petrol: toPetrol(data.petrol) };
+}
+
+/** One executive's full day: shifts, GPS points, visits, stops, gaps and the petrol legs. */
+export async function fieldDay(userId, date) {
+  const d = await request(`/api/field-tracking/day/${userId}?date=${encodeURIComponent(date)}`);
+  return {
+    ...d,
+    shifts: d.shifts.map((s) => ({ ...s, startedAt: wall(s.startedAt), endedAt: wall(s.endedAt) })),
+    points: d.points.map((p) => ({ ...p, capturedAt: wall(p.capturedAt) })),
+    visits: d.visits.map((v) => ({ ...v, scheduledAt: wall(v.scheduledAt), checkInAt: wall(v.checkInAt), checkOutAt: wall(v.checkOutAt) })),
+    stops: d.stops.map((s) => ({ ...s, from: wall(s.from), to: wall(s.to) })),
+    gaps: d.gaps.map((g) => ({ ...g, from: wall(g.from), to: wall(g.to) })),
+    petrol: toPetrol(d.petrol),
+    summary: { ...d.summary, firstStart: wall(d.summary.firstStart), lastEnd: wall(d.summary.lastEnd) },
+  };
+}
+
+/** GET /api/field-tracking/report?format=xlsx - the field report (one executive or all, 31 days at most) as an Excel file. */
+export function downloadFieldReport({ from, to, userId }) {
+  const query = new URLSearchParams({ from, to, format: "xlsx" });
+  if (userId) query.set("userId", String(userId));
+  return saveDownload(`/api/field-tracking/report?${query}`, "Field-Report.xlsx");
+}
+
 export async function teamVisits(date) {
   const rows = await request(`/api/crm/team-visits?date=${encodeURIComponent(date)}`);
   return rows.map((row) => ({
@@ -695,11 +856,38 @@ export async function completeVisit(meetingId, { outcome, notes }) {
   await loadWorkspace();
 }
 
-/** POST /leads/{id}/convert-to-customer (won) or /leads/{id}/mark-lost (lost). */
-export async function closeLead(leadId, { won, reason, notes }) {
+/**
+ * The sales person a lead belongs to: its assigned sales person, else the sales executive / manager
+ * who added it. Null when neither is a sales person (e.g. a provider's lead nobody holds yet).
+ */
+export function leadSalesOwner(lead) {
+  const isSales = (u) => u && ["sales", "sales_manager"].includes(ROLE_ALIASES[u.role] || u.role);
+  const byId = (id) => (id ? state.people.find((u) => String(u.id) === String(id)) : null);
+  const assigned = byId(lead.salesId);
+  if (isSales(assigned)) return assigned;
+  const creator = byId(lead.createdBy);
+  return isSales(creator) ? creator : null;
+}
+
+/**
+ * POST /leads/{id}/convert-to-customer (won) or /leads/{id}/mark-lost (lost).
+ * `creditTo`: who a conversion counts for (the sales manager converting a sales executive's lead).
+ * `contractType`: "ONE_TIME" | "AMC", chosen at conversion.
+ */
+export async function closeLead(leadId, { won, reason, notes, contractType, creditTo, convertedOn }) {
   if (!won && !reason) throw new Error("Choose why this lead was lost.");
   const extra = notes?.trim();
-  if (won) await request(`/api/crm/leads/${leadId}/convert-to-customer`, { method: "POST", body: { notes: extra || "" } });
+  if (won) {
+    await request(`/api/crm/leads/${leadId}/convert-to-customer`, {
+      method: "POST",
+      body: {
+        notes: extra || "",
+        contract_type: contractType || undefined,
+        ...(creditTo ? { credit_to: Number(creditTo) } : {}),
+        ...(convertedOn ? { converted_on: convertedOn } : {}),
+      },
+    });
+  }
   else {
     await request(`/api/crm/leads/${leadId}/mark-lost`, {
       method: "POST",
@@ -794,6 +982,53 @@ export async function getPerformance({ from, to, employeeId }) {
   return request(`/api/crm/reports/sales-performance?${query}`);
 }
 
+/**
+ * GET /reports/leads-export - downloads the lead report Excel: one person's leads (employeeId) or the
+ * whole team's (team: true), added between from and to.
+ */
+export async function downloadLeadReport({ from, to, employeeId, team }) {
+  const query = new URLSearchParams({ from, to });
+  if (team) query.set("scope", "team");
+  else if (employeeId) query.set("employeeId", String(employeeId));
+  return saveDownload(`/api/crm/reports/leads-export?${query}`, "Lead-Report.xlsx");
+}
+
+/** Fetches a file with the login token and saves it under the name the server gives. */
+async function saveDownload(endpoint, fallbackName) {
+  const res = await apiFetch(endpoint);
+  if (!res?.ok) throw new Error((await safeJson(res))?.error || "Could not download the report");
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+/** GET /reports/sales-performance/items - the records behind one number of the report, by the same rules. */
+export async function getPerformanceItems({ metric, from, to, employeeId }) {
+  const query = new URLSearchParams({ metric, from, to });
+  if (employeeId) query.set("employeeId", String(employeeId));
+  const data = await request(`/api/crm/reports/sales-performance/items?${query}`);
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+/** GET /targets/history - one sales person's last months against their targets, and their lifetime total. */
+export const getTargetHistory = (userId, months = 6) =>
+  request(`/api/crm/targets/history?months=${months}${userId ? `&userId=${userId}` : ""}`);
+
+/**
+ * PUT /leads/{id}/conversion/contract-type - One-time or AMC for a customer converted before it was
+ * asked at conversion (sales manager; only fills an empty one).
+ */
+export async function setConversionContractType(leadId, contractType) {
+  await request(`/api/crm/leads/${leadId}/conversion/contract-type`, { method: "PUT", body: { contract_type: contractType } });
+  await loadWorkspace();
+}
+
 /** GET /leads/{id}/conversion - the customer a converted lead became; null when it has not been converted. */
 export async function getConversion(leadId) {
   try {
@@ -803,12 +1038,41 @@ export async function getConversion(leadId) {
       companyName: row.company_name || "",
       convertedBy: row.converted_by_name || "",
       convertedAt: wall(row.converted_at),
+      // When it was really entered; differs from convertedAt when the date was backdated.
+      recordedAt: wall(row.recorded_at),
+      creditedTo: row.credited_to === null || row.credited_to === undefined ? "" : String(row.credited_to),
+      creditedToName: row.credited_to_name || "",
       notes: row.notes || "",
     };
   } catch (err) {
     if (err.status === 404) return null;
     throw err;
   }
+}
+
+/** The Managing Director, Personal Assistant, sales manager and admin may give a new lead an earlier date. */
+export const canSetLeadDate = () => ["Managing Director", "Personal Assistant", "sales_manager", "admin"].includes(localStorage.getItem("role") || "");
+
+/** Only the Managing Director / Personal Assistant (and admin) choose or change a conversion date. */
+export const canSetConversionDate = () => ["Managing Director", "Personal Assistant", "admin"].includes(localStorage.getItem("role") || "");
+
+/** Today as "YYYY-MM-DD" in the user's own time zone - the latest conversion date allowed. */
+export const todayYmd = () => {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/**
+ * PUT /leads/{id}/conversion - corrects a saved conversion: `convertedOn` ("YYYY-MM-DD", MD / PA)
+ * and / or `creditTo` (who it counts for, heads of sales). Only the fields given are sent.
+ */
+export async function updateConversion(leadId, { convertedOn, creditTo }) {
+  await request(`/api/crm/leads/${leadId}/conversion`, {
+    method: "PUT",
+    body: { ...(convertedOn ? { converted_on: convertedOn } : {}), ...(creditTo ? { credit_to: Number(creditTo) } : {}) },
+  });
+  await loadWorkspace();
 }
 
 /** GET /my-tasks/today - the signed-in person's open lead tasks (follow-up calls, visits) due today. */
@@ -832,13 +1096,28 @@ export const leadTeam = () => state.people.filter((u) => u.role !== "lead_provid
 
 // ---- quotations ---------------------------------------------------------------
 
+/**
+ * The file a quotation PDF downloads as: CLIENTNAME_PROPOSAL_YEAR.pdf, e.g. ABC_Foods_Pvt_Ltd_PROPOSAL_2026.pdf
+ * (the same rule as the server's proposalFileName).
+ */
+export function proposalFileName(clientName, year = new Date().getFullYear()) {
+  const name = String(clientName || "Customer").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "Customer";
+  return `${name}_PROPOSAL_${year}.pdf`;
+}
+
 const toQuotation = (row) => ({
   id: row.id,
+  // Kept for the records (PDF, lead history); the screens show the client name instead.
   number: row.quotation_number,
+  clientName: row.client_name || "",
+  fileName: row.file_name || proposalFileName(row.client_name),
   total: Number(row.total_amount) || 0,
   status: row.status,
   sentAt: wall(row.sent_at),
   hasPdf: !!row.pdf_object_key,
+  // Built with Create Quotation (its details are saved), so it can be edited or duplicated.
+  hasContent: !!row.has_content,
+  contractType: row.contract_type || null, // "ONE_TIME" | "AMC", chosen when saved
   createdBy: row.created_by === null || row.created_by === undefined ? "" : String(row.created_by),
 });
 
@@ -855,16 +1134,8 @@ export async function listQuotations(leadId) {
   return rows.map(toQuotation);
 }
 
-/** POST /leads/{id}/quotations with the quotation as a PDF. The lead moves to Quotation Sent. */
-export async function uploadQuotation(leadId, { file, totalAmount, notes }) {
-  const form = new FormData();
-  form.append("file", file);
-  form.append("totalAmount", String(totalAmount));
-  if (notes?.trim()) form.append("notes", notes.trim().slice(0, 300));
-  const row = await request(`/api/crm/leads/${leadId}/quotations`, { method: "POST", form });
-  await loadWorkspace();
-  return toQuotation(row);
-}
+/** GET /leads/{id}/quotations/{qid}/content - what a quotation built here was made from, to edit or duplicate it. */
+export const getQuotationContent = (leadId, quotationId) => request(`/api/crm/leads/${leadId}/quotations/${quotationId}/content`);
 
 // ---- quotation builder (quotations made from the quotation master) -----------
 
@@ -879,21 +1150,103 @@ export async function previewQuotation(leadId, content) {
   return URL.createObjectURL(await res.blob());
 }
 
-/** POST /leads/{id}/quotations/generate - numbers and saves the quotation and its PDF; the lead moves to Quotation Sent. */
-export async function generateQuotation(leadId, content) {
-  const row = await request(`/api/crm/leads/${leadId}/quotations/generate`, { method: "POST", body: content });
+/**
+ * POST /leads/{id}/quotations/generate - numbers and saves the quotation and its PDF; the lead moves to
+ * Quotation Sent. replacesQuotationId (an edit): that quotation is marked Cancelled, replaced by this one.
+ */
+export async function generateQuotation(leadId, content, { replacesQuotationId } = {}) {
+  const body = replacesQuotationId ? { ...content, replacesQuotationId } : content;
+  const row = await request(`/api/crm/leads/${leadId}/quotations/generate`, { method: "POST", body });
   await loadWorkspace();
   return toQuotation(row);
 }
 
-/** Opens a quotation's PDF in a new tab. Fetched with the session token, since a plain link would not carry it. */
-export async function openQuotationPdf(leadId, quotationId) {
+/**
+ * A quotation's PDF as a blob URL (revoke it when done), shown in the page's own viewer so its
+ * Download button can save it under the proposal's name. Fetched with the session token, since a
+ * plain link would not carry it.
+ */
+export async function fetchQuotationPdf(leadId, quotationId) {
   const res = await fetch(`${API_BASE}/api/crm/leads/${leadId}/quotations/${quotationId}/pdf`, {
     headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` },
   });
   if (!res.ok) throw new Error((await safeJson(res))?.error || "Could not open the quotation.");
-  const url = URL.createObjectURL(await res.blob());
-  window.open(url, "_blank", "noopener");
-  // Long enough for the new tab to load it; then the copy held in memory is released.
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return URL.createObjectURL(await res.blob());
+}
+
+// ---- service agreements (converted leads) -----------------------------------
+
+const toAgreement = (r) => ({
+  id: r.id,
+  number: r.agreement_number,
+  status: r.status, // CREATED | SIGNED | CANCELLED (a newer one was made)
+  clientName: r.client_name || "",
+  monthly: Number(r.monthly_amount) || 0,
+  termStart: r.term_start,
+  termEnd: r.term_end,
+  hasPdf: !!r.has_pdf,
+  hasSigned: !!r.has_signed,
+  signedAt: wall(r.signed_uploaded_at),
+  signedBy: r.signed_uploaded_by_name || "",
+  createdBy: r.created_by_name || "",
+  createdAt: wall(r.created_at),
+  fileName: r.file_name,
+  signedFileName: r.signed_file_name,
+});
+
+/**
+ * GET /leads/{id}/agreements - { canManage, agreements (newest first), final }. `final` is the
+ * customer's one final agreement - the uploaded signed copy - or null.
+ */
+export async function listAgreements(leadId) {
+  const data = await request(`/api/crm/leads/${leadId}/agreements`);
+  const f = data.final;
+  return {
+    canManage: !!data.can_manage,
+    agreements: (data.agreements || []).map(toAgreement),
+    final: f ? { agreementId: f.agreement_id, number: f.agreement_number, fileName: f.file_name, uploadedAt: wall(f.uploaded_at), uploadedBy: f.uploaded_by_name || "" } : null,
+  };
+}
+
+/** GET /leads/{id}/agreements/prefill - the form filled from the customer and its latest quotation. */
+export const getAgreementPrefill = (leadId) => request(`/api/crm/leads/${leadId}/agreements/prefill`);
+
+/** GET /leads/{id}/agreements/{aid}/content - what an agreement was made from (to make another from it). */
+export const getAgreementContent = (leadId, agreementId) => request(`/api/crm/leads/${leadId}/agreements/${agreementId}/content`);
+
+/** POST /leads/{id}/agreements/preview - the agreement PDF, not saved; a blob URL (revoke it when done). */
+export async function previewAgreement(leadId, content) {
+  const res = await apiFetch(`/api/crm/leads/${leadId}/agreements/preview`, { method: "POST", body: JSON.stringify(content) });
+  if (!res) throw new Error("Your session has ended. Please sign in again.");
+  if (!res.ok) throw new Error((await safeJson(res))?.error || "Could not make the preview.");
+  return URL.createObjectURL(await res.blob());
+}
+
+/** POST /leads/{id}/agreements - numbers and saves the agreement and its PDF. */
+export async function createAgreement(leadId, content) {
+  const row = await request(`/api/crm/leads/${leadId}/agreements`, { method: "POST", body: content });
+  await loadWorkspace(); // its activity entry
+  return toAgreement(row);
+}
+
+/** POST /leads/{id}/agreements/final - THE final (signed) agreement, a PDF; replaces the earlier one. */
+export async function uploadFinalAgreement(leadId, file) {
+  const form = new FormData();
+  form.append("file", file);
+  const row = await request(`/api/crm/leads/${leadId}/agreements/final`, { method: "POST", form });
+  await loadWorkspace();
+  return toAgreement(row);
+}
+
+/**
+ * The agreement (or its signed copy) as a blob URL (revoke it when done). `letterhead`: laid out for
+ * printing on the company letterhead (no header / footer of ours).
+ */
+export async function fetchAgreementPdf(leadId, agreementId, signed = false, letterhead = false) {
+  const path = signed ? "signed" : `pdf${letterhead ? "?letterhead=1" : ""}`;
+  const res = await fetch(`${API_BASE}/api/crm/leads/${leadId}/agreements/${agreementId}/${path}`, {
+    headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` },
+  });
+  if (!res.ok) throw new Error((await safeJson(res))?.error || "Could not open the agreement.");
+  return URL.createObjectURL(await res.blob());
 }

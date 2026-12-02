@@ -2,7 +2,7 @@
 // a meeting, record a visit, upload a quotation, edit the lead and close it.
 
 import { useEffect, useMemo, useState } from "react";
-import { FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiUploadCloud, FiXCircle } from "react-icons/fi";
+import { FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiXCircle } from "react-icons/fi";
 import {
   addFollowUp,
   cancelMeeting,
@@ -23,15 +23,15 @@ import {
   scheduleMeeting,
   submitLead,
   updateLead,
-  uploadQuotation,
 } from "./leadsApi";
 import PlacesSearchInput from "../../components/maps/PlacesSearchInput";
-import { FORM_SOURCES, INDUSTRY_TYPES, REASONS, VISIT_OUTCOMES } from "./constants";
+import { FORM_SOURCES, industryOptions, REASONS, VISIT_OUTCOMES } from "./constants";
 import { dateTime, toLocalInput, tomorrowInput } from "./format";
 import { clashesAt, kindLabel, myReminders, openFollowUpsFor, showReminderCard } from "./remindersApi";
 import { useToast } from "./hooks";
 import { Button, Field, Modal, Note, StageBadge } from "./ui";
-import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster } from "./leadsApi";
+import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
+import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
 
 /** The reasons offered when a lead is closed: the server's list, or ours if it could not be read. */
@@ -114,7 +114,7 @@ function IndustryServiceFields({ values, setValues }) {
       <Field label="Industry Type">
         <select className="lm-select" value={values.industry} onChange={(e) => setValues((v) => ({ ...v, industry: e.target.value }))}>
           <option value="">Select industry</option>
-          {INDUSTRY_TYPES.map((o) => (
+          {industryOptions(values.industry).map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
@@ -197,6 +197,11 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     };
   }, [canAssign]);
   const [values, setValues] = useState({ ...BLANK_LEAD, source: fixedSource || "" });
+  // The lead date: today, unless the MD / PA / sales manager / admin picks the day the lead really
+  // came in (leads from before the app was in use). Not on the lead provider's form.
+  const askLeadDate = viewer.persona !== "lead_provider" && canSetLeadDate();
+  const today = todayYmd();
+  const [leadDate, setLeadDate] = useState(today);
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const set = (key) => (e) => {
@@ -222,6 +227,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     // The quote must be more than 0.
     if (!(Number(values.quote) > 0)) found.quote = "Enter the approximate quote (more than 0).";
     if (values.requirement.trim().length < 5) found.requirement = "Describe what the customer needs.";
+    if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     setErrors(found);
     return Object.keys(found).length === 0;
   }
@@ -236,9 +242,13 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (busy || !validate()) return;
     setBusy(true);
     try {
-      const lead = await submitLead({ ...values, assignTo: canAssign ? assignTo : undefined }, viewer.me);
+      const lead = await submitLead(
+        { ...values, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
+        viewer.me
+      );
       toast(`Lead ${lead.number} submitted`);
       setValues({ ...BLANK_LEAD, source: fixedSource || "" });
+      setLeadDate(today);
       onSaved?.(lead);
     } catch (err) {
       toast(err.message || "Could not submit the lead.", true);
@@ -309,6 +319,11 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
                   </option>
                 ))}
             </select>
+          </Field>
+        )}
+        {askLeadDate && (
+          <Field label="Lead Date" required error={errors.leadDate} hint="Today by default - pick an earlier day for a lead that came in before.">
+            <input className={cls("leadDate")} type="date" value={leadDate} max={today} onChange={(e) => setLeadDate(e.target.value)} />
           </Field>
         )}
         <Field label="Approximate Quote (₹)" required error={errors.quote}>
@@ -645,12 +660,37 @@ export function CloseLeadModal({ lead, won, onClose }) {
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  // The sales manager converting someone else's lead chooses who it counts for - that sales person
+  // (picked to start with) or themselves.
+  const myId = String(viewer.me?.id || "");
+  const owner = won && viewer.persona === "sales_manager" ? leadSalesOwner(lead) : null;
+  const askCredit = !!owner && String(owner.id) !== myId;
+  const [creditTo, setCreditTo] = useState(() => (askCredit ? String(owner.id) : ""));
+  // One-time service or AMC - asked here, when the deal is won.
+  const [contractType, setContractType] = useState("");
+  // The conversion date: today, unless the Managing Director / Personal Assistant picks the day the
+  // customer really converted (customers converted before the app was in use).
+  const askDate = won && canSetConversionDate();
+  const today = todayYmd();
+  const [convertedOn, setConvertedOn] = useState(today);
 
   async function save(close) {
     if (busy) return;
+    if (won && !contractType) {
+      toast("Choose One-time or AMC.", true);
+      return;
+    }
+    if (askDate && (!convertedOn || convertedOn > today)) {
+      toast("Choose a conversion date - it cannot be in the future.", true);
+      return;
+    }
     setBusy(true);
     try {
-      await closeLead(lead.id, { won, reason, notes }, viewer.me);
+      await closeLead(
+        lead.id,
+        { won, reason, notes, contractType, creditTo: askCredit ? creditTo : undefined, convertedOn: askDate && convertedOn !== today ? convertedOn : undefined },
+        viewer.me
+      );
       toast(won ? `${lead.company} converted to a customer` : "Lead marked as lost");
       close();
     } catch (err) {
@@ -676,9 +716,46 @@ export function CloseLeadModal({ lead, won, onClose }) {
       )}
     >
       <LeadBar lead={lead} />
+      {won && (
+        <Field label="Is this a one-time service or an AMC?" required>
+          <Choice
+            name="contract"
+            value={contractType}
+            onChange={setContractType}
+            options={[
+              { value: "ONE_TIME", label: "One-time", sub: "A single service", tone: "teal" },
+              { value: "AMC", label: "AMC", sub: "Annual maintenance contract", tone: "info" },
+            ]}
+          />
+        </Field>
+      )}
+      {askDate && (
+        <Field label="Conversion date" required hint="Today by default - pick an earlier day if the customer converted before.">
+          <input className="lm-input" type="date" value={convertedOn} max={today} onChange={(e) => setConvertedOn(e.target.value)} />
+        </Field>
+      )}
+      {won && askCredit && (
+        <Field label="Count this conversion for" required>
+          <Choice
+            name="credit"
+            value={creditTo}
+            onChange={setCreditTo}
+            options={[
+              {
+                value: String(owner.id),
+                label: owner.name,
+                sub: `${assigneeRole(owner.role) || "Sales Executive"} - ${String(lead.salesId) === String(owner.id) ? "this lead is assigned to them" : "added this lead"}`,
+                tone: "success",
+              },
+              { value: myId, label: `Me (${viewer.me?.name || "Sales Manager"})`, sub: "Count it towards my own target" },
+            ]}
+          />
+        </Field>
+      )}
       {won ? (
         <Note tone="success">
           A customer record is created for <b>{lead.company}</b> and the lead's full history is kept. A lead can be converted only once.
+          {askCredit && <> It counts towards the target of the person chosen above.</>}
         </Note>
       ) : (
         <Field label="Reason" required>
@@ -693,79 +770,6 @@ export function CloseLeadModal({ lead, won, onClose }) {
       <Field label="Notes">
         <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={won ? "e.g. Annual contract signed, service to start next month." : "Anything worth remembering about this lead."} />
       </Field>
-    </Modal>
-  );
-}
-
-/* ------------------------------------------------------------ quotation */
-
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
-
-/** Upload a quotation as a PDF with its total. The lead moves to Quotation Sent. */
-export function QuotationModal({ lead, onClose }) {
-  const toast = useToast();
-  const [amount, setAmount] = useState(lead.quote ? String(Math.round(lead.quote)) : "");
-  const [file, setFile] = useState(null);
-  const [notes, setNotes] = useState("");
-  const [errors, setErrors] = useState({});
-  const [busy, setBusy] = useState(false);
-
-  function pick(e) {
-    const picked = e.target.files?.[0] || null;
-    setFile(picked);
-    setErrors((er) => ({ ...er, file: "" }));
-  }
-
-  async function save(close) {
-    const found = {};
-    if (!(Number(amount) > 0)) found.amount = "Enter the quotation amount.";
-    if (!file) found.file = "Attach the quotation PDF.";
-    else if (file.type !== "application/pdf") found.file = "The quotation must be a PDF file.";
-    else if (file.size > MAX_PDF_BYTES) found.file = "That file is too large. The limit is 10 MB.";
-    setErrors(found);
-    if (busy || Object.keys(found).length > 0) return;
-    setBusy(true);
-    try {
-      const quotation = await uploadQuotation(lead.id, { file, totalAmount: Number(amount), notes });
-      toast(`Quotation ${quotation.number} uploaded`);
-      close();
-    } catch (err) {
-      toast(err.message || "Could not upload the quotation.", true);
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      title="Create Quotation"
-      sub="Upload the quotation PDF - it is saved as sent to the customer"
-      onClose={onClose}
-      footer={(close) => (
-        <>
-          <Button variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-          <Button busy={busy} icon={<FiUploadCloud />} onClick={() => save(close)}>
-            Upload Quotation
-          </Button>
-        </>
-      )}
-    >
-      <LeadBar lead={lead} />
-      <div className="lm-form">
-        <Field label="Quotation No" hint="Assigned automatically when uploaded">
-          <input className="lm-input" value="Auto" disabled />
-        </Field>
-        <Field label="Total Amount (₹)" required error={errors.amount}>
-          <input className={`lm-input${errors.amount ? " bad" : ""}`} value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 8))} inputMode="numeric" placeholder="0" />
-        </Field>
-        <Field label="Upload Quotation (PDF)" required error={errors.file} hint={file ? `${file.name} - choose again to replace` : "PDF only, up to 10 MB"} wide>
-          <input className={`lm-input${errors.file ? " bad" : ""}`} type="file" accept="application/pdf" onChange={pick} />
-        </Field>
-        <Field label="Notes" wide>
-          <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} placeholder="e.g. Sent quotation by email. Follow up after 1 week." />
-        </Field>
-      </div>
     </Modal>
   );
 }
@@ -950,7 +954,7 @@ export function CancelQuotationModal({ lead, quotation, onClose }) {
     setBusy(true);
     try {
       await cancelQuotation(lead.id, quotation.id, reason);
-      toast(`Quotation ${quotation.number} cancelled`);
+      toast(`Quotation for ${quotation.clientName || lead.company || lead.contact} cancelled`);
       close();
     } catch (err) {
       toast(err.message || "Could not cancel the quotation.", true);
@@ -961,7 +965,7 @@ export function CancelQuotationModal({ lead, quotation, onClose }) {
   return (
     <Modal
       title="Cancel Quotation"
-      sub={`${quotation.number} - it stays on the lead, marked Cancelled`}
+      sub={`${quotation.clientName || lead.company || lead.contact} - it stays on the lead, marked Cancelled`}
       onClose={onClose}
       footer={(close) => (
         <>
@@ -1022,7 +1026,7 @@ export function AssignLeadModal({ lead, onClose }) {
   const groups = people
     ? [
         { title: "Sales Executives", list: people.filter((p) => p.role === "Sales Executive") },
-        { title: "Sales Managers", list: people.filter((p) => p.role === "sales_manager" && p.id !== myId) },
+        { title: "Sales Managers", list: people.filter((p) => MANAGER_ROLES.includes(p.role) && p.id !== myId) },
       ].filter((g) => g.list.length > 0)
     : [];
 
@@ -1448,6 +1452,111 @@ export function ProviderUpdateModal({ lead, onClose }) {
       <Field label="Update" required hint={`${message.length}/300`}>
         <textarea className="lm-textarea" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={300} placeholder="e.g. Site visit done - the customer is reviewing our quotation." />
       </Field>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------ edit conversion */
+
+/**
+ * Corrects a conversion that is already saved: the conversion date (Managing Director / Personal
+ * Assistant only - e.g. a customer converted before the app was in use) and who it counts for (the
+ * heads of sales). `conversion` is what getConversion returned. The server checks the same rules.
+ */
+export function EditConversionModal({ lead, conversion, canDate, canPerson, onClose, onSaved }) {
+  const toast = useToast();
+  const today = todayYmd();
+  const startDate = (conversion.convertedAt || "").slice(0, 10);
+  const [date, setDate] = useState(startDate);
+  const [person, setPerson] = useState(conversion.creditedTo || "");
+  const [people, setPeople] = useState(canPerson ? null : []);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!canPerson) return undefined;
+    let alive = true;
+    fetchAssignees()
+      .then((list) => alive && setPeople(list.filter((p) => String(p.role).toLowerCase() !== "telecaller")))
+      .catch((err) => {
+        if (!alive) return;
+        setPeople([]);
+        setError(err.message || "Could not load the sales team.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [canPerson]);
+
+  const dateChanged = canDate && date && date !== startDate;
+  const personChanged = canPerson && person && person !== (conversion.creditedTo || "");
+
+  async function save(close) {
+    if (busy) return;
+    if (canDate && (!date || date > today)) return setError("Choose a conversion date - it cannot be in the future.");
+    if (!dateChanged && !personChanged) return setError("Nothing has changed.");
+    setBusy(true);
+    setError("");
+    try {
+      await updateConversion(lead.id, { convertedOn: dateChanged ? date : undefined, creditTo: personChanged ? person : undefined });
+      toast("Conversion updated");
+      onSaved?.();
+      close();
+    } catch (err) {
+      setError(err.message || "Could not update the conversion.");
+      setBusy(false);
+    }
+  }
+
+  // The current person stays in the list even if they are no longer on the team list.
+  const options = people ? [...people] : [];
+  if (conversion.creditedTo && !options.some((p) => p.id === conversion.creditedTo)) {
+    options.unshift({ id: conversion.creditedTo, name: conversion.creditedToName || "Current person", role: "" });
+  }
+
+  return (
+    <Modal
+      title="Edit conversion"
+      sub={lead.company}
+      onClose={onClose}
+      footer={(close) => (
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button busy={busy} icon={<FiSave />} onClick={() => save(close)}>
+            Save
+          </Button>
+        </>
+      )}
+    >
+      <LeadBar lead={lead} />
+      {canDate && (
+        <Field label="Conversion date" required hint="The day the customer really converted. It cannot be in the future.">
+          <input className="lm-input" type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      )}
+      {canPerson && (
+        <Field label="Counts for" required hint="The sales person whose target and Converted count this goes to.">
+          {people === null ? (
+            <select className="lm-select" disabled>
+              <option>Loading…</option>
+            </select>
+          ) : (
+            <select className="lm-select" value={person} onChange={(e) => setPerson(e.target.value)}>
+              {!person && <option value="">Select a person</option>}
+              {options.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.role ? ` - ${assigneeRole(p.role)}` : ""}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
+      <Note tone="info">Targets, the Converted count and reports move to the new date and person. The change is kept in the lead&apos;s history.</Note>
+      {error && <Note tone="warn">{error}</Note>}
     </Modal>
   );
 }

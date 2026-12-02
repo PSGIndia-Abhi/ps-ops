@@ -16,6 +16,7 @@ import {
   BriefcaseIcon,
   CalendarIcon,
   CameraIcon,
+  CloseIcon,
   DocumentIcon,
   EmailIcon,
   ExternalLinkIcon,
@@ -31,18 +32,18 @@ import { getCurrentLocation } from '../../utils/location';
 import { reverseGeocode } from '../../utils/reverseGeocode';
 import { useAuth } from '../../auth/AuthContext';
 import { loadLastChoices, saveLastChoices } from '../draft';
-import { leadAssignees, roleName } from '../../leads/api';
+import { canSetLeadDate, leadAssignees, roleName, todayYmd } from '../../leads/api';
 import { fmtDateShort } from '../../tasks/format';
 import { DateSheet } from '../../tasks/ui/sheets';
 import type { Person } from '../../leads/types';
 import { formatINR } from '../format';
 import { useLeads } from '../LeadsContext';
+import { industryLabel, industryOptions, isActiveIndustry, useIndustryTypes } from '../industryTypes';
 import { cachedLeadSources, matchLeadSource, useLeadSources } from '../leadSources';
 import { useQuoteServices } from '../quoteServices';
 import type { CrmStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import {
-  INDUSTRY_TYPES,
   LEAD_STATUSES,
   LEAD_TYPES,
   MAX_LEAD_PHOTOS,
@@ -66,7 +67,7 @@ import {
   type CommercialLeadFormValues,
 } from '../validation';
 import { ContactPickerSheet } from '../ui/ContactPickerSheet';
-import { CheckIcon, ChevronDownIcon, RupeeIcon } from '../ui/crmIcons';
+import { CheckIcon, ChevronDownIcon, LocateIcon, RupeeIcon } from '../ui/crmIcons';
 import { CrmErrorBanner, CrmScreen } from '../ui/CrmScreen';
 import { CrmTextField } from '../ui/CrmTextField';
 import { SectionHeader } from '../ui/LeadFormParts';
@@ -165,20 +166,18 @@ const factory = (t: CrmTheme) => ({
   dateFieldText: { ...typography.body, color: t.textPrimary, flex: 1 },
   dateFieldPlaceholder: { color: t.textMuted },
   dateClear: { ...typography.captionMedium, color: t.primary },
-  addressActions: { flexDirection: 'row' as const, justifyContent: 'flex-end' as const, gap: spacing.sm, marginTop: -spacing.xs },
-  addressButton: {
-    minWidth: 84,
-    minHeight: 40,
-    paddingHorizontal: spacing.md,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: t.primary,
+  // Use-my-location and clear, as two small round buttons inside the address box (top right).
+  addressIcons: { flexDirection: 'row' as const, gap: 6, marginTop: spacing.xs },
+  addressIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  addressButtonOff: { opacity: 0.4 },
-  addressButtonPressed: { opacity: 0.8 },
-  addressButtonText: { ...typography.captionMedium, color: t.primary },
+  addressIconLocate: { backgroundColor: t.primarySoftBg },
+  addressIconClear: { backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
+  addressIconPressed: { opacity: 0.7 },
 
   // A two-column grid of equal tiles with a tick circle - the same as the quotation form.
   chips: {
@@ -376,7 +375,7 @@ export function CrmNewCommercialLeadScreen({
   const route = useRoute<RouteProp<CrmStackParamList, 'CrmNewCommercialLead'>>();
   const { addLead, updateLead, getLead, showNotice } = useLeads();
   const { styles, theme } = useCrmStyles(factory);
-  const { session } = useAuth();
+  const { session, user } = useAuth();
   const scope = session?.userId ?? 'anon';
 
   // The lead being edited, as it was when the form opened (it does not change under the rep's hands).
@@ -391,6 +390,9 @@ export function CrmNewCommercialLeadScreen({
   // Source of Lead: the lead source master (crm_lead_sources), plus the lead's own source when the
   // master no longer has it (switched off, or an old one).
   const leadSources = useLeadSources();
+  useIndustryTypes();
+  // The type the lead had when the form opened - still offered if it has since been switched off.
+  const initialIndustry = useRef<string | null>(values.industryType ?? null);
   const sourceOptions = useMemo(() => {
     const names = leadSources.sources ?? [];
     const all = values.source && !names.includes(values.source) ? [...names, values.source] : names;
@@ -429,6 +431,12 @@ export function CrmNewCommercialLeadScreen({
     notes: editLead?.competitorNotes ?? '',
   }));
   const [contractSheet, setContractSheet] = useState(false);
+  // The lead date (new commercial leads only): today, unless the MD / PA / sales manager / admin
+  // picks the day the lead really came in (leads from before the app was in use).
+  const askLeadDate = !editing && canSetLeadDate(user?.role);
+  const today = todayYmd();
+  const [leadDate, setLeadDate] = useState(today);
+  const [leadDateSheet, setLeadDateSheet] = useState(false);
   const setCompetitorField = (key: 'name' | 'amount' | 'notes', value: string) =>
     setCompetitor(prev => ({ ...prev, [key]: key === 'amount' ? value.replace(/\D/g, '').slice(0, 9) : value }));
   const hasCompetitor = !!(competitor.name.trim() || competitor.amount || competitor.contractEnd || competitor.notes.trim());
@@ -527,7 +535,7 @@ export function CrmNewCommercialLeadScreen({
     let cancelled = false;
     loadLastChoices(scope).then(last => {
       if (cancelled) return;
-      const industryType = INDUSTRY_TYPES.some(o => o.value === last.industryType) ? last.industryType : null;
+      const industryType = isActiveIndustry(last.industryType) ? last.industryType : null;
       // The source used last time, if the master still has it.
       const names = cachedLeadSources();
       const lastSource = matchLeadSource(last.commercialSource, names);
@@ -675,6 +683,7 @@ export function CrmNewCommercialLeadScreen({
       paymentStatus: 'pending',
       leadStatus,
       assignTo: assign && !editing && assignTo ? Number(assignTo) : undefined,
+      leadDate: askLeadDate && leadDate < today ? leadDate : undefined,
       competitorName: competitor.name.trim(),
       competitorAmount: competitor.amount ? Number(competitor.amount) : null,
       competitorContractEnd: competitor.contractEnd,
@@ -790,7 +799,7 @@ export function CrmNewCommercialLeadScreen({
               <ReviewRow
                 first
                 label="Industry Type"
-                value={optionLabel(INDUSTRY_TYPES, values.industryType as IndustryType)}
+                value={industryLabel(values.industryType)}
               />
               <ReviewRow label="Company / Business Name" value={values.companyName.trim()} />
               <ReviewRow label="Address" value={values.address.trim()} />
@@ -824,6 +833,9 @@ export function CrmNewCommercialLeadScreen({
               />
               <ReviewRow label="Approximate Quote" value={formatINR(amountNumber)} strong />
               {!!assign && !editing && <ReviewRow label="Assigned To" value={assignLabel} />}
+              {askLeadDate && (
+                <ReviewRow label="Lead Date" value={`${fmtDateShort(leadDate)}${leadDate === today ? ' (today)' : ''}`} />
+              )}
               {editing && <ReviewRow label="Lead Status" value={optionLabel(LEAD_STATUSES, leadStatus)} />}
               <ReviewRow label="Notes" value={values.notes.trim()} />
             </ReviewSection>
@@ -886,7 +898,7 @@ export function CrmNewCommercialLeadScreen({
                 sheetTitle="Industry Type"
                 icon={<TagIcon size={18} color={theme.textMuted} />}
                 placeholder="Select industry type"
-                options={INDUSTRY_TYPES}
+                options={industryOptions(initialIndustry.current)}
                 value={values.industryType as IndustryType | null}
                 onChange={value => setField('industryType', value)}
                 error={errors.industryType}
@@ -918,45 +930,44 @@ export function CrmNewCommercialLeadScreen({
                   maxLength={255}
                   multiline
                   testID="commercial-address"
+                  accessory={
+                    <View style={styles.addressIcons}>
+                      <Pressable
+                        onPress={() => readLocation(true)}
+                        disabled={location.status === 'locating' || findingAddress}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel="Use my current location"
+                        style={({ pressed }) => [styles.addressIcon, styles.addressIconLocate, pressed && styles.addressIconPressed]}
+                        testID="commercial-location-retry"
+                      >
+                        {location.status === 'locating' || findingAddress ? (
+                          <ActivityIndicator size="small" color={theme.primary} />
+                        ) : (
+                          <LocateIcon size={17} color={theme.primary} />
+                        )}
+                      </Pressable>
+                      {!!values.address && (
+                        <Pressable
+                          onPress={() => setField('address', '')}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear the address"
+                          style={({ pressed }) => [styles.addressIcon, styles.addressIconClear, pressed && styles.addressIconPressed]}
+                          testID="commercial-address-clear"
+                        >
+                          <CloseIcon size={14} color={theme.textSecondary} />
+                        </Pressable>
+                      )}
+                    </View>
+                  }
                 />
-                <View style={styles.addressActions}>
-                  <Pressable
-                    onPress={() => setField('address', '')}
-                    disabled={!values.address}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear the address"
-                    style={({ pressed }) => [styles.addressButton, !values.address && styles.addressButtonOff, pressed && styles.addressButtonPressed]}
-                    testID="commercial-address-clear"
-                  >
-                    <Text style={styles.addressButtonText}>Clear</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => readLocation(true)}
-                    disabled={location.status === 'locating' || findingAddress}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel="Read the address of my current location"
-                    style={({ pressed }) => [
-                      styles.addressButton,
-                      (location.status === 'locating' || findingAddress) && styles.addressButtonOff,
-                      pressed && styles.addressButtonPressed,
-                    ]}
-                    testID="commercial-location-retry"
-                  >
-                    {location.status === 'locating' || findingAddress ? (
-                      <ActivityIndicator size="small" color={theme.primary} />
-                    ) : (
-                      <Text style={styles.addressButtonText}>Refresh</Text>
-                    )}
-                  </Pressable>
-                </View>
               </View>
             </View>
 
             <View style={styles.section}>
               <SectionHeader
-                icon={<PhoneIcon size={20} color={theme.primary} />}
+                icon={<PhoneIcon size={20} color={theme.success} />}
                 title="Contact"
               />
               <CrmTextField
@@ -1052,7 +1063,7 @@ export function CrmNewCommercialLeadScreen({
 
             <View style={styles.section}>
               <SectionHeader
-                icon={<RupeeIcon size={20} color={theme.primary} />}
+                icon={<RupeeIcon size={20} color={theme.accent} />}
                 title="Lead Details"
               />
               {!!assign && !editing && (
@@ -1065,6 +1076,35 @@ export function CrmNewCommercialLeadScreen({
                   value={assignTo}
                   onChange={value => setAssignTo(value)}
                 />
+              )}
+              {askLeadDate && (
+                <>
+                  <Text style={styles.fieldLabel}>Lead Date *</Text>
+                  <Pressable
+                    onPress={() => setLeadDateSheet(true)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Lead date: ${fmtDateShort(leadDate)}`}
+                    style={({ pressed }) => [styles.dateField, pressed && styles.dateFieldPressed]}
+                    testID="commercial-lead-date"
+                  >
+                    <CalendarIcon size={18} color={theme.textMuted} />
+                    <Text style={styles.dateFieldText}>
+                      {fmtDateShort(leadDate)}
+                      {leadDate === today ? ' (today)' : ''}
+                    </Text>
+                  </Pressable>
+                  <DateSheet
+                    visible={leadDateSheet}
+                    onClose={() => setLeadDateSheet(false)}
+                    value={leadDate}
+                    maxDate={today}
+                    title="Lead date"
+                    onPick={d => {
+                      setLeadDate(d);
+                      setLeadDateSheet(false);
+                    }}
+                  />
+                </>
               )}
               {!!leadSources.error && !leadSources.sources && (
                 <CrmErrorBanner message={leadSources.error} onRetry={leadSources.retry} />
@@ -1252,7 +1292,7 @@ export function CrmNewCommercialLeadScreen({
 
             <View style={styles.section}>
               <SectionHeader
-                icon={<CameraIcon size={20} color={theme.primary} />}
+                icon={<CameraIcon size={20} color={theme.warning} />}
                 title="Photos"
                 hint="Site or problem-area photos help the team quote"
               />

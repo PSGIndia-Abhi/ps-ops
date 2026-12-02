@@ -7,6 +7,7 @@ import { PrimaryButton } from '../../crm/ui/PrimaryButton';
 import { radii, spacing, typography } from '../../theme';
 import { MONTHS_LONG, parseDate, toDateStr, todayStr, WEEKDAYS } from '../format';
 import type { TeamMember } from '../types';
+import { showRole } from '../../utils/roleDisplay';
 import { Avatar } from './parts';
 import { CheckIcon, SearchIcon } from './taskIcons';
 
@@ -157,6 +158,7 @@ export function DateSheet({
   value,
   onPick,
   minDate,
+  maxDate,
   title = 'Pick a date',
 }: {
   visible: boolean;
@@ -164,6 +166,8 @@ export function DateSheet({
   value: string | null;
   onPick: (date: string) => void;
   minDate?: string;
+  /** Latest day that can be picked (e.g. today, for a date that cannot be in the future). */
+  maxDate?: string;
   title?: string;
 }) {
   const { styles, theme } = useCrmStyles(factory);
@@ -219,7 +223,7 @@ export function DateSheet({
           <View key={`w${wi}`} style={styles.week}>
             {week.map((d, i) => {
               if (!d) return <View key={`b${wi}-${i}`} style={styles.cell} />;
-              const disabled = !!minDate && d < minDate;
+              const disabled = (!!minDate && d < minDate) || (!!maxDate && d > maxDate);
               const selected = d === value;
               return (
                 <Pressable
@@ -417,7 +421,7 @@ export function PeopleList({
                 {p.name}
                 {p.id === meId ? ' (you)' : ''}
               </Text>
-              {!!(p.designation || p.role) && <Text style={styles.personRole}>{p.designation || p.role}</Text>}
+              {!!(p.designation || p.role) && <Text style={styles.personRole}>{p.designation || showRole(p.role)}</Text>}
             </View>
             <RadioDot on={on} />
           </Pressable>

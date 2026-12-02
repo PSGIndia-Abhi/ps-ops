@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
 import { useNavigation, type CompositeNavigationProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -10,11 +10,8 @@ import {
   BriefcaseIcon,
   CalendarIcon,
   ChartIcon,
-  CheckCircleIcon,
-  ChevronRightIcon,
   ClockIcon,
   DocumentIcon,
-  ExternalLinkIcon,
   PinIcon,
   UsersIcon,
 } from '../../components/icons';
@@ -23,13 +20,18 @@ import { ClipboardListIcon } from '../../crm/ui/crmIcons';
 import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import { todayStr } from '../../tasks/format';
-import { radii, spacing, typography } from '../../theme';
+import { radii, spacing } from '../../theme';
 import * as api from '../api';
-import { HomeBand, HomeTile, QuickAction, SectionTitle, TILE_OVERLAP } from '../homeParts';
+import { HomeBand, QuickAction, SectionTitle, TILE_OVERLAP } from '../homeParts';
 import type { LeadRootStackParamList, LeadTabParamList } from '../navigation';
 import { countByGroup, type StageGroup } from '../stage';
-import type { LeadTask, Meeting } from '../types';
-import { LeadRow, LeadWash, meetingWhen, useLoad, useMe } from '../ui';
+import type { LeadTask } from '../types';
+import { TeamVisitsTimeline } from '../TeamVisitsTimeline';
+import { ShiftCard } from './FieldDayScreens';
+import { LeadRow, LeadWash, useLoad, useMe } from '../ui';
+import { targetPercent } from '../TargetCard';
+import { MyPulseCard, TeamPeopleRow, TeamPulseCard, TeamPulseSkeleton, type TeamPerson } from '../TeamHomeParts';
+import { loadTeam } from './ReportScreens';
 
 const RECENT_LIMIT = 3;
 const WHITE = '#FFFFFF';
@@ -40,64 +42,11 @@ const factory = (t: CrmTheme) => ({
   tiles: { flexDirection: 'row' as const, gap: spacing.sm, paddingHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
   body: { paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   section: { marginTop: spacing.lg },
+  shift: { marginBottom: spacing.xs },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
+  pulse: { marginHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
+  firstSection: { marginTop: 0 },
   skeleton: { marginBottom: spacing.sm },
-
-  // The focus card at the top (next visit / waiting for a meeting)
-  focus: {
-    backgroundColor: t.surface,
-    borderRadius: radii.xl,
-    borderWidth: 1,
-    borderColor: t.border,
-    borderLeftWidth: 5,
-    padding: spacing.lg,
-    ...t.raisedShadow,
-  },
-  kicker: { ...typography.overline },
-  focusTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginTop: spacing.xs },
-  focusTitle: { ...typography.title, color: t.textPrimary, flex: 1 },
-  meta: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 4 },
-  metaText: { ...typography.body, color: t.textSecondary, flex: 1 },
-  btns: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.md },
-  btn: {
-    flex: 1,
-    minHeight: 50,
-    borderRadius: radii.lg,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: spacing.xs,
-  },
-  btnSoft: { backgroundColor: t.primarySoftBg },
-  btnTextOn: { ...typography.bodyMedium, color: WHITE },
-  btnTextSoft: { ...typography.bodyMedium, color: t.primary },
-  pressed: { opacity: 0.85 },
-  calm: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: spacing.sm,
-    backgroundColor: t.successBg,
-    borderRadius: radii.xl,
-    padding: spacing.lg,
-  },
-  calmText: { ...typography.bodyMedium, color: t.successText, flex: 1 },
-
-  // Manager: today's team visits strip
-  strip: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    backgroundColor: t.surface,
-    borderRadius: radii.xl,
-    borderWidth: 1,
-    borderColor: t.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-    ...t.cardShadow,
-  },
-  stripCell: { flex: 1, alignItems: 'center' as const },
-  stripValue: { ...typography.title },
-  stripLabel: { ...typography.caption, color: t.textMuted, marginTop: 1, textAlign: 'center' as const },
-  stripGo: { width: 32, alignItems: 'center' as const },
 });
 
 type HomeNav = CompositeNavigationProp<BottomTabNavigationProp<LeadTabParamList, 'Home'>, NativeStackNavigationProp<LeadRootStackParamList>>;
@@ -124,42 +73,31 @@ const followUpsOf = (tasks: LeadTask[]) =>
   tasks.filter((t) => t.taskType !== 'LEAD_MEETING').sort((a, b) => (a.dueTime ?? '99').localeCompare(b.dueTime ?? '99'));
 
 // ---------------------------------------------------------------------------
-// Sales executive: the next visit first
+// Sales executive: the field day (shift) first; visits are on My day
 // ---------------------------------------------------------------------------
 
-/** The next visit of mine that is still open: one in progress, else the soonest scheduled. */
-function nextVisit(meetings: Meeting[], myId: string): Meeting | null {
-  const mine = meetings.filter((m) => m.salesEmployeeId === myId && m.status === 'SCHEDULED');
-  const live = mine.find((m) => !!m.checkInAt);
-  if (live) return live;
-  return [...mine].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))[0] ?? null;
-}
-
 export function SalesExecHome() {
-  const { navigation, band, actionError, setActionError } = useHomeBasics();
-  const { myId } = useMe();
+  const { navigation, band, actionError } = useHomeBasics();
   const { styles, theme } = useCrmStyles(factory);
+  const { myIdNum } = useMe();
 
   const loader = useCallback(async () => {
-    const [leads, tasks, today, upcoming, unread] = await Promise.all([
+    const [leads, tasks, unread, targets] = await Promise.all([
       api.listLeads(),
       api.myTasksToday().catch(() => [] as LeadTask[]),
-      api.meetingsToday().catch(() => [] as Meeting[]),
-      api.meetingsUpcoming().catch(() => [] as Meeting[]),
       getUnreadNotificationCount().catch(() => 0),
+      api.listTargets().catch(() => [] as api.SalesTarget[]),
     ]);
-    const meetings = [...today, ...upcoming.filter((u) => !today.some((t) => t.id === u.id))];
-    return { leads, tasks, meetings, unread };
-  }, []);
+    // This month's target and converted amount for the signed-in person (as on My performance).
+    const mine = targets.find((t) => t.userId === myIdNum) ?? targets[0] ?? null;
+    return { leads, tasks, unread, mine };
+  }, [myIdNum]);
   const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your leads.');
 
   const leads = useMemo(() => data?.leads ?? [], [data]);
   const counts = useMemo(() => countByGroup(leads), [leads]);
-  const next = useMemo(() => nextVisit(data?.meetings ?? [], myId), [data, myId]);
-  const nextLead = next ? leads.find((l) => l.id === next.leadId) : undefined;
   const followUps = useMemo(() => followUpsOf(data?.tasks ?? []), [data]);
   const openGroup = (group: StageGroup) => navigation.navigate('Leads', { group, at: Date.now() });
-  const address = next?.address || nextLead?.address || '';
 
   return (
     <View style={styles.screen}>
@@ -170,15 +108,22 @@ export function SalesExecHome() {
       >
         <HomeBand {...band} role="Sales" alerts={data?.unread ?? 0} />
 
-        <View style={styles.tiles}>
-          {loading && !data ? (
-            [0, 1, 2].map((i) => <CrmSkeleton key={i} height={128} radius={22} style={styles.flex1} />)
+        {/* My month - the same card as the team card on the manager's Home; opens My performance */}
+        <View style={styles.pulse}>
+          {data ? (
+            <MyPulseCard
+              month={data.mine?.month}
+              achieved={data.mine?.achieved ?? 0}
+              target={data.mine?.target ?? 0}
+              onPress={() => navigation.navigate('LeadPerformance')}
+              stats={[
+                { value: counts.won, label: 'won', onPress: () => openGroup('won') },
+                { value: counts.meeting, label: counts.meeting === 1 ? 'meeting' : 'meetings', onPress: () => openGroup('meeting') },
+                { value: counts.quoted, label: counts.quoted === 1 ? 'quotation' : 'quotations', onPress: () => openGroup('quoted') },
+              ]}
+            />
           ) : (
-            <>
-              <HomeTile icon={<CalendarIcon size={18} color={WHITE} />} value={counts.meeting} label="Meetings" tone="accent" onPress={() => openGroup('meeting')} />
-              <HomeTile icon={<DocumentIcon size={18} color={WHITE} />} value={counts.quoted} label="Quotations" tone="info" onPress={() => openGroup('quoted')} />
-              <HomeTile icon={<CheckCircleIcon size={18} color={WHITE} />} value={counts.won} label="Converted" tone="success" onPress={() => openGroup('won')} />
-            </>
+            <TeamPulseSkeleton />
           )}
         </View>
 
@@ -186,65 +131,13 @@ export function SalesExecHome() {
           <CrmErrorBanner message={error} onRetry={reload} />
           <CrmErrorBanner message={actionError} />
 
-          {loading && !data ? (
-            <CrmSkeleton height={190} radius={radii.xl} />
-          ) : next ? (
-            <View style={[styles.focus, { borderLeftColor: next.checkInAt ? theme.warning : theme.accent }]}>
-              <Text style={[styles.kicker, { color: next.checkInAt ? theme.warning : theme.accent }]}>
-                {next.checkInAt ? 'VISIT IN PROGRESS' : next.date === todayStr() ? 'NEXT VISIT · TODAY' : 'NEXT VISIT'}
-              </Text>
-              <View style={styles.focusTop}>
-                <Text style={styles.focusTitle} numberOfLines={1}>
-                  {nextLead?.companyName || 'Meeting'}
-                </Text>
-              </View>
-              <View style={styles.meta}>
-                <ClockIcon size={15} color={theme.textMuted} />
-                <Text style={styles.metaText}>{meetingWhen(next)}</Text>
-              </View>
-              {!!address && (
-                <View style={styles.meta}>
-                  <PinIcon size={15} color={theme.textMuted} />
-                  <Text style={styles.metaText} numberOfLines={1}>
-                    {address}
-                  </Text>
-                </View>
-              )}
-              <View style={styles.btns}>
-                <Pressable
-                  onPress={() =>
-                    Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`).catch(() =>
-                      setActionError('No maps app on this phone.'),
-                    )
-                  }
-                  disabled={!address}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.btn, { backgroundColor: theme.primary }, !address && { opacity: 0.4 }, pressed && styles.pressed]}
-                >
-                  <ExternalLinkIcon size={17} color={WHITE} />
-                  <Text style={styles.btnTextOn}>Directions</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => navigation.navigate('LeadMeeting', { meetingId: next.id })}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.btn, styles.btnSoft, pressed && styles.pressed]}
-                >
-                  <Text style={styles.btnTextSoft}>{next.checkInAt ? 'Continue visit' : 'Open visit'}</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : (
-            !!data && (
-              <View style={styles.calm}>
-                <CalendarIcon size={24} color={theme.success} />
-                <Text style={styles.calmText}>No visits scheduled. Open a verified lead to book one.</Text>
-              </View>
-            )
-          )}
-
+          {/* Field day: Start / End Shift, and the way into My Day (visits, unplanned visit). */}
+          <View style={styles.shift}>
+            <ShiftCard showMyDayLink />
+          </View>
 
           <View style={styles.section}>
-            <SectionTitle title="Recent Leads" onViewAll={leads.length > 0 ? () => openGroup('all') : undefined} />
+            <SectionTitle title="Recent Leads" icon="leads" subtitle="Your newest leads" onViewAll={leads.length > 0 ? () => openGroup('all') : undefined} />
             {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={92} radius={radii.lg} style={styles.skeleton} />)}
             {!!data && leads.length === 0 && !error && <CrmEmptyState title="No leads yet" subtitle="Leads you add or are given will appear here." />}
             {leads.slice(0, RECENT_LIMIT).map((lead) => (
@@ -253,7 +146,7 @@ export function SalesExecHome() {
           </View>
 
           <View style={styles.section}>
-            <SectionTitle title="Quick Actions" />
+            <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
             <View style={styles.quickRow}>
               <QuickAction icon={<ClockIcon size={19} color={WHITE} />} label="Follow-ups" tone="warning" count={followUps.length} onPress={() => navigation.navigate('Tasks')} />
               <QuickAction icon={<CalendarIcon size={19} color={WHITE} />} label="Meetings" tone="accent" onPress={() => navigation.navigate('LeadMeetings')} />
@@ -274,57 +167,82 @@ export function SalesExecHome() {
 export function SalesManagerHome() {
   const { navigation, band, actionError } = useHomeBasics();
   const { styles, theme } = useCrmStyles(factory);
+  const { myIdNum } = useMe();
+  const { user } = useAuth();
+  // The Managing Director keeps their own title; everyone else (the Personal Assistant included,
+  // whose role is shown as "Sales Manager") reads "Sales Manager".
+  const role = user?.role === 'Managing Director' ? user.role : 'Sales Manager';
 
   const loader = useCallback(async () => {
-    const [leads, tasks, visits, unread] = await Promise.all([
+    const [leads, visits, team, targets, unread] = await Promise.all([
       api.listLeads(),
-      api.myTasksToday().catch(() => [] as LeadTask[]),
       api.teamVisits(todayStr()).catch(() => [] as api.TeamVisit[]),
+      loadTeam(myIdNum),
+      api.listTargets().catch(() => [] as api.SalesTarget[]),
       getUnreadNotificationCount().catch(() => 0),
     ]);
-    return { leads, tasks, visits, unread };
-  }, []);
-  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your leads.');
+    // The team as on the Team report: the sales team, plus anyone whose target this viewer sets
+    // (the Personal Assistant, for the Managing Director).
+    const listed = new Set(team.map((p) => Number(p.id)));
+    for (const t of targets) {
+      if (t.canSet && t.userId !== myIdNum && !listed.has(t.userId)) {
+        team.push({ id: t.userId, name: t.name, role: t.role });
+        listed.add(t.userId);
+      }
+    }
+    const todays = visits.filter((v) => v.status !== 'CANCELLED');
+    const byId = new Map(targets.map((t) => [t.userId, t]));
+    const pct = (t: api.SalesTarget | null) => (t?.target ? targetPercent(t) ?? 0 : -1);
+    const people = team
+      .map((p) => ({
+        id: Number(p.id),
+        name: p.name,
+        role: p.role,
+        target: byId.get(Number(p.id)) ?? null,
+        visitsToday: todays.filter((v) => String(v.salesEmployeeId) === String(p.id)).length,
+      }))
+      // Ranked by the amount they converted this month; equal amounts by % of target, then by name.
+      .sort((a, b) => (b.target?.achieved ?? 0) - (a.target?.achieved ?? 0) || pct(b.target) - pct(a.target) || a.name.localeCompare(b.name));
+    let place = 0;
+    // A medal only for someone who has converted something this month.
+    const ranked: TeamPerson[] = people.map((p) => ({ ...p, rank: (p.target?.achieved ?? 0) > 0 ? (place += 1) : null }));
+    const summary = {
+      month: targets[0]?.month,
+      target: people.reduce((s, p) => s + (p.target?.target ?? 0), 0),
+      achieved: people.reduce((s, p) => s + (p.target?.achieved ?? 0), 0),
+      converted: people.reduce((s, p) => s + (p.target?.converted ?? 0), 0),
+      visitsToday: todays.length,
+    };
+    const members = people.map((p) => ({ id: p.id, name: p.name }));
+    return { leads, visits: todays, people: ranked, summary, members, unread };
+  }, [myIdNum]);
+  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your team.');
 
   const leads = useMemo(() => data?.leads ?? [], [data]);
   const counts = useMemo(() => countByGroup(leads), [leads]);
-  const visitStats = useMemo(() => {
-    const v = (data?.visits ?? []).filter((x) => x.status !== 'CANCELLED');
-    const now = new Date();
-    let done = 0;
-    let live = 0;
-    let missed = 0;
-    for (const x of v) {
-      if (x.status === 'COMPLETED' || x.checkOutAt) done += 1;
-      else if (x.checkInAt) live += 1;
-      else {
-        const [y, m, d] = x.date.split('-').map(Number);
-        const [hh, mm] = x.time.split(':').map(Number);
-        if (new Date(y, m - 1, d, hh, mm || 0) < now) missed += 1;
-      }
-    }
-    return { total: v.length, done, live, missed };
-  }, [data]);
   const openGroup = (group: StageGroup) => navigation.navigate('Leads', { group, at: Date.now() });
+  const openVisits = () => navigation.navigate('LeadTeamVisits');
 
   return (
     <View style={styles.screen}>
       <LeadWash />
       <ScrollView
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} progressViewOffset={40} />}
       >
-        <HomeBand {...band} role="Sales Manager" alerts={data?.unread ?? 0} />
+        <HomeBand {...band} role={role} alerts={data?.unread ?? 0} />
 
-        <View style={styles.tiles}>
-          {loading && !data ? (
-            [0, 1, 2].map((i) => <CrmSkeleton key={i} height={128} radius={22} style={styles.flex1} />)
+        {/* The team's month - the same numbers as Team performance; opens it */}
+        <View style={styles.pulse}>
+          {data ? (
+            <TeamPulseCard
+              {...data.summary}
+              people={data.people.length}
+              onPress={() => navigation.navigate('LeadPerformance', { team: data.members, name: 'All team' })}
+              onVisits={openVisits}
+            />
           ) : (
-            <>
-              <HomeTile icon={<ClipboardListIcon size={18} color={WHITE} />} value={counts.all} label="Total Leads" tone="info" onPress={() => openGroup('all')} />
-              <HomeTile icon={<CalendarIcon size={18} color={WHITE} />} value={counts.meeting} label="Meetings" tone="accent" onPress={() => openGroup('meeting')} />
-              <HomeTile icon={<CheckCircleIcon size={18} color={WHITE} />} value={counts.won} label="Converted" tone="success" onPress={() => openGroup('won')} />
-            </>
+            <TeamPulseSkeleton />
           )}
         </View>
 
@@ -332,46 +250,28 @@ export function SalesManagerHome() {
           <CrmErrorBanner message={error} onRetry={reload} />
           <CrmErrorBanner message={actionError} />
 
+          {/* Each person's progress - opens their performance */}
+          <View style={styles.firstSection}>
+            <SectionTitle title="My team" icon="leads" subtitle="This month, best first" onViewAll={() => navigation.navigate('LeadTeam')} />
+            {loading && !data ? (
+              <CrmSkeleton height={190} radius={radii.xl} />
+            ) : data && data.people.length > 0 ? (
+              <TeamPeopleRow people={data.people} onOpen={(p) => navigation.navigate('LeadPerformance', { employeeId: p.id, name: p.name })} />
+            ) : (
+              !!data && <CrmEmptyState title="No team members" subtitle="People who work leads will be listed here." />
+            )}
+          </View>
+
           {/* Today's team visits at a glance */}
           <View style={styles.section}>
-            <SectionTitle title="Team visits today" />
-            <Pressable onPress={() => navigation.navigate('LeadTeamVisits')} accessibilityRole="button" style={({ pressed }) => [styles.strip, pressed && styles.pressed]}>
-              <View style={styles.stripCell}>
-                <Text style={[styles.stripValue, { color: theme.textPrimary }]}>{data ? visitStats.total : '-'}</Text>
-                <Text style={styles.stripLabel}>Visits</Text>
-              </View>
-              <View style={styles.stripCell}>
-                <Text style={[styles.stripValue, { color: theme.success }]}>{data ? visitStats.done : '-'}</Text>
-                <Text style={styles.stripLabel}>Done</Text>
-              </View>
-              <View style={styles.stripCell}>
-                <Text style={[styles.stripValue, { color: theme.warning }]}>{data ? visitStats.live : '-'}</Text>
-                <Text style={styles.stripLabel}>Ongoing</Text>
-              </View>
-              <View style={styles.stripCell}>
-                <Text style={[styles.stripValue, { color: theme.danger }]}>{data ? visitStats.missed : '-'}</Text>
-                <Text style={styles.stripLabel}>Not started</Text>
-              </View>
-              <View style={styles.stripGo}>
-                <ChevronRightIcon size={18} color={theme.textMuted} />
-              </View>
-            </Pressable>
-          </View>
-
-
-          <View style={styles.section}>
-            <SectionTitle title="Recent Leads" onViewAll={leads.length > 0 ? () => openGroup('all') : undefined} />
-            {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={92} radius={radii.lg} style={styles.skeleton} />)}
-            {!!data && leads.length === 0 && !error && <CrmEmptyState title="No leads yet" subtitle="Verified leads will appear here." />}
-            {leads.slice(0, RECENT_LIMIT).map((lead) => (
-              <LeadRow key={lead.id} lead={lead} onPress={() => navigation.navigate('LeadDetail', { leadId: lead.id })} />
-            ))}
+            <SectionTitle title="Team visits today" icon="visits" subtitle="Who is out on visits right now" />
+            <TeamVisitsTimeline visits={data ? data.visits : null} onPress={openVisits} />
           </View>
 
           <View style={styles.section}>
-            <SectionTitle title="Quick Actions" />
+            <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
             <View style={styles.quickRow}>
-              <QuickAction icon={<PinIcon size={19} color={WHITE} />} label="Team visits" tone="accent" onPress={() => navigation.navigate('LeadTeamVisits')} />
+              <QuickAction icon={<PinIcon size={19} color={WHITE} />} label="Team visits" tone="accent" onPress={openVisits} />
               <QuickAction icon={<DocumentIcon size={19} color={WHITE} />} label="Quoted" tone="info" count={counts.quoted} onPress={() => openGroup('quoted')} />
               <QuickAction icon={<UsersIcon size={19} color={WHITE} />} label="Team" tone="success" onPress={() => navigation.navigate('LeadTeam')} />
               <QuickAction icon={<BriefcaseIcon size={19} color={WHITE} />} label="All Leads" tone="warning" count={counts.all} onPress={() => openGroup('all')} />

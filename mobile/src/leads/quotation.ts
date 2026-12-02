@@ -1,7 +1,9 @@
+import { NativeModules } from 'react-native';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { httpClient, ApiError } from '../api/httpClient';
 import { getToken } from '../auth/tokenStorage';
 import { API_BASE_URL } from '../config/env';
+import { proposalFileName } from './proposalName';
 import type { Quotation } from './types';
 
 /**
@@ -18,6 +20,7 @@ type Row = Record<string, unknown>;
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
 export type Billing = 'ONE_TIME' | 'MONTHLY' | 'YEARLY';
+export type ContractType = 'ONE_TIME' | 'AMC';
 export type TreatmentRow = { defense_area: string; material_used: string; treatment_area: string; frequency: string };
 export type MasterService = { id: string; name: string; treatments: TreatmentRow[]; prices: { plan_id: string; price: number }[] };
 export type MasterPlan = { id: string; name: string; billing: Billing; visits_per_month: number | null; sort_order: number };
@@ -29,11 +32,22 @@ export type QuotationContent = {
   customer: { name: string; address: string; attention: string; phone: string };
   subject: string;
   revised: boolean;
+  /** The date printed at the top of the PDF, 'YYYY-MM-DD' - chosen in the builder (older quotations: none). */
+  quotationDate?: string;
   validDays: number;
   contractMonths: number;
+  /** One-time / fixed number of services: the PDF prints contractPeriodText instead of the months. */
+  oneTimeService?: boolean;
+  contractPeriodText?: string;
   discount: number;
   services: { name: string; plan: string; billing: Billing; price: number | null; rows: TreatmentRow[] }[];
   pricing: { mode: 'PER_SERVICE' } | { mode: 'PACKAGE'; amount: number; billing: Billing; planLabel: string; description: string };
+  /** Optional price table in the client's format (headings first, total row last). */
+  priceTable: { rows: string[][]; title?: string; widths?: number[] | null } | null;
+  /** The price is for one outlet. */
+  perOutlet: boolean;
+  /** One-time or AMC - on older quotations only (it is asked at Convert to customer now). */
+  contractType?: ContractType | null;
   valueAdded: string[];
   terms: string[];
 };
@@ -67,9 +81,25 @@ export async function getQuoteMaster(): Promise<QuoteMaster> {
   };
 }
 
-/** POST /leads/:id/quotations/generate - numbers and saves it; the lead moves to Quotation sent. */
-export async function generateQuotation(leadId: string, content: QuotationContent): Promise<Quotation> {
-  const { data } = await httpClient.post<Row>(`/api/crm/leads/${leadId}/quotations/generate`, content, { timeout: 60000 });
+/** What a saved quotation was made from (GET .../content) - to open it again for Edit / Duplicate. */
+export type SavedQuotationContent = Partial<Omit<QuotationContent, 'priceTable'>> & {
+  priceTable?: { title?: string; header: string[]; body?: string[][]; totalLabel?: string; total?: number; widths?: number[] | null } | null;
+  totals?: { discount?: number };
+};
+
+/** GET /leads/:id/quotations/:quotationId/content */
+export async function getQuotationContent(leadId: string, quotationId: string): Promise<SavedQuotationContent> {
+  const { data } = await httpClient.get<SavedQuotationContent>(`/api/crm/leads/${leadId}/quotations/${quotationId}/content`);
+  return data;
+}
+
+/**
+ * POST /leads/:id/quotations/generate - numbers and saves it; the lead moves to Quotation sent.
+ * `replacesQuotationId` (an edit): that quotation is marked Cancelled, replaced by this one.
+ */
+export async function generateQuotation(leadId: string, content: QuotationContent, replacesQuotationId?: string): Promise<Quotation> {
+  const body = replacesQuotationId ? { ...content, replacesQuotationId } : content;
+  const { data } = await httpClient.post<Row>(`/api/crm/leads/${leadId}/quotations/generate`, body, { timeout: 60000 });
   return {
     id: str(data.id),
     number: str(data.quotation_number),
@@ -77,15 +107,43 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     status: str(data.status),
     sentAt: data.sent_at ? str(data.sent_at) : null,
     hasPdf: !!data.pdf_object_key,
+    contractType: content.contractType ?? null,
+    clientName: content.customer.name,
+    fileName: proposalFileName(content.customer.name),
+    hasContent: true,
+    createdBy: str(data.created_by),
   };
 }
 
-const safeName = (s: string) => s.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'Quotation';
+// A file name that is safe on the phone, always ending in .pdf.
+const safePdfName = (s: string) => `${(s || 'Quotation').replace(/\.pdf$/i, '').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Quotation'}.pdf`;
 
 /** Fetches a PDF with the session token into the app cache; returns the file path. */
+// Each PDF goes into a folder of its own (cache/quote-pdf/<time>/<name>.pdf): the phone's PDF viewer
+// remembers a file by its path, so writing a new preview over the same path showed the old one again.
+const PDF_DIR = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/quote-pdf`;
+
+/**
+ * A fresh folder for the next PDF. Folders older than 10 minutes are cleared out (newer ones are
+ * kept: an app the PDF was just shared to may still be reading it).
+ */
+async function freshPdfFolder(): Promise<string> {
+  const fs = ReactNativeBlobUtil.fs;
+  if (await fs.exists(PDF_DIR)) {
+    const old = await fs.ls(PDF_DIR).catch(() => [] as string[]);
+    const cutoff = Date.now() - 10 * 60 * 1000;
+    await Promise.all(old.filter((name) => Number(name) < cutoff).map((name) => fs.unlink(`${PDF_DIR}/${name}`).catch(() => undefined)));
+  } else {
+    await fs.mkdir(PDF_DIR).catch(() => undefined);
+  }
+  const folder = `${PDF_DIR}/${Date.now()}`;
+  await fs.mkdir(folder).catch(() => undefined);
+  return folder;
+}
+
 async function fetchPdf(method: 'GET' | 'POST', path: string, fileName: string, body?: unknown): Promise<string> {
   const token = await getToken();
-  const target = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${fileName}`;
+  const target = `${await freshPdfFolder()}/${fileName}`;
   const res = await ReactNativeBlobUtil.config({ path: target, overwrite: true, timeout: 60000 }).fetch(
     method,
     `${API_BASE_URL}${path}`,
@@ -108,13 +166,17 @@ async function fetchPdf(method: 'GET' | 'POST', path: string, fileName: string, 
   return target;
 }
 
-/** The quotation as a PDF (not saved, no number yet) - for Preview. */
+/** The quotation as a PDF (not saved, no number yet) - for Preview. Named CLIENTNAME_PROPOSAL_YEAR.pdf. */
 export const previewQuotationPdf = (leadId: string, content: QuotationContent) =>
-  fetchPdf('POST', `/api/crm/leads/${leadId}/quotations/preview`, `Quotation-${safeName(content.customer.name)}.pdf`, content);
+  fetchPdf('POST', `/api/crm/leads/${leadId}/quotations/preview`, proposalFileName(content.customer.name), content);
 
-/** A saved quotation's PDF. */
-export const savedQuotationPdf = (leadId: string, quotationId: string, number: string) =>
-  fetchPdf('GET', `/api/crm/leads/${leadId}/quotations/${quotationId}/pdf`, `${safeName(number || 'Quotation')}.pdf`);
+/** A saved quotation's PDF, under its file name (CLIENTNAME_PROPOSAL_YEAR.pdf). */
+export const savedQuotationPdf = (leadId: string, quotationId: string, fileName: string) =>
+  fetchPdf('GET', `/api/crm/leads/${leadId}/quotations/${quotationId}/pdf`, safePdfName(fileName));
+
+/** A service agreement's PDF (or its signed copy), downloaded to the app's cache; returns its path. */
+export const savedAgreementPdf = (leadId: string, agreementId: string, fileName: string, signed = false) =>
+  fetchPdf('GET', `/api/crm/leads/${leadId}/agreements/${agreementId}/${signed ? 'signed' : 'pdf'}`, safePdfName(fileName));
 
 /** Opens a PDF file in the phone's PDF viewer (it has its own Share button). */
 export async function openPdf(path: string): Promise<void> {
@@ -122,6 +184,73 @@ export async function openPdf(path: string): Promise<void> {
   // and Android refuses it. Android still asks which app to use when more than one can open PDFs.
   const opened = await ReactNativeBlobUtil.android.actionViewIntent(path, 'application/pdf');
   if (opened === false) throw new ApiError('No app on this phone can open PDF files. Install a PDF viewer or use Save to Downloads.');
+}
+
+// Android's own share sheet for a file (android/.../filesharer/FileSharerModule.kt).
+const { FileSharer } = NativeModules as {
+  FileSharer?: {
+    share(path: string, mimeType: string, title: string, message: string | null): Promise<boolean>;
+    email?(paths: string[], to: string | null, subject: string, body: string): Promise<boolean>;
+  };
+};
+
+// The company profile that goes with the proposal email. It is a public file on the website
+// (frontend/public/BestServe_Company_Profile.pdf), downloaded once and kept on the phone for a week,
+// so the 13 MB file is not inside the app.
+const PROFILE_URL = 'https://bestserve.co.in/BestServe_Company_Profile.pdf';
+const PROFILE_PATH = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/company-profile/BestServe_Company_Profile.pdf`;
+const PROFILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The company profile PDF on the phone (downloaded when missing or a week old); returns its path. */
+export async function companyProfilePdf(): Promise<string> {
+  const fs = ReactNativeBlobUtil.fs;
+  const stat = (await fs.exists(PROFILE_PATH)) ? await fs.stat(PROFILE_PATH).catch(() => null) : null;
+  if (stat && Number(stat.size) > 0 && Date.now() - Number(stat.lastModified) < PROFILE_MAX_AGE_MS) return PROFILE_PATH;
+  const part = `${PROFILE_PATH}.part`;
+  const res = await ReactNativeBlobUtil.config({ path: part, overwrite: true, timeout: 120000 }).fetch('GET', PROFILE_URL);
+  const info = res.info();
+  const type = String(info.headers['Content-Type'] ?? info.headers['content-type'] ?? '');
+  // A missing file comes back as the website's page, not a PDF.
+  if (info.status !== 200 || !type.includes('pdf')) {
+    await fs.unlink(part).catch(() => undefined);
+    if (stat) return PROFILE_PATH; // an older copy is better than none
+    throw new ApiError('Could not download the company profile.');
+  }
+  await fs.unlink(PROFILE_PATH).catch(() => undefined);
+  await fs.mv(part, PROFILE_PATH);
+  return PROFILE_PATH;
+}
+
+/** Opens an email app (Gmail...) with the files attached and the to / subject / body filled in. */
+export async function emailFiles(paths: string[], email: { to: string; subject: string; body: string }): Promise<void> {
+  if (!FileSharer?.email) throw new ApiError('Email needs the latest version of the app. Use Share instead.');
+  try {
+    await FileSharer.email(paths, email.to || null, email.subject, email.body);
+  } catch (err) {
+    const msg = (err as { message?: string })?.message;
+    throw new ApiError(msg || 'Could not open the email app.');
+  }
+}
+
+/** A Word document's file type (the quotation's Word copy is a .doc). */
+export const WORD_MIME = 'application/msword';
+
+/** Opens any file in an app that can show it (Word / WPS for a .doc). */
+export async function openFile(path: string, mimeType: string, noAppMessage: string): Promise<void> {
+  const opened = await ReactNativeBlobUtil.android.actionViewIntent(path, mimeType);
+  if (opened === false) throw new ApiError(noAppMessage);
+}
+
+/** Shares any file through the phone's share sheet. */
+export async function shareFile(path: string, mimeType: string, title: string, message?: string): Promise<void> {
+  if (!FileSharer) throw new ApiError('Sharing needs the latest version of the app.');
+  await FileSharer.share(path, mimeType, title, message || null);
+}
+
+/** Shares a PDF through the phone's share sheet (WhatsApp, Gmail, Bluetooth...), with a short message. */
+export async function sharePdf(path: string, message?: string): Promise<void> {
+  if (!FileSharer) throw new ApiError('Sharing needs the latest version of the app. Use Save to Downloads instead.');
+  await FileSharer.share(path, 'application/pdf', 'Share quotation', message || null);
 }
 
 /** Copies a PDF into Downloads/BestServe, where WhatsApp and email can attach it. */

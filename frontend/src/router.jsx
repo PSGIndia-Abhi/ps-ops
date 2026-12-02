@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import AdminLayout from "./layouts/AdminLayout";
 import AdminDashboard from "./pages/AdminDashboard";
@@ -18,8 +19,22 @@ import Terms from "./pages/terms";
 import ProtectedRoute from "./auth/ProtectedRoute";
 import SupervisorLayout from "./layouts/SupervisorLayout";
 import TechnicianLayout from "./layouts/TechnicianLayout";
-import ClientDashboard from "./pages/ClientDashboard";
-import ClientLayout from "./layouts/ClientLayout";
+import ClientPortalLayout from "./clientPortal/ClientPortalLayout";
+import PortalDashboard from "./clientPortal/PortalDashboard";
+import PortalOutlets from "./clientPortal/PortalOutlets";
+import PortalOutletDetail from "./clientPortal/PortalOutletDetail";
+import PortalJobs from "./clientPortal/PortalJobs";
+import PortalJobDetail from "./clientPortal/PortalJobDetail";
+import PortalComplaints from "./clientPortal/PortalComplaints";
+import PortalComplaintDetail from "./clientPortal/PortalComplaintDetail";
+import PortalDocuments from "./clientPortal/PortalDocuments";
+import PortalAudits from "./clientPortal/PortalAudits";
+import PortalPhotos from "./clientPortal/PortalPhotos";
+import PortalRequestService from "./clientPortal/PortalRequestService";
+import PortalRequestSent from "./clientPortal/PortalRequestSent";
+import PortalMyRequests from "./clientPortal/PortalMyRequests";
+import PortalRequestDetail from "./clientPortal/PortalRequestDetail";
+import PortalProfile from "./clientPortal/PortalProfile";
 import AccountantLayout from "./layouts/AccountantLayout";
 import AccountantPlaceholder from "./pages/AccountantPlaceholder";
 import AccountantDashboard from "./pages/accountant/AccountantDashboard";
@@ -38,9 +53,6 @@ import SetTargets from "./pages/accountant/reports/SetTargets";
 import TdsSettings from "./pages/accountant/TdsSettings";
 import FollowUpDetails from "./pages/accountant/FollowUpDetails";
 import CustomerContactsPage from "./pages/accountant/CustomerContactsPage";
-import ClientJobsPage from "./pages/ClientJobsPage";
-import ClientJobUpdates from "./pages/ClientJobUpdates";
-import ClientTickets from "./pages/ClientTickets";
 import ProfilePage from "./pages/ProfilePage";
 import AcceptInvite from "./pages/AcceptInvite";
 import SiteContactsPage from "./pages/SiteContactsPage";
@@ -54,8 +66,16 @@ import AnalysisDataPage from "./pages/AnalysisDataPage";
 import UpcomingCalendarPage from "./pages/UpcomingCalendarPage";
 import AdminUserManagement from "./pages/AdminUserManagement";
 import AdminGroupManagement from "./pages/AdminGroupManagement";
+import ClientAccounts from "./pages/clientAccounts/ClientAccounts";
+import ServiceRequests from "./pages/serviceRequests/ServiceRequests";
+import TechnicianReports from "./pages/reports/TechnicianReports";
+import ReportsHub from "./pages/reports/ReportsHub";
+import RoleReport from "./pages/reports/RoleReport";
+import ServiceCoordinatorReport from "./pages/reports/ServiceCoordinatorReport";
+import FeedbackReport from "./pages/reports/FeedbackReport";
 import AdminUserHierarchy from "./pages/AdminUserHierarchy";
 import AdminDepartments from "./pages/AdminDepartments";
+import AdminUserActivity from "./pages/AdminUserActivity";
 import StaffLayout from "./layouts/StaffLayout";
 // TaskPro (task management) — self-contained module, see pages/taskpro/
 import TaskProLayout from "./pages/taskpro/TaskProLayout";
@@ -66,7 +86,9 @@ import TaskProRequests from "./pages/taskpro/RescheduleRequests";
 import TaskProReports from "./pages/taskpro/TaskReports";
 import TaskProProfile from "./pages/taskpro/TaskProfile";
 import TaskProNotifications from "./pages/taskpro/Notifications";
+import TaskProFeedback from "./pages/taskpro/Feedback";
 import { ACCOUNTANT_PANEL_ROLES, TASKPRO_HOME, TASKPRO_ROLES } from "./pages/taskpro/access";
+import HelpdeskDesk from "./helpdesk/HelpdeskDesk";
 import LeadsLayout from "./pages/leads/LeadsLayout";
 import LeadsHome from "./pages/leads/Home";
 import LeadsList from "./pages/leads/LeadsList";
@@ -74,16 +96,74 @@ import LeadDetail from "./pages/leads/LeadDetail";
 import ResidentialLeads from "./pages/leads/ResidentialLeads";
 import { ResidentialDashboard, ResidentialLeadPage, ResidentialNewLead } from "./pages/leads/residential";
 import { FollowUps, LeadFollowUps, Meetings, Providers, SubmitLead } from "./pages/leads/Pages";
-import LeadsPerformance from "./pages/leads/Performance";
+import LeadsPerformance, { TargetsPage as LeadsTargets } from "./pages/leads/Performance";
 import LeadSources from "./pages/leads/LeadSources";
+import IndustryTypes from "./pages/leads/IndustryTypes";
+import MySignature from "./pages/leads/MySignature";
 import QuoteMaster from "./pages/leads/QuoteMaster";
 import TeamVisits from "./pages/leads/TeamVisits";
+import FieldTracking from "./pages/leads/FieldTracking";
 import LeadReminders from "./pages/leads/Reminders";
 import { LEADS_HOME, LEADS_ROLES } from "./pages/leads/access";
 import StaffHome from "./pages/StaffHome";
 import InvoicesPage from "./pages/InvoicesPage";
 import PaymentsPage from "./pages/PaymentsPage";
 import TasksPage from "./pages/TasksPage";
+import AuditsList from "./pages/audits/AuditsList";
+import AuditDetail from "./pages/audits/AuditDetail";
+// Brigade Executive module — see pages/brigade/
+import BrigadeLayout from "./pages/brigade/BrigadeLayout";
+import BrigadeDashboard from "./pages/brigade/BrigadeDashboard";
+import BrigadeMasters from "./pages/brigade/BrigadeMasters";
+import BrigadeContacts from "./pages/brigade/BrigadeContacts";
+import BrigadeLocations from "./pages/brigade/BrigadeLocations";
+import BrigadeInvoices from "./pages/brigade/BrigadeInvoices";
+import BrigadeBilling from "./pages/brigade/BrigadeBilling";
+import BrigadePos from "./pages/brigade/BrigadePos";
+import BrigadeImport from "./pages/brigade/BrigadeImport";
+import BrigadeNoPo from "./pages/brigade/BrigadeNoPo";
+import BrigadeHome from "./pages/brigade/BrigadeHome";
+// Customer Feedback desk + the customer's form — see pages/feedback/
+import FeedbackLayout from "./pages/feedback/FeedbackLayout";
+import FeedbackCallList from "./pages/feedback/CallList";
+import FeedbackCallPage from "./pages/feedback/CallPage";
+import FeedbackTicketList from "./pages/feedback/TicketList";
+import FeedbackComplaintList from "./pages/feedback/complaints/ComplaintList";
+import FeedbackComplaintPage from "./pages/feedback/complaints/ComplaintPage";
+import FeedbackTicketPage from "./pages/feedback/TicketPage";
+import FeedbackCustomerReport from "./pages/feedback/CustomerReport";
+import FeedbackAlerts from "./pages/feedback/Alerts";
+import FeedbackQuestions from "./pages/feedback/QuestionsMaster";
+import FeedbackIssues from "./pages/feedback/IssuesMaster";
+import FeedbackTicketsShell from "./pages/feedback/FeedbackTicketsShell";
+import FeedbackRequests from "./pages/feedback/NumberRequests";
+import FeedbackSchedule from "./pages/feedback/ScheduleMaster";
+import FeedbackTemplatesSettings from "./pages/feedback/TemplatesSettings";
+import PublicFeedbackForm from "./pages/feedback/PublicFeedbackForm";
+import FeedbackGate from "./pages/feedback/FeedbackGate";
+import { FEEDBACK_HOME } from "./pages/feedback/access";
+// Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/
+// Loaded on demand: the billing pages are a separate download, fetched only when /billing is opened.
+const BillingLayout = lazy(() => import("./pages/billing/BillingLayout"));
+const BillingHome = lazy(() => import("./pages/billing/BillingHome"));
+const BillingBillRun = lazy(() => import("./pages/billing/BillRun"));
+const BillingBeforeGenerate = lazy(() => import("./pages/billing/BeforeGenerate"));
+const BillingDraftInvoices = lazy(() => import("./pages/billing/DraftInvoices"));
+const BillingDraftEditor = lazy(() => import("./pages/billing/DraftEditor"));
+const BillingIssuedInvoices = lazy(() => import("./pages/billing/IssuedInvoices"));
+const BillingInvoiceView = lazy(() => import("./pages/billing/InvoiceView"));
+const BillingSosList = lazy(() => import("./pages/billing/SosList"));
+const BillingSosEntry = lazy(() => import("./pages/billing/SosEntry"));
+const BillingAccountsDashboard = lazy(() => import("./pages/billing/AccountsDashboard"));
+const BillingContracts = lazy(() => import("./pages/billing/Contracts"));
+const BillingContractForm = lazy(() => import("./pages/billing/ContractForm"));
+const BillingNewContract = lazy(() => import("./pages/billing/NewContract"));
+const BillingManualInvoice = lazy(() => import("./pages/billing/ManualInvoice"));
+const BillingInvoiceDescriptions = lazy(() => import("./pages/billing/InvoiceDescriptions"));
+const BillingFrequencies = lazy(() => import("./pages/billing/BillingFrequencies"));
+const BillingPurchaseOrders = lazy(() => import("./pages/billing/PurchaseOrders"));
+const BillingMasters = lazy(() => import("./pages/billing/MastersPage"));
+import { BILLING_HOME, BILLING_ROLES } from "./pages/billing/access";
 
 if (typeof window !== "undefined") {
   window._0xA13H1 = () => {
@@ -115,7 +195,7 @@ const router = createBrowserRouter([
   {
     path: "/admin",
     element: (
-      <ProtectedRoute allowedRoles={["admin", "branch_admin"]}>
+      <ProtectedRoute allowedRoles={["admin", "branch_admin", "admin_assistant"]}>
         <AdminLayout />
       </ProtectedRoute>
     ),
@@ -128,8 +208,17 @@ const router = createBrowserRouter([
       { path: "user-management", element: <AdminUserManagement /> },
       { path: "user-hierarchy", element: <AdminUserHierarchy /> },
       { path: "departments", element: <AdminDepartments /> },
+      { path: "user-activity", element: <AdminUserActivity /> },
       { path: "group-management", element: <AdminGroupManagement /> },
       { path: "companies", element: <AdminCompanies /> },
+      { path: "client-accounts", element: <ClientAccounts /> },
+      { path: "service-requests", element: <ServiceRequests /> },
+      // Reports hub: one card per role; Technician is live, the others are being built.
+      { path: "reports", element: <ReportsHub /> },
+      { path: "reports/technicians", element: <TechnicianReports /> },
+      { path: "reports/service-coordinators", element: <ServiceCoordinatorReport /> },
+      { path: "reports/feedback", element: <FeedbackReport /> },
+      { path: "reports/:role", element: <RoleReport /> },
       { path: "branches", element: <AdminBranches /> },
       { path: "map", element: <MapView /> },
       { path: "jobs/:jobId", element: <JobPage /> },
@@ -139,12 +228,42 @@ const router = createBrowserRouter([
       { path: "invoices", element: <InvoicesPage /> },
       { path: "payments", element: <PaymentsPage /> },
       { path: "tasks", element: <TasksPage /> },
+      { path: "audits", element: <AuditsList /> },
+      { path: "audits/:auditId", element: <AuditDetail /> },
       // Audit Log: admin only (branch admins use this panel too, so it is guarded again here).
       { path: "audit-log", element: <ProtectedRoute allowedRoles={["admin"]}><AdminAuditLog /></ProtectedRoute> },
       { path: "profile", element: <ProfilePage /> },
       { path: "contacts", element: <ContactsPage /> },
       { path: "contacts/:contactId", element: <ContactsPage /> },
       { path: "tracking/history/:technicianId", element: <TrackingHistory /> },
+    ],
+  },
+
+  // -------------------------
+  // BRIGADE EXECUTIVE (protected) — Brigade Group only (scoped by the backend)
+  // -------------------------
+  {
+    path: "/brigade",
+    element: (
+      <ProtectedRoute allowedRoles={["brigade_executive"]}>
+        <BrigadeLayout />
+      </ProtectedRoute>
+    ),
+    children: [
+      // Jobs (same dashboard as admin, limited to Brigade Group by the backend) + Flats view.
+      { index: true, element: <BrigadeDashboard /> },
+      { path: "masters", element: <BrigadeMasters /> },
+      // Master Settings: contacts and locations of the Brigade properties.
+      { path: "masters/contacts", element: <BrigadeContacts /> },
+      { path: "masters/locations", element: <BrigadeLocations /> },
+      { path: "pos", element: <BrigadePos /> },
+      { path: "no-po", element: <BrigadeNoPo /> },
+      { path: "dashboard", element: <BrigadeHome /> },
+      { path: "billing", element: <BrigadeBilling /> },
+      { path: "invoices", element: <BrigadeInvoices /> },
+      { path: "import", element: <BrigadeImport /> },
+      { path: "jobs/:jobId", element: <JobPage /> },
+      { path: "profile", element: <ProfilePage /> },
     ],
   },
 
@@ -166,6 +285,8 @@ const router = createBrowserRouter([
       { path: "bookings", element: <BookingsPage /> },
       { path: "sites/:siteId/contacts", element: <SiteContactsPage /> },
       { path: "tickets", element: <AdminTickets /> },
+      { path: "audits", element: <AuditsList /> },
+      { path: "audits/:auditId", element: <AuditDetail /> },
       { path: "profile", element: <ProfilePage /> },
     ],
   },
@@ -194,15 +315,26 @@ const router = createBrowserRouter([
     path: "/client",
     element: (
       <ProtectedRoute allowedRoles={["client"]}>
-        <ClientLayout />
+        <ClientPortalLayout />
       </ProtectedRoute>
     ),
     children: [
-      { index: true, element: <ClientDashboard /> },
-      { path: "jobs", element: <ClientJobsPage /> },
-      { path: "jobs/:jobId", element: <ClientJobUpdates /> },
-      { path: "tickets", element: <ClientTickets /> },
-      { path: "profile", element: <ProfilePage /> },
+      { index: true, element: <PortalDashboard /> },
+      { path: "outlets", element: <PortalOutlets /> },
+      { path: "outlets/:siteId", element: <PortalOutletDetail /> },
+      { path: "jobs", element: <PortalJobs /> },
+      { path: "jobs/:jobId", element: <PortalJobDetail /> },
+      { path: "complaints", element: <PortalComplaints /> },
+      { path: "complaints/:complaintId", element: <PortalComplaintDetail /> },
+      { path: "tickets", element: <Navigate to="/client/complaints" replace /> },
+      { path: "documents", element: <PortalDocuments /> },
+      { path: "audits", element: <PortalAudits /> },
+      { path: "photos", element: <PortalPhotos /> },
+      { path: "request-service", element: <PortalRequestService /> },
+      { path: "request-service/sent", element: <PortalRequestSent /> },
+      { path: "requests", element: <PortalMyRequests /> },
+      { path: "requests/:requestId", element: <PortalRequestDetail /> },
+      { path: "profile", element: <PortalProfile /> },
     ],
   },
 
@@ -287,14 +419,27 @@ const router = createBrowserRouter([
       { path: "submit", element: <SubmitLead /> },
       { path: "all", element: <LeadsList /> },
       { path: "team-visits", element: <TeamVisits /> },
+      { path: "field-tracking", element: <FieldTracking /> },
       { path: "reminders", element: <LeadReminders /> },
       { path: "follow-ups", element: <FollowUps /> },
       { path: "follow-ups/lead/:id", element: <LeadFollowUps /> },
       { path: "meetings", element: <Meetings /> },
       { path: "providers", element: <Providers /> },
       { path: "performance", element: <LeadsPerformance /> },
+      { path: "targets", element: <LeadsTargets /> },
       { path: "sources", element: <LeadSources /> },
+      { path: "industry-types", element: <IndustryTypes /> },
+      { path: "my-signature", element: <MySignature /> },
       { path: "quote-master", element: <QuoteMaster /> },
+      // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
+      {
+        path: "tickets",
+        element: <FeedbackTicketsShell base={`${LEADS_HOME}/tickets`} />,
+        children: [
+          { index: true, element: <FeedbackTicketList /> },
+          { path: ":id", element: <FeedbackTicketPage /> },
+        ],
+      },
       // Residential (home-service) leads: the sales executive's and sales manager's second area.
       {
         path: "residential",
@@ -331,7 +476,107 @@ const router = createBrowserRouter([
       { path: "reports", element: <TaskProReports /> },
       { path: "profile", element: <TaskProProfile /> },
       { path: "notifications", element: <TaskProNotifications /> },
+      // Helpdesk desk for the technical team (the page and the server check the role).
+      { path: "helpdesk", element: <HelpdeskDesk /> },
+      { path: "helpdesk/:id", element: <HelpdeskDesk /> },
+      // The Managing Director's private feedback on their team (the page and the server check the role).
+      { path: "feedback", element: <TaskProFeedback /> },
+      // Customer Feedback tickets for a department's team (e.g. Accounts) and assigned people.
+      {
+        path: "tickets",
+        element: <FeedbackTicketsShell base={`${TASKPRO_HOME}/tickets`} />,
+        children: [
+          { index: true, element: <FeedbackTicketList /> },
+          { path: ":id", element: <FeedbackTicketPage /> },
+        ],
+      },
     ],
+  },
+
+  // BILLING — Invoice Generation: service plans and tracker, bill run, drafts, issued invoices,
+  // contracts, POs, billing customers. The menu follows GET /api/billing/me (the API checks every call).
+  // -------------------------
+  {
+    path: BILLING_HOME,
+    element: (
+      <ProtectedRoute allowedRoles={BILLING_ROLES}>
+        <Suspense fallback={null}>
+          <BillingLayout />
+        </Suspense>
+      </ProtectedRoute>
+    ),
+    children: [
+      { index: true, element: <BillingHome /> },
+      // Service Coordinator: the monthly SOS (Accounts read it too). The old coordinator dashboard is gone.
+      { path: "coordinator", element: <Navigate to="/billing/sos" replace /> },
+      // Accounts: the billing dashboard (one-click generate / issue / download, late alerts).
+      { path: "dashboard", element: <BillingAccountsDashboard /> },
+      { path: "sos", element: <BillingSosList /> },
+      // Service Coordinator: their own report (SOS, service start / stop) with Excel download.
+      { path: "my-report", element: <ServiceCoordinatorReport mine /> },
+      { path: "sos/:companyId", element: <BillingSosEntry /> },
+      // Old Service Tracker / Service Plans pages: replaced by the monthly SOS.
+      { path: "tracker", element: <Navigate to="/billing/sos" replace /> },
+      { path: "run", element: <BillingBillRun /> },
+      { path: "run/generate", element: <BillingBeforeGenerate /> },
+      { path: "drafts", element: <BillingDraftInvoices /> },
+      // Generate Invoice (manual): an extra bill from the contract's prices, issued at once.
+      { path: "generate", element: <BillingManualInvoice /> },
+      // Brigade invoices for Accounts: the Brigade Billing screens (POs -> completed services -> generate).
+      { path: "brigade", element: <BrigadeBilling inBilling /> },
+      { path: "drafts/manual", element: <Navigate to="/billing/generate" replace /> },
+      { path: "drafts/:id", element: <BillingDraftEditor /> },
+      { path: "invoices", element: <BillingIssuedInvoices /> },
+      // One issued invoice: details, money (payments, TDS), prints / shares, actions.
+      { path: "invoices/:id", element: <BillingInvoiceView /> },
+      { path: "plans", element: <Navigate to="/billing/sos" replace /> },
+      { path: "contracts", element: <BillingContracts /> },
+      // A new contract is made step by step (customer, terms, PO, services, review); an existing one is edited on ContractForm.
+      { path: "contracts/new", element: <BillingNewContract /> },
+      { path: "contracts/:id", element: <BillingContractForm /> },
+      { path: "pos", element: <BillingPurchaseOrders /> },
+      // The old Customers pages: Bill To, print copies and email now live on the contract (Masters > Contracts).
+      { path: "customers", element: <Navigate to="/billing/contracts" replace /> },
+      { path: "customers/:companyId", element: <Navigate to="/billing/contracts" replace /> },
+      // Masters: one page of cards (Contracts, POs, Invoice Descriptions, Billing Frequencies).
+      { path: "masters", element: <BillingMasters /> },
+      { path: "descriptions", element: <BillingInvoiceDescriptions /> },
+      { path: "frequencies", element: <BillingFrequencies /> },
+    ],
+  },
+
+  // CUSTOMER FEEDBACK — monthly feedback calls, tickets, report and masters. Opened by permission:
+  // any role with a FEEDBACK_* permission (Roles & Permissions); screens per /api/feedback/me.
+  // -------------------------
+  {
+    path: FEEDBACK_HOME,
+    element: (
+      <FeedbackGate>
+        <FeedbackLayout />
+      </FeedbackGate>
+    ),
+    children: [
+      { index: true, element: <FeedbackCallList /> },
+      { path: "calls/:id", element: <FeedbackCallPage /> },
+      { path: "tickets", element: <FeedbackTicketList /> },
+      { path: "tickets/:id", element: <FeedbackTicketPage /> },
+      { path: "complaints", element: <FeedbackComplaintList /> },
+      { path: "complaints/:id", element: <FeedbackComplaintPage /> },
+      { path: "report", element: <FeedbackCustomerReport /> },
+      { path: "alerts", element: <FeedbackAlerts /> },
+      { path: "questions", element: <FeedbackQuestions /> },
+      { path: "issues", element: <FeedbackIssues /> },
+          { path: "schedule", element: <FeedbackSchedule /> },
+      { path: "requests", element: <FeedbackRequests /> },
+      { path: "settings", element: <FeedbackTemplatesSettings /> },
+      // A feedback collector's own report (their calls and tickets) with Excel download.
+      { path: "my-report", element: <FeedbackReport mine /> },
+    ],
+  },
+  // The customer's feedback form from the WhatsApp link — no login, the token is the key.
+  {
+    path: "/feedback/:token",
+    element: <PublicFeedbackForm />,
   },
 
   {

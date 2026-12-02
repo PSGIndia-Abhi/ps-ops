@@ -13,7 +13,9 @@ const { createCompanyForPaidLead } = require("../utils/crmCustomerCompany");
 const {
   nextLeadNumber, logLeadHistory, resolveVisibleUserIds, isOwnLead,
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, findLeadAssignee, assignmentFor,
-  readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices,
+  readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
+  isAllowedIndustryType,
+  leadTemperatures, temperatureFields,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const { notifyUsers } = require("../services/notifications.service");
@@ -54,7 +56,7 @@ const LIST_LIMIT = 500;
 // A commercial lead is a business enquiry: company + address + approximate quote + photos,
 // with no house type / service / plan and no payment. Everything else is a consumer lead.
 const COMMERCIAL_LEAD_SOURCES = ["google", "website", "referral", "social_media", "other"];
-const INDUSTRY_TYPES = ["restaurant", "apartment", "hospital", "it", "qsr", "builder", "other"];
+// Industry type: an active type from the Industry Types master (crm_industry_types) - see isAllowedIndustryType.
 // Services requested: Quotation Master service ids (crm_quote_services) - see resolveLeadServices.
 const MAX_LEAD_PHOTOS = 5;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -191,6 +193,25 @@ router.get("/services", auth, requirePermission("CRM_VIEW_SERVICE_PRICE"), async
 // --------------------
 // LEADS
 // --------------------
+// One-time or AMC for commercial leads (the tag on the app's lead list): chosen at conversion, else
+// the latest standing quotation's choice. Map of lead id -> "ONE_TIME" | "AMC" (leads with neither
+// are left out).
+async function contractTypesFor(leadIds) {
+  if (!leadIds.length) return new Map();
+  const [rows] = await pool.query(
+    `SELECT l.id,
+            COALESCE((SELECT c.contract_type FROM crm_lead_conversions c WHERE c.lead_id = l.id),
+              (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType'))
+                 FROM crm_lead_quotations q JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+                WHERE q.lead_id = l.id AND q.status <> 'CANCELLED'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) IN ('ONE_TIME', 'AMC')
+                ORDER BY q.created_at DESC LIMIT 1)) AS contract_type
+       FROM crm_leads l WHERE l.id IN (?)`,
+    [leadIds]
+  );
+  return new Map(rows.filter((r) => r.contract_type === "ONE_TIME" || r.contract_type === "AMC").map((r) => [r.id, r.contract_type]));
+}
+
 // GET /api/crm/leads -> newest first (capped)
 // Consumer leads only unless ?lead_type=commercial or ?lead_type=all is sent, so app versions
 // from before commercial leads existed keep getting exactly the list they always got.
@@ -226,7 +247,9 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
         `${LEAD_WITH_CREATOR_SQL} WHERE ${where.join(" AND ")} ORDER BY l.created_at DESC LIMIT ${LIST_LIMIT}`,
         params
       );
-      return res.json(rows.map(toLead));
+      const kinds = await contractTypesFor(rows.map((r) => r.id));
+      const temps = await leadTemperatures(pool, rows.map((r) => r.id)); // Hot / Warm / Cold
+      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, ...temperatureFields(temps, r.id) })));
     }
 
     const where = [];
@@ -263,6 +286,9 @@ router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, r
         return res.status(404).json({ error: "Lead not found" });
       }
       if (await isHiddenSalesOwnLead(pool, req, row)) return res.status(404).json({ error: "Lead not found" });
+      const kinds = await contractTypesFor([row.id]);
+      const temps = await leadTemperatures(pool, [row.id]); // Hot / Warm / Cold
+      return res.json({ ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id) });
     } else if (!canViewAllLeads(req) && Number(row.created_by_user_id) !== Number(req.user.id)) {
       return res.status(404).json({ error: "Lead not found" });
     }
@@ -441,7 +467,7 @@ async function readCommercialFields(body, lead) {
 
   if (companyName.length < 2) return { error: "Company / business name is required" };
   if (companyName.length > 150) return { error: "Company / business name is too long (max 150)" };
-  if (industryType !== null && !INDUSTRY_TYPES.includes(industryType)) return { error: "Invalid industry type" };
+  if (!(await isAllowedIndustryType(pool, industryType, lead.currentIndustryType ?? null))) return { error: "Invalid industry type" };
   if (designation.length > 100) return { error: "Designation is too long (max 100)" };
   const picked = await resolveLeadServices(pool, body.services_requested);
   if (picked.error) return { error: picked.error };
@@ -473,6 +499,27 @@ async function readCommercialFields(body, lead) {
   };
 }
 
+// The lead date: the Managing Director, Personal Assistant, sales manager and admin may give a new
+// commercial lead an earlier date (leads that came in before the app was in use), so date filters
+// and reports put it in the right month. Never in the future; not given or today = now, as before.
+// A chosen date is stored at noon, so it never slips into the day before.
+const LEAD_DATE_ROLES = ["admin", "sales_manager", "Managing Director", "Personal Assistant"];
+const istToday = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+/** -> { date: "YYYY-MM-DD" | null } or { error, status }. */
+function readLeadDate(req) {
+  const value = req.body?.lead_date;
+  if (value === undefined || value === null || value === "") return { date: null };
+  const ymd = String(value).slice(0, 10);
+  if (!isValidDate(ymd)) return { error: "Enter a valid lead date", status: 400 };
+  if (ymd > istToday()) return { error: "The lead date cannot be in the future", status: 400 };
+  if (ymd === istToday()) return { date: null };
+  if (!LEAD_DATE_ROLES.includes(req.user.role)) {
+    return { error: "Only the Managing Director, Personal Assistant or a sales manager can choose the lead date", status: 403 };
+  }
+  return { date: ymd };
+}
+
 async function createCommercialLead(req, res, lead) {
   let read;
   try {
@@ -486,6 +533,8 @@ async function createCommercialLead(req, res, lead) {
     read.values;
   const competitor = readCompetitor(req.body || {});
   if (competitor.error) return res.status(400).json({ error: competitor.error });
+  const leadDate = readLeadDate(req);
+  if (leadDate.error) return res.status(leadDate.status).json({ error: leadDate.error });
 
   // The sales manager (MANAGE_LEADS) / admin may give the new lead to someone straight away:
   // `assign_to` = a sales executive, a telecaller, or themselves (see assignmentFor).
@@ -570,6 +619,11 @@ async function createCommercialLead(req, res, lead) {
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, id]);
       }
       await logLeadHistory(conn, id, "CREATE", { note: `Submitted by user #${req.user.id}`, changedBy: req.user.id });
+      if (leadDate.date) {
+        await conn.query("UPDATE crm_leads SET created_at = ? WHERE id = ?", [`${leadDate.date} 12:00:00`, id]);
+        const pretty = new Date(`${leadDate.date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+        await logLeadHistory(conn, id, "LEAD_DATE_SET", { note: `Lead date set to ${pretty} (entered today)`, changedBy: req.user.id });
+      }
       if (assignee) {
         const who = assignee.id === Number(req.user.id) ? "themselves" : `${assignee.name}${startTelecaller ? " (telecaller)" : ""}`;
         await logLeadHistory(conn, id, "ASSIGNED", { note: `Assigned to ${who}`.slice(0, 500), changedBy: req.user.id });
@@ -657,7 +711,7 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
       if (existing.lead_status === "converted" || ["WON", "CONVERTED"].includes(existing.pipeline_stage)) {
         return res.status(400).json({ error: "A converted lead cannot be edited" });
       }
-      const read = await readCommercialFields(body, { location, referenceBy, amount, leadStatus });
+      const read = await readCommercialFields(body, { location, referenceBy, amount, leadStatus, currentIndustryType: existing.industry_type });
       if (read.error) return res.status(400).json({ error: read.error });
       const v = read.values;
 

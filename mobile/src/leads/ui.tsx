@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -16,19 +16,22 @@ import {
   CloseIcon,
   DocumentIcon,
   PhoneIcon,
-  PersonIcon,
   PinIcon,
   SparkleIcon,
+  SunIcon,
   TagIcon,
   UsersIcon,
 } from '../components/icons';
+import { GlossyBadge } from '../components/GlossyBadge';
 import { formatINR } from '../crm/format';
 import { useCrmStyles, useCrmTheme, type CrmTheme } from '../crm/theme';
 import { ClipboardListIcon } from '../crm/ui/crmIcons';
 import { StatusBadge, toneColors, type Tone } from '../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime, initials, todayStr } from '../tasks/format';
 import { radii, spacing, typography } from '../theme';
+import { formatDate } from '../utils/date';
 import { leadPersonaForRole, STAGE_META } from './stage';
+import { FlameIcon, SnowIcon, TemperatureChip } from './Temperature';
 import type { LeadPersona, Meeting, PipelineLead, PipelineStage } from './types';
 
 /** Shared building blocks for the lead screens - same look as the CRM and Task apps (CRM theme). */
@@ -241,18 +244,31 @@ export function StageBadge({ stage }: { stage: PipelineStage }) {
 type IconType = React.ComponentType<{ size?: number; color?: string }>;
 
 /** A two-colour diagonal fill for whatever it is placed in (the parent clips it to its own rounded shape). */
-function GradientFill({ from, to }: { from: string; to: string }) {
+export function GradientFill({ from, to }: { from: string; to: string }) {
   const id = useRef(`lead${Math.round(Math.random() * 1e9)}`).current;
+  // The Svg is drawn at the exact size measured from its parent. Percent sizes ("100%") or no size at
+  // all both go wrong on Android: one stops short of the Shift card (a hard edge and a grey box), the
+  // other short of a tall parent such as the Feedback header with status chips.
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const onLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    setSize((s) => (s && s.width === width && s.height === height ? s : { width, height }));
+  }, []);
   return (
-    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-      <Defs>
-        <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <Stop offset="0" stopColor={from} />
-          <Stop offset="1" stopColor={to} />
-        </LinearGradient>
-      </Defs>
-      <Rect x={0} y={0} width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
+    // Until it is measured (the first frame) the plain start colour fills the shape, so nothing flashes.
+    <View style={[StyleSheet.absoluteFill, !size && { backgroundColor: from }]} pointerEvents="none" onLayout={onLayout}>
+      {size && size.width > 0 && size.height > 0 && (
+        <Svg width={size.width} height={size.height}>
+          <Defs>
+            <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0" stopColor={from} />
+              <Stop offset="1" stopColor={to} />
+            </LinearGradient>
+          </Defs>
+          <Rect x={0} y={0} width={size.width} height={size.height} fill={`url(#${id})`} />
+        </Svg>
+      )}
+    </View>
   );
 }
 
@@ -329,6 +345,9 @@ const TILE_ICONS: Record<string, IconType> = {
   'Genuine leads': CheckCircleIcon,
   'Meetings scheduled': CalendarIcon,
   'Visits completed': PinIcon,
+  'Hot leads': FlameIcon,
+  'Warm leads': SunIcon,
+  'Cold leads': SnowIcon,
   'Quotations sent': DocumentIcon,
   'Follow-ups due': ClockIcon,
   Lost: CloseIcon,
@@ -371,73 +390,118 @@ export function LeadAvatar({ name, stage }: { name: string; stage: PipelineStage
 }
 
 const leadRowFactory = (t: CrmTheme) => ({
+  badges: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
   card: {
-    flexDirection: 'row' as const,
     backgroundColor: t.surface,
-    borderRadius: radii.lg,
+    borderRadius: radii.xl,
     borderWidth: 1,
     borderColor: t.border,
-    marginBottom: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm + 2,
+    marginBottom: spacing.sm + 2,
     overflow: 'hidden' as const,
     ...t.cardShadow,
   },
+  cardTagged: { paddingTop: spacing.md + 18 }, // the corner tag sits above the name row
   pressed: { opacity: 0.9 },
-  accent: { width: 4 },
-  body: { flex: 1, paddingVertical: spacing.md, paddingLeft: spacing.md, paddingRight: spacing.sm },
-  top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
-  company: { ...typography.bodyMedium, fontSize: 16, color: t.textPrimary, flex: 1 },
-  amount: { ...typography.bodyMedium, color: t.textPrimary },
-  sub: { ...typography.body, color: t.textSecondary, flex: 1 },
-  bottom: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginTop: spacing.sm },
-  byRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, marginTop: 3 },
-  by: { ...typography.caption, color: t.textMuted, flex: 1 },
-  chevron: { justifyContent: 'center' as const, paddingRight: spacing.sm },
+  // One-time / AMC: a tag on the card's corner (as on Manage lead)
+  tag: {
+    position: 'absolute' as const,
+    top: 0,
+    right: 0,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 5,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 3,
+    borderBottomLeftRadius: radii.md,
+    zIndex: 1,
+  },
+  tagAmc: { backgroundColor: '#ea580c' },
+  tagOnce: { backgroundColor: '#0d9488' },
+  tagDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.85)' },
+  tagText: { fontSize: 10, fontWeight: '800' as const, letterSpacing: 0.8, color: '#fff' },
+  // company initials, name, lead number and date; the amount on the right
+  top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2 },
+  initials: { ...typography.captionMedium, fontSize: 13, fontWeight: '800' as const, color: '#fff' },
+  head: { flex: 1, minWidth: 0 },
+  company: { ...typography.bodyMedium, fontSize: 16, fontWeight: '700' as const, color: t.textPrimary },
+  sub: { ...typography.caption, color: t.textMuted, marginTop: 1 },
+  money: { alignItems: 'flex-end' as const },
+  amount: { ...typography.subtitle, fontWeight: '800' as const, color: t.textPrimary },
+  amountLabel: { ...typography.caption, fontSize: 11, color: t.textMuted },
+  // who added it, and where it stands
+  bottom: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.sm,
+    marginTop: spacing.sm + 2,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: t.border,
+  },
+  by: { flex: 1 },
+  byName: { ...typography.bodyMedium, fontSize: 14, fontWeight: '700' as const, color: t.textSecondary, flex: 1 },
 });
 
 /**
- * One lead in a list, read top to bottom: the company and its quote, who to talk to, then where it
- * stands. The coloured edge is the stage's colour, so a list scans at a glance.
+ * One lead in a list: the company (initials badge in the stage's colour, date added) and its quote,
+ * then who added it and where it stands. One-time / AMC is a tag on the corner.
  */
 export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => void }) {
   const { styles, theme } = useCrmStyles(leadRowFactory);
   const { myId } = useMe();
   const tone = (STAGE_META[lead.stage] ?? { tone: 'neutral' as Tone }).tone;
-  // Someone else's lead says who added it (a sales executive, telecaller or provider).
-  const by = lead.createdByName && lead.createdById !== myId ? lead.createdByName : '';
+  // Who added the lead - "You" for your own (in the app colour), else their name in their own colour.
+  const mineLead = !!lead.createdById && lead.createdById === myId;
+  const byName = mineLead ? 'You' : lead.createdByName || '';
   const company = lead.companyName || lead.contactPerson;
-  const sub = lead.contactPerson && lead.contactPerson !== company ? lead.contactPerson : '';
+  const kind = lead.contractType ?? null;
+  const sub = lead.createdAt ? formatDate(lead.createdAt) : '';
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${company}, ${STAGE_META[lead.stage]?.label ?? lead.stage}, ${formatINR(lead.amount)}`}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+      accessibilityLabel={`${company}, ${STAGE_META[lead.stage]?.label ?? lead.stage}, ${formatINR(lead.amount)}${kind ? `, ${kind === 'AMC' ? 'AMC' : 'one-time'}` : ''}`}
+      style={({ pressed }) => [styles.card, !!kind && styles.cardTagged, pressed && styles.pressed]}
     >
-      <View style={[styles.accent, { backgroundColor: toneColors(theme, tone).fg }]} />
-      <View style={styles.body}>
-        <View style={styles.top}>
+      {!!kind && (
+        <View style={[styles.tag, kind === 'AMC' ? styles.tagAmc : styles.tagOnce]}>
+          <View style={styles.tagDot} />
+          <Text style={styles.tagText}>{kind === 'AMC' ? 'AMC' : 'ONE-TIME'}</Text>
+        </View>
+      )}
+      <View style={styles.top}>
+        <GlossyBadge color={toneColors(theme, tone).fg} size={42} icon={<Text style={styles.initials}>{initials(company || '?')}</Text>} />
+        <View style={styles.head}>
           <Text style={styles.company} numberOfLines={1}>
             {company}
           </Text>
-          <Text style={styles.amount}>{formatINR(lead.amount)}</Text>
-        </View>
-        {!!by && (
-          <View style={styles.byRow}>
-            <PersonIcon size={12} color={theme.textMuted} />
-            <Text style={styles.by} numberOfLines={1}>
-              Added by {by}
+          {!!sub && (
+            <Text style={styles.sub} numberOfLines={1}>
+              {sub}
             </Text>
-          </View>
-        )}
-        <View style={styles.bottom}>
-          <Text style={styles.sub} numberOfLines={1}>
-            {sub}
-          </Text>
-          <StageBadge stage={lead.stage} />
+          )}
+        </View>
+        <View style={styles.money}>
+          <Text style={styles.amount}>{formatINR(lead.amount)}</Text>
+          <Text style={styles.amountLabel}>Approx. quote</Text>
         </View>
       </View>
-      <View style={styles.chevron}>
-        <ChevronRightIcon size={16} color={theme.textMuted} />
+      <View style={styles.bottom}>
+        {byName ? (
+          // who added it: just the name (yours, "You", in the app blue)
+          <Text style={[styles.byName, mineLead && { color: theme.primary }]} numberOfLines={1}>
+            {byName}
+          </Text>
+        ) : (
+          <View style={styles.by} />
+        )}
+        <View style={styles.badges}>
+          <TemperatureChip value={lead.temperature} />
+          <StageBadge stage={lead.stage} />
+        </View>
       </View>
     </Pressable>
   );

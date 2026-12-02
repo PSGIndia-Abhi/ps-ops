@@ -17,12 +17,15 @@ import {
   FiList,
   FiLogOut,
   FiMapPin,
+  FiNavigation,
   FiMenu,
   FiPhoneCall,
   FiPlusCircle,
   FiSearch,
   FiTag,
+  FiEdit3,
   FiThumbsDown,
+  FiTarget,
   FiTrendingUp,
   FiUserCheck,
   FiX,
@@ -38,6 +41,8 @@ import { dayLabel, timeLabel } from "./format";
 import { kindLabel, todayKey } from "./remindersApi";
 import { Avatar, ToastProvider } from "./ui";
 import { useMyReminders } from "./useMyReminders";
+import { TICKET_PERMISSIONS, useFeedbackPermissions, useFeedbackTicketCount } from "../feedback/useHasFeedbackAccess";
+import { useUnseenCounts } from "../feedback/unseenCounts";
 import { ViewerContext, visibleLeads, visibleMeetings } from "./viewer";
 import "./leads.css";
 
@@ -112,7 +117,9 @@ function navFor(persona, counts) {
         { to: `${LEADS_HOME}/all`, label: "My Leads", icon: <FiList />, count: counts.leads },
         { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar />, count: counts.today },
+        { to: `${LEADS_HOME}/targets`, label: "My Target", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "My Performance", icon: <FiTrendingUp /> },
+        { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
       ];
     default:
       return [
@@ -121,9 +128,13 @@ function navFor(persona, counts) {
         { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar /> },
         { to: `${LEADS_HOME}/team-visits`, label: "Team Visits", icon: <FiMapPin /> },
+        { to: `${LEADS_HOME}/field-tracking`, label: "Field Tracking", icon: <FiNavigation /> },
         { to: `${LEADS_HOME}/sources`, label: "Lead Sources", icon: <FiTag /> },
+        { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
         { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
+        { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "Team Report", icon: <FiTrendingUp /> },
+        { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
       ];
   }
 }
@@ -191,6 +202,18 @@ export default function LeadsLayout() {
     () => ({ persona, me: { id: me?.id || "", name: me?.name || "", providerId: me?.providerId, role: persona }, canPick }),
     [persona, me, canPick],
   );
+
+  // Customer Feedback tickets (e.g. a Sales step assigned to this salesperson): a "Tickets" tab here
+  // too. Its number clears once opened; only new ones show after (see unseenCounts).
+  const { permissions: feedbackPerms } = useFeedbackPermissions();
+  const showTickets = persona !== "lead_provider" && feedbackPerms.some((p) => TICKET_PERMISSIONS.includes(p));
+  const ticketCount = useFeedbackTicketCount(showTickets, location.pathname);
+  const { unseen, markSeen } = useUnseenCounts(me?.id ? `${me.id}.leads` : null, { tickets: ticketCount });
+  const onTickets = location.pathname.startsWith(`${LEADS_HOME}/tickets`);
+  const unseenTickets = unseen("tickets");
+  useEffect(() => {
+    if (onTickets && unseenTickets > 0) markSeen("tickets");
+  });
 
   const counts = useMemo(() => {
     const mine = visibleLeads(leads, viewer);
@@ -296,6 +319,7 @@ export default function LeadsLayout() {
   // Lead staff open Task Management from here with the same login (it has its own login for everyone else).
   const nav = [
     ...(residential ? residentialNav() : navFor(persona, counts)),
+    ...(showTickets ? [{ to: `${LEADS_HOME}/tickets`, label: "Tickets", icon: <FiInbox />, count: unseenTickets }] : []),
     ...(persona !== "lead_provider" ? [{ to: `${LEADS_HOME}/reminders`, label: "Reminders", icon: <FiBell /> }] : []),
     ...(LEAD_ROLES.includes(role) || LEAD_MANAGER_ROLES.includes(role) ? [{ to: TASKPRO_HOME, label: "Task Management", icon: <FiCheckSquare /> }] : []),
   ];

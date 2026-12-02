@@ -24,6 +24,7 @@ const visitRoutes = require('./src/routes/visits.routes');
 const clientInviteRoutes = require("./src/routes/clientInvite.routes");
 const inviteAcceptRoutes = require("./src/routes/invite.accept.routes");
 const ticketsRoutes = require("./src/routes/tickets.routes");
+const helpdeskRoutes = require("./src/routes/helpdesk.routes");
 const notificationsRoutes = require("./src/routes/notifications.routes");
 const pushRoutes = require("./src/routes/push.routes");
 const rolesRoutes = require("./src/routes/roles.routes");
@@ -33,6 +34,9 @@ const { startShiftAutoEndCron } = require("./src/jobs/shiftAutoEnd.cron");
 const { startPaymentReminderCron } = require("./src/jobs/paymentReminder.cron");
 const { startLeadReminderCron } = require("./src/jobs/leadReminder.cron");
 const { startTaskReminderCron } = require("./src/jobs/taskReminder.cron");
+const { startAuditQueueCron } = require("./src/jobs/auditQueue.cron");
+const { startUserActivityCleanupCron } = require("./src/jobs/userActivityCleanup.cron");
+const { startFeedbackCron } = require("./src/jobs/feedbackDaily.cron");
 const shiftRoutes = require("./src/routes/shifts.routes");
 const invoicesRoutes = require("./src/routes/invoices.routes");
 const paymentsRoutes = require("./src/routes/payments.routes");
@@ -48,6 +52,7 @@ const crmLeadManagementRoutes = require("./src/routes/crm-lead-management.routes
 const crmLeadMeetingsRoutes = require("./src/routes/crm-lead-meetings.routes");
 const crmLeadFollowupsRoutes = require("./src/routes/crm-lead-followups.routes");
 const crmLeadQuotationsRoutes = require("./src/routes/crm-lead-quotations.routes");
+const crmLeadAgreementsRoutes = require("./src/routes/crm-lead-agreements.routes");
 const crmLeadProviderRoutes = require("./src/routes/crm-lead-provider.routes");
 const crmLeadReportsRoutes = require("./src/routes/crm-lead-reports.routes");
 const crmLeadMobileRoutes = require("./src/routes/crm-lead-mobile.routes");
@@ -55,7 +60,23 @@ const crmLeadWorkspaceRoutes = require("./src/routes/crm-lead-workspace.routes")
 const crmQuoteMasterRoutes = require("./src/routes/crm-quote-master.routes");
 const crmPublicRoutes = require("./src/routes/crm.public.routes");
 const workTasksRoutes = require("./src/routes/work-tasks.routes");
+const employeeFeedbackRoutes = require("./src/routes/employee-feedback.routes");
 const workTaskSeriesRoutes = require("./src/routes/work-task-series.routes");
+const auditsRoutes = require("./src/routes/audits.routes");
+const userActivityRoutes = require("./src/routes/user-activity.routes");
+const salesFieldTrackingRoutes = require("./src/routes/sales-field-tracking.routes");
+const { startSalesShiftAutoEndCron } = require("./src/jobs/salesShiftAutoEnd.cron");
+const { startSalesFieldAlertsCron } = require("./src/jobs/salesFieldAlerts.cron");
+const brigadeRoutes = require("./src/routes/brigade.routes");
+const feedbackRoutes = require("./src/routes/feedback.routes");
+const feedbackPublicRoutes = require("./src/routes/feedback.public.routes");
+const clientAccountsRoutes = require("./src/routes/client-accounts.routes");
+const clientPortalRoutes = require("./src/routes/client-portal.routes");
+const complaintDeskRoutes = require("./src/routes/complaint-desk.routes");
+const serviceRequestsRoutes = require("./src/routes/service-requests.routes");
+const billingRoutes = require("./src/routes/billing.routes");
+const billingPublicRoutes = require("./src/routes/billing.public.routes");
+const { startBillingDailyCron } = require("./src/jobs/billingDaily.cron");
 const { startWorkTaskScheduler } = require("./src/utils/workTaskRecurrence");
 const { connectRedis } = require("./src/utils/redis");
 
@@ -98,6 +119,10 @@ app.use("/api/dashboard", dashboardRoutes);
 app.use(express.json());
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/visits", visitRoutes);
+app.use("/api/reports", require("./src/routes/technician-reports.routes"));
+app.use("/api/reports", require("./src/routes/coordinator-reports.routes"));
+app.use("/api/reports", require("./src/routes/feedback-reports.routes"));
+app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/notifications", notificationsRoutes);
 app.use("/api/push", pushRoutes);
@@ -123,6 +148,7 @@ app.use("/api/crm", crmLeadManagementRoutes);
 app.use("/api/crm", crmLeadMeetingsRoutes);
 app.use("/api/crm", crmLeadFollowupsRoutes);
 app.use("/api/crm", crmLeadQuotationsRoutes);
+app.use("/api/crm", crmLeadAgreementsRoutes);
 app.use("/api/crm", crmLeadProviderRoutes);
 app.use("/api/crm", crmLeadReportsRoutes);
 app.use("/api/crm", crmLeadMobileRoutes);
@@ -131,7 +157,27 @@ app.use("/api/crm", crmQuoteMasterRoutes);
 app.use("/api/public", crmPublicRoutes);
 // Generic Task Management module -- separate from /api/tasks (Accountant module).
 app.use("/api/work-tasks", workTasksRoutes);
+app.use("/api/employee-feedback", employeeFeedbackRoutes);
 app.use("/api/work-task-series", workTaskSeriesRoutes);
+// Admin User Activity report (logins + daily app usage, PDF/Excel export).
+app.use("/api/user-activity", userActivityRoutes);
+// Sales Executive Field Tracking (shift, background GPS, manager's day review).
+app.use("/api/field-tracking", salesFieldTrackingRoutes);
+// Site Audits (supervisor inspections + Option B report)
+app.use("/api/audits", auditsRoutes);
+// Customer Feedback Tickets (feedback_* tables): questions master, tickets, desk.
+app.use("/api/feedback", feedbackRoutes);
+app.use("/api/public/feedback", feedbackPublicRoutes); // customer's form (no login, token in the link)
+// Helpdesk: every user raises support tickets; the technical team answers (helpdesk_* tables).
+app.use("/api/helpdesk", helpdeskRoutes);
+// Client Portal: admin manages company/outlet logins; clients see only their company's data.
+app.use("/api/client-accounts", clientAccountsRoutes);
+app.use("/api/client-portal", clientPortalRoutes);
+app.use("/api/complaint-desk", complaintDeskRoutes);
+app.use("/api/service-requests", serviceRequestsRoutes);
+// Invoice Generation (Billing): service plans, tracker, contracts, POs, bill run, invoices, share.
+app.use("/api/billing", billingRoutes);
+app.use("/api/public/billing", billingPublicRoutes); // shared invoice link (no login, token in the link)
 
 
 
@@ -150,6 +196,12 @@ const PORT = process.env.PORT || 3000;
     startPaymentReminderCron();
     startLeadReminderCron();
     startTaskReminderCron();
+    startSalesShiftAutoEndCron();
+    startSalesFieldAlertsCron();
+    startUserActivityCleanupCron();
+    startAuditQueueCron();
+    startFeedbackCron();
+    startBillingDailyCron();
     startWorkTaskScheduler(pool);
   } catch (err) {
     console.error('MySQL connection failed:', err.message);

@@ -1,18 +1,29 @@
 // The quotation builder: makes a customer quotation for a lead from the quotation master
 // (services with their treatment rows, the price chart and the standard clauses), shows it
 // as a draft PDF, and saves it. Saving numbers it (QT-...), stores the PDF on the lead and
-// moves the lead to Quotation Sent - the same outcome as uploading a PDF.
+// moves the lead to Quotation Sent.
+//
+// It can also open an existing quotation's details (`from`): "duplicate" saves a new quotation
+// from them; "edit" saves a new one that replaces it (the old one is kept, marked Cancelled).
 //
 // The server draws the PDF and checks everything again (utils/crmQuotationDocument.js).
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiSend, FiTrash2, FiX } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSend, FiTrash2, FiX } from "react-icons/fi";
 import { money } from "./format";
-import { generateQuotation, getActiveQuoteMaster, previewQuotation } from "./leadsApi";
+import { generateQuotation, getActiveQuoteMaster, getQuotationContent, previewQuotation, proposalFileName } from "./leadsApi";
 import { useToast } from "./hooks";
+import { PriceTableEditor } from "./PriceTable";
+import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
 import { frequencyNames, frequencyOptions, sortPlans } from "./quoteOptions";
 import { Alert, Button, Empty, Field, Modal, Note, SkeletonRows } from "./ui";
+
+/** Today as 'YYYY-MM-DD' in the browser's local time (the default quotation date). */
+const todayYmd = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 const ROW_KEYS = ["defense_area", "material_used", "treatment_area", "frequency"];
 const BLANK_ROW = { defense_area: "", material_used: "", treatment_area: "", frequency: "" };
@@ -45,29 +56,46 @@ function Step({ no, title, sub, children, action }) {
 }
 
 /**
- * The draft PDF over the whole screen, inside the page (no pop-up to block). Rendered inside
- * .lm-root, where the Lead Management button styles live.
+ * A quotation PDF over the whole screen, inside the page (no pop-up to block), with a Download
+ * button that saves it as `fileName`. Used for the draft preview here and for saved quotations on
+ * the lead's Quotations tab. Rendered inside .lm-root, where the Lead Management button styles live.
  */
-function PreviewOverlay({ url, fileName, onClose }) {
+export function PreviewOverlay({ url, fileName, onClose, title = "Preview - draft, not saved" }) {
+  const frame = useRef(null);
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // The browser's own PDF toolbar is hidden (#toolbar=0): its download icon saves a blob under a
+  // random name. Download and Print here replace it.
+  function print() {
+    try {
+      frame.current.contentWindow.focus();
+      frame.current.contentWindow.print();
+    } catch {
+      window.open(url, "_blank", "noopener");
+    }
+  }
+
   return createPortal(
     <div style={{ position: "fixed", inset: 0, zIndex: 3000, background: "rgba(15,23,42,.72)", display: "flex", flexDirection: "column" }} role="dialog" aria-modal="true" aria-label="Quotation preview">
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 16px", background: "#fff" }}>
-        <strong>Preview - draft, not saved</strong>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 16px", background: "#fff", flexWrap: "wrap" }}>
+        <strong style={{ overflowWrap: "anywhere" }}>{title}</strong>
         <span style={{ display: "flex", gap: 8 }}>
-          <a className="lm-btn ghost sm" href={url} download={fileName} style={{ textDecoration: "none" }}>
+          <a className="lm-btn primary sm" href={url} download={fileName} style={{ textDecoration: "none" }}>
             <FiDownload /> Download
           </a>
-          <Button size="sm" icon={<FiX />} onClick={onClose}>
-            Close Preview
+          <Button size="sm" variant="ghost" icon={<FiPrinter />} onClick={print}>
+            Print
+          </Button>
+          <Button size="sm" variant="ghost" icon={<FiX />} onClick={onClose}>
+            Close
           </Button>
         </span>
       </div>
-      <iframe title="Quotation preview" src={url} style={{ flex: 1, border: 0, width: "100%", background: "#525659" }} />
+      <iframe ref={frame} title="Quotation preview" src={`${url}#toolbar=0&navpanes=0`} style={{ flex: 1, border: 0, width: "100%", background: "#525659" }} />
     </div>,
     document.querySelector(".lm-root") || document.body,
   );
@@ -242,7 +270,77 @@ function startPick(service, plans, perService) {
   };
 }
 
-export default function QuotationBuilder({ lead, onClose }) {
+const sameText = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+
+// The form's starting state from a saved quotation's content. Services and plans are matched to
+// the master by name; a service no longer in the master can't be put back and is listed in `missing`.
+function stateFromContent(content, master) {
+  const picks = {};
+  const order = [];
+  const missing = [];
+  for (const s of content.services || []) {
+    const service = master.services.find((x) => sameText(x.name, s.name));
+    if (!service || picks[service.id]) {
+      if (!service) missing.push(s.name);
+      continue;
+    }
+    const plan =
+      master.plans.find((p) => sameText(p.name, s.plan) && p.billing === s.billing) || master.plans.find((p) => sameText(p.name, s.plan));
+    picks[service.id] = {
+      planId: plan?.id || "",
+      price: s.price === null || s.price === undefined ? "" : String(s.price),
+      rows: (s.rows || []).map((r) => Object.fromEntries(ROW_KEYS.map((k) => [k, r[k] || ""]))),
+      open: false,
+    };
+    order.push(service.id);
+  }
+
+  // Ticked optional clauses come back ticked; lines typed for that customer come back as extra lines.
+  // The always-included ones are added by the server anyway.
+  const checked = new Set();
+  const extra = { VALUE_ADDED: [], TERMS: [] };
+  for (const [kind, lines] of [["VALUE_ADDED", content.valueAdded], ["TERMS", content.terms]]) {
+    for (const text of lines || []) {
+      const clause = master.clauses.find((c) => c.kind === kind && sameText(c.text, text));
+      if (!clause) extra[kind].push(text);
+      else if (!clause.is_default) checked.add(clause.id);
+    }
+  }
+
+  const p = content.pricing || {};
+  const c = content.customer || {};
+  return {
+    customer: { name: c.name || "", address: c.address || "", attention: c.attention || "", phone: c.phone || "" },
+    picks,
+    order,
+    missing,
+    subject: content.subject || "",
+    revised: !!content.revised,
+    quotationDate: content.quotationDate || "",
+    validDays: String(content.validDays || 30),
+    contractMonths: String(content.contractMonths || 12),
+    oneTimeService: !!content.oneTimeService,
+    contractPeriodText: content.contractPeriodText || "One-time Service",
+    discount: content.totals?.discount ? String(content.totals.discount) : "",
+    mode: p.mode === "PACKAGE" ? "PACKAGE" : "PER_SERVICE",
+    pkg: {
+      amount: p.amount ? String(p.amount) : "",
+      billing: p.billing || "MONTHLY",
+      planLabel: p.planLabel || "",
+      // The server's default wording ("services 1 to N") is left out so it follows the services picked now.
+      description: /^Pest management services .* as per scope above$/.test(p.description || "") ? "" : p.description || "",
+    },
+    checked,
+    extraValue: extra.VALUE_ADDED,
+    extraTerms: extra.TERMS,
+    table: priceTableFromContent(content.priceTable),
+    perOutlet: !!content.perOutlet,
+  };
+}
+
+export default function QuotationBuilder({ lead, from = null, mode: openMode = "", onClose }) {
+  const editing = !!from && openMode === "edit";
+  const fromName = from?.clientName || lead.company || lead.contact || "";
   // The services the customer asked for on the lead (Quotation Master ids) - ticked to start with.
   const [leadServices] = useState(() => lead.services || []);
   const toast = useToast();
@@ -254,11 +352,19 @@ export default function QuotationBuilder({ lead, onClose }) {
   const [subject, setSubject] = useState("");
   const [subjectEdited, setSubjectEdited] = useState(false);
   const [revised, setRevised] = useState(false);
+  // The date printed on the PDF - any date they like. An edit keeps the saved one; new and duplicate start at today.
+  const [quotationDate, setQuotationDate] = useState(todayYmd());
   const [validDays, setValidDays] = useState("30");
   const [contractMonths, setContractMonths] = useState("12");
+  // One-time / fixed number of services: the PDF prints this text as the contract period, not the months.
+  const [oneTimeService, setOneTimeService] = useState(false);
+  const [contractPeriodText, setContractPeriodText] = useState("One-time Service");
   const [discount, setDiscount] = useState(""); // special discount in rupees, off the main total
   const [mode, setMode] = useState("PER_SERVICE");
   const [pkg, setPkg] = useState({ amount: "", billing: "MONTHLY", planLabel: "", description: "" });
+  // Optional price table in the client's format; its total row's amount is the package price.
+  const [table, setTable] = useState(null);
+  const [perOutlet, setPerOutlet] = useState(false); // the price is for one outlet
   const [checked, setChecked] = useState(new Set());
   const [extraValue, setExtraValue] = useState([]);
   const [extraTerms, setExtraTerms] = useState([]);
@@ -266,33 +372,64 @@ export default function QuotationBuilder({ lead, onClose }) {
   const [busy, setBusy] = useState(""); // "preview" | "send"
   const [previewUrl, setPreviewUrl] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [missing, setMissing] = useState([]); // services on the old quotation no longer in the master
 
   useEffect(() => {
     let alive = true;
-    getActiveQuoteMaster()
-      .then((m) => {
+    Promise.all([getActiveQuoteMaster(), from ? getQuotationContent(lead.id, from.id) : null])
+      .then(([m, content]) => {
         if (!alive) return;
-        setMaster(m);
-        const asked = leadServices.map((id) => m.services.find((s) => s.id === id)).filter(Boolean);
-        if (asked.length) {
-          setPicks(Object.fromEntries(asked.map((s) => [s.id, startPick(s, m.plans, true)])));
-          setOrder(asked.map((s) => s.id));
+        if (content) {
+          const st = stateFromContent(content, m);
+          setCustomer(st.customer);
+          setPicks(st.picks);
+          setOrder(st.order);
+          setMissing(st.missing);
+          setSubject(st.subject);
+          setSubjectEdited(true);
+          // An edit goes to the customer as a revised proposal; it can be unticked.
+          setRevised(editing || st.revised);
+          setQuotationDate(editing && st.quotationDate ? st.quotationDate : todayYmd());
+          setValidDays(st.validDays);
+          setContractMonths(st.contractMonths);
+          setOneTimeService(st.oneTimeService);
+          setContractPeriodText(st.contractPeriodText);
+          setDiscount(st.discount);
+          setMode(st.mode);
+          setPkg(st.pkg);
+          setTable(st.table);
+          setPerOutlet(st.perOutlet);
+          setChecked(st.checked);
+          setExtraValue(st.extraValue);
+          setExtraTerms(st.extraTerms);
+        } else {
+          const asked = leadServices.map((id) => m.services.find((s) => s.id === id)).filter(Boolean);
+          if (asked.length) {
+            setPicks(Object.fromEntries(asked.map((s) => [s.id, startPick(s, m.plans, true)])));
+            setOrder(asked.map((s) => s.id));
+          }
         }
+        setMaster(m);
       })
-      .catch((err) => alive && setLoadError(err.message || "Could not load the quotation master."));
+      .catch((err) => alive && setLoadError(err.message || "Could not load the quotation."));
     return () => {
       alive = false;
     };
-  }, [leadServices]);
+  }, [leadServices, from, lead.id, editing]);
   useEffect(() => () => previewUrl && URL.revokeObjectURL(previewUrl), [previewUrl]);
 
   const serviceById = useMemo(() => new Map((master?.services || []).map((s) => [s.id, s])), [master]);
   const pickedNames = order.map((id) => serviceById.get(id)?.name).filter(Boolean);
   const shownSubject = subjectEdited ? subject : defaultSubject(pickedNames, customer.name.trim());
 
+  // With a price table the quotation is one package price - the table's total.
+  const tableTotal = priceTableTotal(table);
+  const priceMode = table ? "PACKAGE" : mode;
+  const pkgAmount = table ? tableTotal : Number(pkg.amount) || 0;
+
   const totals = useMemo(() => {
-    if (mode === "PACKAGE") {
-      const a = Number(pkg.amount) || 0;
+    if (priceMode === "PACKAGE") {
+      const a = pkgAmount;
       return { monthly: pkg.billing === "MONTHLY" ? a : 0, yearly: pkg.billing === "YEARLY" ? a : 0, oneTime: pkg.billing === "ONE_TIME" ? a : 0 };
     }
     let monthly = 0;
@@ -307,7 +444,7 @@ export default function QuotationBuilder({ lead, onClose }) {
       else monthly += v;
     }
     return { monthly, yearly, oneTime };
-  }, [mode, pkg, order, picks, master]);
+  }, [priceMode, pkgAmount, pkg.billing, order, picks, master]);
 
   // The discount comes off the main total: monthly if there is one, else the AMC, else one-time
   // (the same rule the server uses).
@@ -316,13 +453,14 @@ export default function QuotationBuilder({ lead, onClose }) {
   const discountValue = Number(discount) || 0;
   const finalTotal = Math.max(0, mainTotal - discountValue);
   const PER_TEXT = { MONTHLY: "/ month", YEARLY: "/ year (AMC)", ONE_TIME: "one-time" };
+  const perText = (b) => `${PER_TEXT[b]}${perOutlet ? " + per outlet" : ""}`;
 
   function toggleService(service) {
     if (picks[service.id]) {
       removeService(service.id);
       return;
     }
-    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans, mode === "PER_SERVICE") }));
+    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans, priceMode === "PER_SERVICE") }));
     setOrder((o) => [...o, service.id]);
   }
   function removeService(id) {
@@ -354,7 +492,7 @@ export default function QuotationBuilder({ lead, onClose }) {
       if (!rows.length) return { problem: `${s.name}: add at least one treatment row.` };
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Open "Edit rows" and fill every column or remove the row.` };
       const plan = master.plans.find((x) => x.id === p.planId);
-      if (mode === "PER_SERVICE") {
+      if (priceMode === "PER_SERVICE") {
         if (!plan) return { problem: `${s.name}: select a plan.` };
         if (p.price === "" || !(Number(p.price) >= 0)) return { problem: `${s.name}: enter the price.` };
       }
@@ -362,11 +500,14 @@ export default function QuotationBuilder({ lead, onClose }) {
         name: s.name,
         plan: plan?.name || "",
         billing: plan?.billing || "MONTHLY",
-        price: mode === "PER_SERVICE" ? Number(p.price) : null,
+        price: priceMode === "PER_SERVICE" ? Number(p.price) : null,
         rows: rows.map((r) => Object.fromEntries(ROW_KEYS.map((k) => [k, r[k].trim()]))),
       });
     }
-    if (mode === "PACKAGE" && !(Number(pkg.amount) > 0)) return { problem: "Enter the package amount." };
+    if (table) {
+      if (!table.rows[0].some((c) => c.trim())) return { problem: "Price table: fill in the headings (first row)." };
+      if (!(tableTotal > 0)) return { problem: "Price table: type the amounts in the last column." };
+    } else if (mode === "PACKAGE" && !(Number(pkg.amount) > 0)) return { problem: "Enter the package amount." };
     if (totals.monthly + totals.yearly + totals.oneTime <= 0) return { problem: "The total must be more than zero." };
     if (discountValue > 0 && discountValue >= mainTotal) return { problem: `The discount must be less than the total (${money(mainTotal)} ${PER_TEXT[mainBilling]}).` };
     if (shownSubject.trim().length < 5) return { problem: "Enter the subject." };
@@ -376,13 +517,17 @@ export default function QuotationBuilder({ lead, onClose }) {
         customer: { name: customer.name.trim(), address: customer.address.trim(), attention: customer.attention.trim(), phone: customer.phone.trim() },
         subject: shownSubject.trim(),
         revised,
+        quotationDate: quotationDate || todayYmd(),
         validDays: Number(validDays) || 30,
         contractMonths: Number(contractMonths) || 12,
+        ...(oneTimeService ? { oneTimeService: true, contractPeriodText: contractPeriodText.trim() || "One-time Service" } : {}),
         discount: discountValue,
         services,
-        pricing: mode === "PACKAGE"
-          ? { mode, amount: Number(pkg.amount), billing: pkg.billing, planLabel: pkg.planLabel.trim(), description: pkg.description.trim() }
-          : { mode },
+        pricing: priceMode === "PACKAGE"
+          ? { mode: "PACKAGE", amount: pkgAmount, billing: pkg.billing, planLabel: pkg.planLabel.trim(), description: pkg.description.trim() }
+          : { mode: "PER_SERVICE" },
+        priceTable: table ? priceTableForSave(table) : null,
+        perOutlet,
         valueAdded: [...pickedClauses("VALUE_ADDED"), ...extraValue],
         terms: [...pickedClauses("TERMS"), ...extraTerms],
       },
@@ -412,11 +557,16 @@ export default function QuotationBuilder({ lead, onClose }) {
   }
 
   async function send(closeConfirm) {
+    // One-time or AMC is asked at Convert to Customer now, not here.
     const { content } = build();
     setBusy("send");
     try {
-      const q = await generateQuotation(lead.id, content);
-      toast(`${q.number} created. Open it from the Quotations tab.`);
+      await generateQuotation(lead.id, content, editing ? { replacesQuotationId: from.id } : {});
+      toast(
+        editing
+          ? `New quotation for ${content.customer.name} saved. The previous one is marked Cancelled.`
+          : `Quotation for ${content.customer.name} saved. Open it from the Quotations tab.`,
+      );
       closeConfirm();
       onClose();
     } catch (err) {
@@ -435,12 +585,12 @@ export default function QuotationBuilder({ lead, onClose }) {
               <span className="muted" style={{ textDecoration: "line-through" }}>{money(mainTotal)}</span>
               <span style={{ color: "#15803d", fontWeight: 600 }}>- {money(discountValue)} discount</span>
               <strong style={{ fontSize: 16 }}>
-                {money(finalTotal)} {PER_TEXT[mainBilling]}
+                {money(finalTotal)} {perText(mainBilling)}
               </strong>
             </span>
           ) : (
             <strong style={{ fontSize: 16 }}>
-              {money(mainTotal)} {PER_TEXT[mainBilling]}
+              {money(mainTotal)} {perText(mainBilling)}
             </strong>
           ))}
         {/* the other totals (no discount on them) */}
@@ -456,13 +606,35 @@ export default function QuotationBuilder({ lead, onClose }) {
   );
 
   return (
-    <Modal wide title="Create Quotation" sub={`${lead.company || lead.contact}${lead.number && lead.number !== "-" ? ` - ${lead.number}` : ""}`} onClose={onClose} footer={footer}>
+    <Modal wide title={editing ? `Edit Quotation - ${fromName}` : from ? `Duplicate Quotation - ${fromName}` : "Create Quotation"} sub={`${lead.company || lead.contact}${lead.number && lead.number !== "-" ? ` - ${lead.number}` : ""}`} onClose={onClose} footer={footer}>
       {loadError ? (
         <Empty title="Could not load the quotation master" text={loadError} icon={<FiFileText />} />
       ) : !master ? (
         <SkeletonRows rows={6} />
       ) : (
         <>
+          {from && (
+            <div style={{ marginBottom: 18 }}>
+              <Note tone="info">
+                {editing ? (
+                  <>
+                    Saving makes a <b>new quotation</b>. The current one is kept and marked <b>Cancelled - replaced</b> by it.
+                  </>
+                ) : (
+                  <>
+                    Saving makes a <b>new quotation</b>. The one you copied stays as it is.
+                  </>
+                )}
+              </Note>
+            </div>
+          )}
+          {missing.length > 0 && (
+            <div style={{ marginBottom: 18 }}>
+              <Note tone="warn">
+                Not in the Quotation Master any more, so not filled in: <b>{missing.join(", ")}</b>. Pick a replacement service below if needed.
+              </Note>
+            </div>
+          )}
           <Step no="1" title="Customer" sub="Filled in from the lead. Change it if the quotation should go to a different name or address.">
             <div className="lm-form">
               <Field label="Customer / company name" required>
@@ -509,7 +681,7 @@ export default function QuotationBuilder({ lead, onClose }) {
                     pick={picks[id]}
                     plans={master.plans}
                     frequencies={frequencyNames(master)}
-                    packageMode={mode === "PACKAGE"}
+                    packageMode={priceMode === "PACKAGE"}
                     onChange={(patch) => updatePick(id, patch)}
                     onRemove={() => removeService(id)}
                   />
@@ -518,7 +690,18 @@ export default function QuotationBuilder({ lead, onClose }) {
             )}
           </Step>
 
-          <Step no="3" title="Price">
+          <Step no="3" title="Price table" sub="Optional. For clients who want the price in their own format - it is printed on the quotation as you lay it out here.">
+            <PriceTableEditor table={table} onChange={setTable} />
+          </Step>
+
+          <Step no="4" title="Price">
+            {table ? (
+              <div style={{ marginBottom: 14 }}>
+                <Note tone="info">
+                  One package price from the price table: <b>{tableTotal > 0 ? money(tableTotal) : "type the amounts in its last column"}</b>. Choose how it is billed below.
+                </Note>
+              </div>
+            ) : (
             <div className="lm-choice" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", marginBottom: 14 }}>
               {[
                 { key: "PER_SERVICE", label: "Price per service", hint: "Each service shows its own price; the total adds up." },
@@ -534,11 +717,14 @@ export default function QuotationBuilder({ lead, onClose }) {
                 </label>
               ))}
             </div>
-            {mode === "PACKAGE" && (
+            )}
+            {priceMode === "PACKAGE" && (
               <div className="lm-form">
-                <Field label="Package amount (Rs.)" required>
-                  <input className="lm-input" inputMode="decimal" value={pkg.amount} onChange={(e) => setPkg({ ...pkg, amount: e.target.value.replace(/[^\d.]/g, "") })} placeholder="e.g. 158000" />
-                </Field>
+                {!table && (
+                  <Field label="Package amount (Rs.)" required>
+                    <input className="lm-input" inputMode="decimal" value={pkg.amount} onChange={(e) => setPkg({ ...pkg, amount: e.target.value.replace(/[^\d.]/g, "") })} placeholder="e.g. 158000" />
+                  </Field>
+                )}
                 <Field label="Billing">
                   <select className="lm-select" value={pkg.billing} onChange={(e) => setPkg({ ...pkg, billing: e.target.value })}>
                     <option value="MONTHLY">Per month</option>
@@ -557,7 +743,7 @@ export default function QuotationBuilder({ lead, onClose }) {
             <Note tone="info">GST is shown as &quot;As applicable&quot; on the quotation.</Note>
           </Step>
 
-          <Step no="4" title="Proposal details">
+          <Step no="5" title="Proposal details">
             <div className="lm-form">
               <Field label="Subject" wide hint={subjectEdited ? "" : "Written for you from the services picked. Edit it if you like."}>
                 <textarea
@@ -571,12 +757,37 @@ export default function QuotationBuilder({ lead, onClose }) {
                   }}
                 />
               </Field>
+              <Field label="Quotation date (printed on the PDF)">
+                <input className="lm-input" type="date" value={quotationDate} onChange={(e) => setQuotationDate(e.target.value)} />
+              </Field>
               <Field label="Valid for (days)">
                 <input className="lm-input" inputMode="numeric" value={validDays} onChange={(e) => setValidDays(e.target.value.replace(/\D/g, "").slice(0, 3))} />
               </Field>
               <Field label="Contract period (months)">
-                <input className="lm-input" inputMode="numeric" value={contractMonths} onChange={(e) => setContractMonths(e.target.value.replace(/\D/g, "").slice(0, 2))} />
+                <input
+                  className="lm-input"
+                  inputMode="numeric"
+                  value={contractMonths}
+                  disabled={oneTimeService}
+                  style={oneTimeService ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+                  onChange={(e) => setContractMonths(e.target.value.replace(/\D/g, "").slice(0, 2))}
+                />
               </Field>
+              <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
+                <input type="checkbox" checked={oneTimeService} onChange={(e) => setOneTimeService(e.target.checked)} />
+                <span>One-time / fixed service (no contract months)</span>
+              </label>
+              {oneTimeService && (
+                <Field label="Contract period text (printed on the PDF)">
+                  <input
+                    className="lm-input"
+                    value={contractPeriodText}
+                    maxLength={30}
+                    placeholder="One-time Service"
+                    onChange={(e) => setContractPeriodText(e.target.value)}
+                  />
+                </Field>
+              )}
               <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
                 <input type="checkbox" checked={revised} onChange={(e) => setRevised(e.target.checked)} />
                 <span>This is a revised proposal</span>
@@ -584,7 +795,7 @@ export default function QuotationBuilder({ lead, onClose }) {
             </div>
           </Step>
 
-          <Step no="5" title="Discount" sub="Optional. A special discount in rupees, taken off the total. It shows on the quotation as a special discount with the final amount.">
+          <Step no="6" title="Discount" sub="Optional. A special discount in rupees, taken off the total. It shows on the quotation as a special discount with the final amount.">
             <div className="lm-form">
               <Field label={`Special discount (Rs.)${mainTotal > 0 ? ` - off the ${{ MONTHLY: "monthly", YEARLY: "yearly (AMC)", ONE_TIME: "one-time" }[mainBilling]} total` : ""}`}>
                 <input className="lm-input" inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ""))} placeholder="e.g. 5000" />
@@ -595,7 +806,7 @@ export default function QuotationBuilder({ lead, onClose }) {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                       <span className="muted">Subtotal</span>
                       <span className="muted" style={{ textDecoration: discountValue > 0 ? "line-through" : "none" }}>
-                        {money(mainTotal)} {PER_TEXT[mainBilling]}
+                        {money(mainTotal)} {perText(mainBilling)}
                       </span>
                     </div>
                     {discountValue > 0 && (
@@ -618,16 +829,23 @@ export default function QuotationBuilder({ lead, onClose }) {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", borderTop: "1px solid var(--lm-border)", paddingTop: 8 }}>
                       <strong>Final amount</strong>
                       <strong style={{ fontSize: 18 }}>
-                        {money(finalTotal)} <span style={{ fontSize: 13, fontWeight: 500 }}>{PER_TEXT[mainBilling]}</span>
+                        {money(finalTotal)} <span style={{ fontSize: 13, fontWeight: 500 }}>{perText(mainBilling)}</span>
                       </strong>
                     </div>
                   </div>
                 )}
+                <label className={`lm-outlet${perOutlet ? " on" : ""}`}>
+                  <input type="checkbox" checked={perOutlet} onChange={(e) => setPerOutlet(e.target.checked)} />
+                  <span>
+                    <strong>Price is per outlet</strong>
+                    <small>The quotation says &quot;{PER_TEXT[mainBilling] === "one-time" ? "one-time" : PER_TEXT[mainBilling].replace("/ ", "per ")} + per outlet&quot;</small>
+                  </span>
+                </label>
               </div>
             </div>
           </Step>
 
-          <Step no="6" title="Value added services and terms" sub="The standard terms (taxes, payment, repellent machine, prevention suggestions ...) are added to every quotation automatically. Tick any optional lines that apply, and add lines for this customer only.">
+          <Step no="7" title="Value added services and terms" sub="The standard terms (taxes, payment, repellent machine, prevention suggestions ...) are added to every quotation automatically. Tick any optional lines that apply, and add lines for this customer only.">
             <ClausePicker title="Value Added Services" clauses={master.clauses.filter((c) => c.kind === "VALUE_ADDED")} checked={checked} onToggle={toggleClause} extra={extraValue} onExtra={setExtraValue} />
             <ClausePicker title="Terms & Conditions" clauses={master.clauses.filter((c) => c.kind === "TERMS")} checked={checked} onToggle={toggleClause} extra={extraTerms} onExtra={setExtraTerms} />
           </Step>
@@ -639,7 +857,7 @@ export default function QuotationBuilder({ lead, onClose }) {
       {previewUrl && (
         <PreviewOverlay
           url={previewUrl}
-          fileName={`Quotation-${(customer.name.trim() || "Customer").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}.pdf`}
+          fileName={proposalFileName(customer.name.trim())}
           onClose={() => {
             URL.revokeObjectURL(previewUrl);
             setPreviewUrl("");
@@ -649,7 +867,7 @@ export default function QuotationBuilder({ lead, onClose }) {
       {confirming && (
         <Alert
           icon={<FiSend />}
-          title="Save and send this quotation?"
+          title={editing ? "Save the new quotation and cancel the current one?" : "Save and send this quotation?"}
           onClose={() => setConfirming(false)}
           actions={(close) => (
             <>
@@ -658,7 +876,18 @@ export default function QuotationBuilder({ lead, onClose }) {
             </>
           )}
         >
-          It gets a quotation number, the PDF is saved on the lead, and the lead moves to <b>Quotation Sent</b>. You can then open the PDF from the Quotations tab and share it with the customer.
+          {lead.stage === "WON" ? (
+            <>The PDF is saved on the lead. It stays a <b>customer</b>.</>
+          ) : (
+            <>The PDF is saved on the lead, and the lead moves to <b>Quotation Sent</b>.</>
+          )}
+          {editing && (
+            <>
+              {" "}
+              The current one stays in the list, marked <b>Cancelled - replaced</b> by the new one.
+            </>
+          )}{" "}
+          You can then open the PDF from the Quotations tab and share it with the customer.
         </Alert>
       )}
     </Modal>
