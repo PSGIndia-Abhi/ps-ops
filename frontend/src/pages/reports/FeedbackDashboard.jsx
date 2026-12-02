@@ -3,6 +3,7 @@ import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, Responsiv
 import {
   FiActivity, FiAlertTriangle, FiArrowUpCircle, FiAward, FiBarChart2, FiCheckCircle, FiClipboard, FiFlag, FiFrown,
   FiMeh, FiPhoneCall, FiPieChart, FiSearch, FiShoppingBag, FiSmile, FiTool, FiTrendingUp, FiUserCheck,
+  FiBriefcase, FiClock, FiDollarSign, FiZap,
 } from "react-icons/fi";
 import { Card } from "./reportParts";
 
@@ -144,22 +145,63 @@ function ResultTiles({ s }) {
   );
 }
 
-function PriorityColumns({ tickets }) {
+/** Priority as one segmented strip (most urgent first) with a chip per level underneath. */
+function PriorityStrip({ tickets }) {
   const rows = PRIORITY.map(([k, label, color]) => ({ key: k, label, color, value: tickets.filter((t) => t.priority === k).length }));
   if (!tickets.length) return <div className="fd-empty">No tickets raised</div>;
   return (
-    <ResponsiveContainer width="100%" height={200}>
-      <BarChart data={rows} margin={{ top: 20, right: 4, left: -24, bottom: 0 }} barCategoryGap="32%">
-        <CartesianGrid vertical={false} stroke={C.grid} strokeDasharray="4 4" />
-        <XAxis dataKey="label" tick={{ fontSize: 12, fill: "#334155", fontWeight: 600 }} tickLine={false} axisLine={false} interval={0} />
-        <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: C.axis }} tickLine={false} axisLine={false} />
-        <Tooltip formatter={(v) => [`${v} ticket${v === 1 ? "" : "s"}`, "Raised"]} cursor={{ fill: "rgba(37,99,235,.06)", radius: 8 }} />
-        <Bar dataKey="value" radius={[10, 10, 3, 3]} maxBarSize={46} minPointSize={2}>
-          {rows.map((r) => <Cell key={r.key} fill={r.color} />)}
-          <LabelList dataKey="value" position="top" className="sd-col-label" />
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
+    <div className="fd-prio">
+      <div className="fd-prio-bar" role="img" aria-label={rows.map((r) => `${r.label} ${r.value}`).join(", ")}>
+        {rows.filter((r) => r.value).map((r) => (
+          <i key={r.key} style={{ flexGrow: r.value, background: r.color }} title={`${r.label}: ${r.value}`}>
+            {r.value}
+          </i>
+        ))}
+      </div>
+      <div className="fd-prio-chips">
+        {rows.map((r) => (
+          <span key={r.key} className={r.value ? "" : "zero"}>
+            <i style={{ background: r.color }} />{r.label}<b>{r.value}</b>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const DEPT_ICON = { OPERATIONS: FiTool, ACCOUNTS: FiDollarSign, SALES_TEAM: FiShoppingBag };
+const DEPT_TONE = { OPERATIONS: "blue", ACCOUNTS: "violet", SALES_TEAM: "amber" };
+
+/** One card per department the tickets were sent to: sent, done / pending bar, avg days to close. */
+function DepartmentCards({ departments }) {
+  if (!departments.length) {
+    return <EmptyStrip icon={<FiBriefcase />} text="Not sent to any department yet" note="Tickets sent to Operations, Accounts or Sales show here." />;
+  }
+  return (
+    <div className="fd-depts">
+      {departments.map((d) => {
+        const Icon = DEPT_ICON[d.kind] || FiBriefcase;
+        return (
+          <div key={d.kind} className={`fd-dept ${DEPT_TONE[d.kind] || "teal"}`}>
+            <div className="fd-dept-top">
+              <span className="fd-dept-ico" aria-hidden="true"><Icon /></span>
+              <span className="fd-dept-name" title={d.name}>{d.name}</span>
+              <span className="fd-dept-pct">{pct(d.done, d.sent)}%</span>
+            </div>
+            <div className="fd-dept-n"><b>{d.sent}</b><span>ticket{d.sent === 1 ? "" : "s"} sent</span></div>
+            <div className="fd-dept-bar" role="img" aria-label={`${d.done} done, ${d.pending} pending`}>
+              {d.done > 0 && <i className="done" style={{ flexGrow: d.done }} />}
+              {d.pending > 0 && <i className="pending" style={{ flexGrow: d.pending }} />}
+            </div>
+            <div className="fd-dept-foot">
+              <span><i className="done" />{d.done} done</span>
+              <span className={d.pending ? "warn" : ""}><i className="pending" />{d.pending} pending</span>
+              <span className="fd-dept-avg">{d.avg_days_to_close === null ? "—" : `${d.avg_days_to_close}d`} avg</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -185,43 +227,96 @@ function ActionList({ tickets }) {
   );
 }
 
+/** A slim "nothing here" strip instead of a big empty box. */
+function EmptyStrip({ icon, text, note, tone = "slate" }) {
+  return (
+    <div className={`fd-empty-strip ${tone}`}>
+      <span className="fd-empty-ico" aria-hidden="true">{icon}</span>
+      <div><b>{text}</b>{note && <small>{note}</small>}</div>
+    </div>
+  );
+}
+
 const initials = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || "").join("") || "?";
 
-function CollectorCards({ people }) {
+/**
+ * Collector profile cards: header band (avatar, name, rank, ring for % done) and a row of stat
+ * boxes. "Not assigned" (calls with no collector) is a separate amber card: only how many wait.
+ */
+function CollectorCards({ people, onViewCalls }) {
   if (!people.length) return <div className="fd-empty">No collectors with calls this month</div>;
   const collectors = people.filter((p) => p.id !== null);
+  const waiting = people.find((p) => p.id === null);
   return (
-    <ul className="fd-collectors">
-      {collectors.map((p, i) => (
-        <li key={p.id} className={p.id === "other" ? "unassigned" : ""}>
-          <span className="fd-col-rank">{i + 1}</span>
-          <span className="sd-avatar" aria-hidden="true">{p.id === "other" ? "…" : initials(p.name)}</span>
-          <div className="fd-col-main">
-            <b title={p.name}>{p.name}</b>
-            <span>{p.done}/{p.scheduled} calls done · {p.attempts} attempts</span>
-            <div className="fd-col-chips">
-              <span className="sat">{p.satisfaction === null ? "—" : `${p.satisfaction}%`} satisfied</span>
-              <span className="tix">{p.complaints} ticket{p.complaints === 1 ? "" : "s"}</span>
+    <ul className="fd-pcards">
+      {collectors.map((p, i) => {
+        const rate = pct(p.done, p.scheduled);
+        const level = rate >= 80 ? "good" : rate >= 50 ? "ok" : "low";
+        return (
+          <li key={p.id} className={`fd-pcard ${p.id === "other" ? "other" : ""}`}>
+            <div className="fd-pcard-head">
+              <span className="fd-pcard-av" aria-hidden="true">{p.id === "other" ? "…" : initials(p.name)}</span>
+              <div className="fd-pcard-who">
+                <b title={p.name}>{p.name}</b>
+                <span>
+                  {p.id === "other" ? "Not feedback collectors" : `#${i + 1} · Feedback collector`}
+                </span>
+                <em className={`fd-pcard-level ${level}`}>
+                  {level === "good" ? "On track" : level === "ok" ? "Catching up" : "Behind"}
+                </em>
+              </div>
+              <div className="fd-pcard-ring">
+                <Ring value={rate} size={70} stroke={8} color="#ffffff" />
+                <small>done</small>
+              </div>
+            </div>
+            <div className="fd-pcard-stats">
+              <div><b>{p.done}<small>/{p.scheduled}</small></b><span>calls done</span></div>
+              <div><b>{p.pending + p.overdue}</b><span>pending</span></div>
+              <div><b>{p.attempts}</b><span>attempts</span></div>
+              <div className="sat"><b>{p.satisfaction === null ? "—" : `${p.satisfaction}%`}</b><span>satisfied</span></div>
+              <div className="tix"><b>{p.complaints}</b><span>tickets</span></div>
+            </div>
+          </li>
+        );
+      })}
+      {waiting && (
+        <li className="fd-pcard waiting">
+          <div className="fd-wait-body">
+            <span className="fd-wait-ico" aria-hidden="true"><FiAlertTriangle /></span>
+            <div>
+              <b>Not assigned</b>
+              <span>No collector yet, so these calls can't be made. Assign a collector to start calling.</span>
             </div>
           </div>
-          <Ring value={pct(p.done, p.scheduled)} size={58} stroke={7} color="#2563eb" />
-        </li>
-      ))}
-      {/* Calls with no collector can't have been made: just how many are waiting for one. */}
-      {people.filter((p) => p.id === null).map((p) => (
-        <li key="none" className="fd-col-waiting">
-          <span className="fd-col-wait-ico" aria-hidden="true"><FiAlertTriangle /></span>
-          <div className="fd-col-main">
-            <b>Not assigned</b>
-            <span>Assign a collector so these calls can be made</span>
-          </div>
-          <div className="fd-col-wait-n">
-            <b>{p.scheduled}</b>
-            <small>call{p.scheduled === 1 ? "" : "s"} waiting</small>
+          <div className="fd-wait-foot">
+            <div className="fd-wait-n"><b>{waiting.scheduled}</b><span>call{waiting.scheduled === 1 ? "" : "s"} waiting for a collector</span></div>
+            {onViewCalls && <button type="button" className="fd-more" onClick={onViewCalls}>View these calls <span aria-hidden="true">→</span></button>}
           </div>
         </li>
-      ))}
+      )}
     </ul>
+  );
+}
+
+/** The "no tickets" state: a cheerful all-clear banner with a few figures, not an empty box. */
+function TicketsAllClear({ s, calls }) {
+  return (
+    <div className="fd-allclear">
+      <div className="fd-allclear-main">
+        <span className="fd-allclear-badge" aria-hidden="true"><FiCheckCircle /></span>
+        <div>
+          <b>All clear - no tickets this month</b>
+          <span>Customers reported no issues that needed action.</span>
+        </div>
+      </div>
+      <div className="fd-allclear-figs">
+        <div><b>0</b><span>tickets raised</span></div>
+        <div><b>{s.good + s.issue + s.no_response}</b><span>calls with a result</span></div>
+        <div><b>{s.satisfaction === null ? "—" : `${s.satisfaction}%`}</b><span>satisfaction</span></div>
+        <div><b>{calls.length}</b><span>calls this month</span></div>
+      </div>
+    </div>
   );
 }
 
@@ -283,20 +378,64 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
         )}
       </Card>
 
-      <Card title="Call status" sub={`${calls.length} calls`} icon={FiPieChart} tone="indigo" actions={[toCalls]}>
-        <StatusDonut calls={calls} />
+      {/* Calls overview: status donut + status chips + result tiles, side by side */}
+      <Card title="Calls overview" sub={`${calls.length} calls · ${answered} with a result`} icon={FiPieChart} tone="indigo" className="wide" actions={[toCalls]}>
+        {!calls.length ? <EmptyStrip icon={<FiPhoneCall />} text="No feedback calls due this month" /> : (
+          <div className="fd-ov">
+            <div className="fd-ov-block">
+              <h4>Call status</h4>
+              <StatusDonut calls={calls} />
+            </div>
+            <div className="fd-ov-block">
+              <h4>Call result <small>{answered ? `${answered} answered` : ""}</small></h4>
+              <ResultTiles s={s} />
+              <div className="fd-sat">
+                <span><FiActivity aria-hidden="true" /> Satisfaction</span>
+                <span className="fd-sat-bar"><i style={{ width: `${s.satisfaction || 0}%` }} /></span>
+                <b>{s.satisfaction === null ? "—" : `${s.satisfaction}%`}</b>
+              </div>
+            </div>
+          </div>
+        )}
       </Card>
 
-      <Card title="Call result" sub={answered ? `${answered} calls with a result` : "Customer answers"} icon={FiActivity} tone="green" actions={[toCalls]}>
-        <ResultTiles s={s} />
-      </Card>
+      {/* Tickets: summary + priority columns + actions, side by side */}
+      <Card title="Tickets" sub="Raised from feedback calls this month" icon={FiBarChart2} tone="rose" className="wide" actions={[toTickets]}>
+        {!tickets.length ? <TicketsAllClear s={s} calls={calls} /> : (
+          <div className="fd-tk2">
+            {/* figures strip */}
+            <div className="fd-tk-strip">
+              <div className="fd-tk-ring">
+                <Ring value={pct(s.complaints_closed, s.complaints)} size={78} stroke={9} color="#16a34a" />
+                <span>closed</span>
+              </div>
+              <div className="fd-tk-fig"><i className="ico rose"><FiAlertTriangle /></i><b>{s.complaints}</b><span>raised</span></div>
+              <div className="fd-tk-fig"><i className="ico amber"><FiClock /></i><b>{s.complaints_open}</b><span>open</span></div>
+              <div className="fd-tk-fig"><i className="ico green"><FiCheckCircle /></i><b>{s.complaints_closed}</b><span>closed</span></div>
+              <div className="fd-tk-fig"><i className="ico blue"><FiZap /></i>
+                <b>{data.tickets_avg_days_to_close === null || data.tickets_avg_days_to_close === undefined ? "—" : `${data.tickets_avg_days_to_close}d`}</b>
+                <span>avg time to close</span>
+              </div>
+            </div>
 
-      <Card title="Tickets by priority" sub={`${s.complaints} raised · ${s.complaints_open} open · ${s.complaints_closed} closed`} icon={FiBarChart2} tone="rose" actions={[toTickets]}>
-        <PriorityColumns tickets={tickets} />
-      </Card>
+            {/* departments the tickets were sent to */}
+            <div className="fd-ov-block">
+              <h4>Sent to departments <small>one ticket can go to several</small></h4>
+              <DepartmentCards departments={data.departments || []} />
+            </div>
 
-      <Card title="Action taken on tickets" sub="What was done for each ticket" icon={FiClipboard} tone="amber" actions={[toTickets]}>
-        <ActionList tickets={tickets} />
+            <div className="fd-tk-bottom">
+              <div className="fd-ov-block">
+                <h4>By priority</h4>
+                <PriorityStrip tickets={tickets} />
+              </div>
+              <div className="fd-ov-block">
+                <h4>Action taken</h4>
+                <ActionList tickets={tickets} />
+              </div>
+            </div>
+          </div>
+        )}
       </Card>
 
       {!mine && (
@@ -310,7 +449,7 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
             },
             people.length > 0 && { label: "Open collector table", onClick: () => onOpenTab("collectors") },
           ]}>
-          <CollectorCards people={shownPeople} />
+          <CollectorCards people={shownPeople} onViewCalls={() => onOpenTab("calls")} />
         </Card>
       )}
     </div>

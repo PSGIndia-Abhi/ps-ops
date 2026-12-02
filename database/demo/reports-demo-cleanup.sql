@@ -5,6 +5,7 @@
 
 START TRANSACTION;
 
+DELETE FROM feedback_ticket_parts   WHERE ticket_id LIKE 'demo-ft-%';
 DELETE FROM feedback_history        WHERE ticket_id LIKE 'demo-ft-%';
 DELETE FROM feedback_tickets        WHERE id LIKE 'demo-ft-%';
 DELETE FROM feedback_responses      WHERE submission_id LIKE 'demo-fs-%';

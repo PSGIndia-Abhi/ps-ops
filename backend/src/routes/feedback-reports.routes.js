@@ -146,6 +146,47 @@ router.get("/feedback", auth, async (req, res) => {
       [start, next, ...branchArg, ...meArgs]
     );
 
+    // Departments the tickets were sent to (one ticket part per department: Operations, Accounts,
+    // Sales …), each with its own status. Department names come from Masters (org units).
+    const ticketIds = complaints.map((t) => t.id);
+    let parts = [];
+    if (ticketIds.length) {
+      [parts] = await pool.query(
+        `SELECT p.ticket_id, p.kind, p.status, p.priority, p.created_at, p.done_at, du.name AS done_by,
+                COALESCE(o.name, p.kind) AS department
+           FROM feedback_ticket_parts p
+           LEFT JOIN feedback_departments d ON d.kind = p.kind
+           LEFT JOIN org_units o ON o.id = d.org_unit_id
+           LEFT JOIN users du ON du.id = p.done_by
+          WHERE p.ticket_id IN (?)
+          ORDER BY p.created_at`,
+        [ticketIds]
+      );
+    }
+    const days = (a, b) => (a && b ? Math.max((new Date(b) - new Date(a)) / 86400000, 0) : null);
+    const avg = (list) => (list.length ? Math.round((list.reduce((t, x) => t + x, 0) / list.length) * 10) / 10 : null);
+    const deptMap = new Map();
+    for (const p of parts) {
+      if (!deptMap.has(p.kind)) deptMap.set(p.kind, { kind: p.kind, name: p.department, parts: [] });
+      deptMap.get(p.kind).parts.push(p);
+    }
+    const departments = [...deptMap.values()]
+      .map((d) => {
+        const done = d.parts.filter((p) => p.status === "DONE");
+        return {
+          kind: d.kind,
+          name: d.name,
+          sent: d.parts.length,
+          pending: d.parts.length - done.length,
+          done: done.length,
+          avg_days_to_close: avg(done.map((p) => days(p.created_at, p.done_at)).filter((x) => x !== null)),
+        };
+      })
+      .sort((a, b) => b.sent - a.sent || a.name.localeCompare(b.name));
+    const deptsOf = (ticketId) => parts.filter((p) => p.ticket_id === ticketId)
+      .map((p) => ({ kind: p.kind, name: p.department, status: p.status, done_by: p.done_by || null, done_at: p.done_at || null }));
+    const closedDays = complaints.filter((t) => t.status === "CLOSED").map((t) => days(t.created_at, t.closed_at)).filter((x) => x !== null);
+
     const isOverdue = (c) => NOT_DONE.includes(c.status) && c.due_date < today;
     const tally = (list, ans = [], comp = []) => {
       const good = ans.reduce((t, a) => t + Number(a.good || 0), 0);
@@ -221,7 +262,9 @@ router.get("/feedback", auth, async (req, res) => {
         done_by: c.done_by,
         done_at: c.done_at,
       })),
-      complaints: complaints.map(({ collector_user_id: _c, ...t }) => ({ ...t, customer: String(t.customer || "").trim() })),
+      complaints: complaints.map(({ collector_user_id: _c, ...t }) => ({ ...t, customer: String(t.customer || "").trim(), departments: deptsOf(t.id) })),
+      departments,
+      tickets_avg_days_to_close: avg(closedDays),
     };
     if (req.query.format === "xlsx") return sendFeedbackExcel(res, payload);
     res.json(payload);
@@ -293,13 +336,26 @@ function sendFeedbackExcel(res, d) {
         { header: "Outlet", key: "site", width: 22 }, { header: "Service", key: "service", width: 22 },
         { header: "Technician", key: "technician", width: 20 }, { header: "Issue", key: "issue", width: 40 },
         { header: "Priority", key: "priority", width: 11 }, { header: "Action", key: "action", width: 22 },
-        { header: "Status", key: "status", width: 15 }, { header: "Raised by", key: "raised_by", width: 20 },
+        { header: "Status", key: "status", width: 15 }, { header: "Departments", key: "departments", width: 34 },
+        { header: "Raised by", key: "raised_by", width: 20 },
         { header: "Raised on", key: "raised_on", width: 14 }, { header: "Closed on", key: "closed_on", width: 14 },
       ],
       rows: d.complaints.map((t) => ({
         ticket: t.ticket, customer: t.customer, site: t.site, service: t.service_label || "", technician: t.technician || "",
         issue: t.issue_summary || "", priority: label(t.priority), action: label(t.action), status: label(t.status),
         raised_by: t.raised_by || "", raised_on: fmtDate(t.created_at), closed_on: fmtDate(t.closed_at),
+        departments: (t.departments || []).map((x) => `${x.name} (${x.status === "DONE" ? "done" : "pending"})`).join("\n"),
+      })),
+    },
+    {
+      name: "Departments",
+      columns: [
+        { header: "Department", key: "name", width: 26 }, { header: "Sent", key: "sent", width: 9 },
+        { header: "Pending", key: "pending", width: 10 }, { header: "Done", key: "done", width: 9 },
+        { header: "Done %", key: "pct", width: 9 }, { header: "Avg days to close", key: "avg", width: 18 },
+      ],
+      rows: (d.departments || []).map((x) => ({
+        ...x, pct: x.sent ? Math.round((x.done * 100) / x.sent) : 0, avg: x.avg_days_to_close === null ? "" : x.avg_days_to_close,
       })),
     }
   );

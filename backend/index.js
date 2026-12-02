@@ -121,6 +121,7 @@ app.use("/api/visits", visitRoutes);
 app.use("/api/reports", require("./src/routes/technician-reports.routes"));
 app.use("/api/reports", require("./src/routes/coordinator-reports.routes"));
 app.use("/api/reports", require("./src/routes/feedback-reports.routes"));
+app.use("/api/reports", require("./src/routes/sales-reports.routes"));
 app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/notifications", notificationsRoutes);
