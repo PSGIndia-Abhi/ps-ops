@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useAuth } from '../auth/AuthContext';
 import { displayRole, useRawRole } from '../auth/role';
-import { BellIcon, BriefcaseIcon, ChevronRightIcon, HomeIcon, PersonIcon, PhoneIcon } from '../components/icons';
+import { BellIcon, BriefcaseIcon, ChevronRightIcon, DocumentIcon, HomeIcon, PersonIcon, PhoneIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import type { Tone } from '../crm/ui/StatusBadge';
 import { CheckIcon, ClipboardListIcon, StarIcon } from '../crm/ui/crmIcons';
@@ -145,6 +145,7 @@ const APPS: { kind: AppKind; name: string; about: string }[] = [
   { kind: 'sales', name: 'Sales', about: 'Sales leads and follow-ups' },
   { kind: 'reminders', name: 'Payment Reminders', about: 'Payments that are due' },
   { kind: 'feedback', name: 'Customer Feedback', about: 'Feedback tickets' },
+  { kind: 'tenders', name: 'Tenders', about: 'Tenders, documents and results' },
 ];
 
 /** The gradient colour of each app's icon tile. */
@@ -155,6 +156,7 @@ const APP_TONE: Record<AppKind, Tone> = {
   sales: 'danger',
   reminders: 'warning',
   feedback: 'info',
+  tenders: 'warning',
 };
 
 function AppIcon({ kind, color }: { kind: AppKind; color: string }) {
@@ -163,6 +165,7 @@ function AppIcon({ kind, color }: { kind: AppKind; color: string }) {
   if (kind === 'leads') return <PhoneIcon size={20} color={color} />;
   if (kind === 'residential') return <HomeIcon size={20} color={color} />;
   if (kind === 'feedback') return <StarIcon size={20} color={color} />;
+  if (kind === 'tenders') return <DocumentIcon size={20} color={color} />;
   return <ClipboardListIcon size={20} color={color} />;
 }
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useAuth } from '../auth/AuthContext';
-import { canSwitchToSales, isAccountantRole, isTaskRole, useRawRole, useUserRole } from '../auth/role';
+import { canSwitchToSales, canSwitchToTenders, isAccountantRole, isTaskRole, isTenderExecutiveRole, useRawRole, useUserRole } from '../auth/role';
 import { loadDefaultApp, saveDefaultApp } from './defaultApp';
 import { leadPersonaForRole } from '../leads/stage';
 import { AppSwitchProvider, type AppKind } from './AppSwitchContext';
@@ -13,6 +13,7 @@ import { FeedbackNavigator } from './FeedbackNavigator';
 import { getMyAccess, getOpenTicketCount } from '../feedback/api';
 import { TICKET_PERMISSIONS, TICKETS_ONLY, TicketsTabContext } from '../feedback/FeedbackTicketsTab';
 import { TaskNavigator } from './TaskNavigator';
+import { TenderNavigator } from './TenderNavigator';
 import { feedbackSwitchCount, taskSwitchCount } from './switchCounts';
 import { useUnseen } from '../feedback/unseen';
 import { SupervisorTabNavigator } from './SupervisorTabNavigator';
@@ -103,10 +104,17 @@ export function RoleTabs() {
       alive = false;
     };
   }, [rawRole, feedbackCollector]);
+  // Tenders: the Tender Executive's only app; the MD and the PA switch to it from their others.
+  const tenderOnly = isTenderExecutiveRole(rawRole);
+  const tendersToo = canSwitchToTenders(rawRole);
   const baseApps = useMemo<AppKind[]>(
     () =>
-      salesSwitch
-        ? ['tasks', 'leads', 'residential']
+      tenderOnly
+        ? ['tenders']
+        : salesSwitch
+        ? tendersToo
+          ? ['tasks', 'leads', 'residential', 'tenders']
+          : ['tasks', 'leads', 'residential']
         : leadRole
         ? residentialToo
           ? ['leads', 'residential', 'tasks']
@@ -116,7 +124,7 @@ export function RoleTabs() {
         : taskRole
         ? ['tasks']
         : [],
-    [salesSwitch, leadRole, residentialToo, accountant, taskRole],
+    [tenderOnly, salesSwitch, tendersToo, leadRole, residentialToo, accountant, taskRole],
   );
   // Service Coordinator and Operations Manager start in Customer Feedback (as on the web); Task
   // Management is one switch away. Their own "Set as default" choice still wins.
@@ -231,6 +239,8 @@ export function RoleTabs() {
             <RemindersNavigator />
           ) : current === 'feedback' ? (
             <FeedbackNavigator />
+          ) : current === 'tenders' ? (
+            <TenderNavigator />
           ) : (
             <TaskNavigator />
           )}

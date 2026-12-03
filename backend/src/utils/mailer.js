@@ -89,9 +89,27 @@ const sendBillingInvoiceEmail = async ({ to = [], cc = [], subject, text, attach
   });
 };
 
+// ---------------- TENDERS ----------------
+// Tender module notifications (utils/tenders.js): sent to the PA, MD and tender person.
+// Throws on failure; the caller catches and logs it, so a mail problem never fails a save.
+// The sender name can be set with TENDER_MAIL_FROM_NAME (default "BestServe Tenders").
+const sendTenderEmail = async ({ to = [], subject, text, html, attachments = [] }) => {
+  if (!to.length) return;
+  const fromName = process.env.TENDER_MAIL_FROM_NAME || "BestServe Tenders";
+  await transporter.sendMail({
+    from: `"${fromName}" <${process.env.SMTP_USER}>`,
+    to: to.join(","),
+    subject,
+    text,
+    html,
+    attachments,
+  });
+};
+
 module.exports = {
   sendOTPEmail,
   sendTicketCreatedEmail,
   sendInviteEmail,
   sendBillingInvoiceEmail,
+  sendTenderEmail,
 };
