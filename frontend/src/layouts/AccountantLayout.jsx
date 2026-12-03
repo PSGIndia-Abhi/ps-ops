@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Outlet, useNavigate, useLocation } from "react-router-dom";
 import {
   FiActivity,
+  FiBarChart2,
   FiAlertTriangle,
   FiBell,
   FiChevronDown,
@@ -18,6 +19,7 @@ import {
   FiMenu,
   FiPercent,
   FiPhone,
+  FiTarget,
   FiUploadCloud,
   FiUsers,
 } from "react-icons/fi";
@@ -76,6 +78,14 @@ const NAV_ITEMS = [
   { label: "Tasks & Reminders", path: "/accountant/tasks", icon: FiBell, also: ["/accountant/follow-ups"] },
   { label: "Contacts", path: "/accountant/contacts", icon: FiPhone },
   { label: "TDS", path: "/accountant/settings", icon: FiPercent },
+  {
+    label: "Reports",
+    icon: FiBarChart2,
+    children: [
+      { label: "Collection Report", path: "/accountant/reports/collection", icon: FiBarChart2 },
+      { label: "Set Targets", path: "/accountant/reports/targets", icon: FiTarget },
+    ],
+  },
 ];
 
 export default function AccountantLayout() {

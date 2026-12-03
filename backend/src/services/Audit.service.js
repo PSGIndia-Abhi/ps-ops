@@ -8,7 +8,7 @@
 
 const { v4: uuid } = require("uuid");
 
-const MODULES = ["INVOICE", "PAYMENT", "TDS", "IMPORT", "CONTACT", "EXPORT"];
+const MODULES = ["INVOICE", "PAYMENT", "TDS", "IMPORT", "CONTACT", "EXPORT", "TARGET"];
 
 let missingTableWarned = false;
 

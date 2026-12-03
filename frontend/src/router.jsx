@@ -48,6 +48,10 @@ import PaymentTracking from "./pages/accountant/PaymentTracking";
 import Outstanding from "./pages/accountant/Outstanding";
 import PaymentList from "./pages/accountant/PaymentList";
 import CustomerOutstanding from "./pages/accountant/CustomerOutstanding";
+import CollectionReport from "./pages/accountant/reports/CollectionReport";
+import SetTargets from "./pages/accountant/reports/SetTargets";
+import BucketDetails from "./pages/accountant/reports/BucketDetails";
+import CustomerSummary from "./pages/accountant/reports/CustomerSummary";
 import TdsSettings from "./pages/accountant/TdsSettings";
 import FollowUpDetails from "./pages/accountant/FollowUpDetails";
 import CustomerContactsPage from "./pages/accountant/CustomerContactsPage";
@@ -217,7 +221,11 @@ const router = createBrowserRouter([
       { path: "reports/technicians", element: <TechnicianReports /> },
       { path: "reports/service-coordinators", element: <ServiceCoordinatorReport /> },
       { path: "reports/feedback", element: <FeedbackReport /> },
-      { path: "reports/sales-executives", element: <SalesReport /> },
+      // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
+      { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
+      { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },
+      { path: "reports/collection-executives/buckets/:bucket", element: <ProtectedRoute allowedRoles={["admin"]}><BucketDetails /></ProtectedRoute> },
+      { path: "reports/collection-executives/customers", element: <ProtectedRoute allowedRoles={["admin"]}><CustomerSummary /></ProtectedRoute> },
       { path: "reports/:role", element: <RoleReport /> },
       { path: "branches", element: <AdminBranches /> },
       { path: "map", element: <MapView /> },
@@ -396,6 +404,10 @@ const router = createBrowserRouter([
       { path: "follow-ups/:taskId", element: <FollowUpDetails /> },
       { path: "contacts", element: <CustomerContactsPage /> },
       { path: "settings", element: <TdsSettings /> },
+      // Reports: the Collection Report and the monthly collection targets behind it.
+      { path: "reports", element: <Navigate to="/accountant/reports/collection" replace /> },
+      { path: "reports/collection", element: <CollectionReport /> },
+      { path: "reports/targets", element: <SetTargets /> },
     ],
   },
 
