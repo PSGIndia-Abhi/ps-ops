@@ -99,6 +99,7 @@ function toLead(row, closingNote) {
     altPhone: row.alternate_phone || "",
     email: row.email || "",
     address: row.location || "",
+    pincode: row.pincode || "",
     area: areaOf(row.location),
     source: sourceLabel(row.lead_source),
     quote,
@@ -113,8 +114,10 @@ function toLead(row, closingNote) {
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
     convertedOn: row.converted_on || null, // "YYYY-MM-DD" - the day it became a customer
-    // Hot / Warm / Cold - how interested the customer is (null = not set), and who set it last.
+    // Hot / Warm / Cold today (null = not set): what was picked, cooled by the days since.
     temperature: TEMPERATURE_KEYS.includes(row.lead_temperature) ? row.lead_temperature : null,
+    temperaturePicked: row.temperature_picked || null, // what was picked (may since have cooled)
+    temperatureChangesOn: row.temperature_changes_on || null, // "YYYY-MM-DD" it cools next; null once Cold
     temperatureBy: row.temperature_set_by_name || "",
     temperatureAt: row.temperature_set_at || null,
     stage: stageOf(row.pipeline_stage),
@@ -351,6 +354,7 @@ async function loadProvider() {
       altPhone: row.alternate_phone || "",
       email: row.email || "",
       address: row.address || "",
+      pincode: row.pincode || "",
       area: areaOf(row.address),
       source: row.lead_source || PROVIDER_SOURCE,
       quote,
@@ -425,6 +429,9 @@ export async function assignLead(leadId, userId) {
 
 // ---- Hot / Warm / Cold ---------------------------------------------------------
 
+// Picked by hand, then cools by itself while the lead is not converted (the server works it out):
+// Hot days 0-4, Warm days 4-10, Cold after 10 days, counted from when it was picked. Picking again
+// starts the count again.
 export const TEMPERATURE_KEYS = ["HOT", "WARM", "COLD"];
 export const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
 /** Who may set it: the roles that own leads (the server checks the same, plus own-leads-only for a sales executive). */
@@ -443,6 +450,9 @@ export async function setLeadTemperature(leadId, temperature) {
   await loadWorkspace();
 }
 
+/** A Hot lead that has no quotation yet: the salesperson should send one. */
+export const needsQuotation = (lead) => lead?.temperature === "HOT" && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
+
 /** "Sales Executive" / "Telecaller" / "Sales Manager" for an assignee's role. */
 export const assigneeRole = (role) => (role === "telecaller" ? "Telecaller" : role === "sales_manager" ? "Sales Manager" : role || "");
 
@@ -452,25 +462,54 @@ export const MANAGER_ROLES = ["sales_manager", "Managing Director", "Personal As
 /** The active sources from the lead source master - what the lead forms offer. */
 export const providerSources = () => state.leadSources.map((s) => s.name);
 
+// Which team a source belongs to: Field Sales (sales executives), Inside Sales (telecallers), or
+// both (null - every source until it is given a team).
+export const SOURCE_TEAMS = ["FIELD", "INSIDE"];
+export const SOURCE_TEAM_LABEL = { FIELD: "Field Sales", INSIDE: "Inside Sales" };
+/** The team whose sources a persona is offered: null = all of them (managers, MD, PA, admin). */
+export const teamOfPersona = (persona) => (persona === "sales" ? "FIELD" : persona === "telecaller" ? "INSIDE" : null);
+
+/**
+ * The active sources the lead form offers this persona, grouped: [{ team, label, names }].
+ * A sales executive sees the Field Sales ones (and those with no team); a telecaller the Inside Sales
+ * ones; the managers see every group.
+ */
+export function sourceGroupsFor(persona) {
+  const mine = teamOfPersona(persona);
+  const groups = [...SOURCE_TEAMS, null]
+    .filter((team) => !mine || team === mine || team === null)
+    .map((team) => ({
+      team,
+      label: team ? SOURCE_TEAM_LABEL[team] : SOURCE_TEAMS.some((t) => state.leadSources.some((s) => s.team === t)) ? "Other" : "",
+      names: state.leadSources.filter((s) => (s.team || null) === team).map((s) => s.name),
+    }))
+    .filter((g) => g.names.length > 0);
+  return groups;
+}
+
 // ---- lead source master (sales manager / admin) -------------------------------
 
 /** GET /lead-sources?all=1 - every source, switched-off ones too, with how many leads use each. */
 export async function listAllSources() {
   const rows = await request("/api/crm/lead-sources?all=1");
-  return rows.map((r) => ({ id: r.id, name: r.name, active: r.is_active !== false, leads: Number(r.lead_count) || 0 }));
+  return rows.map((r) => ({ id: r.id, name: r.name, team: r.team || null, active: r.is_active !== false, leads: Number(r.lead_count) || 0 }));
 }
 
-/** POST /lead-sources - a new source, active straight away. */
-export async function addSource(name) {
-  await request("/api/crm/lead-sources", { method: "POST", body: { name: name.trim() } });
+/** POST /lead-sources - a new source, active straight away. `team`: "FIELD" | "INSIDE" | null (both). */
+export async function addSource(name, team = null) {
+  await request("/api/crm/lead-sources", { method: "POST", body: { name: name.trim(), team: team || null } });
   await loadWorkspace(); // the lead forms pick it up
 }
 
-/** PATCH /lead-sources/{id} - rename and/or switch on or off. A rename carries over to the leads using it. */
-export async function updateSource(id, { name, active }) {
+/** PATCH /lead-sources/{id} - rename, change the team and/or switch on or off. A rename carries over to the leads using it. */
+export async function updateSource(id, { name, active, team }) {
   await request(`/api/crm/lead-sources/${id}`, {
     method: "PATCH",
-    body: { ...(name !== undefined ? { name: name.trim() } : {}), ...(active !== undefined ? { is_active: active } : {}) },
+    body: {
+      ...(name !== undefined ? { name: name.trim() } : {}),
+      ...(active !== undefined ? { is_active: active } : {}),
+      ...(team !== undefined ? { team: team || null } : {}),
+    },
   });
   await loadWorkspace();
 }
@@ -552,6 +591,9 @@ export const addQuotePlan = (body) => request("/api/crm/quote-plans", { method: 
 /** PATCH /quote-plans/{id} - any of name, billing, visits_per_month, sort_order, is_active. */
 export const updateQuotePlan = (id, body) => request(`/api/crm/quote-plans/${id}`, { method: "PATCH", body });
 
+/** PUT /quote-settings - `{ max_discount }`: the most a sales executive may give as a discount, in rupees (null = no limit). */
+export const saveQuoteSettings = (body) => request("/api/crm/quote-settings", { method: "PUT", body });
+
 /** POST /quote-clauses - `{ kind: VALUE_ADDED|TERMS, text, is_default }`. */
 export const addQuoteClause = (body) => request("/api/crm/quote-clauses", { method: "POST", body });
 /** PATCH /quote-clauses/{id} - any of text, is_default, sort_order, is_active. */
@@ -597,9 +639,10 @@ export async function submitLead(input, actor) {
       phoneNumber: input.phone,
       email: input.email?.trim() || "",
       address: input.address.trim(),
+      pincode: input.pincode || "",
       area: input.area?.trim() || "",
       leadSourceId: state.leadSources.find((s) => s.name === input.source)?.id,
-      approxQuoteAmount: Number(input.quote),
+      approxQuoteAmount: 0, // the approximate quote is no longer asked for
       requirement: input.requirement.trim(),
     };
     try {
@@ -626,8 +669,9 @@ export async function submitLead(input, actor) {
         alternate_phone: input.altPhone || "",
         email: input.email?.trim() || "",
         location: input.address.trim(),
+        pincode: input.pincode || "",
         lead_source: input.source,
-        amount: Number(input.quote),
+        amount: 0, // the approximate quote is no longer asked for
         notes: input.requirement?.trim() || "",
         industry_type: input.industry || null,
         services_requested: input.services || [],
@@ -915,8 +959,8 @@ export async function updateLead(leadId, input) {
         alternate_phone: input.altPhone || "",
         email: input.email?.trim() || "",
         address: input.address.trim(),
+        pincode: input.pincode || "",
         requirement: input.requirement.trim(),
-        approx_quote_amount: Number(input.quote),
         industry_type: input.industry || null,
         services_requested: input.services || [],
         ...competitorBody(input),

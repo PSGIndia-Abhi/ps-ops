@@ -17,11 +17,53 @@ const COMPANY = {
   email: "info@bestserve.in",
 };
 const SIGNATORY = { name: "Prashanth Shetty", designation: "Authorised Signatory", phone: "+91 96204 27000" };
+
+// Page 1: the welcome page. The same wording as the PDF (backend/src/utils/crmQuotationDocument.js,
+// WELCOME) - keep the two alike. `appUrl`: the app download link once there is one.
+const WELCOME = {
+  title: "Welcome to Bestserve",
+  tagline: "Here To Complete Rather Than Compete",
+  intro:
+    "Thank you for considering Bestserve. With 14+ years of experience, we have helped businesses keep their premises clean, safe and pest-free, with care planned around each site and each client.",
+  about:
+    "Bestserve Pest Management Pvt. Ltd. is a professionally managed pest control company with 14+ years of proven experience in integrated pest management (IPM). We serve 400+ corporate clients across healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing.",
+  values: [
+    "Safety first - for people, food and the environment",
+    "Honest advice and transparent pricing",
+    "On time, every visit",
+    "Respect for your premises and your business",
+  ],
+  mission: [
+    "Keep every client's premises pest-free, all year round",
+    "Use eco-friendly, approved methods wherever we can",
+    "Prevent problems, not only treat them",
+    "Be the partner our clients trust",
+  ],
+  assurance: [
+    "Trained and certified technicians",
+    "Approved, safe chemicals used as per guidelines",
+    "Scheduled visits with a report after each service",
+    "Quick response to every complaint",
+  ],
+  appTitle: "Download the BestServe app",
+  appText: "Everything about your service, in one place.",
+  // What the customer app (client-app) offers.
+  appFeatures: [
+    "Track every service visit",
+    "Service report after each visit",
+    "Documents and certificates",
+    "Before / after photos",
+    "Pest audit reports",
+    "Raise complaints and request services",
+  ],
+  appUrl: "https://www.bestserve.in",
+};
 // The same logo as the PDF's (frontend/public).
 const LOGO_URL = `${import.meta.env.BASE_URL || "/"}Bestserve-1-2-1024x402.png`;
 
 const C = {
-  navy: "#0f2340", ink: "#14213d", body: "#3b4252", muted: "#6b7280", line: "#d5dbe5",
+  // body: near-black for easy reading (was #3b4252)
+  navy: "#0f2340", ink: "#14213d", body: "#1f2937", muted: "#5b6472", line: "#d5dbe5",
   card: "#f6f7f9", red: "#c8102e", sky: "#8cc8f5", onNavy: "#c9d3e3", headRow: "#e4e9f1", pillSoft: "#e8eef7",
 };
 const FONT = "'Segoe UI', Calibri, Arial, sans-serif";
@@ -46,8 +88,9 @@ const esc = (s) =>
 const inr0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 const rupees = (n) => `₹${inr0.format(Number(n) || 0)}`;
 const pad2 = (n) => String(n).padStart(2, "0");
-const longDate = (d) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" });
+// "A", "A and B", "A, B and C"
 const joinNames = (names) => (names.length <= 1 ? names[0] || "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+const longDate = (d) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" });
 
 const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen",
   "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
@@ -144,26 +187,74 @@ function documentHtml(q, meta, logoSrc) {
   const services = q.services || [];
   const out = [];
 
-  // ================= 1. cover letter =================
-  out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.navy}">
+  // The header band with the logo and the company's details (page 1 and the cover letter).
+  const header = `
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#ffffff">
   <tr>
-    <td style="padding:14pt 16pt;vertical-align:middle;width:45%">
-      ${logoSrc ? `<table cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr><td style="background:#ffffff;padding:6pt 10pt"><img src="${logoSrc}" width="150" height="59" alt="Bestserve"></td></tr></table>` : `<p style="margin:0;font-size:14pt;font-weight:bold;color:#ffffff">BESTSERVE</p>`}
+    <td style="padding:14pt 0;vertical-align:middle;width:45%">
+      ${logoSrc ? `<img src="${logoSrc}" width="150" height="59" alt="Bestserve">` : `<p style="margin:0;font-size:14pt;font-weight:bold;color:${C.ink}">BESTSERVE</p>`}
     </td>
-    <td style="padding:14pt 16pt;vertical-align:middle;text-align:right">
-      <p style="margin:0;font-size:11pt;font-weight:bold;color:#ffffff">${esc(COMPANY.name)}</p>
-      <p style="margin:2pt 0 0 0;font-size:7.5pt;color:${C.onNavy}">CIN: ${esc(COMPANY.cin)}</p>
-      <p style="margin:0;font-size:7.5pt;color:${C.onNavy}">${esc(COMPANY.addressLines[0])}</p>
-      <p style="margin:0;font-size:7.5pt;color:${C.onNavy}">${esc(COMPANY.addressLines[1])}</p>
-      <p style="margin:0;font-size:7.5pt;color:${C.onNavy}">${esc(COMPANY.contact)}</p>
+    <td style="padding:14pt 0;vertical-align:middle;text-align:right">
+      <p style="margin:0;font-size:11pt;font-weight:bold;color:${C.ink}">${esc(COMPANY.name)}</p>
+      <p style="margin:2pt 0 0 0;font-size:7.5pt;color:${C.muted}">CIN: ${esc(COMPANY.cin)}</p>
+      <p style="margin:0;font-size:7.5pt;color:${C.muted}">${esc(COMPANY.addressLines[0])}</p>
+      <p style="margin:0;font-size:7.5pt;color:${C.muted}">${esc(COMPANY.addressLines[1])}</p>
+      <p style="margin:0;font-size:7.5pt;color:${C.muted}">${esc(COMPANY.contact)}</p>
     </td>
   </tr>
 </table>
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
   <td style="width:72%;height:3pt;background:${C.red};font-size:2pt;line-height:2pt">&nbsp;</td>
   <td style="width:28%;height:3pt;background:#0a7fd6;font-size:2pt;line-height:2pt">&nbsp;</td>
+</tr></table>`;
+
+  // ================= 0. welcome page (same wording as the PDF) =================
+  out.push(header);
+  out.push(spacer(16));
+  out.push(`<p style="margin:0 0 4pt 0;font-size:24pt;font-weight:bold;color:${C.ink}">${esc(WELCOME.title)}</p>`);
+  out.push(`<p style="margin:0 0 12pt 0;font-size:10.5pt;font-weight:bold;color:${C.red}">&quot;${esc(WELCOME.tagline)}&quot;</p>`);
+  out.push(p(esc(WELCOME.intro), "margin-bottom:12pt"));
+  out.push(eyebrow("About us"));
+  out.push(p(esc(WELCOME.about), "margin-bottom:12pt"));
+  const ticks = (items) => items.map((t) => `<p style="margin:0 0 4pt 0;font-size:9.2pt;color:${C.body}"><span style="color:#0a7fd6;font-weight:bold">&#10003;</span>&nbsp; ${esc(t)}</p>`).join("");
+  const boxTitle = (t) => `<p style="margin:0 0 6pt 0;font-size:11.5pt;font-weight:bold;color:${C.ink}">${esc(t)}</p>`;
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>
+  <td style="width:49%;vertical-align:top;background:${C.card};border:1px solid #e6e9ef;padding:10pt 14pt">${boxTitle("Our values")}${ticks(WELCOME.values)}</td>
+  <td style="width:2%">&nbsp;</td>
+  <td style="width:49%;vertical-align:top;background:${C.card};border:1px solid #e6e9ef;padding:10pt 14pt">${boxTitle("Our mission")}${ticks(WELCOME.mission)}</td>
 </tr></table>`);
+  out.push(spacer(10));
+  const half = Math.ceil(WELCOME.assurance.length / 2);
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef"><tr>
+  <td colspan="2" style="padding:10pt 14pt 0 14pt">${boxTitle("Assurance & quality")}</td></tr><tr>
+  <td style="width:50%;vertical-align:top;padding:0 14pt 8pt 14pt">${ticks(WELCOME.assurance.slice(0, half))}</td>
+  <td style="width:50%;vertical-align:top;padding:0 14pt 8pt 14pt">${ticks(WELCOME.assurance.slice(half))}</td>
+</tr></table>`);
+  out.push(spacer(12));
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#0a7fd6"><tr>
+  <td style="padding:12pt 16pt">
+    <p style="margin:0;font-size:13pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
+    <p style="margin:2pt 0 0 0;font-size:9.2pt;color:#e6f2fc">${esc(WELCOME.appText)}</p>
+  </td>
+  <td style="padding:12pt 16pt;text-align:right;vertical-align:middle"><a href="${esc(WELCOME.appUrl)}" style="background:#ffffff;color:#0a7fd6;font-size:9.6pt;font-weight:bold;padding:4pt 12pt;text-decoration:none">&nbsp;Download now&nbsp;</a></td>
+</tr><tr><td colspan="2" style="padding:0 16pt 12pt 16pt">
+  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border-top:1px solid #5fb0ea">${[0, 2, 4]
+    .map(
+      (start) =>
+        `<tr>${WELCOME.appFeatures
+          .slice(start, start + 2)
+          .map((t) => `<td style="width:50%;padding:6pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff">&#10003;&nbsp; ${esc(t)}</td>`)
+          .join("")}</tr>`
+    )
+    .join("")}</table>
+</td></tr></table>`);
+
+  // ================= 1. cover letter =================
+  out.push(pageBreak);
+  out.push(header);
   out.push(spacer(14));
 
   // tag + date
@@ -202,14 +293,16 @@ function documentHtml(q, meta, logoSrc) {
   out.push(`<p style="margin:12pt 0 16pt 0;border-bottom:1px solid #e6e9ef;font-size:2pt">&nbsp;</p>`);
 
   // title + subject
-  out.push(`<p style="margin:0 0 4pt 0;font-size:19pt;font-weight:bold;color:${C.ink}">${esc(`Proposal for ${joinNames(services.map((s) => s.name))}`)}</p>`);
-  out.push(`<p style="margin:0 0 16pt 0;font-size:10.5pt;font-weight:bold;color:${C.red}">${esc(q.subject)}</p>`);
+  // the proposal title, in bold - nothing under it (the subject is not printed)
+  out.push(`<p style="margin:0 0 4pt 0;font-size:22pt;font-weight:bold;color:${C.ink}">${esc(q.proposalType === "GENERAL" ? "Proposal for General Services" : "Proposal for Pest Control Services")}</p>`);
+  // the services picked, on a second line in regular weight
+  out.push(`<p style="margin:0 0 16pt 0;font-size:12pt;font-weight:normal;color:${C.body}">${esc(`Proposal for ${joinNames(services.map((s) => s.name))}`)}</p>`);
 
   // letter
   out.push(p("Dear Sir / Madam,"));
   out.push(p("Thank you for your interest in our pest control services."));
   out.push(p("We would be glad to serve your premises with an eco-friendly approach to pest control, creating a healthy environment for your staff and customers."));
-  out.push(p("Please find our proposal, recommendations and treatment method on the following pages for your consideration. Feel free to contact us for any further information."));
+  out.push(p("Please find our proposal and treatment method on the following pages for your consideration. Feel free to contact us for any further information."));
   out.push(p("We look forward to your favourable reply and to working together towards a pest-free environment.", "margin-bottom:14pt"));
   out.push(p("Yours faithfully,", "margin-bottom:28pt"));
   out.push(`<p style="margin:0;width:170pt;border-top:1px solid #9aa1ad;padding-top:6pt;font-size:12pt;font-weight:bold;color:${C.ink}">${esc(by.name)}</p>`);
@@ -219,16 +312,24 @@ function documentHtml(q, meta, logoSrc) {
   // ================= 2. scope & charges =================
   out.push(pageBreak);
   out.push(eyebrow("Scope of work & charges"));
-  out.push(`<p style="margin:0 0 4pt 0;font-size:20pt;font-weight:bold;color:${C.ink}">${esc(services.length === 1 ? services[0].name : `${services.length} services for your premises`)}</p>`);
-  out.push(p(esc(`Recommended treatment plan and charges for ${q.customer?.name || ""}.`), `color:${C.muted};margin-bottom:14pt`));
+  // no count in the heading ("Services for your premises", not "2 services ...")
+  out.push(`<p style="margin:0 0 4pt 0;font-size:20pt;font-weight:bold;color:${C.ink}">${esc(services.length === 1 ? services[0].name : "Services for your premises")}</p>`);
+  out.push(p(esc(`Treatment plan and charges for ${q.customer?.name || ""}.`), `color:${C.muted};margin-bottom:14pt`));
+  // the customer's specific request, above the services (as on the PDF)
+  if (q.specificRequest) {
+    out.push(`<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef;margin-bottom:12pt"><tr><td style="padding:10pt 14pt">`);
+    out.push(eyebrow("Your specific request"));
+    out.push(p(esc(q.specificRequest).replace(/\n/g, "<br>"), "margin:0"));
+    out.push(`</td></tr></table>`);
+  }
 
   const card = (no, title, pill, dark, inner) => `
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef">
   <tr><td style="padding:10pt 12pt 6pt 12pt">
     <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
-      <td style="width:26pt;background:${C.navy};text-align:center;vertical-align:middle;padding:5pt 0"><span style="font-size:10.5pt;font-weight:bold;color:${C.sky}">${pad2(no)}</span></td>
+      <td style="width:26pt;background:${C.pillSoft};text-align:center;vertical-align:middle;padding:5pt 0"><span style="font-size:10.5pt;font-weight:bold;color:#0a7fd6">${pad2(no)}</span></td>
       <td style="padding-left:10pt;vertical-align:middle"><span style="font-size:14pt;font-weight:bold;color:${C.ink}">${esc(title)}</span></td>
-      <td style="text-align:right;vertical-align:middle"><span style="background:${dark ? C.navy : C.pillSoft};color:${dark ? "#ffffff" : C.navy};font-size:9.6pt;font-weight:bold;padding:3pt 10pt">&nbsp;${esc(pill)}&nbsp;</span></td>
+      <td style="text-align:right;vertical-align:middle"><span style="background:${C.pillSoft};color:${C.ink};font-size:9.6pt;font-weight:bold;padding:3pt 10pt">&nbsp;${esc(pill)}&nbsp;</span></td>
     </tr></table>
   </td></tr>
   <tr><td style="padding:4pt 8pt 10pt 8pt">${inner}</td></tr>
@@ -274,12 +375,17 @@ function documentHtml(q, meta, logoSrc) {
     out.push(spacer(8));
   }
 
-  // package line (one price for everything) - a price table already says it
+  // ---- the price: the earlier light box with a thin blue border, the amount in regular weight
+  // (not bold) - as on the PDF. The special discount shows only when one is given.
+  // a small grey note above the box (as on the PDF): the default wording becomes a note about the
+  // services numbered above; text the salesperson typed is shown as it is
   if (q.pricing?.mode === "PACKAGE" && !t?.header) {
-    out.push(p(esc(`${q.pricing.description || ""}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}`), "font-weight:bold"));
+    const nums = services.length > 1 ? `01 – ${pad2(services.length)}` : "01";
+    const note = /^Pest management services .* as per scope above$/.test(q.pricing.description || "")
+      ? `The price below covers all the services listed above (${nums}).`
+      : q.pricing.description || "";
+    out.push(p(esc(`${note}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}`), `font-size:9pt;color:${C.muted}`));
   }
-
-  // combined total
   const totals = q.totals || {};
   const main = totals.primaryBilling || "ONE_TIME";
   const others = [
@@ -293,21 +399,21 @@ function documentHtml(q, meta, logoSrc) {
   const final = totals.final ?? totals.primary;
   const perWord = `${PER_WORD[main]}${q.perOutlet ? " + per outlet" : ""}`;
   const right = discount > 0
-    ? `<p style="margin:0;text-align:right;font-size:9.2pt;color:${C.onNavy}">Subtotal&nbsp;&nbsp;<s>${esc(rupees(totals.primary))} + GST</s></p>
-       <p style="margin:4pt 0;text-align:right;font-size:11pt;font-weight:bold;color:#ffffff"><span style="background:#16a34a;padding:2pt 8pt">&nbsp;SPECIAL DISCOUNT&nbsp;&nbsp;- ${esc(rupees(discount))}&nbsp;</span></p>
-       <p style="margin:6pt 0 0 0;text-align:right;font-size:8pt;font-weight:bold;letter-spacing:1.2pt;color:${C.sky}">FINAL AMOUNT</p>`
+    ? `<p style="margin:0;text-align:right;font-size:9.4pt;color:${C.body}">Subtotal&nbsp;&nbsp;${esc(rupees(totals.primary))} + GST</p>
+       <p style="margin:2pt 0;text-align:right;font-size:9.4pt;color:${C.body}">Special discount&nbsp;&nbsp;- ${esc(rupees(discount))}</p>
+       <p style="margin:6pt 0 0 0;text-align:right;font-size:9.4pt;color:${C.ink}">Final amount</p>`
     : "";
   out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.navy}"><tr>
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #0a7fd6;page-break-inside:avoid"><tr>
   <td style="padding:14pt 16pt;vertical-align:top">
-    <p style="margin:0;font-size:7.6pt;font-weight:bold;letter-spacing:1.5pt;color:${C.sky};text-transform:uppercase">${esc(totalLabel)}</p>
-    <p style="margin:3pt 0 0 0;font-size:9.4pt;color:${C.onNavy}">${esc(countText)}</p>
-    ${others.length ? `<p style="margin:3pt 0 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff">${esc(others.join("   ·   "))}</p>` : ""}
+    <p style="margin:0;font-size:7.6pt;font-weight:bold;letter-spacing:1.5pt;color:#0a7fd6;text-transform:uppercase">${esc(totalLabel)}</p>
+    <p style="margin:3pt 0 0 0;font-size:9.4pt;color:${C.muted}">${esc(countText)}</p>
+    ${others.length ? `<p style="margin:3pt 0 0 0;font-size:8.6pt;color:${C.body}">${esc(others.join("   ·   "))}</p>` : ""}
   </td>
   <td style="padding:14pt 16pt;vertical-align:top;text-align:right">
     ${right}
-    <p style="margin:0;text-align:right;font-size:22pt;font-weight:bold;color:#ffffff">${esc(rupees(final))} + GST</p>
-    <p style="margin:0;text-align:right;font-size:8.6pt;color:${C.onNavy}">${esc(perWord)}</p>
+    <p style="margin:0;text-align:right;font-size:14pt;font-weight:normal;color:${C.ink}">${esc(rupees(final))} + GST</p>
+    <p style="margin:0;text-align:right;font-size:8.6pt;color:${C.muted}">${esc(perWord)}</p>
   </td>
 </tr></table>`);
   const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}${q.perOutlet ? " + per outlet" : ""}.`;
@@ -367,16 +473,16 @@ function documentHtml(q, meta, logoSrc) {
   // contact band
   out.push(spacer(24));
   out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.navy}">
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border-top:3px solid ${C.red}">
   <tr>${[["Call", by.phone || "+91 90366 66601 / 02"], ["Email", COMPANY.email], ["Web", "www.bestserve.in"]]
     .map(
       ([k, v]) => `<td style="padding:12pt 16pt 6pt 16pt;vertical-align:top">
-      <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:${C.sky};text-transform:uppercase">${esc(k)}</p>
-      <p style="margin:2pt 0 0 0;font-size:10pt;font-weight:bold;color:#ffffff">${esc(v)}</p></td>`
+      <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:#0a7fd6;text-transform:uppercase">${esc(k)}</p>
+      <p style="margin:2pt 0 0 0;font-size:10pt;font-weight:bold;color:${C.ink}">${esc(v)}</p></td>`
     )
     .join("")}</tr>
-  <tr><td colspan="3" style="padding:6pt 16pt 12pt 16pt;border-top:1px solid #2a3d5e">
-    <p style="margin:0;font-size:7.8pt;color:${C.onNavy}">Looking forward to a pest-free partnership.  ·  CIN: ${esc(COMPANY.cin)}</p>
+  <tr><td colspan="3" style="padding:6pt 16pt 12pt 16pt;border-top:1px solid #e6e9ef">
+    <p style="margin:0;font-size:7.8pt;color:${C.muted}">Looking forward to a pest-free partnership.  ·  CIN: ${esc(COMPANY.cin)}</p>
   </td></tr>
 </table>`);
 

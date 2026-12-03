@@ -314,43 +314,174 @@ async function resolveLeadServices(executor, list) {
 }
 
 // ---- Hot / Warm / Cold (migration 20261118_lead_temperature.sql) ----------------------------
-// How interested the customer is. Set by the people who own leads (LEAD_OWNER_ROLES and admin):
-// heads of sales on any lead they can see, a sales executive on their own leads only.
+// Picked by hand by the people who own leads (heads of sales on any lead they can see, a sales
+// executive on their own), then it cools down by itself when the lead is not converted. One
+// timeline, counted in days from the day it was picked (IST):
+//   days 0-4   Hot   (to be converted within 4 days)
+//   days 4-10  Warm
+//   after 10   Cold
+//   picked HOT  -> Hot, Warm from day 4, Cold from day 10   (Hot on 1 Dec: Warm 5 Dec, Cold 11 Dec)
+//   picked WARM -> Warm, Cold from day 10
+//   picked COLD -> Cold
+// Picking again starts the count again. Closed leads (converted, lost, not genuine) show none.
+// Worked out on every read from lead_temperature (what was picked) and temperature_set_at (when).
 const LEAD_TEMPERATURES = ["HOT", "WARM", "COLD"];
 const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
+const HOT_DAYS = 4; // Hot turns Warm on this day after it was picked
+const COLD_FROM_DAY = 10; // Hot or Warm turns Cold on this day after it was picked
+const TEMPERATURE_CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
+
+const IST_PARTS = { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" };
+/** Today in India, YYYY-MM-DD. */
+const istTodayYmd = () => new Intl.DateTimeFormat("en-CA", IST_PARTS).format(new Date());
+/** Now in India, "YYYY-MM-DD HH:MM:SS" - stored as the time it was picked, so the day is the IST day. */
+const istNowSql = () => {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { ...IST_PARTS, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date())
+      .map((x) => [x.type, x.value])
+  );
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+};
+/** Days from `from` to `to` (both YYYY-MM-DD). */
+const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+/** YYYY-MM-DD plus `n` days. */
+const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
- * lead id -> { lead_temperature, temperature_set_by, temperature_set_by_name, temperature_set_at }
- * for the leads that have one. Empty when the migration has not been run yet, so screens and
- * reports that read it keep working exactly as before.
+ * What a pick has become today: { temperature, changesOn } - `changesOn` is the day it cools to the
+ * next one (null once Cold). Without a pick date it stays as picked.
+ */
+function temperatureToday(picked, pickedOn, today = istTodayYmd()) {
+  if (!LEAD_TEMPERATURES.includes(picked)) return { temperature: null, changesOn: null };
+  if (!pickedOn || picked === "COLD") return { temperature: picked, changesOn: null };
+  const days = daysBetween(pickedOn, today);
+  if (picked === "HOT" && days < HOT_DAYS) return { temperature: "HOT", changesOn: addDays(pickedOn, HOT_DAYS) };
+  if (days < COLD_FROM_DAY) return { temperature: "WARM", changesOn: addDays(pickedOn, COLD_FROM_DAY) };
+  return { temperature: "COLD", changesOn: null };
+}
+
+/**
+ * SQL for a lead's Hot / Warm / Cold today ('HOT' | 'WARM' | 'COLD' | NULL) - the same rule as
+ * temperatureToday - for queries that filter or count by it. Needs the lead as `alias`. Does not
+ * look at the stage: the caller limits itself to open leads.
+ */
+function temperatureSql(alias = "l") {
+  const today = istTodayYmd(); // YYYY-MM-DD from Intl, safe to put in the SQL
+  const days = `DATEDIFF('${today}', DATE(${alias}.temperature_set_at))`;
+  return `(CASE ${alias}.lead_temperature
+      WHEN 'HOT' THEN (CASE WHEN ${alias}.temperature_set_at IS NULL OR ${days} < ${HOT_DAYS} THEN 'HOT'
+                            WHEN ${days} < ${COLD_FROM_DAY} THEN 'WARM' ELSE 'COLD' END)
+      WHEN 'WARM' THEN (CASE WHEN ${alias}.temperature_set_at IS NULL OR ${days} < ${COLD_FROM_DAY} THEN 'WARM' ELSE 'COLD' END)
+      WHEN 'COLD' THEN 'COLD'
+      ELSE NULL END)`;
+}
+
+/**
+ * lead id -> { lead_temperature (today's, after cooling), temperature_picked, temperature_changes_on,
+ * temperature_set_by, temperature_set_by_name, temperature_set_at } for the open leads that have one.
+ * Empty when migration 20261118 has not been run.
  */
 async function leadTemperatures(executor, leadIds) {
   if (!leadIds.length) return new Map();
+  let rows;
   try {
-    const [rows] = await executor.query(
-      `SELECT l.id, l.lead_temperature, l.temperature_set_by, u.name AS temperature_set_by_name,
+    [rows] = await executor.query(
+      `SELECT l.id, l.pipeline_stage, l.lead_temperature, l.temperature_set_by, u.name AS temperature_set_by_name,
               DATE_FORMAT(l.temperature_set_at, '%Y-%m-%d %H:%i:%s') AS temperature_set_at
          FROM crm_leads l LEFT JOIN users u ON u.id = l.temperature_set_by
         WHERE l.id IN (?) AND l.lead_temperature IS NOT NULL`,
       [leadIds]
     );
-    return new Map(rows.map((r) => [r.id, {
-      lead_temperature: LEAD_TEMPERATURES.includes(r.lead_temperature) ? r.lead_temperature : null,
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
+    throw err;
+  }
+  const today = istTodayYmd();
+  const out = new Map();
+  for (const r of rows) {
+    if (TEMPERATURE_CLOSED_STAGES.includes(r.pipeline_stage)) continue;
+    const now = temperatureToday(r.lead_temperature, r.temperature_set_at ? r.temperature_set_at.slice(0, 10) : null, today);
+    if (!now.temperature) continue;
+    out.set(r.id, {
+      lead_temperature: now.temperature,
+      temperature_picked: r.lead_temperature,
+      temperature_changes_on: now.changesOn,
       temperature_set_by: r.temperature_set_by === null ? null : String(r.temperature_set_by),
       temperature_set_by_name: r.temperature_set_by_name || "",
       temperature_set_at: r.temperature_set_at || null,
-    }]));
+    });
+  }
+  return out;
+}
+/** The fields a lead row carries for its temperature (all null when not set). */
+const temperatureFields = (map, leadId) =>
+  map.get(leadId) || {
+    lead_temperature: null, temperature_picked: null, temperature_changes_on: null,
+    temperature_set_by: null, temperature_set_by_name: "", temperature_set_at: null,
+  };
+
+// ---- Quotation settings (migration 20261203_quote_settings.sql) -----------------------------
+
+/**
+ * { max_discount: number | null } - the most a Sales Executive may give as a special discount, in
+ * rupees (null = no limit). No limit before the migration has been run.
+ */
+async function loadQuoteSettings(executor) {
+  try {
+    const [rows] = await executor.query("SELECT setting_key, setting_value FROM crm_quote_settings");
+    const raw = rows.find((r) => r.setting_key === "max_discount")?.setting_value;
+    const n = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+    return { max_discount: Number.isFinite(n) && n >= 0 ? n : null };
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return { max_discount: null };
+    throw err;
+  }
+}
+
+/** The error for a discount above the Sales Executive's limit, or null when it is allowed. */
+async function discountLimitProblem(executor, req, discount) {
+  if (!SALES_EXECUTIVE_ROLES.includes(req.user?.role) || !(Number(discount) > 0)) return null;
+  const { max_discount: max } = await loadQuoteSettings(executor);
+  if (max === null || Number(discount) <= max) return null;
+  return `The most you can give as a discount is Rs. ${max.toLocaleString("en-IN")} (set by the sales manager).`;
+}
+
+// ---- Pincode (migration 20261202_lead_pincode_and_source_team.sql) ---------------------------
+
+/** A pincode from a request: null when not given, false when not 6 digits, else the 6 digits. */
+function readPincode(value) {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  const v = String(value).trim();
+  return /^[1-9]\d{5}$/.test(v) ? v : false;
+}
+/**
+ * Saves a lead's pincode (null clears it). Before the migration there is no column: the pincode
+ * is then not kept, and the lead itself still saves.
+ */
+async function saveLeadPincode(executor, leadId, pincode) {
+  try {
+    await executor.query("UPDATE crm_leads SET pincode = ? WHERE id = ?", [pincode || null, leadId]);
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("crm_leads.pincode is missing - run migration 20261202_lead_pincode_and_source_team.sql");
+  }
+}
+/** lead id -> pincode, for the leads that have one (empty before the migration). */
+async function leadPincodes(executor, leadIds) {
+  if (!leadIds.length) return new Map();
+  try {
+    const [rows] = await executor.query("SELECT id, pincode FROM crm_leads WHERE id IN (?) AND pincode IS NOT NULL", [leadIds]);
+    return new Map(rows.map((r) => [r.id, r.pincode]));
   } catch (err) {
     if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
     throw err;
   }
 }
-/** The fields a lead row carries for its temperature (all null when not set). */
-const temperatureFields = (map, leadId) =>
-  map.get(leadId) || { lead_temperature: null, temperature_set_by: null, temperature_set_by_name: "", temperature_set_at: null };
 
 module.exports = {
-  LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields,
+  readPincode, saveLeadPincode, leadPincodes, loadQuoteSettings, discountLimitProblem,
+  LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   loadIndustryTypes, isAllowedIndustryType, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
   uuid, isValidDate, logLeadHistory, nextLeadNumber, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead,
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, PIPELINE_STAGES,

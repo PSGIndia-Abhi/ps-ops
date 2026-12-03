@@ -3,7 +3,7 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
-const { isValidDate, hasPerm, resolveVisibleUserIds, LEAD_ASSIGNEE_ROLES } = require("../utils/crmLeadManagement");
+const { isValidDate, hasPerm, resolveVisibleUserIds, LEAD_ASSIGNEE_ROLES, temperatureSql } = require("../utils/crmLeadManagement");
 const { buildLeadsReport } = require("../services/crmLeadsReport.service");
 
 class HttpError extends Error {
@@ -76,7 +76,8 @@ const CONVERTED_LEADS_SQL = `SELECT c.lead_id, COALESCE(l.assigned_sales_employe
   GROUP BY c.lead_id, COALESCE(l.assigned_sales_employee_id, c.converted_by)`;
 
 // Hot / Warm / Cold counts for a person: open commercial leads they own (their sales executive,
-// else who added it) by the tag they carry today, whoever set it. Not limited to the chosen dates.
+// else who added it) by the tag they carry today - what was picked, cooled by the days since
+// (temperatureSql). Not limited to the chosen dates.
 // Needs the lead as `l`; the params are [employeeId].
 const OPEN_OWNED_LEADS_SQL = `l.lead_type = 'commercial'
   AND COALESCE(l.assigned_sales_employee_id, l.created_by_user_id) = ?
@@ -85,8 +86,8 @@ async function temperatureCounts(employeeId) {
   const out = { hotLeads: 0, warmLeads: 0, coldLeads: 0 };
   try {
     const [rows] = await pool.query(
-      `SELECT l.lead_temperature AS t, COUNT(*) AS n FROM crm_leads l
-        WHERE ${OPEN_OWNED_LEADS_SQL} AND l.lead_temperature IS NOT NULL GROUP BY l.lead_temperature`,
+      `SELECT x.t, COUNT(*) AS n FROM (SELECT ${temperatureSql("l")} AS t FROM crm_leads l WHERE ${OPEN_OWNED_LEADS_SQL}) x
+        WHERE x.t IS NOT NULL GROUP BY x.t`,
       [employeeId]
     );
     for (const r of rows) {
@@ -95,7 +96,7 @@ async function temperatureCounts(employeeId) {
       if (r.t === "COLD") out.coldLeads = Number(r.n);
     }
   } catch (err) {
-    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err; // migration not run yet: all zero
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err; // migration 20261118 not run yet: all zero
   }
   return out;
 }
@@ -234,14 +235,16 @@ const PERFORMANCE_ITEMS = {
       FROM crm_lead_history h WHERE h.action = 'MARK_LOST' AND h.changed_by = ? AND DATE(h.changed_at) BETWEEN ? AND ?
       GROUP BY h.lead_id`,
   // Hot / Warm / Cold: a snapshot of today (see temperatureCounts), so the two dates are not used.
-  hotLeads: temperatureItemsSql("HOT"),
-  warmLeads: temperatureItemsSql("WARM"),
-  coldLeads: temperatureItemsSql("COLD"),
+  // Getters: the SQL carries today's date, so it is built on each request, not once at start-up.
+  get hotLeads() { return temperatureItemsSql("HOT"); },
+  get warmLeads() { return temperatureItemsSql("WARM"); },
+  get coldLeads() { return temperatureItemsSql("COLD"); },
 };
+// `at` = when it was picked, `a` = who picked it; the kind is what it is today (after cooling).
 function temperatureItemsSql(kind) {
   return `SELECT l.id AS lead_id, l.temperature_set_at AS at, su.name AS a, NULL AS b, l.amount AS amount
       FROM crm_leads l LEFT JOIN users su ON su.id = l.temperature_set_by
-      WHERE ${OPEN_OWNED_LEADS_SQL} AND l.lead_temperature = '${kind}' AND ? IS NOT NULL AND ? IS NOT NULL`;
+      WHERE ${OPEN_OWNED_LEADS_SQL} AND ${temperatureSql("l")} = '${kind}' AND ? IS NOT NULL AND ? IS NOT NULL`;
 }
 // The short line under each record.
 function itemDetail(metric, row) {

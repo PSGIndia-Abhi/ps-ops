@@ -5,6 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, logLeadHistory, hasPerm, nextLeadNumber, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
+  readPincode, saveLeadPincode,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 
@@ -106,6 +107,7 @@ function toProviderLead(row, milestones = {}) {
     alternate_phone: row.alternate_phone || null,
     email: row.customer_email || null,
     address: row.location,
+    pincode: row.pincode || null,
     lead_source: row.lead_source,
     approx_quote_amount: row.amount === null ? null : Number(row.amount),
     requirement: row.notes,
@@ -155,8 +157,8 @@ router.post("/provider/leads", auth, requireProvider, async (req, res) => {
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Enter a valid email address");
     const address = optionalText(body.address, 255);
     if (!address) throw new HttpError(400, "address is required");
-    const requirement = optionalText(body.requirement, 2000);
-    if (!requirement) throw new HttpError(400, "requirement is required");
+    const requirement = optionalText(body.requirement, 2000); // optional
+    if (requirement === false) throw new HttpError(400, "requirement is too long (max 2000 characters)");
     const city = optionalText(body.city, 100);
     const area = optionalText(body.area, 150);
     const fullAddress = [address, area, city].filter(Boolean).join(", ").slice(0, 255);
@@ -174,6 +176,8 @@ router.post("/provider/leads", auth, requireProvider, async (req, res) => {
     if (!Number.isFinite(approxQuoteAmount) || approxQuoteAmount < 0 || approxQuoteAmount > 99999999) {
       throw new HttpError(400, "approxQuoteAmount is required and must be a valid positive number");
     }
+    const pincode = readPincode(body.pincode); // optional here; the web form asks for it
+    if (pincode === false) throw new HttpError(400, "Pincode must be 6 digits");
 
     // Duplicate detection: an active lead already using this phone number gets
     // a warning instead of a silent duplicate, unless the caller confirms it.
@@ -207,6 +211,7 @@ router.post("/provider/leads", auth, requireProvider, async (req, res) => {
          VALUES (?, ?, 'commercial', ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, 'none', 'na', 'new', 'NEW', ?, ?)`,
         [leadId, leadNumber, contactPerson, companyName, phone, email, approxQuoteAmount, fullAddress, leadSourceName, requirement, req.user.id, req.user.id]
       );
+      if (pincode) await saveLeadPincode(conn, leadId, pincode);
       await logLeadHistory(conn, leadId, "CREATE", { note: "Submitted via the provider portal", changedBy: req.user.id });
     });
 

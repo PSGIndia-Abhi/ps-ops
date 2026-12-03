@@ -6,15 +6,30 @@ import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { FiCheck, FiEdit2, FiPlus, FiSearch, FiTag, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
-import { addSource, listAllSources, updateSource } from "./leadsApi";
+import { SOURCE_TEAMS, SOURCE_TEAM_LABEL, addSource, listAllSources, updateSource } from "./leadsApi";
 import { useToast } from "./hooks";
 import { Alert, Badge, Button, Card, Empty, Note, SkeletonRows } from "./ui";
 import { useViewer } from "./viewer";
 
 /** The popup that names a new source. `onAdded` runs once the server has saved it. */
+/** The team picker: Field Sales, Inside Sales or both. */
+function TeamSelect({ value, onChange, disabled, label = "Team" }) {
+  return (
+    <select className="lm-select" value={value || ""} onChange={(e) => onChange(e.target.value || null)} disabled={disabled} aria-label={label}>
+      <option value="">Both teams</option>
+      {SOURCE_TEAMS.map((t) => (
+        <option key={t} value={t}>
+          {SOURCE_TEAM_LABEL[t]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function AddSourcePopup({ onClose, onAdded }) {
   const toast = useToast();
   const [name, setName] = useState("");
+  const [team, setTeam] = useState(null);
   const [busy, setBusy] = useState(false);
 
   async function save(close) {
@@ -25,7 +40,7 @@ function AddSourcePopup({ onClose, onAdded }) {
     }
     setBusy(true);
     try {
-      await addSource(name);
+      await addSource(name, team);
       toast(`"${name.trim()}" added`);
       onAdded();
       close();
@@ -61,6 +76,9 @@ function AddSourcePopup({ onClose, onAdded }) {
         autoFocus
         aria-label="Source name"
       />
+      <div style={{ marginTop: 10 }}>
+        <TeamSelect value={team} onChange={setTeam} label="Which team uses this source" />
+      </div>
     </Alert>
   );
 }
@@ -119,7 +137,10 @@ export default function LeadSources() {
       <div className="lm-head">
         <div>
           <h1>Lead Sources</h1>
-          <p>Where leads come from. These are the choices in &quot;Source of Lead&quot; on every lead form, for staff and lead providers.</p>
+          <p>
+            Where leads come from. These are the choices in &quot;Source of Lead&quot; on every lead form. Sales executives see the Field Sales sources, telecallers the Inside
+            Sales ones, and the managers all of them. &quot;Both teams&quot; shows a source to everyone.
+          </p>
         </div>
       </div>
 
@@ -151,6 +172,7 @@ export default function LeadSources() {
               <thead>
                 <tr>
                   <th>Source</th>
+                  <th>Team</th>
                   <th>Leads</th>
                   <th>Status</th>
                   <th aria-label="Actions" />
@@ -176,6 +198,14 @@ export default function LeadSources() {
                       ) : (
                         <strong>{row.name}</strong>
                       )}
+                    </td>
+                    <td>
+                      <TeamSelect
+                        value={row.team}
+                        disabled={busyId === row.id}
+                        label={`Team for ${row.name}`}
+                        onChange={(team) => change(row, { team }, `"${row.name}" is now for ${team ? SOURCE_TEAM_LABEL[team] : "both teams"}`)}
+                      />
                     </td>
                     <td className="num">{row.leads}</td>
                     <td>
