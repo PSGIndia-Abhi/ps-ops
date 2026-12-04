@@ -54,13 +54,9 @@ export const REPORTS = [
     title: "Accounts Executive",
     icon: FiFileText,
     tone: "violet",
-    summary: "Invoices generated and customer billing profiles completed by each executive.",
-    metrics: [
-      ["Invoices generated", "Number of invoices issued in the period"],
-      ["Invoice value", "Total value billed, incl. and excl. GST"],
-      ["Customer profiles completed", "Billing profiles filled in"],
-      ["Invoices pending", "Bills due but not generated yet"],
-    ],
+    ready: true,
+    summary: "Bills generated, how each reached the customer (mailed, WhatsApp, printed), bills not sent and profiles created.",
+    metrics: [],
   },
   {
     key: "collection-executives",

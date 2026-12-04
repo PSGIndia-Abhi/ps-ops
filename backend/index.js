@@ -124,6 +124,7 @@ app.use("/api/reports", require("./src/routes/technician-reports.routes"));
 app.use("/api/reports", require("./src/routes/coordinator-reports.routes"));
 app.use("/api/reports", require("./src/routes/feedback-reports.routes"));
 app.use("/api/reports", require("./src/routes/sales-reports.routes"));
+app.use("/api/reports", require("./src/routes/accounts-reports.routes"));
 app.use("/api/reports", require("./src/routes/brigade-reports.routes")); // Reports > Brigade (admin)
 app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
