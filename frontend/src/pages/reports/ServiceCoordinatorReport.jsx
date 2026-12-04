@@ -85,7 +85,7 @@ export default function ServiceCoordinatorReport({ mine = false }) {
             {monthLabel(month)} · {mine ? "SOS, services started and services stopped" : personName ? `${personName}'s activity: customers whose SOS or services they worked on` : "All coordinators' activity: SOS, services started and services stopped"}
           </p>
         </div>
-        <ExportButton path="/api/reports/service-coordinator" month={month} userId={mine ? null : person} name={mine ? "My service report" : "Service Coordinator report"} />
+        <ExportButton path="/api/reports/service-coordinator" month={month} userId={mine ? null : person} sheet={{ sos: "SOS", starts: "Service start", stops: "Service stop" }[tab] || null} name={mine ? "My service report" : "Service Coordinator report"} />
       </div>
 
       <div className="rp-toolbar">

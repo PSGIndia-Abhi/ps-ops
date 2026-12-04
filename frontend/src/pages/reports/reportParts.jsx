@@ -1,17 +1,20 @@
 // Shared pieces for the report pages (Service Coordinator, Feedback, …).
 import { useEffect, useRef, useState } from "react";
 import { FiCheck, FiChevronDown, FiDownload, FiFilter, FiSearch, FiUsers, FiX } from "react-icons/fi";
-import { downloadReport } from "./reportUtils";
+import { downloadReport, monthLabel } from "./reportUtils";
 
-/** "Download Excel" for a month's report; shows its own error under the button. */
-export function ExportButton({ path, month, name, userId = null }) {
+/**
+ * Excel download for a month's report; shows its own error under the button.
+ * sheet: download only that tab's sheet ("Download SOS"); none = the full report with every sheet.
+ */
+export function ExportButton({ path, month, name, userId = null, sheet = null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function run() {
     setBusy(true);
     setError("");
     try {
-      await downloadReport(path, month, `${name} ${month}.xlsx`, userId);
+      await downloadReport(path, month, `${name} - ${monthLabel(month)}${sheet ? ` - ${sheet}` : ""}.xlsx`, userId, sheet);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -21,7 +24,7 @@ export function ExportButton({ path, month, name, userId = null }) {
   return (
     <span className="rp-export">
       <button type="button" className="rp-export-btn" onClick={run} disabled={busy}>
-        <FiDownload aria-hidden="true" /> {busy ? "Preparing…" : "Download Excel"}
+        <FiDownload aria-hidden="true" /> {busy ? "Preparing…" : sheet ? `Download ${sheet}` : "Download full report"}
       </button>
       {error && <small role="alert">{error}</small>}
     </span>

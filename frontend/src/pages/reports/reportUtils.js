@@ -22,9 +22,10 @@ export const showDateTime = (d) => {
 /** "?month=2026-11[&user_id=226]" for a report request. */
 const reportQuery = (month, userId) => `?month=${month}${userId ? `&user_id=${encodeURIComponent(userId)}` : ""}`;
 
-/** Downloads a month's report as Excel (?format=xlsx), named as the server names it. */
-export async function downloadReport(path, month, fallbackName, userId = null) {
-  const res = await apiFetch(`${path}${reportQuery(month, userId)}&format=xlsx`);
+/** Downloads a month's report as Excel (?format=xlsx), named as the server names it.
+ *  sheet: one tab's sheet only (e.g. "SOS"); empty = the full report with every sheet. */
+export async function downloadReport(path, month, fallbackName, userId = null, sheet = null) {
+  const res = await apiFetch(`${path}${reportQuery(month, userId)}&format=xlsx${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`);
   if (!res?.ok) {
     const body = await safeJson(res);
     throw new Error(body?.error || "Could not download the report");

@@ -221,6 +221,7 @@ const router = createBrowserRouter([
       { path: "reports/technicians", element: <TechnicianReports /> },
       { path: "reports/service-coordinators", element: <ServiceCoordinatorReport /> },
       { path: "reports/feedback", element: <FeedbackReport /> },
+      { path: "reports/sales-executives", element: <SalesReport /> },
       // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
       { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
       { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },

@@ -266,7 +266,7 @@ router.get("/feedback", auth, async (req, res) => {
       departments,
       tickets_avg_days_to_close: avg(closedDays),
     };
-    if (req.query.format === "xlsx") return sendFeedbackExcel(res, payload);
+    if (req.query.format === "xlsx") return sendFeedbackExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Feedback report error:", err);
@@ -275,7 +275,7 @@ router.get("/feedback", auth, async (req, res) => {
 });
 
 // Excel: summary, per collector (not for a collector's own report), calls and tickets.
-function sendFeedbackExcel(res, d) {
+function sendFeedbackExcel(res, d, only = null) {
   const s = d.summary;
   const pending = (x) => x.pending + x.overdue;
   const sheets = [
@@ -360,7 +360,7 @@ function sendFeedbackExcel(res, d) {
     }
   );
   const who = d.mine ? " (mine)" : d.person ? ` - ${d.person.name.replace(/[\\/:*?"<>|]/g, "")}` : "";
-  return sendReportWorkbook(res, `Feedback report ${d.month}${who}.xlsx`, sheets);
+  return sendReportWorkbook(res, `Feedback report ${d.month}${who}.xlsx`, sheets, only);
 }
 
 module.exports = router;

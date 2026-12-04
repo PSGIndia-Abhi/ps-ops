@@ -76,7 +76,7 @@ export default function SalesReport() {
             {monthLabel(month)} · {personName ? `${personName}'s leads, meetings, quotations and conversions` : "All sales executives: leads, meetings, quotations, conversions and targets"}
           </p>
         </div>
-        <ExportButton path="/api/reports/sales" month={month} userId={person} name="Sales Executive report" />
+        <ExportButton path="/api/reports/sales" month={month} userId={person} sheet={{ executives: "By executive", meetings: "Meetings", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name="Sales Executive report" />
       </div>
 
       <div className="rp-toolbar">

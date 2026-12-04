@@ -97,7 +97,7 @@ export default function FeedbackReport({ mine = false }) {
             {monthLabel(month)} · {mine ? "your feedback calls and the tickets you raised" : personName ? `${personName}'s calls and the tickets they raised` : "all collectors: feedback calls scheduled, done and tickets raised"}
           </p>
         </div>
-        <ExportButton path="/api/reports/feedback" month={month} userId={mine ? null : person} name={mine ? "My feedback report" : "Feedback report"} />
+        <ExportButton path="/api/reports/feedback" month={month} userId={mine ? null : person} sheet={{ collectors: "By collector", calls: "Calls", complaints: "Tickets" }[tab] || null} name={mine ? "My feedback report" : "Feedback report"} />
       </div>
 
       <div className="rp-toolbar">

@@ -271,7 +271,7 @@ router.get("/sales", auth, async (req, res) => {
       conversions: wonList.map((w) => ({ ...w, value: round2(w.value), lead_name: clean(w.lead_name) })),
       lost: lostList.map((x) => ({ ...x, lead_name: clean(x.lead_name) })),
     };
-    if (req.query.format === "xlsx") return sendSalesExcel(res, payload);
+    if (req.query.format === "xlsx") return sendSalesExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Sales report error:", err);
@@ -279,7 +279,7 @@ router.get("/sales", auth, async (req, res) => {
   }
 });
 
-function sendSalesExcel(res, d) {
+function sendSalesExcel(res, d, only = null) {
   const s = d.summary;
   const who = d.person ? ` - ${d.person.name.replace(/[\\/:*?"<>|]/g, "")}` : "";
   return sendReportWorkbook(res, `Sales Executive report ${d.month}${who}.xlsx`, [
@@ -363,7 +363,7 @@ function sendSalesExcel(res, d) {
       ],
       rows: d.lost.map((x) => ({ ...x, at: fmtDate(x.lost_at), competitor_name: x.competitor_name || "", note: x.note || "" })),
     },
-  ]);
+  ], only);
 }
 
 module.exports = router;
