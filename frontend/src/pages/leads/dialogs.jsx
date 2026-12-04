@@ -87,35 +87,37 @@ const pincodeProblem = (pin) => (!pin ? "Enter the pincode." : /^[1-9]\d{5}$/.te
 const pinIn = (text) => (String(text || "").match(/(?:^|\D)([1-9]\d{5})(?!\d)/) || [])[1] || "";
 
 /**
- * The pincode comes from the address: from the place picked on Google, or a 6-digit pincode
- * written in the address. Then it is locked. When the address has none, it is typed in by hand.
- * `setPin(value)` sets the form's pincode. -> { locked, fromAddress(text, postalCode) }
+ * The pincode fills in from the address: from the place picked on Google, or a 6-digit pincode
+ * written in the address. It always stays editable. A pincode typed by hand is never overwritten
+ * when the address has none. `setPin(value)` sets the form's pincode.
+ * -> { auto, fromAddress(text, postalCode), edited(), reset() } - `auto`: it came from the address.
  */
 function usePincodeFromAddress(initialAddress, initialPin, setPin) {
-  const [locked, setLocked] = useState(() => !!initialPin && pinIn(initialAddress) === initialPin);
+  const [auto, setAuto] = useState(() => !!initialPin && pinIn(initialAddress) === initialPin);
   const fromAddress = (text, postalCode) => {
     const pin = /^[1-9]\d{5}$/.test(postalCode || "") ? postalCode : pinIn(text);
     if (pin) {
       setPin(pin);
-      setLocked(true);
-    } else if (locked) {
-      // The address it came from was changed: type it in now.
+      setAuto(true);
+    } else if (auto) {
+      // The address it came from was changed and has none now: clear it to be typed in.
       setPin("");
-      setLocked(false);
+      setAuto(false);
     }
   };
-  return { locked, fromAddress, reset: () => setLocked(false) };
+  return { auto, fromAddress, edited: () => setAuto(false), reset: () => setAuto(false) };
 }
 
-function PincodeField({ value, locked, error, onChange }) {
+function PincodeField({ value, auto, error, onChange, onEdited }) {
   return (
-    <Field label="Pincode" required error={error} hint={locked ? "Taken from the address." : "Taken from the address when it has one - otherwise type it in."}>
+    <Field label="Pincode" required error={error} hint={auto ? "Taken from the address - change it if needed." : "Fills in from the address - or type it in."}>
       <input
         className={`lm-input${error ? " bad" : ""}`}
         value={value}
-        onChange={onChange}
-        readOnly={locked}
-        style={locked ? { background: "var(--lm-line)", cursor: "default" } : undefined}
+        onChange={(e) => {
+          onEdited?.();
+          onChange(e);
+        }}
         inputMode="numeric"
         placeholder="6-digit pincode"
         maxLength={6}
@@ -355,7 +357,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
           />
         </Field>
-        <PincodeField value={values.pincode} locked={pin.locked} error={errors.pincode} onChange={set("pincode")} />
+        <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
         <Field label="Source of Lead" required error={errors.source}>
           <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
             <option value="">Select source</option>
@@ -949,7 +951,7 @@ export function EditLeadModal({ lead, onClose }) {
         <Field label="Email" error={errors.email}>
           <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="Optional" maxLength={150} />
         </Field>
-        <PincodeField value={values.pincode} locked={pin.locked} error={errors.pincode} onChange={set("pincode")} />
+        <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
         <Field label="Address" required error={errors.address} wide>
           <input
             className={cls("address")}
