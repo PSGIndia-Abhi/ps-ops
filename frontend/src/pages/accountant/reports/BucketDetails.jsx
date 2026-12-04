@@ -69,6 +69,10 @@ export default function BucketDetails() {
 
   const businessLabel = BUSINESSES.find((b) => b.key === business)?.label || business;
   const shownPending = rows.reduce((s, c) => s + c.pending, 0);
+  // A past To date needs the server's paid-by-then figures before any number is right.
+  const waiting = Boolean(from && to) && !details && !detailsError;
+  const busy = loading || waiting;
+  const asOfText = data?.historic ? `as on ${longDate(data.asOf)}` : "as on today";
 
   return (
     <div className="ac-page ac-cr">
@@ -81,7 +85,7 @@ export default function BucketDetails() {
             <span className="ac-cr-dot" style={{ background: bucket.color }} aria-hidden="true" />
             {bucket.name} · {bucket.range} overdue
           </h2>
-          <p className="ac-sub">{businessLabel} · every customer with invoices in this bucket, as on today</p>
+          <p className="ac-sub">{businessLabel} · every customer with invoices in this bucket, {asOfText}</p>
         </div>
         <div className="ac-actions">
           <BusinessSwitch value={business} onChange={(b) => { setBusiness(b); setPage(0); setOpen(null); }} />
@@ -106,12 +110,12 @@ export default function BucketDetails() {
       <DataError error={error || detailsError} onRetry={reload} />
 
       <div className="ac-kpis ac-cr-kpis">
-        <Kpi tone="red" label="Pending" value={data ? short(data.pending) : "—"} note={`${bucket.range} overdue`} busy={loading} />
-        <Kpi tone="orange" label="Invoices" value={data?.invoiceCount ?? "—"} note="unpaid in this bucket" busy={loading} />
-        <Kpi tone="blue" label="Customers" value={data?.customers.length ?? "—"} note="with dues in this bucket" busy={loading} />
-        <Kpi tone="purple" label="Oldest" value={data?.oldestDays ? `${data.oldestDays} days` : "—"} note="past the due date" busy={loading} />
+        <Kpi tone="red" label="Pending" value={data ? short(data.pending) : "—"} note={`${bucket.range} overdue · ${asOfText}`} busy={busy} />
+        <Kpi tone="orange" label="Invoices" value={data?.invoiceCount ?? "—"} note="unpaid in this bucket" busy={busy} />
+        <Kpi tone="blue" label="Customers" value={data?.customers.length ?? "—"} note="with dues in this bucket" busy={busy} />
+        <Kpi tone="purple" label="Oldest" value={data?.oldestDays ? `${data.oldestDays} days` : "—"} note="past the due date" busy={busy} />
         <Kpi tone="green" label="Collected this period" value={data?.collected == null ? "—" : short(data.collected)}
-          note={from && to ? `${longDate(from)} – ${longDate(to)}` : "open from the report to see this"} busy={loading || (Boolean(from && to) && !details && !detailsError)} />
+          note={from && to ? `${longDate(from)} – ${longDate(to)}` : "open from the report to see this"} busy={busy} />
       </div>
 
       <div className="ac-card">
@@ -180,7 +184,7 @@ export default function BucketDetails() {
                     )}
                   </Fragment>
                 );
-              }) : <EmptyRow cols={6} loading={loading} text={search ? "No customer matches the search" : "No customers in this bucket"} />}
+              }) : <EmptyRow cols={6} loading={busy} text={search ? "No customer matches the search" : "No customers in this bucket"} />}
             </tbody>
             {rows.length > 0 && (
               <tfoot>

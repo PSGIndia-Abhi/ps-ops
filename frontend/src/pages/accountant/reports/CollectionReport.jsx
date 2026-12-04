@@ -8,7 +8,8 @@ import { money } from "../format";
 import { showDate, todayYmd, useAccountantData } from "../data";
 import { BUSINESSES, useBusiness } from "../business";
 import {
-  PRESETS, addMonths, buildCollectionReport, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchTargets,
+  PRESETS, addMonths, buildCollectionReport, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
+  monthEndFor, monthEndTrend, monthEndWindow,
   longDate, modeLabel, monthOf, presetRange, short,
 } from "./reportData";
 import "./reports.css";
@@ -89,6 +90,20 @@ export default function CollectionReport({ admin = false }) {
     [invoices, payments, details, targets, business, executiveId, from, to, today, validRange]
   );
 
+  // Month-end snapshots: the 6-month trend, and the saved figures for a finished month's To date.
+  const meWindow = validRange ? monthEndWindow(to, today) : null;
+  const [monthEndRows, setMonthEndRows] = useState([]);
+  useEffect(() => {
+    if (!meWindow) return undefined;
+    let live = true;
+    const fromM = [meWindow.from, monthOf(to)].sort()[0];
+    const toM = [meWindow.to, monthOf(to)].sort()[1];
+    fetchMonthEnd(fromM, toM).then((rows) => { if (live) setMonthEndRows(rows); }).catch(() => { if (live) setMonthEndRows([]); });
+    return () => { live = false; };
+  }, [meWindow?.from, meWindow?.to, to]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trend = meWindow ? monthEndTrend(monthEndRows, business, meWindow) : [];
+  const snapshot = validRange ? monthEndFor(monthEndRows, business, to, today) : null;
+
   // Each list shows its first rows here; "View all" opens the full page.
   const uploadRows = r
     ? [
@@ -165,18 +180,22 @@ export default function CollectionReport({ admin = false }) {
             <Kpi tone="slate" label="Target" value={r.target ? short(r.target) : "—"} note={r.target ? (r.prorated ? "part-month, prorated" : "for these dates") : "not set"} busy={busy} />
             <Kpi tone="green" label="Collected" value={short(r.collected)} note={`${r.paymentRows.length} payment${r.paymentRows.length === 1 ? "" : "s"}`} busy={busy} />
             <Kpi tone="purple" label="Achievement" value={r.achievement == null ? "—" : `${(r.achievement * 100).toFixed(1)}%`} note={r.target ? (r.shortfall ? `short by ${short(r.shortfall)}` : "target reached") : "no target"} busy={busy} />
-            <Kpi tone="orange" label="Outstanding" value={short(r.outstanding)} note={`${r.openCount} open invoices · today`} busy={busy} />
+            <Kpi tone="orange" label="Outstanding" value={short(r.outstanding)} note={`${r.openCount} open invoices · ${r.historic ? `as on ${longDate(r.asOf)}` : "today"}`} busy={busy} />
             <Kpi tone="red" label="Overdue" value={short(r.overdue)} note={`${r.overdueCount} invoices past due`} busy={busy} />
             <Kpi tone="blue" label="Invoices Added" value={r.added.length} note={`${short(r.addedValue)} · ${r.imports.length} Excel file${r.imports.length === 1 ? "" : "s"}`} busy={busy} />
             <Kpi tone="teal" label="Customers Paid" value={r.customersPaid} note={`of ${r.customersWithDues} with dues`} busy={busy} />
           </div>
 
-          {/* Pending by age bucket: overdue invoices today, oldest first. */}
+          {/* Pending by age bucket: overdue invoices as on the To date (today for a range up to today), oldest first. */}
           <div className="ac-card">
             <div className="ac-card-head">
               <h3 className="ac-card-title">Overdue Ageing</h3>
-              <span className="ac-sub">{short(r.overdue)} overdue as on {longDate(r.today)} · {r.overdueCount} invoices · days past the due date</span>
+              <span className="ac-sub">{short(r.overdue)} overdue as on {longDate(r.asOf)} · {r.overdueCount} invoices · days past the due date</span>
             </div>
+            {/* A finished month's To date: compare with the figures saved at that month-end. */}
+            {snapshot && !busy && (
+              <MonthEndLine snapshot={snapshot} outstanding={r.outstanding} />
+            )}
             {r.overdue > 0 ? (
               <>
                 <div className="ac-cr-stack">
@@ -273,6 +292,39 @@ export default function CollectionReport({ admin = false }) {
             </div>
           </div>
 
+          {/* Outstanding and overdue as saved at each month-end (collection_month_end). */}
+          <div className="ac-card">
+            <div className="ac-card-head">
+              <h3 className="ac-card-title">Month-end Outstanding — last 6 months</h3>
+              <span className="ac-sub">as saved at each month-end · {businessLabel} · all customers</span>
+            </div>
+            {trend.some((t) => t.outstanding != null) ? (
+              <>
+                <div style={{ height: 230 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={trend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="label" tickLine={false} />
+                      <YAxis tickFormatter={lakhs} tickLine={false} axisLine={false} />
+                      <Tooltip formatter={(v) => (v == null ? "not saved" : money(v))}
+                        labelFormatter={(l, p) => { const s = p?.[0]?.payload?.source; return s === "REBUILT" ? `${l} (rebuilt)` : s ? `${l} (saved ${p[0].payload.saved_at})` : l; }} />
+                      <Legend verticalAlign="top" align="right" height={28} iconType="square" />
+                      <Bar dataKey="outstanding" name="Outstanding" fill="#f59e0b" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="overdue" name="Overdue" fill="#dc2626" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                {trend.some((t) => t.source === "REBUILT") && (
+                  <p className="ac-sub" style={{ fontSize: 12, margin: "6px 0 0" }}>
+                    Months before the month-end save started are rebuilt from payment dates; months after it are the figures saved at that month-end.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="ac-sub">No month-end figures saved yet. They are saved on the 1st of every month.</p>
+            )}
+          </div>
+
           <div className="ac-cr-row ac-cr-row-b">
             <div className="ac-card">
               <div className="ac-card-head">
@@ -287,19 +339,9 @@ export default function CollectionReport({ admin = false }) {
               ))}
             </div>
 
+            {/* "Collection by Invoice Age" was removed: each bucket card already shows "Collected this period". */}
             <div className="ac-card">
-              <h3 className="ac-card-title">Collection by Invoice Age</h3>
-              <div className="ac-cr-sources">
-                {r.sources.map((s) => (
-                  <div key={s.key} className="ac-cr-source">
-                    <span className="ac-cr-source-name">{s.label}{s.sub && <small>{s.sub}</small>}</span>
-                    <span className="ac-cr-bar"><i style={{ width: `${(s.amount / r.sourcesTotal) * 100}%`, background: s.color }} /></span>
-                    <b>{money(s.amount)}</b>
-                  </div>
-                ))}
-              </div>
-              <p className="ac-sub" style={{ fontSize: 12 }}>How late each invoice was on the day it was paid. Payments recorded in these dates.</p>
-              <h3 className="ac-card-title" style={{ marginTop: 14 }}>Activity Summary</h3>
+              <h3 className="ac-card-title">Activity Summary</h3>
               <div className="ac-cr-stats">
                 <Stat label="Payments recorded" value={r.paymentRows.length} />
                 <Stat label="Invoices paid against" value={r.invoicesPaidAgainst} />
@@ -343,7 +385,7 @@ export default function CollectionReport({ admin = false }) {
             <div className="ac-card">
               <div className="ac-card-head">
                 <h3 className="ac-card-title">Customer-wise Summary</h3>
-                <span className="ac-sub">collected in the dates · outstanding today</span>
+                <span className="ac-sub">collected in the dates · outstanding {r.historic ? `as on ${longDate(r.asOf)}` : "today"}</span>
               </div>
               <div className="ac-table-wrap">
                 <table className="ac-table ac-stack">
@@ -412,6 +454,22 @@ function Kpi({ tone, label, value, note, busy }) {
       <div className="ac-kpi-label">{label}</div>
       <div className="ac-kpi-value">{busy ? <Skeleton width="60%" height={24} /> : value}</div>
       <div className="ac-kpi-note">{note}</div>
+    </div>
+  );
+}
+
+// "Month-end snapshot (saved 01 Feb 2026 00:10): ₹65.5L — matches ✓" under Overdue Ageing, for a
+// finished month's To date. A difference means invoices or payments of that month changed afterwards
+// (or, for a branch user, that the snapshot counts all customers).
+function MonthEndLine({ snapshot, outstanding }) {
+  const diff = Math.round(outstanding - snapshot.outstanding);
+  const when = snapshot.source === "REBUILT" ? "rebuilt from payment dates" : `saved ${snapshot.saved_at}`;
+  return (
+    <div className={`ac-cr-note ${Math.abs(diff) <= 1 ? "ok" : "warn"}`} style={{ margin: "0 0 12px" }}>
+      Month-end snapshot ({when}): <strong>{money(snapshot.outstanding)}</strong> outstanding, {money(snapshot.overdue)} overdue
+      {Math.abs(diff) <= 1
+        ? " — matches ✓"
+        : ` — ${money(Math.abs(diff))} ${diff > 0 ? "more" : "less"} now (invoices or payments of that month changed after month-end)`}
     </div>
   );
 }

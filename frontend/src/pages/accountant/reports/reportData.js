@@ -6,9 +6,9 @@
 // monthly targets and the Collection Executives.
 //
 // Date-filtered: target, collected, payments, customers paid, invoices added, uploads.
-// Current position (as on today, whatever the dates): outstanding, overdue and the age buckets.
+// Outstanding, overdue and the age buckets: as on the To date (live when the range runs to today).
 
-import { getJson, send, nameKey, todayYmd, daysOverdue } from "../data";
+import { getJson, send, nameKey, todayYmd } from "../data";
 import { buildXlsx } from "../../taskpro/xlsx";
 import { apiFetch } from "../../../api";
 
@@ -19,6 +19,7 @@ export const fetchCollectionDetails = (from, to) => getJson(`/api/reports/collec
 export const fetchExecutives = () => getJson("/api/reports/executives");
 export const fetchTargets = (fromMonth, toMonth) => getJson(`/api/reports/targets?from=${fromMonth}&to=${toMonth}`);
 export const saveTarget = (body) => send("PUT", "/api/reports/targets", body);
+export const fetchMonthEnd = (fromMonth, toMonth) => getJson(`/api/reports/month-end?from=${fromMonth}&to=${toMonth}`);
 
 // ---------------------------------------------------------------------------
 // Dates ("YYYY-MM-DD" strings throughout)
@@ -34,7 +35,7 @@ const DAY = 86400000;
 export const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / DAY);
 export const monthOf = (ymd) => ymd.slice(0, 7);
 const monthStart = (month) => `${month}-01`;
-const monthEnd = (month) => {
+export const monthEnd = (month) => {
   const [y, m] = month.split("-").map(Number);
   return toYmd(new Date(y, m, 0));
 };
@@ -147,6 +148,30 @@ const within = (d, from, to) => d && d >= from && d <= to;
  * @param details             /api/reports/collection for the same dates
  * @param targets             /api/reports/targets rows (any business; filtered here)
  */
+/**
+ * Open (unpaid) invoices as on a date, each with `days` = days past its due date on that date.
+ *   To today or later -> live: today's pending amounts.
+ *   To in the past    -> rebuilt from details.paid_as_of (paid up to To, from the server): pending then =
+ *                        invoice amount - paid by then, only invoices dated on or before To.
+ * Until a past range's paid_as_of arrives, today's figures are used (the page shows it as loading).
+ */
+export function openAsOf({ invoices, details, to, today = todayYmd() }) {
+  const asOf = to && to < today ? to : today;
+  const lateOn = (due) => (due ? daysBetween(due, asOf) : 0);
+  const historic = asOf < today && Array.isArray(details?.paid_as_of);
+  let open;
+  if (historic) {
+    const paid = new Map(details.paid_as_of.map((r) => [r.invoice_id, Number(r.paid) || 0]));
+    open = invoices
+      .filter((i) => paid.has(i.id))
+      .map((i) => ({ ...i, pending_amount: Math.max(0, Math.round((i.invoice_amount - paid.get(i.id)) * 100) / 100) }))
+      .filter((i) => i.pending_amount > 0.005);
+  } else {
+    open = invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0);
+  }
+  return { open: open.map((i) => ({ ...i, days: lateOn(i.due_date) })), asOf, historic };
+}
+
 export function buildCollectionReport({ invoices, payments, details, targets, business, executiveId, from, to, today = todayYmd() }) {
   const byExec = (id) => !executiveId || String(id ?? "") === String(executiveId);
   const invoiceById = new Map(invoices.map((i) => [i.id, i]));
@@ -206,10 +231,10 @@ export function buildCollectionReport({ invoices, payments, details, targets, bu
     else break;
   }
 
-  // ---- outstanding now, by age bucket ------------------------------------------------------------
-  const open = invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0);
+  // ---- outstanding as on the To date (today for a range that runs to today), by age bucket ------------
+  const { open, asOf, historic } = openAsOf({ invoices, details, to, today });
   const outstanding = sum(open, (i) => i.pending_amount);
-  const overdueList = open.filter((i) => (daysOverdue(i.due_date) ?? 0) > 0);
+  const overdueList = open.filter((i) => i.days > 0);
   const overdue = sum(overdueList, (i) => i.pending_amount);
   const notDue = outstanding - overdue;
 
@@ -222,7 +247,7 @@ export function buildCollectionReport({ invoices, payments, details, targets, bu
   }
 
   const buckets = REPORT_BUCKETS.map((b) => {
-    const list = overdueList.filter((i) => bucketOfDays(daysOverdue(i.due_date))?.key === b.key);
+    const list = overdueList.filter((i) => bucketOfDays(i.days)?.key === b.key);
     const custs = new Map();
     for (const i of list) {
       const k = nameKey(i.customer_name);
@@ -262,7 +287,7 @@ export function buildCollectionReport({ invoices, payments, details, targets, bu
   for (const i of open) {
     const c = cust(i.customer_name);
     c.outstanding += i.pending_amount;
-    const d = daysOverdue(i.due_date) ?? 0;
+    const d = i.days;
     if (d > 0) {
       c.overdue += i.pending_amount;
       c.oldestDays = Math.max(c.oldestDays, d);
@@ -371,7 +396,7 @@ export function buildCollectionReport({ invoices, payments, details, targets, bu
     collected, target, prorated, shortfall, achievement, status,
     elapsedDays, remainingDays, avgPerDay, neededPerDay, bestDay, missedStreak,
     trend,
-    outstanding, overdue, notDue, openCount: open.length, overdueCount: overdueList.length,
+    asOf, historic, open, outstanding, overdue, notDue, openCount: open.length, overdueCount: overdueList.length,
     buckets, sources, sourcesTotal, unallocated,
     customers, customersPaid, customersWithDues,
     paymentRows, invoicesPaidAgainst,
@@ -390,15 +415,13 @@ export const bucketBySlug = (slug) => REPORT_BUCKETS.find((b) => b.slug === slug
  * invoices that were this many days late on the day they were paid - the card's figure.
  */
 export function buildBucketDetails({ invoices, payments, details, bucket, from, to, executiveId }) {
-  const inBucket = (due) => {
-    const d = daysOverdue(due) ?? 0;
-    return d >= bucket.min && d <= bucket.max;
-  };
-  const list = invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && inBucket(i.due_date));
+  // As on the report's To date, exactly like the bucket card (live when To is today or later).
+  const { open, asOf, historic } = openAsOf({ invoices, details, to });
+  const list = open.filter((i) => i.days >= bucket.min && i.days <= bucket.max);
 
   const lastPaid = new Map();
   for (const p of payments) {
-    if (p.status === "CANCELLED" || !p.payment_date) continue;
+    if (p.status === "CANCELLED" || !p.payment_date || p.payment_date > asOf) continue;
     const k = nameKey(p.customer_name);
     if (p.payment_date > (lastPaid.get(k) || "")) lastPaid.set(k, p.payment_date);
   }
@@ -408,8 +431,8 @@ export function buildBucketDetails({ invoices, payments, details, bucket, from, 
     const k = nameKey(i.customer_name);
     if (!custs.has(k)) custs.set(k, { key: k, name: String(i.customer_name || "").trim() || "—", invoices: [], pending: 0, oldestDays: 0, lastPaid: lastPaid.get(k) || "" });
     const c = custs.get(k);
-    const days = daysOverdue(i.due_date) ?? 0;
-    c.invoices.push({ ...i, days });
+    const days = i.days;
+    c.invoices.push(i);
     c.pending += i.pending_amount;
     c.oldestDays = Math.max(c.oldestDays, days);
   }
@@ -435,6 +458,8 @@ export function buildBucketDetails({ invoices, payments, details, bucket, from, 
     invoiceCount: list.length,
     oldestDays: customers.reduce((m, c) => Math.max(m, c.oldestDays), 0),
     collected,
+    asOf,
+    historic,
   };
 }
 
@@ -555,8 +580,8 @@ export function downloadReportXlsx(r, { businessLabel, executiveLabel }) {
         ["Invoices added - value", m(r.addedValue)],
         ["Excel uploads", r.imports.length],
         ["Manual invoices", r.manual.length],
-        [`Outstanding (as on ${longDate(r.today)})`, m(r.outstanding)],
-        [`Overdue (as on ${longDate(r.today)})`, m(r.overdue)],
+        [`Outstanding (as on ${longDate(r.asOf)})`, m(r.outstanding)],
+        [`Overdue (as on ${longDate(r.asOf)})`, m(r.overdue)],
         ["Received but not on any invoice", m(r.unallocated)],
       ],
     },
@@ -598,4 +623,39 @@ export function downloadReportXlsx(r, { businessLabel, executiveLabel }) {
     method: "POST",
     body: JSON.stringify({ report: "Collection Report", file_name: fileName, rows: r.paymentRows.length, format: "XLSX", filters: { from: r.from, to: r.to, executive: executiveLabel, business: businessLabel } }),
   }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Month-end snapshots (/api/reports/month-end; table collection_month_end)
+// ---------------------------------------------------------------------------
+// The six month-ends shown in the trend: ending with the To month when it is finished, else the month
+// before it (the current month has no month-end yet).
+export function monthEndWindow(to, today = todayYmd()) {
+  const lastDone = addMonths(monthOf(today), -1);
+  const end = monthOf(to) < monthOf(today) ? monthOf(to) : lastDone;
+  return { from: addMonths(end, -5), to: end };
+}
+
+// Rows of one business, one per month of the window (null figures where nothing is saved).
+export function monthEndTrend(rows, business, window) {
+  const byMonth = new Map((rows || []).filter((r) => r.business === business).map((r) => [r.month, r]));
+  return Array.from({ length: 6 }, (_, i) => {
+    const m = addMonths(window.from, i);
+    const r = byMonth.get(m);
+    return {
+      month: m,
+      label: monthLabel(m),
+      outstanding: r ? Math.round(r.outstanding) : null,
+      overdue: r ? Math.round(r.overdue) : null,
+      source: r?.source || null,
+      saved_at: r?.saved_at || null,
+    };
+  });
+}
+
+// The saved month-end for the report's To date, when To is the last day of a finished month.
+export function monthEndFor(rows, business, to, today = todayYmd()) {
+  const m = monthOf(to);
+  if (!to || to !== monthEnd(m) || m >= monthOf(today)) return null;
+  return (rows || []).find((r) => r.business === business && r.month === m) || null;
 }

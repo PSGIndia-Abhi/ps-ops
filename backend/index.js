@@ -30,6 +30,7 @@ const pushRoutes = require("./src/routes/push.routes");
 const rolesRoutes = require("./src/routes/roles.routes");
 const { startVisitMissedCron } = require("./src/jobs/visitMissed.cron");
 const { startInvoiceStatusCron } = require("./src/jobs/invoiceStatus.cron");
+const { startCollectionMonthEndCron } = require("./src/jobs/collectionMonthEnd.cron");
 const { startShiftAutoEndCron } = require("./src/jobs/shiftAutoEnd.cron");
 const { startPaymentReminderCron } = require("./src/jobs/paymentReminder.cron");
 const { startLeadReminderCron } = require("./src/jobs/leadReminder.cron");
@@ -192,6 +193,7 @@ const PORT = process.env.PORT || 3000;
     startRecurringScheduler(pool);
     startVisitMissedCron();
     startInvoiceStatusCron();
+    startCollectionMonthEndCron(); // Collection Report month-end snapshot (1st of the month; catch-up at start)
     startShiftAutoEndCron();
     startPaymentReminderCron();
     startLeadReminderCron();

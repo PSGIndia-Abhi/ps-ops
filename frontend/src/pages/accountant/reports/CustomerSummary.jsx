@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FiArrowLeft, FiChevronDown, FiChevronRight, FiDownload, FiSearch, FiUsers } from "react-icons/fi";
 import { DataError, EmptyRow, Pager, Skeleton } from "../ui";
 import { money } from "../format";
-import { daysOverdue, nameKey, showDate, useAccountantData, usePaged } from "../data";
+import { nameKey, showDate, todayYmd, useAccountantData, usePaged } from "../data";
 import { BUSINESSES, useBusiness } from "../business";
 import { BusinessSwitch } from "./CollectionReport";
 import { buildCollectionReport, downloadCustomersXlsx, fetchCollectionDetails, longDate, modeLabel, presetRange, short } from "./reportData";
@@ -51,7 +51,7 @@ export default function CustomerSummary() {
   const [details, setDetails] = useState(null);
   useEffect(() => {
     let live = true;
-    fetchCollectionDetails(from, to).then((d) => { if (live) setDetails(d); }).catch(() => {});
+    fetchCollectionDetails(from, to).then((d) => { if (live) setDetails(d); }).catch(() => { if (live) setDetails({}); });
     return () => { live = false; };
   }, [from, to]);
 
@@ -66,7 +66,7 @@ export default function CustomerSummary() {
     [invoices, payments, details, business, executiveId, from, to]
   );
 
-  // Each customer's open invoices (today) and the payments in the dates, for the opened row.
+  // Each customer's open invoices (as on the To date, like the report) and the payments in the dates.
   const byCustomer = useMemo(() => {
     const map = new Map();
     const entry = (name) => {
@@ -74,14 +74,13 @@ export default function CustomerSummary() {
       if (!map.has(k)) map.set(k, { invoices: [], payments: [] });
       return map.get(k);
     };
-    for (const i of invoices) {
-      if (i.status === "CANCELLED" || !(i.pending_amount > 0)) continue;
-      entry(i.customer_name).invoices.push({ ...i, days: Math.max(0, daysOverdue(i.due_date) ?? 0) });
+    for (const i of report.open) {
+      entry(i.customer_name).invoices.push({ ...i, days: Math.max(0, i.days) });
     }
     for (const p of report.paymentRows) entry(p.customer_name).payments.push(p);
     for (const v of map.values()) v.invoices.sort((a, b) => b.days - a.days);
     return map;
-  }, [invoices, report.paymentRows]);
+  }, [report.open, report.paymentRows]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -94,6 +93,9 @@ export default function CustomerSummary() {
 
   const businessLabel = BUSINESSES.find((b) => b.key === business)?.label || business;
   const total = (key) => rows.reduce((s, c) => s + c[key], 0);
+  // A past To date needs the server's paid-by-then figures before outstanding is right.
+  const busy = loading || (to < todayYmd() && !details);
+  const asOfText = report.historic ? `as on ${longDate(report.asOf)}` : "today";
   const resetView = () => { setPage(0); setOpen(null); };
 
   return (
@@ -104,7 +106,7 @@ export default function CustomerSummary() {
             <FiArrowLeft aria-hidden="true" /> Collection Report
           </button>
           <h2 className="ac-title ac-title-icon"><FiUsers /> Customer-wise Summary</h2>
-          <p className="ac-sub">{businessLabel} · collected {longDate(from)} – {longDate(to)} · outstanding as on today</p>
+          <p className="ac-sub">{businessLabel} · collected {longDate(from)} – {longDate(to)} · outstanding {report.historic ? `as on ${longDate(report.asOf)}` : "as on today"}</p>
         </div>
         <div className="ac-actions">
           <BusinessSwitch value={business} onChange={(b) => { setBusiness(b); resetView(); }} />
@@ -118,11 +120,11 @@ export default function CustomerSummary() {
       <DataError error={error} onRetry={reload} />
 
       <div className="ac-kpis ac-cr-kpis">
-        <Kpi tone="blue" label="Customers" value={report.customers.length} note="with dues or a payment" busy={loading} />
-        <Kpi tone="green" label="Collected" value={short(report.collected)} note={`${report.customersPaid} customer${report.customersPaid === 1 ? "" : "s"} paid`} busy={loading} />
-        <Kpi tone="orange" label="Outstanding" value={short(report.outstanding)} note={`${report.customersWithDues} with dues · today`} busy={loading} />
-        <Kpi tone="red" label="Overdue" value={short(report.overdue)} note="past the due date" busy={loading} />
-        <Kpi tone="purple" label="Paid nothing" value={report.customers.filter((c) => c.overdue > 0 && c.collected === 0).length} note="overdue customers, in these dates" busy={loading} />
+        <Kpi tone="blue" label="Customers" value={report.customers.length} note="with dues or a payment" busy={busy} />
+        <Kpi tone="green" label="Collected" value={short(report.collected)} note={`${report.customersPaid} customer${report.customersPaid === 1 ? "" : "s"} paid`} busy={busy} />
+        <Kpi tone="orange" label="Outstanding" value={short(report.outstanding)} note={`${report.customersWithDues} with dues · ${asOfText}`} busy={busy} />
+        <Kpi tone="red" label="Overdue" value={short(report.overdue)} note="past the due date" busy={busy} />
+        <Kpi tone="purple" label="Paid nothing" value={report.customers.filter((c) => c.overdue > 0 && c.collected === 0).length} note="overdue customers, in these dates" busy={busy} />
       </div>
 
       <div className="ac-card">
@@ -188,7 +190,7 @@ export default function CustomerSummary() {
                               </table>
                             ) : <p className="ac-sub">No payment in these dates</p>}
 
-                            <h4 style={{ marginTop: 14 }}>Unpaid invoices (today)</h4>
+                            <h4 style={{ marginTop: 14 }}>Unpaid invoices ({asOfText})</h4>
                             {more.invoices.length ? (
                               <table className="ac-table">
                                 <thead><tr><th>Invoice No</th><th>Invoice Date</th><th>Due Date</th><th className="ac-num">Days Overdue</th><th className="ac-num">Amount</th><th className="ac-num">Paid</th><th className="ac-num">Pending</th></tr></thead>
@@ -211,7 +213,7 @@ export default function CustomerSummary() {
                     )}
                   </Fragment>
                 );
-              }) : <EmptyRow cols={7} loading={loading} text={search || show ? "No customer matches" : "No customers to show"} />}
+              }) : <EmptyRow cols={7} loading={busy} text={search || show ? "No customer matches" : "No customers to show"} />}
             </tbody>
             {rows.length > 0 && (
               <tfoot>

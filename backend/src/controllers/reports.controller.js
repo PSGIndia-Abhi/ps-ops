@@ -108,7 +108,37 @@ async function getCollectionDetails(req, res) {
       importParams
     );
 
-    res.json({ from, to, allocations, invoices_added: invoicesAdded, imports });
+    // Outstanding "as on" the To date, for a past range (e.g. January): for every invoice dated on or
+    // before it, what had been paid by then -- Record Payment allocations (cash + TDS) of posted payments
+    // plus Billing module payments (cash + TDS) that are not deleted, each up to its own date.
+    // pending on that day = invoice amount - paid (the page caps it at 0). Cancelled invoices stay out:
+    // the day an invoice was cancelled is not stored. Only sent when To is before today.
+    let paidAsOf = null;
+    const todayYmd = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, server time
+    if (to < todayYmd) {
+      const paidSql = (withBilling) => `
+        SELECT i.id AS invoice_id,
+               COALESCE((SELECT SUM(pa.allocated_amount + pa.tds_amount)
+                           FROM payment_allocations pa
+                           JOIN payments p ON p.id = pa.payment_id AND p.status = 'POSTED'
+                          WHERE pa.invoice_id = i.id AND p.payment_date <= ?), 0)
+               ${withBilling ? `+ COALESCE((SELECT SUM(bp.amount + bp.tds_amount)
+                           FROM billing_invoice_payments bp
+                           JOIN billing_invoices bi ON bi.id = bp.billing_invoice_id
+                          WHERE bi.receivable_invoice_id = i.id AND bp.deleted_at IS NULL AND bp.paid_on <= ?), 0)` : ""}
+               AS paid
+        FROM invoices i
+        WHERE i.status <> 'CANCELLED' AND i.invoice_date <= ? AND ${invScope.sql}`;
+      try {
+        [paidAsOf] = await connection.query(paidSql(true), [to, to, to, ...invScope.params]);
+      } catch (err) {
+        // A database without the Billing module: Record Payment allocations only.
+        if (err?.code !== "ER_NO_SUCH_TABLE") throw err;
+        [paidAsOf] = await connection.query(paidSql(false), [to, to, ...invScope.params]);
+      }
+    }
+
+    res.json({ from, to, allocations, invoices_added: invoicesAdded, imports, paid_as_of: paidAsOf });
   } catch (err) {
     console.error("Failed to load collection report details:", err);
     res.status(500).json({ error: "Failed to load the collection report" });
@@ -226,4 +256,34 @@ async function saveTarget(req, res) {
   }
 }
 
-module.exports = { getCollectionDetails, listExecutives, listTargets, saveTarget };
+// GET /api/reports/month-end?from=YYYY-MM&to=YYYY-MM -- month-end snapshots (collection_month_end):
+// outstanding, overdue and buckets as on each month's last day, per business. All customers.
+async function listMonthEnd(req, res) {
+  const { from, to } = req.query;
+  if (!isMonth(from) || !isMonth(to) || from > to) {
+    return res.status(400).json({ error: "from and to must be months (YYYY-MM), from not after to" });
+  }
+  try {
+    const [rows] = await pool.query(
+      `SELECT DATE_FORMAT(month, '%Y-%m') AS month, business, DATE_FORMAT(as_on, '%Y-%m-%d') AS as_on,
+              outstanding, overdue, open_invoices, overdue_invoices, customers_with_dues, buckets, source,
+              DATE_FORMAT(saved_at, '%Y-%m-%d %H:%i') AS saved_at
+       FROM collection_month_end
+       WHERE month BETWEEN ? AND ?
+       ORDER BY month, business`,
+      [`${from}-01`, `${to}-01`]
+    );
+    res.json(rows.map((r) => ({
+      ...r,
+      outstanding: Number(r.outstanding),
+      overdue: Number(r.overdue),
+      buckets: typeof r.buckets === "string" ? JSON.parse(r.buckets) : r.buckets,
+    })));
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return res.json([]); // not set up yet: the report simply shows no snapshots
+    console.error("Failed to list month-end snapshots:", err);
+    res.status(500).json({ error: "Failed to load the month-end figures" });
+  }
+}
+
+module.exports = { getCollectionDetails, listExecutives, listTargets, saveTarget, listMonthEnd };
