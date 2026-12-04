@@ -152,6 +152,8 @@ app.use("/api/crm", crmLeadMobileRoutes);
 app.use("/api/crm", crmLeadWorkspaceRoutes);
 app.use("/api/crm", crmQuoteMasterRoutes);
 app.use("/api/public", crmPublicRoutes);
+// Images inside the quotation email (utils/quotationEmail.js): public, so the client's mail app can load them.
+app.use("/api/public/email-assets", express.static(require("path").join(__dirname, "assets", "email"), { maxAge: "7d", index: false }));
 // Generic Task Management module -- separate from /api/tasks (Accountant module).
 app.use("/api/work-tasks", workTasksRoutes);
 app.use("/api/employee-feedback", employeeFeedbackRoutes);

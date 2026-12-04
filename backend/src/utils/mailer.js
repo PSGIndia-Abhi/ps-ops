@@ -106,10 +106,28 @@ const sendTenderEmail = async ({ to = [], subject, text, html, attachments = [] 
   });
 };
 
+// ---------------- CRM QUOTATION ----------------
+// The designed quotation email to a lead (utils/quotationEmail.js), from the company mailbox, with
+// the salesperson in CC. Throws on failure so the app can say it was not sent.
+// The sender name can be set with QUOTATION_MAIL_FROM_NAME (default "Bestserve Pest Management").
+const sendQuotationEmail = async ({ to = [], cc = [], subject, text, html, attachments = [] }) => {
+  const fromName = process.env.QUOTATION_MAIL_FROM_NAME || "Bestserve Pest Management";
+  return transporter.sendMail({
+    from: `"${fromName}" <${process.env.SMTP_USER}>`,
+    to: to.join(","),
+    cc: cc.length ? cc.join(",") : undefined,
+    subject,
+    text,
+    html,
+    attachments,
+  });
+};
+
 module.exports = {
   sendOTPEmail,
   sendTicketCreatedEmail,
   sendInviteEmail,
   sendBillingInvoiceEmail,
   sendTenderEmail,
+  sendQuotationEmail,
 };

@@ -44,13 +44,13 @@ import {
   ScheduleMeetingModal,
   VisitModal,
 } from "./dialogs";
-import { canSetConversionDate, canSetTemperature, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, setConversionContractType, useLeadData, userName } from "./leadsApi";
+import { canSetConversionDate, canSetTemperature, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
 import { ShareFallback } from "./ShareQuotation";
-import { download, shareFile } from "./shareFile";
-import { downloadCompanyProfile, gmailCompose, proposalEmail } from "./proposalEmail";
+import { shareFile } from "./shareFile";
+import { proposalEmail } from "./proposalEmail";
 import useMe from "../../hooks/useMe";
 import { useToast } from "./hooks";
 import { TemperaturePicker } from "./temperature";
@@ -177,7 +177,8 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
   const [sharing, setSharing] = useState(null); // quotation id being fetched to share
   const [wording, setWording] = useState(null); // quotation id whose Word file is being made
   const [fallback, setFallback] = useState(null); // { file, text } when the browser cannot share files
-  const [mailing, setMailing] = useState(null); // quotation id whose PDF is being fetched for the email
+  const [mailing, setMailing] = useState(null); // quotation id whose email is being sent
+  const [emailed, setEmailed] = useState({}); // quotation ids emailed from this page
   const { user: signedIn } = useMe();
   // The default proposal email, signed by whoever is signed in.
   const draft = () => proposalEmail(lead, signedIn);
@@ -211,21 +212,18 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
     }
   }
 
-  // Email: Gmail opens with the proposal email written, and the quotation PDF and the company profile
-  // download to attach (a browser
-  // cannot attach a file to an email by itself). Gmail opens first, while the click still allows it.
+  // Email: the server sends the designed quotation email to the lead straight away, from
+  // info@bestserve.in with the quotation PDF attached (the company profile is a link), and the signed-in
+  // user in CC. Nothing opens in the browser.
   async function email(q) {
-    window.open(gmailCompose(lead.email, draft()), "_blank", "noopener");
+    if (mailing) return;
     setMailing(q.id);
     try {
-      const url = await fetchQuotationPdf(lead.id, q.id);
-      const blob = await (await fetch(url)).blob();
-      URL.revokeObjectURL(url);
-      download(new File([blob], q.fileName, { type: "application/pdf" }));
-      downloadCompanyProfile();
-      toast("The quotation and the company profile are downloaded - attach both to the email in Gmail.");
+      const sent = await sendQuotationEmail(lead.id, q.id);
+      setEmailed((ids) => ({ ...ids, [q.id]: true }));
+      toast(`Quotation emailed to ${sent.to.join(", ")}${sent.cc.length ? " - you are in CC" : ""}.`);
     } catch (err) {
-      toast(err.message || "Could not download the quotation.", true);
+      toast(err.message || "Could not send the email. Try again.", true);
     } finally {
       setMailing(null);
     }
@@ -315,8 +313,8 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                           </Button>
                         )}
                         {q.status !== "CANCELLED" && (
-                          <Button size="sm" variant="ghost" icon={<FiMail />} busy={mailing === q.id} onClick={() => email(q)}>
-                            Email
+                          <Button size="sm" variant="ghost" icon={<FiMail />} busy={mailing === q.id} disabled={!!mailing || emailed[q.id]} onClick={() => email(q)}>
+                            {mailing === q.id ? "Sending..." : emailed[q.id] ? "Emailed" : "Email"}
                           </Button>
                         )}
                       </>
