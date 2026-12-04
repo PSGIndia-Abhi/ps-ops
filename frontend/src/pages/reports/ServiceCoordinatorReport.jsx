@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FiAlertCircle, FiArrowLeft, FiCalendar, FiCheckCircle, FiClipboard, FiClock, FiSearch, FiX } from "react-icons/fi";
-import { ExportButton, People, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { ExportButton, FilterBar, FilterSelect, People, PersonPicker, Pill, StatTile, Table } from "./reportParts";
 import ServiceCoordinatorDashboard from "./ServiceCoordinatorDashboard";
 import { monthLabel, showDate, thisMonth, useMonthReport } from "./reportUtils";
 import "./ReportsHub.css";
@@ -26,18 +26,49 @@ export default function ServiceCoordinatorReport({ mine = false }) {
   const { data, loading, error, startLoading } = useMonthReport("/api/reports/service-coordinator", month, mine ? null : person);
   const personName = data?.person?.name;
 
+  // Filters for the list tabs ("" = all); they combine with the search box.
+  const NO_SOS_FILTERS = { customer: "", service: "", sos: "", schedule: "", technician: "" };
+  const NO_CONTRACT_FILTERS = { customer: "", sales: "", service: "", type: "", status: "" };
+  const [sosF, setSosF] = useState(NO_SOS_FILTERS);
+  const [conF, setConF] = useState(NO_CONTRACT_FILTERS);
+  const setSos = (k) => (v) => setSosF((f) => ({ ...f, [k]: v }));
+  const setCon = (k) => (v) => setConF((f) => ({ ...f, [k]: v }));
+
   const q = search.trim().toLowerCase();
   const match = (...vals) => !q || vals.flat().some((v) => String(v || "").toLowerCase().includes(q));
-  const sosRows = (data?.sos.rows || []).filter((r) => match(r.customer, r.site, r.service, r.technicians));
-  const starts = (data?.starts || []).filter((r) => match(r.customer, r.sales_person, r.services, r.technicians, r.area));
-  const stops = (data?.stops || []).filter((r) => match(r.customer, r.sales_person, r.services, r.technicians, r.area, r.reason));
+  const allSos = data?.sos.rows || [];
+  const allStarts = data?.starts || [];
+  const allStops = data?.stops || [];
+  const sosRows = allSos.filter((r) =>
+    match(r.customer, r.site, r.service, r.technicians) &&
+    (!sosF.customer || r.customer === sosF.customer) &&
+    (!sosF.service || r.service === sosF.service) &&
+    (!sosF.sos || r.sos_status === sosF.sos) &&
+    (!sosF.schedule || (sosF.schedule === "NOT" ? r.not_scheduled > 0 : sosF.schedule === "PENDING" ? r.pending > 0 : r.pending === 0)) &&
+    (!sosF.technician || (sosF.technician === "NONE" ? !r.technicians.length : r.technicians.includes(sosF.technician))));
+  // Status (stopped / paused) only applies to the stop list.
+  const contractOk = (r, stopList) =>
+    (!conF.customer || r.customer === conF.customer) &&
+    (!conF.sales || (conF.sales === "NONE" ? !r.sales_person : r.sales_person === conF.sales)) &&
+    (!conF.service || r.services.includes(conF.service)) &&
+    (!conF.type || r.billing_type === conF.type) &&
+    (!stopList || !conF.status || r.status === conF.status);
+  const starts = allStarts.filter((r) => match(r.customer, r.sales_person, r.services, r.technicians, r.area, r.outlets) && contractOk(r, false));
+  const stops = allStops.filter((r) => match(r.customer, r.sales_person, r.services, r.technicians, r.area, r.outlets, r.reason) && contractOk(r, true));
+  const sosFiltered = Object.values(sosF).some(Boolean) || Boolean(q);
+  const conFiltered = Object.entries(conF).some(([k, v]) => v && (k !== "status" || tab === "stops")) || Boolean(q);
   const s = data?.sos.summary;
+
+  // Choices from the data on screen.
+  const uniqSorted = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const contractList = tab === "stops" ? allStops : allStarts;
+  const count = (shown, all, filtered) => (data ? (filtered ? `${shown} of ${all}` : all) : undefined);
 
   const tabs = [
     ["dashboard", "Dashboard"],
-    ["sos", "SOS", data?.sos.rows.length],
-    ["starts", "Service start", data?.starts.length],
-    ["stops", "Service stop", data?.stops.length],
+    ["sos", "SOS", count(sosRows.length, allSos.length, sosFiltered)],
+    ["starts", "Service start", count(starts.length, allStarts.length, conFiltered)],
+    ["stops", "Service stop", count(stops.length, allStops.length, conFiltered)],
   ];
 
   return (
@@ -54,7 +85,7 @@ export default function ServiceCoordinatorReport({ mine = false }) {
             {monthLabel(month)} · {mine ? "SOS, services started and services stopped" : personName ? `${personName}'s activity: customers whose SOS or services they worked on` : "All coordinators' activity: SOS, services started and services stopped"}
           </p>
         </div>
-        <ExportButton path="/api/reports/service-coordinator" month={month} userId={mine ? null : person} name={mine ? "My service report" : "Service Coordinator report"} />
+        <ExportButton path="/api/reports/service-coordinator" month={month} userId={mine ? null : person} sheet={{ sos: "SOS", starts: "Service start", stops: "Service stop" }[tab] || null} name={mine ? "My service report" : "Service Coordinator report"} />
       </div>
 
       <div className="rp-toolbar">
@@ -82,6 +113,20 @@ export default function ServiceCoordinatorReport({ mine = false }) {
         )}
       </div>
 
+      {data && (tab === "starts" || tab === "stops") && (
+        <FilterBar shown={(tab === "stops" ? stops : starts).length} total={contractList.length} noun="contracts" active={conFiltered}
+          onClear={() => { setConF(NO_CONTRACT_FILTERS); setSearch(""); }}>
+          <FilterSelect label="Customer" value={conF.customer} onChange={setCon("customer")} options={uniqSorted(contractList.map((r) => r.customer)).map((n) => [n, n])} />
+          <FilterSelect label="Sales person" value={conF.sales} onChange={setCon("sales")}
+            options={[...uniqSorted(contractList.map((r) => r.sales_person)).map((n) => [n, n]), ["NONE", "No sales person"]]} />
+          <FilterSelect label="Service" value={conF.service} onChange={setCon("service")} options={uniqSorted(contractList.flatMap((r) => r.services)).map((n) => [n, n])} />
+          <FilterSelect label="Type" value={conF.type} onChange={setCon("type")} options={uniqSorted(contractList.map((r) => r.billing_type)).map((n) => [n, n])} />
+          {tab === "stops" && (
+            <FilterSelect label="Status" value={conF.status} onChange={setCon("status")} options={[["ENDED", "Stopped"], ["PAUSED", "Paused"]]} />
+          )}
+        </FilterBar>
+      )}
+
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
@@ -97,6 +142,17 @@ export default function ServiceCoordinatorReport({ mine = false }) {
             <StatTile tone="green" icon={FiCheckCircle} label="Services done" value={s.done} share={share(Math.min(s.done, s.planned), s.planned)} note="of planned services" />
             <StatTile tone="amber" icon={FiClock} label="Services pending" value={s.pending} share={share(s.pending, s.planned)} note={`${s.sos_submitted} SOS submitted`} />
           </div>
+          {/* filters sit under the summary tiles */}
+          <FilterBar shown={sosRows.length} total={allSos.length} noun="rows" active={sosFiltered}
+            onClear={() => { setSosF(NO_SOS_FILTERS); setSearch(""); }}>
+            <FilterSelect label="Customer" value={sosF.customer} onChange={setSos("customer")} options={uniqSorted(allSos.map((r) => r.customer)).map((n) => [n, n])} />
+            <FilterSelect label="Service" value={sosF.service} onChange={setSos("service")} options={uniqSorted(allSos.map((r) => r.service)).map((n) => [n, n])} />
+            <FilterSelect label="SOS" value={sosF.sos} onChange={setSos("sos")} options={Object.entries(SOS_STATUS).map(([k, [l]]) => [k, l])} />
+            <FilterSelect label="Progress" value={sosF.schedule} onChange={setSos("schedule")}
+              options={[["NOT", "Has services not scheduled"], ["PENDING", "Has services pending"], ["DONE", "All services done"]]} />
+            <FilterSelect label="Technician" value={sosF.technician} onChange={setSos("technician")}
+              options={[...uniqSorted(allSos.flatMap((r) => r.technicians)).map((n) => [n, n]), ["NONE", "No technician"]]} />
+          </FilterBar>
           <Table
             empty="No service plans for this month"
             head={["Client", "Service", "Frequency", "Technicians", "Scheduled", "Not scheduled", "Done", "Pending", "SOS"]}

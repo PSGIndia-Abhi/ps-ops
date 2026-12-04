@@ -1,7 +1,7 @@
 // The reports shown on the Reports hub (/admin/reports), one per role.
 // `ready: true` opens a working report; the others open a prepared page that lists what the
 // report will show (their backend report APIs are added one role at a time).
-import { FiTool, FiUsers, FiClipboard, FiFileText, FiDollarSign, FiMessageSquare } from "react-icons/fi";
+import { FiTool, FiUsers, FiClipboard, FiFileText, FiDollarSign, FiMessageSquare, FiTrendingUp } from "react-icons/fi";
 
 export const REPORTS = [
   {
@@ -39,6 +39,15 @@ export const REPORTS = [
       ["Complaints handled", "Complaints taken up and closed"],
       ["Pending", "SOS and complaints still open"],
     ],
+  },
+  {
+    key: "sales-executives",
+    title: "Sales Executive",
+    icon: FiTrendingUp,
+    tone: "indigo",
+    ready: true,
+    summary: "Leads, meetings, quotations, conversions and targets, per sales executive.",
+    metrics: [],
   },
   {
     key: "accounts-executives",

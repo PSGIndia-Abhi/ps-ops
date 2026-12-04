@@ -1,17 +1,20 @@
 // Shared pieces for the report pages (Service Coordinator, Feedback, …).
 import { useEffect, useRef, useState } from "react";
-import { FiCheck, FiChevronDown, FiDownload, FiSearch, FiUsers } from "react-icons/fi";
-import { downloadReport } from "./reportUtils";
+import { FiCheck, FiChevronDown, FiDownload, FiFilter, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { downloadReport, monthLabel } from "./reportUtils";
 
-/** "Download Excel" for a month's report; shows its own error under the button. */
-export function ExportButton({ path, month, name, userId = null }) {
+/**
+ * Excel download for a month's report; shows its own error under the button.
+ * sheet: download only that tab's sheet ("Download SOS"); none = the full report with every sheet.
+ */
+export function ExportButton({ path, month, name, userId = null, sheet = null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function run() {
     setBusy(true);
     setError("");
     try {
-      await downloadReport(path, month, `${name} ${month}.xlsx`, userId);
+      await downloadReport(path, month, `${name} - ${monthLabel(month)}${sheet ? ` - ${sheet}` : ""}.xlsx`, userId, sheet);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -21,7 +24,7 @@ export function ExportButton({ path, month, name, userId = null }) {
   return (
     <span className="rp-export">
       <button type="button" className="rp-export-btn" onClick={run} disabled={busy}>
-        <FiDownload aria-hidden="true" /> {busy ? "Preparing…" : "Download Excel"}
+        <FiDownload aria-hidden="true" /> {busy ? "Preparing…" : sheet ? `Download ${sheet}` : "Download full report"}
       </button>
       {error && <small role="alert">{error}</small>}
     </span>
@@ -96,6 +99,111 @@ export function StatTile({ tone = "blue", icon: Icon, label, value, note, share 
         <span className="rp-tile-bar" role="img" aria-label={`${p}%`}><i style={{ width: `${p}%` }} /></span>
       )}
       {note && <em className="rp-tile-note">{note}</em>}
+    </div>
+  );
+}
+
+// Colour dots for known filter values (statuses, results, priorities, SOS states).
+const FILTER_DOT = {
+  DONE: "#16a34a", TO_CALL: "#2563eb", NOT_ANSWERED: "#d97706", FORM_SENT: "#7c3aed", FORM_RECEIVED: "#0d9488", WRONG_NUMBER: "#e11d48",
+  GOOD: "#16a34a", ISSUE: "#e11d48", NO_RESPONSE: "#64748b",
+  ACTION_PENDING: "#d97706", CLOSED: "#16a34a",
+  VERY_HIGH: "#e11d48", HIGH: "#d97706", MEDIUM: "#2563eb", LOW: "#0d9488",
+  SUBMITTED: "#16a34a", DRAFT: "#d97706", NOT_STARTED: "#94a3b8",
+  ENDED: "#e11d48", PAUSED: "#d97706", NONE: "#cbd5e1",
+};
+
+/**
+ * A filter dropdown for the report tabs: a chip (label + current value) that opens a menu.
+ * "" = all. options = [[value, label]]. Ticks the chosen one, colour dots for known statuses,
+ * a search box when there are many options, ✕ to clear just this filter. Keyboard: ↑ ↓ Enter Esc.
+ */
+export function FilterSelect({ label, value, onChange, options, allLabel = "All" }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+
+  const current = options.find(([v]) => v === value);
+  const term = q.trim().toLowerCase();
+  const list = [["", allLabel], ...options.filter(([, l]) => !term || String(l).toLowerCase().includes(term))];
+  const searchable = options.length > 8;
+
+  function pick(v) {
+    onChange(v);
+    setOpen(false);
+    setQ("");
+  }
+  function onKey(e) {
+    if (e.key === "Escape") { setOpen(false); return; }
+    if (!open && (e.key === "ArrowDown" || e.key === "Enter")) { e.preventDefault(); setOpen(true); setActive(0); return; }
+    if (!open) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, list.length - 1)); }
+    if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
+    if (e.key === "Enter") { e.preventDefault(); pick(list[active][0]); }
+  }
+
+  return (
+    <div className={`rp-fs ${value ? "on" : ""} ${open ? "open" : ""}`} ref={ref} onKeyDown={onKey}>
+      <button type="button" className="rp-fs-btn" aria-haspopup="listbox" aria-expanded={open}
+        onClick={() => { setOpen((o) => !o); setActive(0); }}>
+        <span className="rp-fs-label">{label}</span>
+        <span className="rp-fs-value">
+          {current && FILTER_DOT[current[0]] && <i className="rp-fs-dot" style={{ background: FILTER_DOT[current[0]] }} />}
+          {current ? current[1] : allLabel}
+        </span>
+        <FiChevronDown className="rp-fs-chev" aria-hidden="true" />
+      </button>
+      {value && (
+        <button type="button" className="rp-fs-x" onClick={() => onChange("")} aria-label={`Clear ${label}`} title={`Clear ${label}`}>
+          <FiX />
+        </button>
+      )}
+
+      {open && (
+        <div className="rp-fs-pop" role="listbox" aria-label={label}>
+          <div className="rp-fs-pop-head">{label}</div>
+          {searchable && (
+            <div className="rp-pp-search">
+              <FiSearch aria-hidden="true" />
+              <input value={q} onChange={(e) => { setQ(e.target.value); setActive(0); }} placeholder={`Search ${label.toLowerCase()}…`} aria-label={`Search ${label}`} autoFocus />
+            </div>
+          )}
+          <div className="rp-fs-list">
+            {list.map(([v, l], i) => {
+              const selected = v === value;
+              return (
+                <button key={v || "all"} type="button" role="option" aria-selected={selected}
+                  className={`rp-fs-opt ${selected ? "on" : ""} ${i === active ? "active" : ""} ${v ? "" : "all"}`}
+                  onMouseEnter={() => setActive(i)} onClick={() => pick(v)}>
+                  {v ? <i className="rp-fs-dot" style={{ background: FILTER_DOT[v] || "#94a3b8" }} /> : <FiFilter className="rp-fs-all-ico" aria-hidden="true" />}
+                  <span>{l}</span>
+                  {selected && <FiCheck className="rp-pp-tick" aria-hidden="true" />}
+                </button>
+              );
+            })}
+            {list.length === 1 && term && <div className="rp-pp-empty">No match for “{q}”</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The filter bar under the toolbar: the dropdowns, how many rows match, and "Clear filters". */
+export function FilterBar({ children, shown, total, active, onClear, noun = "rows" }) {
+  return (
+    <div className="rp-filters">
+      <span className="rp-filters-ico" aria-hidden="true"><FiFilter /></span>
+      {children}
+      <span className="rp-filters-count">{active ? `${shown} of ${total} ${noun}` : `${total} ${noun}`}</span>
+      {active && <button type="button" className="rp-filters-clear" onClick={onClear}><FiX aria-hidden="true" /> Clear filters</button>}
     </div>
   );
 }

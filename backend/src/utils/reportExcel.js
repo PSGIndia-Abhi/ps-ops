@@ -1,19 +1,64 @@
 // Sends report data as an Excel file (.xlsx), one sheet per table.
 //   sheets: [{ name, columns: [{ header, key, width }], rows: [{ key: value }], title? }]
+//   only (optional): a sheet name (?sheet= on the report URL) - the file then holds just that
+//   sheet and its name ends with " - <sheet>". Without it the full report is sent: a first
+//   "Full report" sheet with every section one after another, then one sheet per section.
+// A "YYYY-MM" in the file name is written as the month's name: "... - November 2026.xlsx".
 const ExcelJS = require("exceljs");
 
-async function sendReportWorkbook(res, filename, sheets) {
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const BLUE = "FF1E40AF";
+
+function styleHeader(row) {
+  row.font = { bold: true, color: { argb: "FFFFFFFF" } };
+  row.fill = { type: "pattern", pattern: "solid", fgColor: { argb: BLUE } };
+  row.alignment = { vertical: "middle" };
+  row.height = 20;
+}
+
+/** The "Full report" sheet: report title, then each section's title bar, headers and rows. */
+function addFullSheet(wb, title, sheets) {
+  const ws = wb.addWorksheet("Full report");
+  const width = Math.max(...sheets.map((s) => s.columns.length));
+  // Column widths: the widest any section needs at that position.
+  ws.columns = Array.from({ length: width }, (_, i) => ({
+    width: Math.max(...sheets.map((s) => (s.columns[i] ? s.columns[i].width || 16 : 10))),
+  }));
+  const t = ws.addRow([title]);
+  t.font = { bold: true, size: 15, color: { argb: BLUE } };
+  t.height = 24;
+  ws.mergeCells(t.number, 1, t.number, width);
+  sheets.forEach((sheet, idx) => {
+    ws.addRow([]);
+    const bar = ws.addRow([`${idx + 1}. ${sheet.name}${sheet.rows.length ? `  (${sheet.rows.length})` : "  (none)"}`]);
+    bar.font = { bold: true, size: 12, color: { argb: "FF1E3A8A" } };
+    bar.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
+    bar.height = 20;
+    ws.mergeCells(bar.number, 1, bar.number, width);
+    styleHeader(ws.addRow(sheet.columns.map((c) => c.header)));
+    for (const row of sheet.rows) {
+      const added = ws.addRow(sheet.columns.map((c) => row[c.key] ?? ""));
+      added.alignment = { vertical: "top", wrapText: true };
+    }
+  });
+}
+
+async function sendReportWorkbook(res, filename, sheets, only = null) {
+  filename = filename.replace(/ (\d{4})-(\d{2})/, (_, y, m) => ` - ${MONTHS[Number(m) - 1] || m} ${y}`);
+  if (only) {
+    const pick = sheets.filter((s) => s.name.toLowerCase() === String(only).toLowerCase());
+    if (!pick.length) return res.status(400).json({ error: `Unknown sheet: ${only}` });
+    sheets = pick;
+    filename = filename.replace(/\.xlsx$/i, ` - ${pick[0].name}.xlsx`);
+  }
   const wb = new ExcelJS.Workbook();
   wb.creator = "BestServe";
   wb.created = new Date();
+  if (sheets.length > 1) addFullSheet(wb, filename.replace(/\.xlsx$/i, ""), sheets);
   for (const sheet of sheets) {
     const ws = wb.addWorksheet(sheet.name.slice(0, 31));
     ws.columns = sheet.columns.map((c) => ({ header: c.header, key: c.key, width: c.width || 16 }));
-    const header = ws.getRow(1);
-    header.font = { bold: true, color: { argb: "FFFFFFFF" } };
-    header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E40AF" } };
-    header.alignment = { vertical: "middle" };
-    header.height = 20;
+    styleHeader(ws.getRow(1));
     for (const row of sheet.rows) {
       const added = ws.addRow(row);
       // Cells with several lines (e.g. one service per line) wrap and line up at the top.

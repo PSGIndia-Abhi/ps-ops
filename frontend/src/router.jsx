@@ -75,6 +75,7 @@ import ReportsHub from "./pages/reports/ReportsHub";
 import RoleReport from "./pages/reports/RoleReport";
 import ServiceCoordinatorReport from "./pages/reports/ServiceCoordinatorReport";
 import FeedbackReport from "./pages/reports/FeedbackReport";
+import SalesReport from "./pages/reports/SalesReport";
 import AdminUserHierarchy from "./pages/AdminUserHierarchy";
 import AdminDepartments from "./pages/AdminDepartments";
 import AdminUserActivity from "./pages/AdminUserActivity";
@@ -220,6 +221,7 @@ const router = createBrowserRouter([
       { path: "reports/technicians", element: <TechnicianReports /> },
       { path: "reports/service-coordinators", element: <ServiceCoordinatorReport /> },
       { path: "reports/feedback", element: <FeedbackReport /> },
+      { path: "reports/sales-executives", element: <SalesReport /> },
       // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
       { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
       { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },

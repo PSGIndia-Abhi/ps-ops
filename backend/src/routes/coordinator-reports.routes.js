@@ -312,7 +312,7 @@ router.get("/service-coordinator", auth, async (req, res) => {
       starts,
       stops,
     };
-    if (req.query.format === "xlsx") return sendCoordinatorExcel(res, payload);
+    if (req.query.format === "xlsx") return sendCoordinatorExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Service coordinator report error:", err);
@@ -321,7 +321,7 @@ router.get("/service-coordinator", auth, async (req, res) => {
 });
 
 // Excel: summary, SOS, service start and service stop.
-function sendCoordinatorExcel(res, d) {
+function sendCoordinatorExcel(res, d, only = null) {
   const s = d.sos.summary;
   const contractColumns = (stop) => [
     { header: "Customer", key: "customer", width: 28 },
@@ -387,7 +387,7 @@ function sendCoordinatorExcel(res, d) {
     },
     { name: "Service start", columns: contractColumns(false), rows: d.starts.map(contractRow) },
     { name: "Service stop", columns: contractColumns(true), rows: d.stops.map(contractRow) },
-  ]);
+  ], only);
 }
 
 module.exports = router;
