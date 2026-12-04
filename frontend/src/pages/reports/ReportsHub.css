@@ -17,6 +17,7 @@
 :is(.rh-card, .rh-prep, .rh-metric).violet { --ac: #7c3aed; --bg: #f3eefe; }
 :is(.rh-card, .rh-prep, .rh-metric).amber { --ac: #d97706; --bg: #fef5e6; }
 :is(.rh-card, .rh-prep, .rh-metric).rose { --ac: #e11d48; --bg: #fdecef; }
+:is(.rh-card, .rh-prep, .rh-metric).green { --ac: #16a34a; --bg: #e8f8ee; }
 .rh-icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 14px; background: var(--bg); color: var(--ac); font-size: 22px; }
 .rh-icon.big { width: 56px; height: 56px; font-size: 26px; }
 .rh-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }

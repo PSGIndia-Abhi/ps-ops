@@ -1,7 +1,7 @@
 // The reports shown on the Reports hub (/admin/reports), one per role.
 // `ready: true` opens a working report; the others open a prepared page that lists what the
 // report will show (their backend report APIs are added one role at a time).
-import { FiTool, FiUsers, FiClipboard, FiFileText, FiDollarSign, FiMessageSquare, FiTrendingUp } from "react-icons/fi";
+import { FiTool, FiUsers, FiClipboard, FiFileText, FiDollarSign, FiMessageSquare, FiTrendingUp, FiHome } from "react-icons/fi";
 
 export const REPORTS = [
   {
@@ -84,6 +84,24 @@ export const REPORTS = [
       ["Average rating", "Customer rating across the calls"],
       ["Complaints raised", "Complaints raised from feedback calls"],
       ["Missed calls", "Scheduled calls not done"],
+    ],
+  },
+  {
+    // Live: BrigadeReport (admin only). `metrics` / `intro` are kept for reference.
+    key: "brigade",
+    title: "Brigade",
+    icon: FiHome,
+    tone: "green",
+    ready: true,
+    summary: "Requests with and without PO, completed requests flat-wise, paint and deep cleaning reports, invoice copies and floor guards installed.",
+    intro: "It will show, for the period you choose:",
+    metrics: [
+      ["Total requests", "All Brigade requests, with PO and without PO"],
+      ["Completed requests", "Completed requests, flat by flat"],
+      ["Paint report", "Paint jobs, and return copies received or still to follow up"],
+      ["Deep cleaning report", "Deep cleaning jobs, done and pending"],
+      ["Invoice copies", "Invoice copies received and not received"],
+      ["Floor guards installed", "Number of floor guards installed"],
     ],
   },
 ];

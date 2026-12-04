@@ -26,7 +26,8 @@ export default function RoleReport() {
         <span className="rh-icon big" aria-hidden="true"><Icon /></span>
         <div>
           <strong>This report is being built</strong>
-          <p>It will show, for each {report.title.toLowerCase()} and for the period you choose:</p>
+          {/* A report can say what it covers (`intro`); otherwise it is one line per person in the role. */}
+          <p>{report.intro || `It will show, for each ${report.title.toLowerCase()} and for the period you choose:`}</p>
         </div>
       </section>
 
