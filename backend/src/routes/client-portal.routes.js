@@ -611,6 +611,12 @@ router.get("/jobs/:jobId", async (req, res) => {
       [job.id]
     );
     const techs = await visitTechnicians(visits.map((v) => v.id));
+    // The job's supervisor - first name only, like the technicians (no phone numbers to clients).
+    const [[sup]] = await pool.query(
+      "SELECT u.name FROM jobs j JOIN users u ON u.id = j.supervisor_id WHERE j.id = ?",
+      [job.id]
+    );
+    const supervisorName = String(sup?.name || "").trim().split(/\s+/)[0] || null;
 
     const [historyRows] = await pool.query(
       `SELECT h.id, h.action, h.message, h.created_at, h.metadata,
@@ -654,6 +660,7 @@ router.get("/jobs/:jobId", async (req, res) => {
       job,
       visits: visits.map((v) => ({ ...v, technicians: techs.get(v.id) || [] })),
       timeline: Array.from(timelineMap.values()),
+      team: { supervisor: supervisorName ? { name: supervisorName } : null },
     });
   } catch (err) {
     sendError(res, err, "job");

@@ -249,10 +249,10 @@ export function ClientSearchScreen() {
                     <GlyphTile Icon={JobsGlyph} size={44} iconSize={22} />
                     <View style={styles.flex1}>
                       <Text style={styles.rowTitle} numberOfLines={1}>
-                        {serviceLabel(j.service_type)}
+                        {j.sub_service || serviceLabel(j.service_type)}
                       </Text>
                       <Text style={styles.rowSub} numberOfLines={1}>
-                        {[j.code ? `#${j.code}` : null, j.site_name, statusInfo(j.status).label].filter(Boolean).join(' · ')}
+                        {[j.sub_service ? serviceLabel(j.service_type) : null, j.site_name, statusInfo(j.status).label].filter(Boolean).join(' · ')}
                       </Text>
                     </View>
                     <ChevronRightIcon size={16} color={theme.textMuted} />

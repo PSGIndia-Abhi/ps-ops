@@ -240,7 +240,7 @@ export function ClientPhotosScreen() {
         onPress={() => navigation.navigate('ClientJobDetail', { jobId: j.id })}
         style={({ pressed }) => [styles.cardHead, pressed && styles.pressed]}
         accessibilityRole="button"
-        accessibilityLabel={`Open job ${j.code || ''}`}
+        accessibilityLabel="Open job"
       >
         <View style={styles.flex1}>
           <Text style={styles.cardTitle} numberOfLines={1}>

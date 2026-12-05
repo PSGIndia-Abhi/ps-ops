@@ -697,8 +697,7 @@ export function ClientOutletDetailScreen() {
                       {serviceLabel(v.service_type)}
                     </Text>
                     <Text style={styles.rowSub}>
-                      {v.visit_number ? `Visit ${v.visit_number} · ` : ''}#
-                      {v.job_code || '—'}
+                      {v.visit_number ? `Visit ${v.visit_number}` : 'Scheduled visit'}
                     </Text>
                   </View>
                   <Pill
@@ -802,7 +801,7 @@ export function ClientOutletDetailScreen() {
                       <Text style={styles.rowTitle}>
                         {serviceLabel(v.service_type)}
                       </Text>
-                      <Text style={styles.rowSub}>#{v.job_code || '—'}</Text>
+                      <Text style={styles.rowSub}>{v.visit_number ? `Visit ${v.visit_number}` : 'Visit'}</Text>
                     </View>
                     <Pill
                       label={st.label}
@@ -901,11 +900,10 @@ export function ClientOutletDetailScreen() {
                     </View>
                     <View style={styles.flex1}>
                       <Text style={styles.rowTitle} numberOfLines={1}>
-                        {serviceLabel(j.service_type)}
+                        {j.sub_service || serviceLabel(j.service_type)}
                       </Text>
                       <Text style={styles.rowSub} numberOfLines={1}>
-                        #{j.code || '—'}
-                        {j.sub_service ? ` · ${j.sub_service}` : ''}
+                        {j.sub_service ? serviceLabel(j.service_type) : formatDate(j.created_at, { day: 'numeric', month: 'short', year: 'numeric' })}
                       </Text>
                     </View>
                     <Pill

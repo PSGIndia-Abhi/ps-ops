@@ -365,8 +365,8 @@ export function ClientComplaintDetailScreen() {
                   <Pressable key={jb.id} onPress={() => navigation.navigate('ClientJobDetail', { jobId: jb.id })} style={({ pressed }) => [styles.job, pressed && styles.pressed]} accessibilityRole="button">
                     <BriefcaseIcon size={17} color={theme.isDark ? '#A8C7FA' : '#0B57D0'} />
                     <View style={styles.flex1}>
-                      <Text style={styles.jobTitle}>{serviceLabel(jb.service_type)}</Text>
-                      <Text style={styles.jobSub}>Linked job #{jb.code || jb.id}</Text>
+                      <Text style={styles.jobTitle}>{jb.sub_service || serviceLabel(jb.service_type)}</Text>
+                      <Text style={styles.jobSub}>{jb.sub_service ? `Linked job · ${serviceLabel(jb.service_type)}` : 'Linked job'}</Text>
                     </View>
                     <ChevronRightIcon size={16} color={theme.textMuted} />
                   </Pressable>

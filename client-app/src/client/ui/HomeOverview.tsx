@@ -4,7 +4,7 @@ import Svg, { Path, Rect } from 'react-native-svg';
 import { useCrmTheme } from '../../crm/theme';
 import { CrmSkeleton } from '../../crm/ui/CrmScreen';
 import type { UpcomingVisit } from '../api';
-import { formatDate, formatMoney, serviceLabel } from '../format';
+import { formatDate, formatMoney } from '../format';
 import { AuditArt, ComplaintArt, InvoiceArt, VisitsArt } from './IllustratedIcons';
 
 /**
@@ -198,7 +198,7 @@ export function HomeOverview(p: Props) {
             {v ? formatDate(v.scheduled_date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'No visit yet'}
           </Text>
           <Text style={[styles.visitSub, { color: t.textSecondary }]} numberOfLines={1}>
-            {v ? [serviceLabel(v.service_type), v.site_name].filter(Boolean).join(' · ') : 'Book a service to plan one'}
+            {v ? v.site_name || 'Your outlet' : 'Book a service to plan one'}
           </Text>
         </View>
         <View style={styles.visitBtn}>
