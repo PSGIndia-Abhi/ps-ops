@@ -10,7 +10,7 @@ import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
-import { savedAgreementPdf, saveToDownloads } from '../quotation';
+import { openPdf, savedAgreementPdf, saveToDownloads } from '../quotation';
 import { QuotationPdfDialog } from '../QuotationDialogs';
 import { errorMessage, useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
 
@@ -56,8 +56,11 @@ export function LeadAgreementsScreen() {
     setMessage(null);
     setDownloading(doc.key);
     try {
-      await saveToDownloads(await savedAgreementPdf(leadId, doc.agreementId, doc.fileName, doc.signed));
+      const path = await savedAgreementPdf(leadId, doc.agreementId, doc.fileName, doc.signed);
+      await saveToDownloads(path);
       setDownloaded((d) => ({ ...d, [doc.key]: true }));
+      // Saved: open it straight away (a phone without a PDF viewer keeps the saved copy).
+      await openPdf(path).catch(() => setMessage('Saved to Downloads. No app on this phone can open PDF files.'));
     } catch (err) {
       setMessage(errorMessage(err, 'Could not save the PDF to Downloads.'));
     } finally {

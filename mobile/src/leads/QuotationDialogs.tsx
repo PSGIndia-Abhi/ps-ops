@@ -110,29 +110,18 @@ export function QuotationPdfDialog({
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [downloaded, setDownloaded] = useState(false);
   const [justSent, setJustSent] = useState(false);
-  const [askResend, setAskResend] = useState(false);
   const emailedLine = justSent ? 'Emailed just now' : emailed;
 
-  // Email: the server sends it - no file is needed on the phone. One already emailed asks first.
-  function tapEmail() {
-    if (busy) return;
-    if (emailed && !justSent) {
-      setResult(null);
-      setAskResend(true);
-      return;
-    }
-    email();
-  }
+  // Email / Resend: the server sends it straight away - no file is needed on the phone.
   async function email() {
     if (busy || !sendEmail) return;
-    setAskResend(false);
     setBusy('email');
     setResult(null);
     try {
       const sent = await sendEmail();
       setJustSent(true);
       onEmailed?.();
-      setResult({ ok: true, text: `Quotation emailed to ${sent.to.join(', ')}.${sent.cc.length ? ' A copy was sent to you.' : ''}` });
+      setResult({ ok: true, text: `Sent to ${sent.to.join(', ')}` });
     } catch (err) {
       setResult({ ok: false, text: errorMessage(err, 'Could not send the email. Try again.') });
     }
@@ -158,6 +147,8 @@ export function QuotationPdfDialog({
       }
       await saveToDownloads(file);
       setDownloaded(true);
+      // Saved: open it straight away so they see it (a phone without a PDF viewer keeps the saved copy).
+      await openPdf(file).catch(() => setResult({ ok: false, text: 'Saved to Downloads. No app on this phone can open PDF files.' }));
     } catch (err) {
       const fallback = kind === 'share' ? 'Could not share the PDF. Try again.' : kind === 'open' ? 'Could not open the PDF. Try again.' : 'Could not save the PDF. Try again.';
       setResult({ ok: false, text: errorMessage(err, fallback) });
@@ -188,7 +179,7 @@ export function QuotationPdfDialog({
       />
       <Text style={styles.title}>{saved ? 'Quotation saved' : title}</Text>
       {!!name && <NameChip name={name} />}
-      {!!sendEmail && !!emailedLine && (
+      {!!sendEmail && !!emailedLine && !justSent && (
         <View style={styles.emailedRow}>
           <EmailIcon size={14} color={theme.successText} />
           <Text style={styles.emailedText} numberOfLines={2}>
@@ -197,28 +188,18 @@ export function QuotationPdfDialog({
         </View>
       )}
 
-      {/* Already emailed: ask before it goes to the client again. */}
-      {askResend && (
-        <View style={styles.confirm}>
-          <Text style={styles.confirmTitle}>Send it again?</Text>
-          <Text style={styles.confirmText}>The client will get the same quotation email again.</Text>
-          <View style={styles.confirmRow}>
-            <Pressable onPress={() => setAskResend(false)} style={({ pressed }) => [styles.btn, styles.grow, styles.btnOutline, pressed && styles.pressed]} accessibilityRole="button">
-              <Text style={styles.btnOutlineText}>Back</Text>
-            </Pressable>
-            <Pressable onPress={email} style={({ pressed }) => [styles.btn, styles.grow, styles.btnPrimary, pressed && styles.pressed]} accessibilityRole="button">
-              <EmailIcon size={16} color="#fff" />
-              <Text style={styles.btnPrimaryText}>Send again</Text>
-            </Pressable>
-          </View>
+      {/* Sent: a small one-line pill. A problem is spelled out; a saved copy shows on its own button. */}
+      {!!result && result.ok && (
+        <View style={styles.okPill}>
+          <CheckCircleIcon size={15} color={theme.successText} />
+          <Text style={styles.okPillText} numberOfLines={1} ellipsizeMode="middle">
+            {result.text}
+          </Text>
         </View>
       )}
-
-      {/* A problem is spelled out, and who an email went to; a saved copy shows on its own button. */}
-      {!!result && (
-        <View style={[styles.result, { backgroundColor: result.ok ? theme.successBg : theme.dangerBg }]}>
-          {result.ok && <CheckCircleIcon size={16} color={theme.successText} />}
-          <Text style={[styles.resultText, { color: result.ok ? theme.successText : theme.dangerText }]}>{result.text}</Text>
+      {!!result && !result.ok && (
+        <View style={[styles.result, { backgroundColor: theme.dangerBg }]}>
+          <Text style={[styles.resultText, { color: theme.dangerText }]}>{result.text}</Text>
         </View>
       )}
 
@@ -230,8 +211,8 @@ export function QuotationPdfDialog({
             Icon={justSent ? CheckCircleIcon : EmailIcon}
             label={busy === 'email' ? 'Sending' : justSent ? 'Sent' : emailed ? 'Resend' : 'Email'}
             busy={busy === 'email'}
-            disabled={!!busy || justSent || askResend}
-            onPress={tapEmail}
+            disabled={!!busy || justSent}
+            onPress={email}
           />
         )}
         <ActionButton color={theme.primary} Icon={ExternalLinkIcon} label="Open" busy={busy === 'open'} disabled={!!busy} onPress={() => run('open')} />
@@ -446,16 +427,18 @@ const factory = (t: CrmTheme) => ({
   resultText: { ...typography.captionMedium, textAlign: 'center' as const, flexShrink: 1 },
   emailedRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: spacing.sm, paddingHorizontal: spacing.sm },
   emailedText: { ...typography.captionMedium, color: t.successText, textAlign: 'center' as const, flexShrink: 1 },
-  confirm: {
-    alignSelf: 'stretch' as const,
+  okPill: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    maxWidth: '100%' as const,
     marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radii.lg,
-    backgroundColor: t.surfaceAlt,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: t.successBg,
   },
-  confirmTitle: { ...typography.bodyMedium, color: t.textPrimary, textAlign: 'center' as const },
-  confirmText: { ...typography.caption, color: t.textMuted, textAlign: 'center' as const, marginTop: 2 },
-  confirmRow: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.md },
+  okPillText: { ...typography.captionMedium, color: t.successText, flexShrink: 1 },
   row: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xs, alignSelf: 'stretch' as const },
   grow: { flex: 1 },
   actions: { flexDirection: 'row' as const, justifyContent: 'space-around' as const, alignSelf: 'stretch' as const, marginTop: spacing.lg },

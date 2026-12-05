@@ -171,7 +171,6 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
   const [viewing, setViewing] = useState(null); // { url, fileName } of the PDF on screen
   const [wording, setWording] = useState(null); // quotation id whose Word file is being made
   const [mailing, setMailing] = useState(null); // quotation id whose email is being sent
-  const [resend, setResend] = useState(null); // quotation already emailed, asking "Send again?"
 
   // The lead's history grows with every upload or cancellation, which is what brings the change in.
   useEffect(() => {
@@ -187,7 +186,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
   // Email: the server sends the designed quotation email to the lead straight away, from
   // info@bestserve.in with the quotation PDF attached (the company profile is a link), and the signed-in
   // user in CC. Nothing opens in the browser. The send is logged in the lead's history, so everyone
-  // sees "Emailed <when> by <who>"; sending one that was already emailed asks first.
+  // sees "Emailed <when> by <who>"; Resend sends it again straight away.
   async function email(q) {
     if (mailing) return;
     setMailing(q.id);
@@ -289,7 +288,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                             Download Word
                           </Button>
                         )}
-                        {/* Email it to the client; one already emailed shows Resend and asks first. */}
+                        {/* Email it to the client; one already emailed shows Resend (sends again straight away). */}
                         {q.status !== "CANCELLED" && (
                           <Button
                             size="sm"
@@ -297,7 +296,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                             icon={<FiMail />}
                             busy={mailing === q.id}
                             disabled={!!mailing}
-                            onClick={() => (q.emailedAt ? setResend(q) : email(q))}
+                            onClick={() => email(q)}
                           >
                             {mailing === q.id ? "Sending..." : q.emailedAt ? "Resend" : "Email"}
                           </Button>
@@ -328,33 +327,6 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
           </tbody>
         </table>
       </div>
-      {resend && (
-        <Alert
-          icon={<FiMail />}
-          title="Send this quotation again?"
-          onClose={() => setResend(null)}
-          actions={(close) => (
-            <>
-              <Button variant="ghost" onClick={close}>
-                Back
-              </Button>
-              <Button
-                icon={<FiMail />}
-                onClick={() => {
-                  const q = resend;
-                  close();
-                  email(q);
-                }}
-              >
-                Send again
-              </Button>
-            </>
-          )}
-        >
-          It was already emailed {dateTime(resend.emailedAt)}
-          {resend.emailedBy ? ` by ${resend.emailedBy}` : ""}. The client will get the same quotation email again.
-        </Alert>
-      )}
       {viewing && (
         <PreviewOverlay
           url={viewing.url}
