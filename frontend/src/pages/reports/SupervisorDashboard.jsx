@@ -46,6 +46,21 @@ export default function SupervisorDashboard({ data, onOpenTab }) {
   const avgClose = closeTimes.length ? closeTimes.reduce((s, n) => s + n, 0) / closeTimes.length : null;
   const closed = (t.complaints || 0) - (t.complaints_open || 0);
 
+  // "Still open" list: visits waiting for approval and open complaints, oldest first (at most 5).
+  // The days come from the server (waiting_days, days_open).
+  const openAll = [
+    ...data.approvals.waiting.map((w) => ({
+      supervisor_id: w.supervisor_id, supervisor: w.supervisor, days: w.waiting_days, tab: "approvals",
+      title: w.customer, sub: `Waiting for approval · ${w.service || w.job_code} · ${w.supervisor}`,
+    })),
+    ...data.complaints.filter((c) => !c.closed).map((c) => ({
+      supervisor_id: c.supervisor_id, supervisor: c.supervisor, days: c.days_open ?? 0, tab: "complaints",
+      title: c.customer, sub: `Complaint · ${c.subject || c.category || "—"} · ${c.supervisor}`,
+    })),
+  ].sort((a, b) => b.days - a.days);
+  const openItems = openAll.slice(0, 5);
+  const openCount = openAll.length;
+
   const alerts = [
     stale.length > 0 && { color: "#e11d48", icon: FiClock, text: "Waiting for approval over 2 days", sub: `oldest ${Math.max(...stale.map((w) => w.waiting_days))} days`, count: stale.length, tab: "approvals" },
     t.complaints_open > 0 && { color: "#d97706", icon: FiAlertTriangle, text: "Complaints still open", sub: "raised in this period", count: t.complaints_open, tab: "complaints" },
@@ -150,6 +165,29 @@ export default function SupervisorDashboard({ data, onOpenTab }) {
               </div>
             </div>
           </div>
+          {/* What is still open: visits waiting for approval and open complaints, oldest first */}
+          {openItems.length > 0 ? (
+            <div className="sv-audits">
+              <h5>Still open</h5>
+              {openItems.map((o, i) => (
+                <button key={i} type="button" className="sv-audit sv-open" onClick={() => onOpenTab(o.tab)}>
+                  <Avatar id={o.supervisor_id} name={o.supervisor} size={28} />
+                  <span className="sv-audit-text">
+                    <b title={o.title}>{o.title}</b>
+                    <small>{o.sub}</small>
+                  </span>
+                  <span className={`sv-audit-chip ${o.days >= 7 ? "late" : "wip"}`}>{o.days === 0 ? "today" : `${o.days} day${o.days === 1 ? "" : "s"}`}</span>
+                </button>
+              ))}
+              {openCount > openItems.length && (
+                <button type="button" className="sv-panel-link" style={{ justifySelf: "start" }} onClick={() => onOpenTab("complaints")}>
+                  + {openCount - openItems.length} more →
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="sv-allclear" style={{ marginTop: 14 }}><FiCheckCircle size={20} /> Nothing waiting for approval and no open complaints.</div>
+          )}
           <p className="sv-footnote">Approval times are recorded from 05 Dec 2026.</p>
         </Panel>
 

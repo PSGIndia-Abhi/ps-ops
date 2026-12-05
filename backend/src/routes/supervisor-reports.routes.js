@@ -81,20 +81,24 @@ function periodOf(req) {
   return from <= to ? { from, to } : { from: to, to: from };
 }
 
-function allowed(req, res) {
+/**
+ * Who may open it: admin and the Managing Director (everyone, or one supervisor), and a supervisor
+ * (their own report only - "My Report" in the Supervisor Panel; ?user_id= is ignored for them).
+ * -> { mine } or null (a 403 has been sent).
+ */
+function access(req, res) {
   const role = req.user?.role_name || req.user?.role;
-  if (!ALLOWED.includes(role)) {
-    res.status(403).json({ error: "The Supervisor report is for admin and the Managing Director" });
-    return false;
-  }
-  return true;
+  if (ALLOWED.includes(role)) return { mine: false };
+  if (String(role || "").toLowerCase() === "supervisor") return { mine: true };
+  res.status(403).json({ error: "The Supervisor report is for admin, the Managing Director and supervisors" });
+  return null;
 }
 
-async function loadReport(req) {
+async function loadReport(req, scope = { mine: false }) {
   const { from, to } = periodOf(req);
   const today = istToday();
 
-  const [people] = await pool.query(
+  const [allPeople] = await pool.query(
     `SELECT u.id, u.name, b.name AS branch
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
@@ -102,11 +106,13 @@ async function loadReport(req) {
       WHERE LOWER(COALESCE(r.name, u.role, '')) = 'supervisor' AND COALESCE(u.is_active, 1) = 1
       ORDER BY u.name`
   );
-  const pick = Number(req.query.user_id) || null;
+  // A supervisor sees only themselves: the list holds just them and the pick is always them.
+  const people = scope.mine ? allPeople.filter((p) => Number(p.id) === Number(req.user.id)) : allPeople;
+  const pick = scope.mine ? Number(req.user.id) : Number(req.query.user_id) || null;
   const sups = pick ? people.filter((p) => Number(p.id) === pick) : people;
   const supIds = sups.map((p) => Number(p.id));
   const nameOf = new Map(people.map((p) => [Number(p.id), p.name]));
-  const base = { from, to, people, person: pick ? sups[0] || null : null };
+  const base = { from, to, people, mine: !!scope.mine, person: pick ? sups[0] || null : null };
   if (!supIds.length) {
     return { ...base, rows: [], totals: {}, approvals: { waiting: [], approved: [] }, audits: [], complaints: [], followups: [], changes: [] };
   }
@@ -276,6 +282,7 @@ async function loadReport(req) {
         raised_at: t.created_at,
         closed_at: closed ? t.updated_at : null,
         hours_to_close: closed ? hoursBetween(t.created_at, t.updated_at) : null,
+        days_open: closed ? null : Math.max(0, Math.floor((Date.now() - new Date(t.created_at)) / 86400000)),
       });
     }
   }
@@ -511,8 +518,9 @@ function sendExcel(res, d) {
 
 router.get("/supervisors", auth, async (req, res) => {
   try {
-    if (!allowed(req, res)) return;
-    const data = await loadReport(req);
+    const scope = access(req, res);
+    if (!scope) return;
+    const data = await loadReport(req, scope);
     if (req.query.format === "xlsx") return sendExcel(res, data);
     res.json(data);
   } catch (err) {

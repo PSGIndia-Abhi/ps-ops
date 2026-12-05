@@ -49,9 +49,41 @@ function Parts({ parts, compact = false }) {
   );
 }
 
-export default function SupervisorPerformance({ rows, onPick }) {
+/** A supervisor's own score (My Report): one large card, no ranking of others. */
+function MyScore({ row }) {
+  if (!row) return <div className="sv-empty">Your report could not be found.</div>;
+  if (row.score === null) {
+    return (
+      <div className="sv-myscore">
+        <Avatar id={row.id} name={row.name} size={56} />
+        <div className="sv-myscore-body">
+          <h3>{row.name}</h3>
+          <Chip rating="NO_ACTIVITY" />
+          <p>No visits were scheduled on your jobs in this period, so there is no score yet. Pick a wider date range to see it.</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="sv-myscore" style={{ "--pc": tone(row.score) }}>
+      <Ring value={row.score} size={132} stroke={12} color={tone(row.score)} label={row.score} sub="out of 100" fs={34} />
+      <div className="sv-myscore-body">
+        <h3>{row.name}</h3>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, margin: "6px 0 14px" }}>
+          <Chip rating={row.rating} />
+          <span style={{ fontSize: 13, color: "#64748b" }}>{row.done} of {row.visits} visits done · team of {row.team}</span>
+        </div>
+        <Parts parts={row.parts} />
+        <p>Score from: visits done (40), done on time (20), complaints closed (15), feedback follow-ups done (15) and nothing waiting for approval over 2 days (10). A part with nothing to measure is left out.</p>
+      </div>
+    </div>
+  );
+}
+
+export default function SupervisorPerformance({ rows, onPick, mine = false }) {
   const [howOpen, setHowOpen] = useState(false);
   const [showIdle, setShowIdle] = useState(false);
+  if (mine) return <MyScore row={rows[0]} />;
   const ranked = rows.filter((r) => r.score !== null).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   const idle = rows.filter((r) => r.score === null);
   const top = ranked.slice(0, 3);

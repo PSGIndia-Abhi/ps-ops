@@ -305,6 +305,8 @@ const router = createBrowserRouter([
       { path: "audits", element: <AuditsList /> },
       { path: "audits/:auditId", element: <AuditDetail /> },
       { path: "profile", element: <ProfilePage /> },
+      // The supervisor's own report (the server limits it to them).
+      { path: "report", element: <SupervisorReport mine /> },
     ],
   },
 

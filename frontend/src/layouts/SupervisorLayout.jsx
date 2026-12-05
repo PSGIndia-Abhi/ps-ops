@@ -145,6 +145,14 @@ export default function SupervisorLayout() {
               </button>
 
               <AuditsNav base="/supervisor" />
+
+              {/* The supervisor's own report (Reports > Supervisor, limited to them) */}
+              <button
+                className={`nav-btn ${isActive("/supervisor/report") ? "active" : ""}`}
+                onClick={() => navigate("/supervisor/report")}
+              >
+                My Report
+              </button>
             </nav>
           </aside>
         )}
@@ -200,6 +208,15 @@ export default function SupervisorLayout() {
             }}
           >
             Site Audits
+          </button>
+
+          <button
+            onClick={() => {
+              setMobilePanel(null);
+              navigate("/supervisor/report");
+            }}
+          >
+            My Report
           </button>
 
           <button
