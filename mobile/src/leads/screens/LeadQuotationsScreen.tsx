@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ChevronRightIcon, DocumentIcon } from '../../components/icons';
+import { ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
@@ -96,6 +96,14 @@ export function LeadQuotationsScreen() {
                       <Text style={styles.qSub} numberOfLines={2}>
                         {[q.number, q.sentAt ? formatLeadWhen(q.sentAt) : ''].filter(Boolean).join('  ·  ')}
                       </Text>
+                      {!!q.emailedAt && (
+                        <View style={styles.qEmailed}>
+                          <EmailIcon size={13} color={theme.successText} />
+                          <Text style={styles.qEmailedText} numberOfLines={1}>
+                            {`Emailed ${formatLeadWhen(q.emailedAt)}${q.emailedBy ? ` · ${q.emailedBy}` : ''}`}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                     {q.hasPdf && <ChevronRightIcon size={18} color={theme.textMuted} />}
                   </View>
@@ -123,6 +131,8 @@ export function LeadQuotationsScreen() {
         <QuotationPdfDialog
           name={pdfFor.clientName || lead.companyName || ''}
           sendEmail={pdfFor.status !== 'CANCELLED' ? () => sendQuotationEmail(leadId, pdfFor.id) : undefined}
+          emailed={pdfFor.emailedAt ? `Emailed ${formatLeadWhen(pdfFor.emailedAt)}${pdfFor.emailedBy ? ` · ${pdfFor.emailedBy}` : ''}` : undefined}
+          onEmailed={refresh}
           getFile={() => savedQuotationPdf(leadId, pdfFor.id, pdfFor.fileName)}
           onOpened={() => setPdfFor(null)}
           onClose={() => setPdfFor(null)}
@@ -176,6 +186,8 @@ const factory = (t: CrmTheme) => ({
   qTitleBox: { flex: 1, paddingRight: spacing.lg },
   qTitle: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
   qSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
+  qEmailed: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, marginTop: 4 },
+  qEmailedText: { ...typography.captionMedium, color: t.successText, flexShrink: 1 },
   qBottom: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,

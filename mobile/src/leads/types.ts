@@ -113,6 +113,10 @@ export interface Quotation {
   hasContent: boolean;
   /** Who made it (user id) - they, or a sales manager, may edit it. */
   createdBy: string;
+  /** When it was last emailed to the client from the app (from the lead's history), else null. */
+  emailedAt: string | null;
+  /** Who emailed it last. */
+  emailedBy: string;
 }
 
 /** A file picked on this phone, in the shape React Native's FormData uploads from. */

@@ -154,6 +154,8 @@ const toQuotation = (r: Row): Quotation => ({
   fileName: str(r.file_name) || proposalFileName(str(r.client_name)),
   hasContent: !!r.has_content,
   createdBy: str(r.created_by),
+  emailedAt: idOrNull(r.last_emailed_at),
+  emailedBy: str(r.last_emailed_by),
 });
 
 export async function getQuotations(id: string): Promise<Quotation[]> {

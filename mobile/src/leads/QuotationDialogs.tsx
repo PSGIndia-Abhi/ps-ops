@@ -75,6 +75,8 @@ export function QuotationPdfDialog({
   title = 'Quotation PDF',
   shareMessage,
   sendEmail,
+  emailed,
+  onEmailed,
 }: {
   name: string;
   saved?: boolean;
@@ -87,6 +89,10 @@ export function QuotationPdfDialog({
    * (from info@bestserve.in, the user in CC) - nothing opens on the phone.
    */
   sendEmail?: () => Promise<SentQuotationEmail>;
+  /** "Emailed 5 Dec, 3:40 PM · Ravi" when it was already emailed: the button becomes Resend and asks first. */
+  emailed?: string;
+  /** After an email went, so the list can show it. */
+  onEmailed?: () => void;
   /** Downloads the PDF to the phone and returns its path. */
   getFile: () => Promise<string>;
   /** After the PDF opened in the viewer. */
@@ -103,17 +109,30 @@ export function QuotationPdfDialog({
   const [busy, setBusy] = useState<'' | 'share' | 'email' | 'open' | 'save' | 'wordShare' | 'wordOpen'>('');
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [downloaded, setDownloaded] = useState(false);
-  const [emailed, setEmailed] = useState(false);
+  const [justSent, setJustSent] = useState(false);
+  const [askResend, setAskResend] = useState(false);
+  const emailedLine = justSent ? 'Emailed just now' : emailed;
 
-  // Email: the server sends it - no file is needed on the phone.
+  // Email: the server sends it - no file is needed on the phone. One already emailed asks first.
+  function tapEmail() {
+    if (busy) return;
+    if (emailed && !justSent) {
+      setResult(null);
+      setAskResend(true);
+      return;
+    }
+    email();
+  }
   async function email() {
     if (busy || !sendEmail) return;
+    setAskResend(false);
     setBusy('email');
     setResult(null);
     try {
       const sent = await sendEmail();
-      setEmailed(true);
-      setResult({ ok: true, text: `Sent to ${sent.to.join(', ')}${sent.cc.length ? ' - you are in CC' : ''}.` });
+      setJustSent(true);
+      onEmailed?.();
+      setResult({ ok: true, text: `Quotation emailed to ${sent.to.join(', ')}.${sent.cc.length ? ' A copy was sent to you.' : ''}` });
     } catch (err) {
       setResult({ ok: false, text: errorMessage(err, 'Could not send the email. Try again.') });
     }
@@ -169,6 +188,31 @@ export function QuotationPdfDialog({
       />
       <Text style={styles.title}>{saved ? 'Quotation saved' : title}</Text>
       {!!name && <NameChip name={name} />}
+      {!!sendEmail && !!emailedLine && (
+        <View style={styles.emailedRow}>
+          <EmailIcon size={14} color={theme.successText} />
+          <Text style={styles.emailedText} numberOfLines={2}>
+            {emailedLine}
+          </Text>
+        </View>
+      )}
+
+      {/* Already emailed: ask before it goes to the client again. */}
+      {askResend && (
+        <View style={styles.confirm}>
+          <Text style={styles.confirmTitle}>Send it again?</Text>
+          <Text style={styles.confirmText}>The client will get the same quotation email again.</Text>
+          <View style={styles.confirmRow}>
+            <Pressable onPress={() => setAskResend(false)} style={({ pressed }) => [styles.btn, styles.grow, styles.btnOutline, pressed && styles.pressed]} accessibilityRole="button">
+              <Text style={styles.btnOutlineText}>Back</Text>
+            </Pressable>
+            <Pressable onPress={email} style={({ pressed }) => [styles.btn, styles.grow, styles.btnPrimary, pressed && styles.pressed]} accessibilityRole="button">
+              <EmailIcon size={16} color="#fff" />
+              <Text style={styles.btnPrimaryText}>Send again</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
 
       {/* A problem is spelled out, and who an email went to; a saved copy shows on its own button. */}
       {!!result && (
@@ -182,12 +226,12 @@ export function QuotationPdfDialog({
         <ActionButton color={theme.success} Icon={ShareIcon} label="Share" busy={busy === 'share'} disabled={!!busy} onPress={() => run('share')} />
         {!!sendEmail && (
           <ActionButton
-            color={emailed ? theme.success : '#DB4437'}
-            Icon={emailed ? CheckCircleIcon : EmailIcon}
-            label={busy === 'email' ? 'Sending' : emailed ? 'Sent' : 'Email'}
+            color={justSent ? theme.success : '#DB4437'}
+            Icon={justSent ? CheckCircleIcon : EmailIcon}
+            label={busy === 'email' ? 'Sending' : justSent ? 'Sent' : emailed ? 'Resend' : 'Email'}
             busy={busy === 'email'}
-            disabled={!!busy || emailed}
-            onPress={email}
+            disabled={!!busy || justSent || askResend}
+            onPress={tapEmail}
           />
         )}
         <ActionButton color={theme.primary} Icon={ExternalLinkIcon} label="Open" busy={busy === 'open'} disabled={!!busy} onPress={() => run('open')} />
@@ -400,6 +444,18 @@ const factory = (t: CrmTheme) => ({
     marginTop: spacing.md,
   },
   resultText: { ...typography.captionMedium, textAlign: 'center' as const, flexShrink: 1 },
+  emailedRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: spacing.sm, paddingHorizontal: spacing.sm },
+  emailedText: { ...typography.captionMedium, color: t.successText, textAlign: 'center' as const, flexShrink: 1 },
+  confirm: {
+    alignSelf: 'stretch' as const,
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: t.surfaceAlt,
+  },
+  confirmTitle: { ...typography.bodyMedium, color: t.textPrimary, textAlign: 'center' as const },
+  confirmText: { ...typography.caption, color: t.textMuted, textAlign: 'center' as const, marginTop: 2 },
+  confirmRow: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.md },
   row: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xs, alignSelf: 'stretch' as const },
   grow: { flex: 1 },
   actions: { flexDirection: 'row' as const, justifyContent: 'space-around' as const, alignSelf: 'stretch' as const, marginTop: spacing.lg },

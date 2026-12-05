@@ -21,7 +21,6 @@ import {
   FiPhoneCall,
   FiPlus,
   FiSend,
-  FiShare2,
   FiSmartphone,
   FiThermometer,
   FiThumbsDown,
@@ -48,10 +47,6 @@ import { canSetConversionDate, canSetTemperature, fetchQuotationPdf, getConversi
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
-import { ShareFallback } from "./ShareQuotation";
-import { shareFile } from "./shareFile";
-import { proposalEmail } from "./proposalEmail";
-import useMe from "../../hooks/useMe";
 import { useToast } from "./hooks";
 import { TemperaturePicker } from "./temperature";
 import { dateTime, dayLabel, money, stageOf } from "./format";
@@ -174,14 +169,9 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
   const [error, setError] = useState("");
   const [opening, setOpening] = useState(null);
   const [viewing, setViewing] = useState(null); // { url, fileName } of the PDF on screen
-  const [sharing, setSharing] = useState(null); // quotation id being fetched to share
   const [wording, setWording] = useState(null); // quotation id whose Word file is being made
-  const [fallback, setFallback] = useState(null); // { file, text } when the browser cannot share files
   const [mailing, setMailing] = useState(null); // quotation id whose email is being sent
-  const [emailed, setEmailed] = useState({}); // quotation ids emailed from this page
-  const { user: signedIn } = useMe();
-  // The default proposal email, signed by whoever is signed in.
-  const draft = () => proposalEmail(lead, signedIn);
+  const [resend, setResend] = useState(null); // quotation already emailed, asking "Send again?"
 
   // The lead's history grows with every upload or cancellation, which is what brings the change in.
   useEffect(() => {
@@ -194,34 +184,18 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
     };
   }, [lead.id, lead.updatedAt, refreshKey]);
 
-  // The system share sheet with the PDF attached (WhatsApp, Mail...), else WhatsApp / Email / Download.
-  async function share(q) {
-    setSharing(q.id);
-    try {
-      const url = await fetchQuotationPdf(lead.id, q.id);
-      const blob = await (await fetch(url)).blob();
-      URL.revokeObjectURL(url);
-      const file = new File([blob], q.fileName, { type: "application/pdf" });
-      const text = `Quotation for ${q.clientName || lead.company} - Bestserve Pest Management Pvt. Ltd.`;
-      const shared = await shareFile(file, { title: q.fileName, text });
-      if (!shared) setFallback({ file, text });
-    } catch (err) {
-      toast(err.message || "Could not share the quotation.", true);
-    } finally {
-      setSharing(null);
-    }
-  }
-
   // Email: the server sends the designed quotation email to the lead straight away, from
   // info@bestserve.in with the quotation PDF attached (the company profile is a link), and the signed-in
-  // user in CC. Nothing opens in the browser.
+  // user in CC. Nothing opens in the browser. The send is logged in the lead's history, so everyone
+  // sees "Emailed <when> by <who>"; sending one that was already emailed asks first.
   async function email(q) {
     if (mailing) return;
     setMailing(q.id);
     try {
       const sent = await sendQuotationEmail(lead.id, q.id);
-      setEmailed((ids) => ({ ...ids, [q.id]: true }));
-      toast(`Quotation emailed to ${sent.to.join(", ")}${sent.cc.length ? " - you are in CC" : ""}.`);
+      // Shown straight away; the list read back from the server says the same from now on.
+      setRows((list) => list?.map((r) => (r.id === q.id ? { ...r, emailedAt: sent.emailedAt || new Date().toISOString(), emailedBy: sent.emailedBy } : r)));
+      toast(`Quotation emailed to ${sent.to.join(", ")}.${sent.cc.length ? " A copy was sent to you." : ""}`);
     } catch (err) {
       toast(err.message || "Could not send the email. Try again.", true);
     } finally {
@@ -293,6 +267,14 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                 <td className="muted">{dateTime(q.sentAt)}</td>
                 <td>
                   {q.status === "CANCELLED" ? <Badge tone="neutral">Cancelled</Badge> : <Badge tone="violet">{q.status === "SENT" ? "Sent" : q.status}</Badge>}
+                  {/* Emailed to the client from the app - from the lead's history, the same for everyone. */}
+                  {!!q.emailedAt && (
+                    <div className="muted" style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={q.emailedBy ? `Emailed by ${q.emailedBy}` : undefined}>
+                      <FiMail aria-hidden="true" style={{ color: "var(--lm-success, #16a34a)" }} />
+                      Emailed {dateTime(q.emailedAt)}
+                      {q.emailedBy ? ` · ${q.emailedBy}` : ""}
+                    </div>
+                  )}
                 </td>
                 <td style={{ textAlign: "right" }}>
                   <span style={{ display: "inline-flex", gap: 8, justifyContent: "flex-end" }}>
@@ -307,14 +289,17 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                             Download Word
                           </Button>
                         )}
+                        {/* Email it to the client; one already emailed shows Resend and asks first. */}
                         {q.status !== "CANCELLED" && (
-                          <Button size="sm" icon={<FiShare2 />} busy={sharing === q.id} onClick={() => share(q)}>
-                            Share
-                          </Button>
-                        )}
-                        {q.status !== "CANCELLED" && (
-                          <Button size="sm" variant="ghost" icon={<FiMail />} busy={mailing === q.id} disabled={!!mailing || emailed[q.id]} onClick={() => email(q)}>
-                            {mailing === q.id ? "Sending..." : emailed[q.id] ? "Emailed" : "Email"}
+                          <Button
+                            size="sm"
+                            variant={q.emailedAt ? "ghost" : undefined}
+                            icon={<FiMail />}
+                            busy={mailing === q.id}
+                            disabled={!!mailing}
+                            onClick={() => (q.emailedAt ? setResend(q) : email(q))}
+                          >
+                            {mailing === q.id ? "Sending..." : q.emailedAt ? "Resend" : "Email"}
                           </Button>
                         )}
                       </>
@@ -343,7 +328,33 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
           </tbody>
         </table>
       </div>
-      {fallback && <ShareFallback file={fallback.file} text={fallback.text} phone={lead.phone} email={lead.email} draft={draft()} onClose={() => setFallback(null)} />}
+      {resend && (
+        <Alert
+          icon={<FiMail />}
+          title="Send this quotation again?"
+          onClose={() => setResend(null)}
+          actions={(close) => (
+            <>
+              <Button variant="ghost" onClick={close}>
+                Back
+              </Button>
+              <Button
+                icon={<FiMail />}
+                onClick={() => {
+                  const q = resend;
+                  close();
+                  email(q);
+                }}
+              >
+                Send again
+              </Button>
+            </>
+          )}
+        >
+          It was already emailed {dateTime(resend.emailedAt)}
+          {resend.emailedBy ? ` by ${resend.emailedBy}` : ""}. The client will get the same quotation email again.
+        </Alert>
+      )}
       {viewing && (
         <PreviewOverlay
           url={viewing.url}

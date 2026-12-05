@@ -112,6 +112,8 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     fileName: proposalFileName(content.customer.name),
     hasContent: true,
     createdBy: str(data.created_by),
+    emailedAt: null, // just made - not emailed yet
+    emailedBy: '',
   };
 }
 
@@ -194,7 +196,7 @@ const { FileSharer } = NativeModules as {
 };
 
 /** Who a quotation email went to: the lead (`to`) and the sender in CC. */
-export type SentQuotationEmail = { to: string[]; cc: string[] };
+export type SentQuotationEmail = { to: string[]; cc: string[]; emailedAt: string | null; emailedBy: string };
 
 /**
  * POST /leads/:id/quotations/:quotationId/send-email - the server emails the quotation to the lead
@@ -202,8 +204,12 @@ export type SentQuotationEmail = { to: string[]; cc: string[] };
  * signed-in user in CC. Nothing opens on the phone.
  */
 export async function sendQuotationEmail(leadId: string, quotationId: string): Promise<SentQuotationEmail> {
-  const { data } = await httpClient.post<SentQuotationEmail>(`/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`, {}, { timeout: 120000 });
-  return { to: data?.to ?? [], cc: data?.cc ?? [] };
+  const { data } = await httpClient.post<{ to?: string[]; cc?: string[]; emailed_at?: string | null; emailed_by?: string }>(
+    `/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`,
+    {},
+    { timeout: 120000 },
+  );
+  return { to: data?.to ?? [], cc: data?.cc ?? [], emailedAt: data?.emailed_at ?? null, emailedBy: data?.emailed_by ?? '' };
 }
 
 /** A Word document's file type (the quotation's Word copy is a .doc). */

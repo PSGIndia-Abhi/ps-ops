@@ -210,6 +210,11 @@ function toActivity(row) {
     }
     case "QUOTATION_SENT":
       return { ...base, type: "QUOTATION", text: `Quotation sent${note ? ` (${note})` : ""}` };
+    case "QUOTATION_EMAILED": {
+      // Saved as "QT-2026-000013 emailed to client@x.com (CC user@bestserve.in)".
+      const [number, ...rest] = note.split(" emailed to ");
+      return { ...base, type: "QUOTATION", text: `Quotation ${number} emailed to the client${who}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
+    }
     case "FOLLOW_UP_SCHEDULED":
       return { ...base, type: "STATUS", text: `Follow-up scheduled${who}`, note: readableNote(note) };
     case "FEEDBACK_SENT":
@@ -1119,6 +1124,9 @@ const toQuotation = (row) => ({
   hasContent: !!row.has_content,
   contractType: row.contract_type || null, // "ONE_TIME" | "AMC", chosen when saved
   createdBy: row.created_by === null || row.created_by === undefined ? "" : String(row.created_by),
+  // When it was last emailed to the client (from the lead's history), and by whom; null if never.
+  emailedAt: wall(row.last_emailed_at),
+  emailedBy: row.last_emailed_by || "",
 });
 
 /** POST /leads/{id}/quotations/{qid}/cancel - takes a quotation back; it is kept, marked Cancelled. */
@@ -1177,11 +1185,13 @@ export async function fetchQuotationPdf(leadId, quotationId) {
 /**
  * POST /leads/{id}/quotations/{quotationId}/send-email - the server emails the quotation to the lead
  * from info@bestserve.in (designed email, quotation PDF attached, company profile linked), with the
- * signed-in user in CC. Returns { to: [], cc: [] }.
+ * signed-in user in CC. The send is logged in the lead's history.
+ * Returns { to: [], cc: [], emailedAt, emailedBy }.
  */
 export async function sendQuotationEmail(leadId, quotationId) {
   const r = await request(`/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`, { method: "POST", body: {} });
-  return { to: r?.to || [], cc: r?.cc || [] };
+  loadWorkspace().catch(() => {}); // brings the new history line into the lead's timeline
+  return { to: r?.to || [], cc: r?.cc || [], emailedAt: wall(r?.emailed_at), emailedBy: r?.emailed_by || "" };
 }
 
 // ---- service agreements (converted leads) -----------------------------------
