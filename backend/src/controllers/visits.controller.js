@@ -886,6 +886,22 @@ async function startVisitAnyway(req, res) {
   }
 }
 
+/**
+ * A line on the job's history when a visit is sent for approval (VISIT_SUBMITTED) or approved
+ * (VISIT_APPROVED), so Reports > Supervisor can show approvals and the time they took. Best effort:
+ * after the reply, and a failure is only logged.
+ */
+function logVisitApprovalStep(jobId, visitId, action, userId) {
+  const message = action === "VISIT_APPROVED" ? "Visit approved" : "Visit sent for approval";
+  pool
+    .query(
+      `INSERT INTO job_history (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, NOW())`,
+      [uuid(), jobId, action, message, JSON.stringify({ visit_id: visitId }), userId || null]
+    )
+    .catch((err) => console.error(`Visit ${action} history failed:`, err?.message || err));
+}
+
 async function submitVisit(req, res) {
   const { visitId } = req.params;
   const actorUserId = req.user?.id;
@@ -920,6 +936,10 @@ async function submitVisit(req, res) {
     );
 
     res.json({ success: true });
+
+    // When it was sent for approval (Reports > Supervisor: time taken to approve). Never holds up
+    // or fails the submit.
+    if (visitRow?.job_id) logVisitApprovalStep(visitRow.job_id, visitId, "VISIT_SUBMITTED", actorUserId);
 
    
     notifyVisitSubmitted({
@@ -977,6 +997,9 @@ async function approveVisit(req, res) {
     // Reply now; the notifications follow (as Submit does) - a failed notification never undoes
     // the approval, and the person approving doesn't wait for every recipient to be written.
     res.json({ success: true });
+
+    // Who approved it and when (Reports > Supervisor). Never holds up or fails the approval.
+    logVisitApprovalStep(job_id, visitId, "VISIT_APPROVED", req.user?.id);
 
     // The outlet's client logins: "Service completed".
     require("../services/clientNotify.service").notifyVisitCompleted(visitId);
