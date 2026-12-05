@@ -1174,6 +1174,16 @@ export async function fetchQuotationPdf(leadId, quotationId) {
   return URL.createObjectURL(await res.blob());
 }
 
+/**
+ * POST /leads/{id}/quotations/{quotationId}/send-email - the server emails the quotation to the lead
+ * from info@bestserve.in (designed email, quotation PDF attached, company profile linked), with the
+ * signed-in user in CC. Returns { to: [], cc: [] }.
+ */
+export async function sendQuotationEmail(leadId, quotationId) {
+  const r = await request(`/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`, { method: "POST", body: {} });
+  return { to: r?.to || [], cc: r?.cc || [] };
+}
+
 // ---- service agreements (converted leads) -----------------------------------
 
 const toAgreement = (r) => ({

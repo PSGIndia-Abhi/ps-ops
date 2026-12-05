@@ -5,8 +5,7 @@ import { GlossyBadge } from '../components/GlossyBadge';
 import { CheckCircleIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon, SendIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { radii, spacing, typography } from '../theme';
-import type { ProposalEmail } from './proposalEmail';
-import { companyProfilePdf, emailFiles, openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME } from './quotation';
+import { openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME, type SentQuotationEmail } from './quotation';
 import { errorMessage } from './ui';
 
 // The quotation dialogs, in the app's own design instead of the plain Android alert: a card that
@@ -75,7 +74,7 @@ export function QuotationPdfDialog({
   getWordFile,
   title = 'Quotation PDF',
   shareMessage,
-  email,
+  sendEmail,
 }: {
   name: string;
   saved?: boolean;
@@ -83,8 +82,11 @@ export function QuotationPdfDialog({
   title?: string;
   /** The message sent with the PDF when it is shared (default: "Quotation for <name> - Bestserve..."). */
   shareMessage?: string;
-  /** The proposal email: when given, an Email button opens Gmail... with it written and the PDF attached. */
-  email?: ProposalEmail;
+  /**
+   * When given, an Email button: the server sends the quotation email to the lead straight away
+   * (from info@bestserve.in, the user in CC) - nothing opens on the phone.
+   */
+  sendEmail?: () => Promise<SentQuotationEmail>;
   /** Downloads the PDF to the phone and returns its path. */
   getFile: () => Promise<string>;
   /** After the PDF opened in the viewer. */
@@ -101,8 +103,24 @@ export function QuotationPdfDialog({
   const [busy, setBusy] = useState<'' | 'share' | 'email' | 'open' | 'save' | 'wordShare' | 'wordOpen'>('');
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [downloaded, setDownloaded] = useState(false);
+  const [emailed, setEmailed] = useState(false);
 
-  async function run(kind: 'share' | 'email' | 'open' | 'save') {
+  // Email: the server sends it - no file is needed on the phone.
+  async function email() {
+    if (busy || !sendEmail) return;
+    setBusy('email');
+    setResult(null);
+    try {
+      const sent = await sendEmail();
+      setEmailed(true);
+      setResult({ ok: true, text: `Sent to ${sent.to.join(', ')}${sent.cc.length ? ' - you are in CC' : ''}.` });
+    } catch (err) {
+      setResult({ ok: false, text: errorMessage(err, 'Could not send the email. Try again.') });
+    }
+    setBusy('');
+  }
+
+  async function run(kind: 'share' | 'open' | 'save') {
     if (busy) return;
     setBusy(kind);
     setResult(null);
@@ -110,14 +128,6 @@ export function QuotationPdfDialog({
       const file = await getFile();
       if (kind === 'share') {
         await sharePdf(file, shareMessage ?? (name ? `Quotation for ${name} - Bestserve Pest Management Pvt. Ltd.` : undefined));
-        setBusy('');
-        return;
-      }
-      if (kind === 'email' && email) {
-        // The company profile goes with the quotation; without it (no network...) the email still opens.
-        const profile = await companyProfilePdf().catch(() => null);
-        await emailFiles(profile ? [file, profile] : [file], email);
-        if (!profile) setResult({ ok: false, text: 'The company profile could not be downloaded - the email has the quotation only.' });
         setBusy('');
         return;
       }
@@ -130,7 +140,7 @@ export function QuotationPdfDialog({
       await saveToDownloads(file);
       setDownloaded(true);
     } catch (err) {
-      const fallback = kind === 'share' ? 'Could not share the PDF. Try again.' : kind === 'email' ? 'Could not open the email app. Try again.' : kind === 'open' ? 'Could not open the PDF. Try again.' : 'Could not save the PDF. Try again.';
+      const fallback = kind === 'share' ? 'Could not share the PDF. Try again.' : kind === 'open' ? 'Could not open the PDF. Try again.' : 'Could not save the PDF. Try again.';
       setResult({ ok: false, text: errorMessage(err, fallback) });
     }
     setBusy('');
@@ -160,16 +170,26 @@ export function QuotationPdfDialog({
       <Text style={styles.title}>{saved ? 'Quotation saved' : title}</Text>
       {!!name && <NameChip name={name} />}
 
-      {/* Only a problem is spelled out; a saved copy shows on its own button. */}
-      {!!result && !result.ok && (
-        <View style={[styles.result, { backgroundColor: theme.dangerBg }]}>
-          <Text style={[styles.resultText, { color: theme.dangerText }]}>{result.text}</Text>
+      {/* A problem is spelled out, and who an email went to; a saved copy shows on its own button. */}
+      {!!result && (
+        <View style={[styles.result, { backgroundColor: result.ok ? theme.successBg : theme.dangerBg }]}>
+          {result.ok && <CheckCircleIcon size={16} color={theme.successText} />}
+          <Text style={[styles.resultText, { color: result.ok ? theme.successText : theme.dangerText }]}>{result.text}</Text>
         </View>
       )}
 
       <View style={styles.actions}>
         <ActionButton color={theme.success} Icon={ShareIcon} label="Share" busy={busy === 'share'} disabled={!!busy} onPress={() => run('share')} />
-        {!!email && <ActionButton color="#DB4437" Icon={EmailIcon} label="Email" busy={busy === 'email'} disabled={!!busy} onPress={() => run('email')} />}
+        {!!sendEmail && (
+          <ActionButton
+            color={emailed ? theme.success : '#DB4437'}
+            Icon={emailed ? CheckCircleIcon : EmailIcon}
+            label={busy === 'email' ? 'Sending' : emailed ? 'Sent' : 'Email'}
+            busy={busy === 'email'}
+            disabled={!!busy || emailed}
+            onPress={email}
+          />
+        )}
         <ActionButton color={theme.primary} Icon={ExternalLinkIcon} label="Open" busy={busy === 'open'} disabled={!!busy} onPress={() => run('open')} />
         <ActionButton
           color={downloaded ? theme.success : theme.warning}
