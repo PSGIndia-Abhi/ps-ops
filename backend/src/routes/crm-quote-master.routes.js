@@ -3,7 +3,7 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
-const { uuid, hasPerm, forgetQuoteServices } = require("../utils/crmLeadManagement");
+const { uuid, hasPerm, forgetQuoteServices, loadQuoteSettings } = require("../utils/crmLeadManagement");
 
 // ---------------------------------------------------------------------------
 // Quotation master (crm_quote_*): the services a commercial quotation offers,
@@ -126,9 +126,41 @@ router.get("/quote-master", auth, requirePermission("CRM_VIEW_LEAD"), async (req
       services: [...byService.values()],
       plans: plans.map(toPlan),
       clauses: clauses.map(toClause),
+      settings: await loadQuoteSettings(pool), // { max_discount }
     });
   } catch (err) {
     sendError(res, err, "Failed to load the quotation master");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PUT /api/crm/quote-settings { max_discount: number | null }
+// The most a Sales Executive may give as a special discount on a quotation, in rupees (not a
+// percentage); null or "" = no limit. Lead managers only (sales manager, admin).
+// ---------------------------------------------------------------------------
+router.put("/quote-settings", auth, async (req, res) => {
+  try {
+    requireManager(req);
+    const raw = req.body?.max_discount;
+    let value = null;
+    if (raw !== null && raw !== undefined && raw !== "") {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > 99999999) throw new HttpError(400, "Enter a valid maximum discount amount");
+      value = String(Math.round(n * 100) / 100);
+    }
+    try {
+      await pool.query(
+        `INSERT INTO crm_quote_settings (setting_key, setting_value, updated_by) VALUES ('max_discount', ?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)`,
+        [value, req.user.id]
+      );
+    } catch (err) {
+      if (err?.code === "ER_NO_SUCH_TABLE") throw new HttpError(503, "Quotation settings are not set up on the server yet");
+      throw err;
+    }
+    res.json(await loadQuoteSettings(pool));
+  } catch (err) {
+    sendError(res, err, "Failed to save the quotation settings");
   }
 });
 

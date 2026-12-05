@@ -899,6 +899,10 @@
   .lm-temp-btn.on { background: var(--c); border-color: var(--c); color: #fff; box-shadow: 0 8px 20px color-mix(in srgb, var(--c) 35%, transparent); }
   .lm-temp-btn.on .lm-temp-ico { background: rgba(255, 255, 255, .22); color: #fff; }
   .lm-temp-btn:disabled { cursor: default; }
+  /* Automatic Hot / Warm / Cold: shown, not clicked - no hover lift. */
+  .lm-temp-btn.static { cursor: default; }
+  .lm-temp-btn.static:hover { transform: none; box-shadow: var(--lm-shadow); border-color: var(--lm-border); }
+  .lm-temp-btn.static.on:hover { border-color: var(--c); box-shadow: 0 8px 20px color-mix(in srgb, var(--c) 35%, transparent); }
   .lm-temp-btn.dim { opacity: .5; }
   .lm-temp-spin { width: 15px; height: 15px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: lm-spin .7s linear infinite; }
   .lm-temp-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 20px; margin-top: 8px; small { font-size: 12.5px; color: var(--lm-muted); } }

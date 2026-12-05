@@ -54,6 +54,7 @@ import { proposalEmail } from "./proposalEmail";
 import useMe from "../../hooks/useMe";
 import { useToast } from "./hooks";
 import { TemperaturePicker } from "./temperature";
+import { canSetTemperature } from "./leadsApi";
 import { dateTime, dayLabel, money, stageOf } from "./format";
 import { Alert, Badge, Button, Card, Empty, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
@@ -595,8 +596,8 @@ function DetailsPanel({ lead, provider, onCall }) {
         <Info label="Source of lead">{lead.source || "Not added"}</Info>
         <Info label="Industry type">{industryLabel(lead.industry) || "Not added"}</Info>
         <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
-        <Info label="Approximate quote">{money(lead.quote)}</Info>
         <Info label="Address">{lead.address}</Info>
+        <Info label="Pincode">{lead.pincode || "Not added"}</Info>
         <Info label="Requirement">
           <span style={{ whiteSpace: "pre-line" }}>{lead.requirement}</span>
         </Info>
@@ -750,9 +751,10 @@ export default function LeadDetail() {
               </span>
             </div>
           </div>
-          {!provider && (
+          {/* The approximate quote is no longer asked for; a converted lead shows what the deal closed at. */}
+          {!provider && lead.stage === "WON" && lead.quote > 0 && (
             <div className="lm-hero-quote">
-              <small>Approximate quote</small>
+              <small>Deal value</small>
               <strong>{money(lead.quote)}</strong>
             </div>
           )}
@@ -792,7 +794,7 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
 
-      {/* Hot / Warm / Cold: set by sales executives (own leads) and the heads of sales; others just see it. */}
+      {/* Hot / Warm / Cold: picked by sales executives (own leads) and the heads of sales, then cools by itself. */}
       {!provider && (
         <TemperaturePicker lead={lead} canSet={canSetTemperature(lead, { role: localStorage.getItem("role"), myId, isHead })} />
       )}
@@ -837,11 +839,6 @@ export default function LeadDetail() {
               Mark as Lost
             </Button>
           )}
-          {canManage && (
-            <Button variant="ghost" icon={<FiClock />} onClick={() => setDialog("followup")}>
-              Add Follow-up
-            </Button>
-          )}
           <Button variant="ghost" icon={<FiBell />} onClick={() => setDialog("reminder")}>
             Set Reminder
           </Button>
@@ -865,12 +862,19 @@ export default function LeadDetail() {
         </div>
       )}
 
-      {/* A customer's details stay editable for the heads of sales. */}
-      {!provider && headOnCustomer && (
+      {/* A customer: follow-ups go on (renewals, add-on services); details stay editable for the heads of sales. */}
+      {!provider && lead.stage === "WON" && (canManage || headOnCustomer) && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
-          <Button variant="ghost" icon={<FiEdit2 />} onClick={() => setDialog("edit")}>
-            Edit Details
-          </Button>
+          {canManage && (
+            <Button variant="ghost" icon={<FiClock />} onClick={() => setDialog("followup")}>
+              Add Follow-up
+            </Button>
+          )}
+          {headOnCustomer && (
+            <Button variant="ghost" icon={<FiEdit2 />} onClick={() => setDialog("edit")}>
+              Edit Details
+            </Button>
+          )}
         </div>
       )}
 
@@ -944,8 +948,7 @@ export default function LeadDetail() {
       {dialog?.visit && <VisitModal meeting={dialog.visit} lead={lead} onClose={() => setDialog(null)} />}
       {dialog === "edit" && <EditLeadModal lead={lead} onClose={() => setDialog(null)} />}
       {dialog === "assign" && <AssignLeadModal lead={lead} onClose={() => setDialog(null)} />}
-      {dialog === "followup" && <FollowUpModal lead={lead} onClose={() => setDialog(null)} />}
-      {dialog === "reminder" && <ReminderPopup lead={lead} onClose={() => setDialog(null)} />}
+      {dialog === "followup" && <FollowUpModal lead={lead} onClose={() => setDialog(null)} />}      {dialog === "reminder" && <ReminderPopup lead={lead} onClose={() => setDialog(null)} />}
       {dialog === "providerUpdate" && <ProviderUpdateModal lead={lead} onClose={() => setDialog(null)} />}
       {dialog?.cancelQuote && <CancelQuotationModal lead={lead} quotation={dialog.cancelQuote} onClose={() => setDialog(null)} />}
       {dialog?.move && <MeetingChangeModal meeting={dialog.move} lead={lead} mode="move" onClose={() => setDialog(null)} />}

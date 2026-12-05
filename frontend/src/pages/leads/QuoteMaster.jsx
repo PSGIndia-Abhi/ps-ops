@@ -14,7 +14,7 @@ import { FiArrowDown, FiArrowUp, FiCheck, FiEdit2, FiFileText, FiLayers, FiList,
 import { LEADS_HOME } from "./access";
 import { money } from "./format";
 import {
-  addQuoteClause, addQuotePlan, addQuoteService, getQuoteMaster, saveQuotePrices, saveQuoteTreatments,
+  addQuoteClause, addQuotePlan, addQuoteService, getQuoteMaster, saveQuotePrices, saveQuoteSettings, saveQuoteTreatments,
   updateQuoteClause, updateQuotePlan, updateQuoteService,
 } from "./leadsApi";
 import { useToast } from "./hooks";
@@ -667,6 +667,65 @@ function ClausesTab({ master, reload }) {
   );
 }
 
+/* ------------------------------------------------------------ discount */
+
+/**
+ * The most a Sales Executive may give as a special discount on a quotation - an amount in rupees,
+ * not a percentage. Empty = no limit. The sales manager, MD, PA and admin are not limited.
+ */
+function DiscountTab({ master, reload }) {
+  const toast = useToast();
+  const saved = master.settings?.max_discount;
+  const [value, setValue] = useState(saved === null || saved === undefined ? "" : String(saved));
+  const [busy, setBusy] = useState(false);
+  const changed = value !== (saved === null || saved === undefined ? "" : String(saved));
+
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await saveQuoteSettings({ max_discount: value === "" ? null : Number(value) });
+      toast(value === "" ? "No discount limit for sales executives" : `Sales executives can give up to ${money(Number(value))} discount`);
+      reload();
+    } catch (err) {
+      toast(err.message || "Could not save the discount limit.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Discount limit" sub="The most a sales executive can give as a special discount on a quotation." index={1}>
+      <div className="lm-form">
+        <Field label="Maximum discount (Rs.)" hint="An amount in rupees, not a percentage. Leave empty for no limit.">
+          <input
+            className="lm-input"
+            inputMode="decimal"
+            value={value}
+            onChange={(e) => setValue(e.target.value.replace(/[^\d.]/g, ""))}
+            onKeyDown={(e) => e.key === "Enter" && changed && save()}
+            placeholder="No limit"
+            aria-label="Maximum discount in rupees"
+          />
+        </Field>
+        <div style={{ alignSelf: "center" }}>
+          <Button icon={<FiSave />} busy={busy} disabled={!changed} onClick={save}>
+            Save
+          </Button>
+        </div>
+      </div>
+      <div style={{ marginTop: 14 }}>
+        <Note tone="info">
+          {saved === null || saved === undefined
+            ? "Now: no limit - a sales executive can give any discount below the total."
+            : `Now: a sales executive can give at most ${money(saved)} discount on a quotation.`}{" "}
+          The sales manager, MD, PA and admin can give any discount.
+        </Note>
+      </div>
+    </Card>
+  );
+}
+
 /* ------------------------------------------------------------ page */
 
 export default function QuoteMaster() {
@@ -694,6 +753,7 @@ export default function QuoteMaster() {
     { key: "prices", label: "Price Chart" },
     { key: "plans", label: "Plans", count: master?.plans.length },
     { key: "clauses", label: "Clauses", count: master?.clauses.length },
+    { key: "discount", label: "Discount" },
   ];
 
   return (
@@ -723,6 +783,8 @@ export default function QuoteMaster() {
         <PriceChart master={master} reload={reload} />
       ) : tab === "plans" ? (
         <PlansTab master={master} reload={reload} />
+      ) : tab === "discount" ? (
+        <DiscountTab master={master} reload={reload} />
       ) : (
         <ClausesTab master={master} reload={reload} />
       )}

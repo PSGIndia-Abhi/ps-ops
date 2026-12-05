@@ -15,7 +15,7 @@ const {
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, findLeadAssignee, assignmentFor,
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
-  leadTemperatures, temperatureFields,
+  leadTemperatures, temperatureFields, readPincode, saveLeadPincode,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const { notifyUsers } = require("../services/notifications.service");
@@ -108,6 +108,7 @@ function toLead(row) {
     amount: Number(row.amount),
     coupon_code: row.coupon_code || "",
     location: row.location || "",
+    pincode: row.pincode || "", // commercial leads; empty before migration 20261202 or when not given
     lead_source: row.lead_source || null,
     reference_by: row.reference_by || "",
     notes: row.notes || "",
@@ -480,6 +481,9 @@ async function readCommercialFields(body, lead) {
   if (alternatePhone && alternatePhone.length !== 10) {
     return { error: "Alternate number must be a valid 10-digit phone number" };
   }
+  // Pincode: asked on the web form; optional here so app builds that do not send it still save.
+  const pincode = readPincode(body.pincode);
+  if (pincode === false) return { error: "Pincode must be 6 digits" };
   // The fixed codes the mobile app sends, or any active source from the lead source master.
   if (!COMMERCIAL_LEAD_SOURCES.includes(leadSource)) {
     let master = null;
@@ -495,7 +499,7 @@ async function readCommercialFields(body, lead) {
   if (!LEAD_STATUSES.includes(lead.leadStatus)) return { error: "Invalid lead status" };
 
   return {
-    values: { companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude },
+    values: { companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode },
   };
 }
 
@@ -529,7 +533,7 @@ async function createCommercialLead(req, res, lead) {
     return res.status(500).json({ error: "Failed to save lead" });
   }
   if (read.error) return res.status(400).json({ error: read.error });
-  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude } =
+  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode } =
     read.values;
   const competitor = readCompetitor(req.body || {});
   if (competitor.error) return res.status(400).json({ error: competitor.error });
@@ -618,6 +622,7 @@ async function createCommercialLead(req, res, lead) {
       if (competitor.present) {
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, id]);
       }
+      if (pincode) await saveLeadPincode(conn, id, pincode);
       await logLeadHistory(conn, id, "CREATE", { note: `Submitted by user #${req.user.id}`, changedBy: req.user.id });
       if (leadDate.date) {
         await conn.query("UPDATE crm_leads SET created_at = ? WHERE id = ?", [`${leadDate.date} 12:00:00`, id]);
@@ -747,6 +752,8 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
       if (competitor.present) {
         await pool.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, existing.id]);
       }
+      // Only when sent: an app build without the pincode field never clears it.
+      if (body.pincode !== undefined) await saveLeadPincode(pool, existing.id, v.pincode);
     } else {
       const leadSource = body.lead_source || null;
       if (leadSource !== null && !LEAD_SOURCES.includes(leadSource)) {
