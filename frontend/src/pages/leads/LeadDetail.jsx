@@ -54,7 +54,6 @@ import { proposalEmail } from "./proposalEmail";
 import useMe from "../../hooks/useMe";
 import { useToast } from "./hooks";
 import { TemperaturePicker } from "./temperature";
-import { canSetTemperature } from "./leadsApi";
 import { dateTime, dayLabel, money, stageOf } from "./format";
 import { Alert, Badge, Button, Card, Empty, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";

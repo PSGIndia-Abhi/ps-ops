@@ -402,7 +402,7 @@ function documentHtml(q, meta, logoSrc) {
     ? `<p style="margin:0;text-align:right;font-size:9.4pt;color:${C.body}">Subtotal&nbsp;&nbsp;${esc(rupees(totals.primary))} + GST</p>
        <p style="margin:2pt 0;text-align:right;font-size:9.4pt;color:${C.body}">Special discount&nbsp;&nbsp;- ${esc(rupees(discount))}</p>
        <p style="margin:6pt 0 0 0;text-align:right;font-size:9.4pt;color:${C.ink}">Final amount</p>`
-    : "";
+    : `<p style="margin:0;text-align:right;font-size:9.4pt;color:${C.ink}">Final amount</p>`;
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #0a7fd6;page-break-inside:avoid"><tr>
   <td style="padding:14pt 16pt;vertical-align:top">
@@ -412,7 +412,7 @@ function documentHtml(q, meta, logoSrc) {
   </td>
   <td style="padding:14pt 16pt;vertical-align:top;text-align:right">
     ${right}
-    <p style="margin:0;text-align:right;font-size:14pt;font-weight:normal;color:${C.ink}">${esc(rupees(final))} + GST</p>
+    <p style="margin:0;text-align:right;font-size:9.4pt;font-weight:normal;color:${C.ink}">${esc(rupees(final))} + GST</p>
     <p style="margin:0;text-align:right;font-size:8.6pt;color:${C.muted}">${esc(perWord)}</p>
   </td>
 </tr></table>`);

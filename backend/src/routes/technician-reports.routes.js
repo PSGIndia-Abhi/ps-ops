@@ -47,6 +47,8 @@ function periodOf(req) {
 
 async function access(req, res) {
   const role = req.user?.role_name || req.user?.role;
+  // A technician sees only their own report (Technician panel > My report, /technicians/me).
+  if (role === "technician") return { branchId: null, self: Number(req.user.id) };
   if (!ALLOWED.includes(role)) {
     res.status(403).json({ error: "Reports are for admin and admin assistant" });
     return null;
@@ -259,6 +261,14 @@ async function sendWorkbook(res, wb, fileName) {
   res.end();
 }
 
+// The technician in /technicians/:id - "me" is the logged-in user; a technician may open only their own.
+function techIdOf(req, res, a) {
+  const id = req.params.id === "me" ? Number(req.user.id) : Number(req.params.id);
+  if (!id) { res.status(404).json({ error: "Technician not found" }); return null; }
+  if (a.self && id !== a.self) { res.status(403).json({ error: "You can open only your own report" }); return null; }
+  return id;
+}
+
 // ---------- routes ----------
 
 // GET /api/reports/technicians?from=&to=
@@ -266,6 +276,7 @@ router.get("/technicians", auth, async (req, res) => {
   try {
     const a = await access(req, res);
     if (!a) return;
+    if (a.self) return res.status(403).json({ error: "You can open only your own report" });
     const period = periodOf(req);
     res.json({ period, technicians: await technicianList(period, a.branchId) });
   } catch (err) {
@@ -279,6 +290,7 @@ router.get("/technicians/excel", auth, async (req, res) => {
   try {
     const a = await access(req, res);
     if (!a) return;
+    if (a.self) return res.status(403).json({ error: "You can open only your own report" });
     const period = periodOf(req);
     const list = await technicianList(period, a.branchId);
     const wb = new ExcelJS.Workbook();
@@ -300,7 +312,9 @@ router.get("/technicians/:id", auth, async (req, res) => {
   try {
     const a = await access(req, res);
     if (!a) return;
-    const detail = await technicianDetail(req.params.id, periodOf(req), a.branchId);
+    const id = techIdOf(req, res, a);
+    if (!id) return;
+    const detail = await technicianDetail(id, periodOf(req), a.branchId);
     if (!detail) return res.status(404).json({ error: "Technician not found" });
     res.json(detail);
   } catch (err) {
@@ -314,7 +328,9 @@ router.get("/technicians/:id/excel", auth, async (req, res) => {
   try {
     const a = await access(req, res);
     if (!a) return;
-    const d = await technicianDetail(req.params.id, periodOf(req), a.branchId);
+    const id = techIdOf(req, res, a);
+    if (!id) return;
+    const d = await technicianDetail(id, periodOf(req), a.branchId);
     if (!d) return res.status(404).json({ error: "Technician not found" });
     const sub = `${d.technician.name} · ${showDate(d.period.from)} – ${showDate(d.period.to)}`;
     const wb = new ExcelJS.Workbook();

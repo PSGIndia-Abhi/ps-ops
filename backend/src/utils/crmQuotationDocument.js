@@ -1036,12 +1036,15 @@ function draw(doc, q, meta) {
     font("R", 9.4, C.body).text("Special discount", rx, y + 38, { lineBreak: false });
     font("R", 9.8, C.body).text(`- ${rupees(discount)}`, rx, y + 37, { width: rw, align: "right", lineBreak: false });
     doc.moveTo(rx, y + 56).lineTo(rx + rw, y + 56).lineWidth(0.7).strokeColor(C.line).stroke();
-    font("R", 9.4, C.ink).text("Final amount", rx, y + 68, { lineBreak: false });
-    font("R", 14, C.ink).text(`${rupees(final)} + GST`, rx, y + 64, { width: rw, align: "right", lineBreak: false });
-    font("R", 8.6, C.muted).text(perWord, rx, y + 82, { width: rw, align: "right", lineBreak: false });
+    // Final amount in the same size as the Subtotal line above it (ink colour so it still reads as the total)
+    font("R", 9.4, C.ink).text("Final amount", rx, y + 66, { lineBreak: false });
+    font("R", 9.8, C.ink).text(`${rupees(final)} + GST`, rx, y + 65, { width: rw, align: "right", lineBreak: false });
+    font("R", 8.6, C.muted).text(perWord, rx, y + 80, { width: rw, align: "right", lineBreak: false });
   } else {
-    font("R", 14, C.ink).text(`${rupees(final)} + GST`, rx, y + 22, { width: rw, align: "right", lineBreak: false });
-    font("R", 8.6, C.muted).text(perWord, rx, y + 42, { width: rw, align: "right", lineBreak: false });
+    // no discount: one "Final amount" line, the same size and layout as the lines above
+    font("R", 9.4, C.ink).text("Final amount", rx, y + 26, { lineBreak: false });
+    font("R", 9.8, C.ink).text(`${rupees(final)} + GST`, rx, y + 25, { width: rw, align: "right", lineBreak: false });
+    font("R", 8.6, C.muted).text(perWord, rx, y + 40, { width: rw, align: "right", lineBreak: false });
   }
   y += cardH + 12;
   paragraph(`All charges are exclusive of GST.  ${words}`, { size: 8.4, color: C.muted, after: 6 });

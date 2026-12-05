@@ -279,6 +279,8 @@ const router = createBrowserRouter([
       { path: "billing", element: <BrigadeBilling /> },
       { path: "invoices", element: <BrigadeInvoices /> },
       { path: "import", element: <BrigadeImport /> },
+      // The Brigade report (requests, completed, paint, deep cleaning, invoice copies, floor guards).
+      { path: "report", element: <BrigadeReport inPanel /> },
       { path: "jobs/:jobId", element: <JobPage /> },
       { path: "profile", element: <ProfilePage /> },
     ],
@@ -321,6 +323,8 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <TechnicianDashboard /> },
       { path: "jobs/:jobId", element: <JobPage /> },
+      // The technician's own report (visits done / missed, reschedules) with Excel download.
+      { path: "my-report", element: <TechnicianReports mine /> },
       { path: "profile", element: <ProfilePage /> },
     ],
   },
@@ -447,6 +451,8 @@ const router = createBrowserRouter([
       { path: "sources", element: <LeadSources /> },
       { path: "industry-types", element: <IndustryTypes /> },
       { path: "my-signature", element: <MySignature /> },
+      // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
+      { path: "my-report", element: <SalesReport mine /> },
       { path: "quote-master", element: <QuoteMaster /> },
       // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
       {
@@ -531,6 +537,8 @@ const router = createBrowserRouter([
       { path: "sos", element: <BillingSosList /> },
       // Service Coordinator: their own report (SOS, service start / stop) with Excel download.
       { path: "my-report", element: <ServiceCoordinatorReport mine /> },
+      // The Accounts Executive's own report (bills generated and how they reached customers) with Excel download.
+      { path: "my-accounts-report", element: <AccountsReport mine /> },
       { path: "sos/:companyId", element: <BillingSosEntry /> },
       // Old Service Tracker / Service Plans pages: replaced by the monthly SOS.
       { path: "tracker", element: <Navigate to="/billing/sos" replace /> },

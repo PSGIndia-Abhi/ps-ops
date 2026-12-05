@@ -1944,3 +1944,39 @@
 .ac-exec-foot { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #64748b; }
 .ac-to { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 @media (prefers-reduced-motion: reduce) { .ac-way, .ac-way-bar i { animation: none !important; } }
+
+/* Brigade report (brr- prefix: the Brigade panel's own CSS already uses bg-) */
+.brr-prop { display: inline-flex; }
+.brr-prop .rp-fs-btn { height: 40px; border-radius: 10px; border-color: #dfe4ec; background: #fff; }
+.brr-tabs { flex-basis: 100%; }
+.brr-tiles { grid-template-columns: repeat(var(--n, 6), minmax(0, 1fr)); }
+.brr-tile-btn { all: unset; display: block; min-width: 0; cursor: pointer; border-radius: 18px; transition: transform .15s; }
+.brr-tile-btn:hover { transform: translateY(-1px); }
+.brr-tile-btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.brr-tile-btn.on { outline: 2px solid #2563eb; outline-offset: 2px; }
+.brr-tile-btn > .rp-tile { height: 100%; box-sizing: border-box; }
+.brr-tile-btn .rp-tile-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1100px) { .brr-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .brr-tiles { grid-template-columns: 1fr 1fr; } }
+.brr-donut { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: center; gap: 18px; }
+.brr-donut-chart { position: relative; width: 170px; height: 170px; }
+.brr-donut-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.brr-donut-mid b { font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1; }
+.brr-donut-mid small { font-size: 11.5px; color: #64748b; }
+.brr-pair { display: flex; flex-direction: column; gap: 10px; }
+.brr-pair-item { --c: #8b5cf6; display: grid; grid-template-columns: 40px 90px minmax(0, 1fr); grid-template-areas: "i t b" "i t e"; align-items: center; gap: 4px 12px; padding: 12px 14px; border: 0; border-radius: 16px; font: inherit; text-align: left; cursor: pointer; background: linear-gradient(135deg, color-mix(in srgb, var(--c) 10%, #fff), #fff 85%); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 18%, transparent); }
+.brr-pair-item .ico { grid-area: i; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--c) 65%, #fff), var(--c)); color: #fff; font-size: 18px; }
+.brr-pair-item .txt { grid-area: t; display: flex; flex-direction: column; }
+.brr-pair-item .txt b { font-size: 22px; font-weight: 800; color: #0f172a; line-height: 1.05; }
+.brr-pair-item .txt small { font-size: 12px; font-weight: 600; color: #64748b; }
+.brr-split { grid-area: b; display: flex; gap: 3px; height: 10px; border-radius: 999px; overflow: hidden; background: #eef1f6; }
+.brr-split i.done { background: #10b981; } .brr-split i.pend { background: #fbbf24; }
+.brr-pair-item em { grid-area: e; font-size: 12px; font-style: normal; color: #475569; }
+.brr-inv { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 18px; margin-bottom: 12px; }
+.brr-inv > span:not(.brr-inv-bar) { display: flex; flex-direction: column; }
+.brr-inv b { font-size: 24px; font-weight: 800; color: #047857; line-height: 1; }
+.brr-inv .warn b { color: #b45309; }
+.brr-inv small { font-size: 12px; color: #64748b; }
+.brr-inv-bar { height: 10px; border-radius: 999px; background: #fef3c7; overflow: hidden; }
+.brr-inv-bar i { display: block; height: 100%; border-radius: inherit; background: #10b981; }
+@media (max-width: 640px) { .brr-donut { grid-template-columns: 1fr; justify-items: center; } }

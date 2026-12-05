@@ -22,6 +22,7 @@ const { sendReportWorkbook, fmtDate, fmtDateTime, label } = require("../utils/re
 const router = express.Router();
 const ALLOWED = ["admin", "admin_assistant"];
 const EXEC_ROLE = "Sales Executive";
+const MINE_ROLES = ["Sales Executive", "sales"]; // see their own report in Lead Management > My report
 const CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -47,6 +48,11 @@ const LEAD_NAME_SQL = "COALESCE(NULLIF(l.company_name, ''), NULLIF(l.customer_na
 
 async function access(req, res) {
   const role = req.user?.role_name || req.user?.role;
+  // The executive's own report (their panel's "My report"): only their own figures.
+  if (MINE_ROLES.includes(role)) {
+    const [[me]] = await pool.query("SELECT id, name FROM users WHERE id = ?", [req.user.id]);
+    return { branchId: null, mine: { id: Number(req.user.id), name: String(me?.name || "Me").trim() } };
+  }
   if (!ALLOWED.includes(role)) {
     res.status(403).json({ error: "Reports are for admin and admin assistant" });
     return null;
@@ -86,10 +92,10 @@ router.get("/sales", auth, async (req, res) => {
     const { start, next } = monthRange(month);
     const today = todayIst();
 
-    const people = await executivesFor(scope.branchId);
+    const people = scope.mine ? [] : await executivesFor(scope.branchId);
     const pick = Number(req.query.user_id);
-    let person = null;
-    if (pick) {
+    let person = scope.mine || null;
+    if (pick && !scope.mine) {
       person = people.find((p) => p.id === pick) || null;
       if (!person) return res.status(404).json({ error: "That sales executive was not found" });
     }

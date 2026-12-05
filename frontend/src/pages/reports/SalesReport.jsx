@@ -19,7 +19,8 @@ const pretty = (s) => String(s || "").toLowerCase().replace(/_/g, " ").replace(/
 const MEETING_STATUS = { SCHEDULED: ["Scheduled", "info"], COMPLETED: ["Completed", "ok"], CANCELLED: ["Cancelled", "muted"] };
 const MEETING_TYPE = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office meeting", OFFICE: "Office meeting", CALL: "Call" };
 
-export default function SalesReport() {
+// mine: the Sales Executive's own report (Lead Management > My report) - the server limits it to them.
+export default function SalesReport({ mine = false }) {
   const navigate = useNavigate();
   const [month, setMonth] = useState(thisMonth());
   const [tab, setTab] = useState("dashboard");
@@ -27,7 +28,7 @@ export default function SalesReport() {
   const [person, setPerson] = useState(null);
   const { data, loading, error, startLoading } = useMonthReport("/api/reports/sales", month, person);
   const personName = data?.person?.name;
-  const single = Boolean(person);
+  const single = Boolean(person) || mine;
 
   const NO_F = { executive: "", status: "", type: "", contract: "" };
   const [f, setF] = useState(NO_F);
@@ -68,15 +69,17 @@ export default function SalesReport() {
     <div className="rh-page rp-page">
       <div className="rh-head rp-head">
         <div>
-          <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
-            <FiArrowLeft aria-hidden="true" /> All reports
-          </button>
-          <h2>{personName ? `Sales Executive report · ${personName}` : "Sales Executive report"}</h2>
+          {!mine && (
+            <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
+              <FiArrowLeft aria-hidden="true" /> All reports
+            </button>
+          )}
+          <h2>{mine ? "My report" : personName ? `Sales Executive report · ${personName}` : "Sales Executive report"}</h2>
           <p className="rh-sub">
             {monthLabel(month)} · {personName ? `${personName}'s leads, meetings, quotations and conversions` : "All sales executives: leads, meetings, quotations, conversions and targets"}
           </p>
         </div>
-        <ExportButton path="/api/reports/sales" month={month} userId={person} sheet={{ executives: "By executive", meetings: "Meetings", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name="Sales Executive report" />
+        <ExportButton path="/api/reports/sales" month={month} userId={person} sheet={{ executives: "By executive", meetings: "Meetings", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name={mine ? "My sales report" : "Sales Executive report"} />
       </div>
 
       <div className="rp-toolbar">
@@ -85,8 +88,10 @@ export default function SalesReport() {
           <input type="month" value={month} max={thisMonth()} aria-label="Month"
             onChange={(e) => { if (!e.target.value) return; startLoading(); setMonth(e.target.value); }} />
         </label>
-        <PersonPicker people={data?.people || []} value={person} allLabel="All sales executives"
-          onChange={(id) => { startLoading(); setPerson(id); setF(NO_F); if (id && tab === "executives") setTab("dashboard"); }} />
+        {!mine && (
+          <PersonPicker people={data?.people || []} value={person} allLabel="All sales executives"
+            onChange={(id) => { startLoading(); setPerson(id); setF(NO_F); if (id && tab === "executives") setTab("dashboard"); }} />
+        )}
         <div className="rp-tabs" role="tablist">
           {tabs.map(([k, l, n]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>

@@ -20,6 +20,7 @@ const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExc
 const router = express.Router();
 const ALLOWED = ["admin", "admin_assistant"];
 const EXEC_ROLE = "Accounts Executive";
+const MINE_ROLES = ["Accounts Executive"]; // see their own report in Billing > My report
 const CHANNELS = ["EMAIL", "WHATSAPP", "PRINT", "LINK", "OTHER"];
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -38,6 +39,11 @@ const isAuto = (note) => /^sent automatically/i.test(String(note || ""));
 
 async function access(req, res) {
   const role = req.user?.role_name || req.user?.role;
+  // The executive's own report (their panel's "My report"): only their own figures.
+  if (MINE_ROLES.includes(role)) {
+    const [[me]] = await pool.query("SELECT id, name FROM users WHERE id = ?", [req.user.id]);
+    return { branchId: null, mine: { id: Number(req.user.id), name: String(me?.name || "Me").trim() } };
+  }
   if (!ALLOWED.includes(role)) {
     res.status(403).json({ error: "Reports are for admin and admin assistant" });
     return null;
@@ -68,10 +74,10 @@ router.get("/accounts-executive", auth, async (req, res) => {
     const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
     const { start, next } = monthRange(month);
 
-    const people = await executivesFor(scope.branchId);
+    const people = scope.mine ? [] : await executivesFor(scope.branchId);
     const pick = Number(req.query.user_id);
-    let person = null;
-    if (pick) {
+    let person = scope.mine || null;
+    if (pick && !scope.mine) {
       person = people.find((p) => p.id === pick) || null;
       if (!person) return res.status(404).json({ error: "That accounts executive was not found" });
     }

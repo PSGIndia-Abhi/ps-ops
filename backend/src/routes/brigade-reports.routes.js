@@ -33,8 +33,9 @@ const istToday = () =>
 
 function adminOnly(req, res) {
   const role = req.user?.role_name || req.user?.role;
-  if (role !== "admin") {
-    res.status(403).json({ error: "The Brigade report is for admin only" });
+  // Admin, and the Brigade Executive (Brigade panel > Report: all Brigade properties, which they run).
+  if (role !== "admin" && role !== "brigade_executive") {
+    res.status(403).json({ error: "The Brigade report is for admin and the Brigade Executive" });
     return false;
   }
   return true;
@@ -236,7 +237,7 @@ async function loadReport(req) {
   };
 }
 
-function sendExcel(res, d) {
+function sendExcel(res, d, only = null) {
   const s = d.summary;
   const serviceCols = [
     { header: "Property", key: "property", width: 24 },
@@ -256,7 +257,8 @@ function sendExcel(res, d) {
     state: x.not_booked ? "Not booked yet" : x.done ? "Done" : "Pending",
   });
   const prop = d.property.replace(/[\\/:*?"<>|]/g, "");
-  return sendReportWorkbook(res, `Brigade report ${d.from} to ${d.to} - ${prop}.xlsx`, [
+  // Dates written out (01 Dec 2026), so the file name reads well and is not taken for a YYYY-MM month.
+  return sendReportWorkbook(res, `Brigade report ${fmtDate(d.from)} to ${fmtDate(d.to)} - ${prop}.xlsx`, [
     {
       name: "Summary",
       columns: [{ header: "Figure", key: "k", width: 36 }, { header: "Value", key: "v", width: 16 }],
@@ -311,14 +313,14 @@ function sendExcel(res, d) {
       rows: d.lists.invoices.map((i) => ({ ...i, date: fmtDate(i.invoice_date), copy: i.copy_received ? "Received" : "Not received", on: fmtDate(i.received_on) })),
     },
     { name: "Floor guards", columns: serviceCols, rows: d.lists.floor_guards.map(serviceRow) },
-  ]);
+  ], only);
 }
 
 router.get("/brigade", auth, async (req, res) => {
   try {
     if (!adminOnly(req, res)) return;
     const data = await loadReport(req);
-    if (req.query.format === "xlsx") return sendExcel(res, data);
+    if (req.query.format === "xlsx") return sendExcel(res, data, req.query.sheet);
     res.json(data);
   } catch (err) {
     console.error("Brigade report error:", err);
