@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  FiBarChart2,
   FiCheckSquare,
   FiClipboard,
   FiEdit3,
@@ -38,6 +39,8 @@ import "./billing.css";
 const PAGE_PERMISSION = {
   dashboard: "VIEW_BILLING",
   sos: ["VIEW_SERVICE_TRACKER", "VIEW_BILLING"],
+  "my-report": ["MANAGE_SERVICE_PLANS", "VIEW_SERVICE_TRACKER"],
+  "my-accounts-report": "VIEW_BILLING",
   run: "VIEW_BILLING",
   generate: "GENERATE_INVOICE",
   drafts: "VIEW_BILLING",
@@ -57,7 +60,7 @@ const MENU_OF = { contracts: "masters", pos: "masters", descriptions: "masters",
  * The menu: flat sections, every item one click away. Accounts (VIEW_BILLING) bill; the Service
  * Coordinator (MANAGE_SERVICE_PLANS) plans services. Someone with both (admin) sees both sections.
  */
-function navFor(can, drafts) {
+function navFor(can, drafts, role = "") {
   const accounts = can("VIEW_BILLING");
   const coordinator = can("MANAGE_SERVICE_PLANS") || (!accounts && can("VIEW_SERVICE_TRACKER"));
   const sections = [];
@@ -75,6 +78,8 @@ function navFor(can, drafts) {
           // Brigade invoices (Brigade POs -> completed services -> BSBR invoices), the same screens as the Brigade panel
           { key: "brigade", label: "Brigade", icon: FiHome },
           { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
+          // The Accounts Executive's own report (bills generated, how they reached customers) with Excel.
+          ...(role === "Accounts Executive" ? [{ key: "my-accounts-report", label: "My report", icon: FiBarChart2 }] : []),
         ],
       },
       {
@@ -88,7 +93,11 @@ function navFor(can, drafts) {
     sections.push({
       key: "coordinator",
       heading: "", // no heading: just the Monthly SOS item
-      items: [{ key: "sos", label: "Monthly SOS", icon: FiCheckSquare }],
+      items: [
+        { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
+        // Their own report (SOS, service start / stop) with Excel download.
+        { key: "my-report", label: "My report", icon: FiBarChart2 },
+      ],
     });
   }
   return sections;
@@ -152,7 +161,7 @@ export default function BillingLayout() {
   const allowed = !needed || (Array.isArray(needed) ? needed.some((p) => me.can(p)) : me.can(needed));
   if (me.ready && !allowed) return <Navigate to={BILLING_HOME} replace />;
 
-  const nav = navFor(me.can, drafts);
+  const nav = navFor(me.can, drafts, role);
   // An SOS opened from the Bill Run (?from=run) keeps the Bill Run tab lit.
   const current = section === "sos" && new URLSearchParams(location.search).get("from") === "run" ? "run" : MENU_OF[section] || section;
 

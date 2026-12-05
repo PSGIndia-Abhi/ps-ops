@@ -999,3 +999,21 @@ a.ac-contact-call:hover { background: #dcfce7; }
 @media (max-width: 520px) {
   .tds-basis-options { grid-template-columns: 1fr; }
 }
+
+
+/* date box locked (e.g. Record Payment date until "earlier date" is ticked) */
+.ac-date.disabled .ac-date-text { background: #f1f5f9; color: #64748b; cursor: not-allowed; }
+.ac-date.disabled .ac-date-native { pointer-events: none; cursor: not-allowed; }
+.ac-date.disabled .ac-date-btn { opacity: 0.45; }
+/* Record Payment: "Payment received on an earlier date" */
+.ac-earlier-date { margin-top: 6px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.ac-earlier-note { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; font-size: 13px; font-weight: 700; color: #b45309; }
+.ac-earlier-note.bad { color: #dc2626; background: #fef2f2; border-color: #fca5a5; }
+.ac-earlier-note svg { flex: none; }
+.ac-date[style*="--date-border"] .ac-date-text { border: 2px solid var(--date-border); background: #fffbeb; }
+/* Record Payment: "Confirm payment date" popup */
+.ac-date-confirm { max-width: 420px; }
+.ac-date-confirm h3 { display: flex; align-items: center; gap: 8px; color: #b45309; }
+.ac-date-confirm p { margin: 0 0 10px; font-size: 14px; color: #334155; line-height: 1.5; }
+.ac-date-confirm strong { color: #0f172a; }
+.ac-date-confirm-month { padding: 8px 10px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e !important; font-weight: 600; }

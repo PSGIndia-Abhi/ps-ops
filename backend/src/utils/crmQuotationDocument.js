@@ -17,6 +17,51 @@ const COMPANY = {
   email: "info@bestserve.in",
 };
 const SIGNATORY = { name: "Prashanth Shetty", title: "Authorised Signatory", phone: "+91 96204 27000" };
+
+// The title on the quotation, by the proposal type picked in the builder.
+const PROPOSAL_TYPES = ["PEST", "GENERAL"];
+const PROPOSAL_TITLE = { PEST: "Proposal for Pest Control Services", GENERAL: "Proposal for General Services" };
+
+// Page 1 of every quotation: the welcome page. Draft wording - change it here (and in the Word
+// copy, frontend/src/pages/leads/quotationWord.js). `appUrl`: the app download link once there is one.
+const WELCOME = {
+  title: "Welcome to Bestserve",
+  tagline: "Here To Complete Rather Than Compete",
+  intro:
+    "Thank you for considering Bestserve. With 14+ years of experience, we have helped businesses keep their premises clean, safe and pest-free, with care planned around each site and each client.",
+  about:
+    "Bestserve Pest Management Pvt. Ltd. is a professionally managed pest control company with 14+ years of proven experience in integrated pest management (IPM). We serve 400+ corporate clients across healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing.",
+  values: [
+    "Safety first - for people, food and the environment",
+    "Honest advice and transparent pricing",
+    "On time, every visit",
+    "Respect for your premises and your business",
+  ],
+  mission: [
+    "Keep every client's premises pest-free, all year round",
+    "Use eco-friendly, approved methods wherever we can",
+    "Prevent problems, not only treat them",
+    "Be the partner our clients trust",
+  ],
+  assurance: [
+    "Trained and certified technicians",
+    "Approved, safe chemicals used as per guidelines",
+    "Scheduled visits with a report after each service",
+    "Quick response to every complaint",
+  ],
+  appTitle: "Download the BestServe app",
+  appText: "Everything about your service, in one place.",
+  // What the customer app (client-app) offers.
+  appFeatures: [
+    "Track every service visit",
+    "Service report after each visit",
+    "Documents and certificates",
+    "Before / after photos",
+    "Pest audit reports",
+    "Raise complaints and request services",
+  ],
+  appUrl: "https://www.bestserve.in",
+};
 const LOGO = path.join(__dirname, "../../assets/quotation-logo.png"); // transparent background
 
 class QuotationInputError extends Error {}
@@ -159,6 +204,8 @@ function normalizeQuotationContent(body) {
     phone: text(c.phone, "customer phone", 30),
   };
   const subject = text(b.subject, "subject", 300, { required: true, min: 5 });
+  // The customer's own specific request (optional), printed above the services.
+  const specificRequest = text(b.specificRequest, "specific request", 1000);
 
   if (!Array.isArray(b.services) || b.services.length === 0) throw new QuotationInputError("Pick at least one service");
   if (b.services.length > 20) throw new QuotationInputError("A quotation can have at most 20 services");
@@ -237,6 +284,9 @@ function normalizeQuotationContent(body) {
   return {
     customer,
     subject,
+    ...(specificRequest ? { specificRequest } : {}),
+    // "PEST" -> "Pest Control Services Proposal", "GENERAL" -> "General Services Proposal"
+    proposalType: PROPOSAL_TYPES.includes(b.proposalType) ? b.proposalType : "PEST",
     revised: Boolean(b.revised),
     quotationDate: quotationDate(b.quotationDate),
     validDays: int(b.validDays, "Valid for (days)", 1, 180, 30),
@@ -315,7 +365,8 @@ const FONTS = {
 };
 
 const C = {
-  navy: "#0f2340", ink: "#14213d", body: "#3b4252", muted: "#6b7280", line: "#e6e9ef",
+  // body: near-black for easy reading (was #3b4252)
+  navy: "#0f2340", ink: "#14213d", body: "#1f2937", muted: "#5b6472", line: "#e6e9ef",
   card: "#f6f7f9", red: "#c8102e", blue: "#0a7fd6", sky: "#8cc8f5", onNavy: "#c9d3e3", pillSoft: "#e8eef7",
 };
 const PAGE_W = 595.28;
@@ -385,12 +436,12 @@ function draw(doc, q, meta) {
   };
 
   // ---------------- page furniture
+  // White, with the red / blue line under it (no dark band - MOM: no black on the quotation).
   function slimHeader() {
-    doc.rect(0, 0, PAGE_W, 44).fill(C.navy);
     accentBar(44, 3);
-    font("B", 10, "#ffffff").text(COMPANY.name, L, 16, { lineBreak: false });
+    font("B", 10, C.ink).text(COMPANY.name, L, 16, { lineBreak: false });
     const tag = `QUOTATION  ·  ${q.customer.name.toUpperCase()}`.slice(0, 60);
-    font("B", 7.4, C.sky).text(tag, R - 300, 18, { width: 300, align: "right", characterSpacing: 1.3, lineBreak: false });
+    font("B", 7.4, C.blue).text(tag, R - 300, 18, { width: 300, align: "right", characterSpacing: 1.3, lineBreak: false });
     return 47;
   }
   function newPage() {
@@ -404,10 +455,11 @@ function draw(doc, q, meta) {
     }
     return false;
   }
-  function paragraph(str, { fontName = "R", size = 10, color = C.body, width = W, x = L, after = 8, gap = 3 } = {}) {
+  function paragraph(str, { fontName = "R", size = 10.5, color = C.body, width = W, x = L, after = 8, gap = 3 } = {}) {
     font(fontName, size, color);
     const h = doc.heightOfString(str, { width, lineGap: gap });
-    ensure(h + 2);
+    // A new page draws its header in other colours: set the font and colour again after it.
+    if (ensure(h + 2)) font(fontName, size, color);
     doc.text(str, x, y, { width, lineGap: gap });
     y += h + after;
   }
@@ -429,19 +481,111 @@ function draw(doc, q, meta) {
     doc.moveTo(x, yy + 4).lineTo(x + 3, yy + 7).lineTo(x + 8.5, yy + 0.5).lineWidth(1.5).strokeColor(color).stroke();
   }
 
+  // The tall header band with the logo and the company's details (page 1 and the cover letter).
+  function bigHeader() {
+    // white, the logo straight on the page, dark text; the red / blue line underneath
+    accentBar(112, 4);
+    const logoH = 50;
+    doc.image(LOGO, L, 33, { height: logoH });
+    font("B", 11, C.ink).text(COMPANY.name, R - 320, 28, { width: 320, align: "right" });
+    font("R", 7.8, C.muted);
+    doc.text(`CIN: ${COMPANY.cin}`, R - 320, 45, { width: 320, align: "right" });
+    doc.text(COMPANY.addressLines[0], R - 320, 57, { width: 320, align: "right" });
+    doc.text(COMPANY.addressLines[1], R - 320, 68, { width: 320, align: "right" });
+    doc.text(COMPANY.contact.replace(/\s*\|\s*/g, "  ·  "), R - 320, 81, { width: 320, align: "right" });
+  }
+
+  // ================= 0. welcome page =================
+  bigHeader();
+  y = 150;
+  font("XB", 24, C.ink).text(WELCOME.title, L, y, { width: W, lineBreak: false });
+  y += 34;
+  font("SB", 10.5, C.red).text(`"${WELCOME.tagline}"`, L, y, { width: W, lineBreak: false });
+  y += 24;
+  paragraph(WELCOME.intro, { size: 10.2, after: 16, gap: 3 });
+
+  // about us
+  eyebrow("About us", L, y);
+  y += 14;
+  paragraph(WELCOME.about, { size: 9.8, after: 16, gap: 3 });
+
+  // A card with a heading and ticked lines. Returns the height it needs; draws it (at least
+  // `minH` tall, so cards side by side match) only when `draw`.
+  function listCard(x, top, width, title, items, draw, minH = 0) {
+    font("R", 9.2);
+    const itemsH = items.reduce((s, t) => s + doc.heightOfString(t, { width: width - 52, lineGap: 2 }) + 7, 0);
+    const h = Math.max(44 + itemsH + 8, minH);
+    if (!draw) return h;
+    doc.roundedRect(x, top, width, h, 12).fillAndStroke(C.card, C.line);
+    font("XB", 11.5, C.ink).text(title, x + 20, top + 18, { width: width - 40, lineBreak: false });
+    let iy = top + 42;
+    for (const t of items) {
+      check(x + 20, iy + 2);
+      font("R", 9.2, C.body).text(t, x + 36, iy, { width: width - 52, lineGap: 2 });
+      iy += doc.heightOfString(t, { width: width - 52, lineGap: 2 }) + 7;
+    }
+    return h;
+  }
+
+  // values and mission, side by side
+  const half = (W - 14) / 2;
+  const vmH = Math.max(listCard(0, 0, half, "Our values", WELCOME.values, false), listCard(0, 0, half, "Our mission", WELCOME.mission, false));
+  listCard(L, y, half, "Our values", WELCOME.values, true, vmH);
+  listCard(L + half + 14, y, half, "Our mission", WELCOME.mission, true, vmH);
+  y += vmH + 14;
+
+  // assurance & quality: one card, its lines in two columns
+  {
+    const colW = (W - 40 - 20) / 2;
+    font("R", 9.2);
+    const rows = [];
+    for (let i = 0; i < WELCOME.assurance.length; i += 2) rows.push(WELCOME.assurance.slice(i, i + 2));
+    const rowH = (pair) => Math.max(...pair.map((t) => doc.heightOfString(t, { width: colW - 16, lineGap: 2 }))) + 8;
+    const h = 44 + rows.reduce((s, p) => s + rowH(p), 0) + 6;
+    doc.roundedRect(L, y, W, h, 12).fillAndStroke(C.card, C.line);
+    font("XB", 11.5, C.ink).text("Assurance & quality", L + 20, y + 18, { lineBreak: false });
+    let iy = y + 42;
+    for (const pair of rows) {
+      pair.forEach((t, ci) => {
+        const x = L + 20 + ci * (colW + 20);
+        check(x, iy + 2);
+        font("R", 9.2, C.body).text(t, x + 16, iy, { width: colW - 16, lineGap: 2 });
+      });
+      iy += rowH(pair);
+    }
+    y += h + 16;
+  }
+
+  // download the app: title and button, then what it does in two columns; the whole box opens the link
+  {
+    const cols = 2;
+    const rows = Math.ceil(WELCOME.appFeatures.length / cols);
+    const h = 64 + rows * 17 + 12;
+    if (y + h > BOTTOM) y = BOTTOM - h;
+    doc.roundedRect(L, y, W, h, 14).fill(C.blue);
+    font("XB", 13, "#ffffff").text(WELCOME.appTitle, L + 22, y + 15, { width: W - 200, lineBreak: false });
+    font("R", 9.2, "#e6f2fc").text(WELCOME.appText, L + 22, y + 35, { width: W - 200, lineBreak: false });
+    const btn = "Download now";
+    font("B", 9.6);
+    const bw = doc.widthOfString(btn) + 30;
+    doc.roundedRect(R - 22 - bw, y + 18, bw, 26, 13).fill("#ffffff");
+    font("B", 9.6, C.blue).text(btn, R - 22 - bw, y + 26, { width: bw, align: "center", lineBreak: false });
+    // a thin line, then the features with white ticks
+    doc.moveTo(L + 22, y + 56).lineTo(R - 22, y + 56).lineWidth(0.6).strokeColor("#5fb0ea").stroke();
+    const colW = (W - 44) / cols;
+    WELCOME.appFeatures.forEach((t, i) => {
+      const x = L + 22 + (i % cols) * colW;
+      const fy = y + 66 + Math.floor(i / cols) * 17;
+      check(x, fy + 1.5, "#ffffff");
+      font("SB", 8.6, "#ffffff").text(t, x + 14, fy, { width: colW - 18, lineBreak: false, ellipsis: true });
+    });
+    doc.link(L, y, W, h, WELCOME.appUrl);
+    y += h;
+  }
+
   // ================= 1. cover letter =================
-  doc.rect(0, 0, PAGE_W, 112).fill(C.navy);
-  accentBar(112, 4);
-  const logoH = 44;
-  const logoW = logoH * (800 / 314);
-  doc.roundedRect(L, 28, logoW + 26, logoH + 16, 12).fill("#ffffff");
-  doc.image(LOGO, L + 13, 36, { height: logoH });
-  font("B", 11, "#ffffff").text(COMPANY.name, R - 320, 28, { width: 320, align: "right" });
-  font("R", 7.8, C.onNavy);
-  doc.text(`CIN: ${COMPANY.cin}`, R - 320, 45, { width: 320, align: "right" });
-  doc.text(COMPANY.addressLines[0], R - 320, 57, { width: 320, align: "right" });
-  doc.text(COMPANY.addressLines[1], R - 320, 68, { width: 320, align: "right" });
-  doc.text(COMPANY.contact.replace(/\s*\|\s*/g, "  ·  "), R - 320, 81, { width: 320, align: "right" });
+  doc.addPage();
+  bigHeader();
 
   // tag + date (a preview looks exactly like the saved quotation - no "draft" marking)
   y = 146;
@@ -485,19 +629,21 @@ function draw(doc, q, meta) {
   y += 16;
   hLine(y);
 
-  // title + subject
+  // the proposal title in bold, then the services picked on a second line in regular weight
+  // (the subject is not printed)
   y += 26;
-  const title = `Proposal for ${joinNames(q.services.map((s) => s.name))}`;
-  font("XB", 19, C.ink).text(title, L, y, { width: W * 0.86, lineGap: 1 });
-  y += doc.heightOfString(title, { width: W * 0.86, lineGap: 1 }) + 6;
-  font("SB", 10.5, C.red).text(q.subject, L, y, { width: W * 0.9, lineGap: 2 });
-  y += doc.heightOfString(q.subject, { width: W * 0.9, lineGap: 2 }) + 20;
+  const title = PROPOSAL_TITLE[q.proposalType] || PROPOSAL_TITLE.PEST;
+  font("XB", 22, C.ink).text(title, L, y, { width: W, lineBreak: false });
+  y += 32;
+  const forLine = `Proposal for ${joinNames(q.services.map((s) => s.name))}`;
+  font("R", 12, C.body).text(forLine, L, y, { width: W, lineGap: 2 });
+  y += doc.heightOfString(forLine, { width: W, lineGap: 2 }) + 22;
 
   // letter
   paragraph("Dear Sir / Madam,", { after: 10 });
   paragraph("Thank you for your interest in our pest control services.", { after: 10 });
   paragraph("We would be glad to serve your premises with an eco-friendly approach to pest control, creating a healthy environment for your staff and customers.", { after: 10 });
-  paragraph("Please find our proposal, recommendations and treatment method on the following pages for your consideration. Feel free to contact us for any further information.", { after: 10 });
+  paragraph("Please find our proposal and treatment method on the following pages for your consideration. Feel free to contact us for any further information.", { after: 10 });
   paragraph("We look forward to your favourable reply and to working together towards a pest-free environment.", { after: 18 });
   paragraph("Yours faithfully,", { after: 34 });
   // signed by whoever made the quotation: name, designation, phone
@@ -515,10 +661,22 @@ function draw(doc, q, meta) {
   newPage();
   eyebrow("Scope of work & charges", L, y);
   y += 15;
-  const heading = q.services.length === 1 ? q.services[0].name : `${q.services.length} services for your premises`;
+  // no count in the heading ("Services for your premises", not "2 services ...")
+  const heading = q.services.length === 1 ? q.services[0].name : "Services for your premises";
   font("XB", 20, C.ink).text(heading, L, y, { width: W });
   y += doc.heightOfString(heading, { width: W }) + 5;
-  paragraph(`Recommended treatment plan and charges for ${q.customer.name}.`, { size: 10, color: C.muted, after: 18 });
+  paragraph(`Treatment plan and charges for ${q.customer.name}.`, { size: 10, color: C.muted, after: 18 });
+
+  // the customer's specific request, in a light card above the services
+  if (q.specificRequest) {
+    font("R", 10);
+    const reqH = doc.heightOfString(q.specificRequest, { width: W - 40, lineGap: 3 });
+    ensure(reqH + 56);
+    doc.roundedRect(L, y, W, reqH + 46, 12).fillAndStroke(C.card, C.line);
+    eyebrow("Your specific request", L + 20, y + 16);
+    font("R", 10, C.body).text(q.specificRequest, L + 20, y + 32, { width: W - 40, lineGap: 3 });
+    y += reqH + 46 + 16;
+  }
 
   const inner = W - 32;
   const colX = [];
@@ -556,17 +714,16 @@ function draw(doc, q, meta) {
 
       if (first) {
         // number badge and service name, side by side and centred on each other
-        doc.roundedRect(L + 16, top + 15, 30, 30, 8).fill(C.navy);
-        font("XB", 10.5, C.sky).text(pad2(si + 1), L + 16, top + 25, { width: 30, align: "center", lineBreak: false });
+        doc.roundedRect(L + 16, top + 15, 30, 30, 8).fill(C.pillSoft);
+        font("XB", 10.5, C.blue).text(pad2(si + 1), L + 16, top + 25, { width: 30, align: "center", lineBreak: false });
         font("XB", 14, C.ink).text(s.name, L + 58, top + 22, { width: W - 250, lineBreak: false });
 
-        // price pill (or "included" when one package price covers everything)
+        // price pill (or "included" when one package price covers everything) - light, not highlighted
         const pillText = q.pricing.mode === "PACKAGE" ? "Included in package" : `${rupees(s.price)} + GST${PER[s.billing]}`;
-        const dark = q.pricing.mode !== "PACKAGE";
         font("B", 9.6);
         const pillW = doc.widthOfString(pillText) + 28;
-        doc.roundedRect(R - 16 - pillW, top + 17.5, pillW, 25, 12.5).fill(dark ? C.navy : C.pillSoft);
-        font("B", 9.6, dark ? "#ffffff" : C.navy).text(pillText, R - 16 - pillW, top + 25, { width: pillW, align: "center", lineBreak: false });
+        doc.roundedRect(R - 16 - pillW, top + 17.5, pillW, 25, 12.5).fill(C.pillSoft);
+        font("B", 9.6, C.ink).text(pillText, R - 16 - pillW, top + 25, { width: pillW, align: "center", lineBreak: false });
       }
 
       // the treatment rows as a ruled table: white box, grey heading row, column and row lines
@@ -790,15 +947,15 @@ function draw(doc, q, meta) {
 
       if (first) {
         // numbered on from the service cards (01, 02 ... then the table), whatever its heading says;
-        // the total on a navy pill
-        doc.roundedRect(L + 16, top + 15, 30, 30, 8).fill(C.navy);
-        font("XB", 10.5, C.sky).text(pad2(q.services.length + 1), L + 16, top + 25, { width: 30, align: "center", lineBreak: false });
+        // the total on a light pill
+        doc.roundedRect(L + 16, top + 15, 30, 30, 8).fill(C.pillSoft);
+        font("XB", 10.5, C.blue).text(pad2(q.services.length + 1), L + 16, top + 25, { width: 30, align: "center", lineBreak: false });
         font("XB", 14, C.ink).text(t.title || "Price details", L + 58, top + 22, { width: W - 250, lineBreak: false });
         const pillText = `Total ${rupees(t.total)}`;
         font("B", 9.6);
         const pillW = doc.widthOfString(pillText) + 28;
-        doc.roundedRect(R - 16 - pillW, top + 17.5, pillW, 25, 12.5).fill(C.navy);
-        font("B", 9.6, "#ffffff").text(pillText, R - 16 - pillW, top + 25, { width: pillW, align: "center", lineBreak: false });
+        doc.roundedRect(R - 16 - pillW, top + 17.5, pillW, 25, 12.5).fill(C.pillSoft);
+        font("B", 9.6, C.ink).text(pillText, R - 16 - pillW, top + 25, { width: pillW, align: "center", lineBreak: false });
       }
 
       const tTop = top + headH;
@@ -836,13 +993,16 @@ function draw(doc, q, meta) {
     }
   }
 
+  // ---- the price: the earlier light box with a thin blue border, the amount in regular weight
+  // (not bold) so it does not stand out too much. The special discount shows only when one is given.
   // package line (one price for everything) - a price table already says it
-  if (q.pricing.mode === "PACKAGE" && !q.priceTable) {
-    const text = `${q.pricing.description}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}`;
-    paragraph(text, { fontName: "SB", size: 9.4, color: C.body, after: 10 });
-  }
-
-  // combined total
+  // A small grey note above the box. The default wording ("Pest management services 1 to N as per
+  // scope above") reads as a note about the services numbered above; text the salesperson typed is shown as it is.
+  const nums = q.services.length > 1 ? `01 – ${pad2(q.services.length)}` : "01";
+  const isDefaultDescription = /^Pest management services .* as per scope above$/.test(q.pricing.description || "");
+  const packageNote = isDefaultDescription ? `The price below covers all the services listed above (${nums}).` : q.pricing.description || "";
+  const packageLine =
+    q.pricing.mode === "PACKAGE" && !q.priceTable ? `${packageNote}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}` : "";
   const { monthly, yearly, oneTime } = q.totals;
   const main = q.totals.primaryBilling;
   const others = [
@@ -855,48 +1015,38 @@ function draw(doc, q, meta) {
   const discount = q.totals.discount || 0;
   const final = q.totals.final ?? q.totals.primary;
   const perWord = `${PER_WORD[main]}${q.perOutlet ? " + per outlet" : ""}`;
-  if (discount > 0) {
-    // With a discount the eye should land on it: subtotal small and struck through, the discount on
-    // a green bar, then the final amount large.
-    const cardH = 138 + (others.length ? 12 : 0);
-    ensure(cardH + 34);
-    y += 4;
-    doc.roundedRect(L, y, W, cardH, 14).fill(C.navy);
-    eyebrow(totalLabel, L + 22, y + 24, C.sky);
-    font("R", 9.4, C.onNavy).text(countText, L + 22, y + 39, { lineBreak: false });
-    if (others.length) font("SB", 8.6, "#ffffff").text(others.join("   ·   "), L + 22, y + 56, { width: W * 0.45, lineBreak: false });
-
-    const rx = R - 22 - 262; // the breakdown column on the right
-    const rw = 262;
-    // subtotal, struck through
-    const subText = `${rupees(q.totals.primary)} + GST`;
-    font("R", 9.2, C.onNavy).text("Subtotal", rx, y + 22, { lineBreak: false });
-    font("SB", 10, C.onNavy).text(subText, rx, y + 21, { width: rw, align: "right", lineBreak: false });
-    const subW = doc.widthOfString(subText);
-    doc.moveTo(rx + rw - subW, y + 27.5).lineTo(rx + rw, y + 27.5).lineWidth(0.9).strokeColor(C.onNavy).stroke();
-    // the discount, on a green bar
-    doc.roundedRect(rx - 10, y + 40, rw + 10, 28, 8).fill("#16a34a");
-    font("B", 8, "#ffffff").text("SPECIAL DISCOUNT", rx, y + 50, { characterSpacing: 1.2, lineBreak: false });
-    font("XB", 13, "#ffffff").text(`- ${rupees(discount)}`, rx, y + 47, { width: rw - 10, align: "right", lineBreak: false });
-    // the final amount
-    doc.moveTo(rx, y + 80).lineTo(rx + rw, y + 80).lineWidth(0.7).strokeColor("#2a3d5e").stroke();
-    font("B", 8, C.sky).text("FINAL AMOUNT", rx, y + 96, { characterSpacing: 1.2, lineBreak: false });
-    font("XB", 24, "#ffffff").text(`${rupees(final)} + GST`, rx, y + 88, { width: rw, align: "right", lineBreak: false });
-    font("R", 8.6, C.onNavy).text(perWord, rx, y + 120, { width: rw, align: "right", lineBreak: false });
-    y += cardH + 12;
-  } else {
-    const cardH = 80 + (others.length ? 12 : 0);
-    ensure(cardH + 34);
-    y += 4;
-    doc.roundedRect(L, y, W, cardH, 14).fill(C.navy);
-    eyebrow(totalLabel, L + 22, y + 22, C.sky);
-    font("R", 9.4, C.onNavy).text(countText, L + 22, y + 37, { lineBreak: false });
-    if (others.length) font("SB", 8.6, "#ffffff").text(others.join("   ·   "), L + 22, y + 52, { width: W * 0.5, lineBreak: false });
-    font("XB", 24, "#ffffff").text(`${rupees(final)} + GST`, R - 280, y + 18, { width: 258, align: "right", lineBreak: false });
-    font("R", 8.6, C.onNavy).text(perWord, R - 280, y + 50, { width: 258, align: "right", lineBreak: false });
-    y += cardH + 12;
-  }
   const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}${q.perOutlet ? " + per outlet" : ""}.`;
+
+  const cardH = (discount > 0 ? 100 : 76) + (others.length ? 12 : 0);
+  font("R", 9);
+  const packageH = packageLine ? doc.heightOfString(packageLine, { width: W, lineGap: 3 }) + 8 : 0;
+  // the note, the box and the line under it stay together on one page
+  ensure(packageH + cardH + 16 + 30);
+  if (packageLine) paragraph(packageLine, { fontName: "R", size: 9, color: C.muted, after: 8 });
+  y += 4;
+  doc.roundedRect(L, y, W, cardH, 14).lineWidth(1).fillAndStroke(C.card, C.blue);
+  eyebrow(totalLabel, L + 22, y + 22, C.blue);
+  font("R", 9.4, C.muted).text(countText, L + 22, y + 37, { lineBreak: false });
+  if (others.length) font("R", 8.6, C.body).text(others.join("   ·   "), L + 22, y + 54, { width: W * 0.45, lineBreak: false });
+  const rx = R - 22 - 262; // the amounts, on the right
+  const rw = 262;
+  if (discount > 0) {
+    font("R", 9.4, C.body).text("Subtotal", rx, y + 20, { lineBreak: false });
+    font("R", 9.8, C.body).text(`${rupees(q.totals.primary)} + GST`, rx, y + 19, { width: rw, align: "right", lineBreak: false });
+    font("R", 9.4, C.body).text("Special discount", rx, y + 38, { lineBreak: false });
+    font("R", 9.8, C.body).text(`- ${rupees(discount)}`, rx, y + 37, { width: rw, align: "right", lineBreak: false });
+    doc.moveTo(rx, y + 56).lineTo(rx + rw, y + 56).lineWidth(0.7).strokeColor(C.line).stroke();
+    // Final amount in the same size as the Subtotal line above it (ink colour so it still reads as the total)
+    font("R", 9.4, C.ink).text("Final amount", rx, y + 66, { lineBreak: false });
+    font("R", 9.8, C.ink).text(`${rupees(final)} + GST`, rx, y + 65, { width: rw, align: "right", lineBreak: false });
+    font("R", 8.6, C.muted).text(perWord, rx, y + 80, { width: rw, align: "right", lineBreak: false });
+  } else {
+    // no discount: one "Final amount" line, the same size and layout as the lines above
+    font("R", 9.4, C.ink).text("Final amount", rx, y + 26, { lineBreak: false });
+    font("R", 9.8, C.ink).text(`${rupees(final)} + GST`, rx, y + 25, { width: rw, align: "right", lineBreak: false });
+    font("R", 8.6, C.muted).text(perWord, rx, y + 40, { width: rw, align: "right", lineBreak: false });
+  }
+  y += cardH + 12;
   paragraph(`All charges are exclusive of GST.  ${words}`, { size: 8.4, color: C.muted, after: 6 });
 
   // ================= 3. closing =================
@@ -994,15 +1144,17 @@ function draw(doc, q, meta) {
       continue;
     }
     const bandY = PAGE_H - BAND_H;
-    doc.rect(0, bandY, PAGE_W, BAND_H).fill(C.navy);
+    // the contact band: light grey with the red / blue line on top, dark text
+    doc.rect(0, bandY, PAGE_W, BAND_H).fill(C.card);
+    accentBar(bandY, 3);
     [["Call", by.phone || "+91 90366 66601 / 02"], ["Email", COMPANY.email], ["Web", "www.bestserve.in"]].forEach(([k, v], ci) => {
       const x = L + ci * (W / 3);
-      eyebrow(k, x, bandY + 20, C.sky);
-      font("B", 10, "#ffffff").text(v, x, bandY + 33, { lineBreak: false });
+      eyebrow(k, x, bandY + 20, C.blue);
+      font("B", 10, C.ink).text(v, x, bandY + 33, { lineBreak: false });
     });
-    hLine(bandY + 56, "#2a3d5e", 0.7, L, R);
-    font("R", 7.8, C.onNavy).text(`Looking forward to a pest-free partnership.  ·  CIN: ${COMPANY.cin}`, L, bandY + 66, { width: W - 80, lineBreak: false });
-    font("B", 8, C.sky).text(pageNo, R - 80, bandY + 66, { width: 80, align: "right", lineBreak: false });
+    hLine(bandY + 56, C.line, 0.7, L, R);
+    font("R", 7.8, C.muted).text(`Looking forward to a pest-free partnership.  ·  CIN: ${COMPANY.cin}`, L, bandY + 66, { width: W - 80, lineBreak: false });
+    font("B", 8, C.red).text(pageNo, R - 80, bandY + 66, { width: 80, align: "right", lineBreak: false });
   }
 }
 

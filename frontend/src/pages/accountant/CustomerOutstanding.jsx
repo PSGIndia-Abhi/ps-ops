@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiX, FiZap } from "react-icons/fi";
+import { FiBell, FiChevronDown, FiChevronRight, FiClock, FiCreditCard, FiDownload, FiEye, FiFileText, FiX, FiZap } from "react-icons/fi";
 import CustomerReminderPanel from "../../components/accountant/CustomerReminderPanel";
 import MultiSelect from "../../components/accountant/MultiSelect";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
@@ -8,6 +8,7 @@ import { money } from "./format";
 import { BUCKETS, bucketKeyOf, byDue, customerGroups, daysOverdue, groupByCustomer, showDate, sortGroups, useAccountantData, usePaged } from "./data";
 import { showDue } from "./followups";
 import { exportCsv } from "./exportCsv";
+import { downloadCustomerStatement } from "./customerStatement";
 
 const SORTS = [
   ["OUTSTANDING", "Highest outstanding"],
@@ -39,7 +40,13 @@ export default function CustomerOutstanding() {
   const [groups, setGroups] = useState([]); // [] = all groups
   // "View all" on a dashboard bucket card opens this page filtered to that aging bucket (b1/b2/b3).
   const [bucketKey, setBucketKey] = useState(location.state?.bucket || "");
-  const bucket = BUCKETS.find((b) => b.key === bucketKey) || null;
+  // "+N more" on a Collection Report bucket card opens this page filtered to that card's days-overdue
+  // range: { min, max (null = no upper limit), label, tone }.
+  const [ageRange, setAgeRange] = useState(location.state?.ageRange || null);
+  const dashboardBucket = BUCKETS.find((b) => b.key === bucketKey) || null;
+  // The filter shown in the chip: a report range wins over a dashboard bucket.
+  const bucket = ageRange ? { tag: ageRange.name || "Overdue", range: ageRange.range || ageRange.label, tone: ageRange.tone || "red" } : dashboardBucket;
+  const clearBucket = () => { setBucketKey(""); setAgeRange(null); };
   const { invoices, payments, followUps, loading, error, reminderError, reload } = useAccountantData();
   // Every invoice of each customer (paid ones too, cancelled left out), by due date, for the expanded row.
   const invoicesByCustomer = useMemo(() => {
@@ -65,9 +72,20 @@ export default function CustomerOutstanding() {
   const customers = useMemo(() => groupByCustomer(invoices, payments, { byName: true }), [invoices, payments]);
   // With a bucket chosen the whole page is built from only that bucket's unpaid invoices, so every
   // column, card, total and sort counts just those (e.g. B3 shows only invoices 0–30 days past due).
-  const bucketInvoiceIds = useMemo(() => (bucket
-    ? new Set(invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && bucketKeyOf(i.due_date) === bucket.key).map((i) => i.id))
-    : null), [bucket, invoices]);
+  const bucketInvoiceIds = useMemo(() => {
+    let inBucket = null;
+    if (ageRange) {
+      inBucket = (due) => {
+        const d = daysOverdue(due) ?? 0;
+        return d >= ageRange.min && (ageRange.max == null || d <= ageRange.max);
+      };
+    } else if (dashboardBucket) {
+      inBucket = (due) => bucketKeyOf(due) === dashboardBucket.key;
+    }
+    return inBucket
+      ? new Set(invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0 && inBucket(i.due_date)).map((i) => i.id))
+      : null;
+  }, [ageRange, dashboardBucket, invoices]);
   const scopedCustomers = useMemo(() => (bucketInvoiceIds
     ? groupByCustomer(invoices.filter((i) => bucketInvoiceIds.has(i.id)), payments, { byName: true })
     : customers), [bucketInvoiceIds, customers, invoices, payments]);
@@ -86,6 +104,9 @@ export default function CustomerOutstanding() {
   const rowInvoices = (c) => c.ids.flatMap((id) => invoicesByCustomer.get(id) || [])
     .filter((i) => !bucketInvoiceIds || bucketInvoiceIds.has(i.id))
     .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""));
+  // The statement a customer asks for before paying: every unpaid invoice of all the row's
+  // customer records (ignores the bucket filter -- the customer rechecks everything they owe).
+  const downloadStatement = (c) => downloadCustomerStatement(c.name, c.ids.flatMap((id) => invoicesByCustomer.get(id) || []));
   const hasData = withDues.length > 0;
   const groupOf = useMemo(() => customerGroups(invoices), [invoices]);
   const groupOptions = useMemo(() => sortGroups(withDues.map((c) => groupOf.get(c.id))), [withDues, groupOf]);
@@ -177,8 +198,8 @@ export default function CustomerOutstanding() {
 
         {bucket && (
           <div className={`ac-bucket-chip ${bucket.tone}`}>
-            <span>Bucket: <strong>{bucket.tag} · {bucket.range}</strong> — all amounts, counts and dates count only invoices in this bucket</span>
-            <button type="button" onClick={() => { setBucketKey(""); setPage(0); }} aria-label="Clear bucket filter" title="Show all customers"><FiX /></button>
+            <span>Showing: <strong>{bucket.tag} · {bucket.range} overdue</strong> — amounts and counts include only these invoices</span>
+            <button type="button" onClick={() => { clearBucket(); setPage(0); }} aria-label="Clear bucket filter" title="Show all customers"><FiX /></button>
           </div>
         )}
 
@@ -226,6 +247,7 @@ export default function CustomerOutstanding() {
                           expanded={expanded}
                           onViewDetails={() => setOpen(expanded ? null : c.id)}
                           onRecordPayment={() => navigate("/accountant/payments/record", { state: { customerId: c.main_id } })}
+                          onDownloadStatement={() => downloadStatement(c)}
                         />
                       </td>
                       <td>
@@ -240,7 +262,13 @@ export default function CustomerOutstanding() {
                         <td />
                         <td colSpan={11}>
                           <div className="ac-expand-box">
-                            <h4>Invoices</h4>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                              <h4>Invoices</h4>
+                              <button type="button" className="ac-btn" onClick={() => downloadStatement(c)}
+                                title="Excel list of this customer's unpaid invoices, to send to the customer">
+                                <FiFileText /> Download Statement
+                              </button>
+                            </div>
                             {list.length ? (
                               // Fixed column widths so every row lines up under its heading.
                               <table className="ac-table" style={{ tableLayout: "fixed", width: "100%" }}>
@@ -316,7 +344,7 @@ export default function CustomerOutstanding() {
 
 // The ⚡ Action menu: the record's payment actions (separate from Reminder and History).
 // The menu is fixed-positioned next to the button, so the table's scroll box never clips it.
-function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment }) {
+function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment, onDownloadStatement }) {
   const [pos, setPos] = useState(null); // { top, left } while open
   const btnRef = useRef(null);
   const menuRef = useRef(null);
@@ -348,7 +376,7 @@ function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment }) 
     if (pos) return setPos(null);
     const r = btnRef.current.getBoundingClientRect();
     const width = 220;
-    const height = 92; // two items
+    const height = 136; // three items
     const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
     const top = r.bottom + 6 + height > window.innerHeight ? Math.max(8, r.top - height - 6) : r.bottom + 6;
     setPos({ top, left });
@@ -365,6 +393,7 @@ function ActionMenu({ customerName, expanded, onViewDetails, onRecordPayment }) 
         <div ref={menuRef} className="ac-action-menu" role="menu" style={{ top: pos.top, left: pos.left }}>
           <button type="button" role="menuitem" onClick={run(onViewDetails)}><FiEye /> {expanded ? "Hide Details" : "View Details"}</button>
           <button type="button" role="menuitem" onClick={run(onRecordPayment)}><FiCreditCard /> Record Payment</button>
+          <button type="button" role="menuitem" onClick={run(onDownloadStatement)}><FiFileText /> Download Statement</button>
         </div>
       )}
     </>

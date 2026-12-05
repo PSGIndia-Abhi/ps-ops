@@ -322,6 +322,10 @@ export default function TechnicianLayout() {
             onLogout={logout}
             actions={[
               {
+                label: "My report",
+                onClick: () => navigate("/technician/my-report"),
+              },
+              {
                 label: "Profile",
                 onClick: () => navigate("/technician/profile"),
               },

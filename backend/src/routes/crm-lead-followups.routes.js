@@ -102,7 +102,9 @@ router.post("/leads/:id/follow-ups", auth, requirePermission("CRM_VIEW_LEAD"), a
   try {
     const lead = await loadVisibleLead(req, req.params.id, { residential: true });
     if (!canManageLead(req, lead)) throw new HttpError(403, "You cannot schedule a follow-up for this lead");
-    if (["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"].includes(lead.pipeline_stage)) {
+    // A converted commercial lead (a customer) may still get follow-ups - renewals and add-on services.
+    const closedStages = lead.lead_type === "commercial" ? ["NOT_GENUINE", "LOST", "CANCELLED"] : ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
+    if (closedStages.includes(lead.pipeline_stage)) {
       throw new HttpError(400, `Cannot schedule a follow-up for a lead that is ${lead.pipeline_stage}`);
     }
     if (lead.lead_type !== "commercial" && ["converted", "lost"].includes(lead.lead_status)) {

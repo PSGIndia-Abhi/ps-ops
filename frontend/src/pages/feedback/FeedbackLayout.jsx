@@ -22,12 +22,14 @@ const DESK = ["FEEDBACK_VIEW", "FEEDBACK_MANAGE", "FEEDBACK_ADMIN"];
 // A department member (Operations / Accounts team, FEEDBACK_DEPT only) works their tickets only.
 const WORKERS = ["FEEDBACK_COLLECT", ...DESK];
 const NAV = [
-  { path: FEEDBACK_HOME, label: "Dashboard", exact: true, match: [`${FEEDBACK_HOME}/calls`], needs: WORKERS },
+  { path: FEEDBACK_HOME, label: "Home page", exact: true, match: [`${FEEDBACK_HOME}/calls`], needs: WORKERS },
   // FEEDBACK_ASSIGNED: a supervisor / salesperson with a ticket's next step assigned to them.
   { path: `${FEEDBACK_HOME}/tickets`, label: "Tickets", needs: [...WORKERS, "FEEDBACK_DEPT", "FEEDBACK_ASSIGNED"], badge: "open_tickets" },
   // Wrong numbers: collectors ask, service coordinators (and desk managers) add the right number.
   { path: `${FEEDBACK_HOME}/requests`, label: "Requests", needs: [...WORKERS, "FEEDBACK_ISSUES", "FEEDBACK_SCHEDULE"], badge: "open_requests" },
   { path: `${FEEDBACK_HOME}/report`, label: "Customer report", needs: DESK },
+  // A feedback collector's own calls and tickets for a month, with Excel download.
+  { path: `${FEEDBACK_HOME}/my-report`, label: "My report", needs: ["FEEDBACK_COLLECT"] },
   // Ended call schedules to schedule again or close; the number stays until each one is dealt with.
   { path: `${FEEDBACK_HOME}/alerts`, label: "Alerts", needs: ["FEEDBACK_ADMIN", "FEEDBACK_SCHEDULE"], alerts: true },
   { group: "MASTERS", needs: ["FEEDBACK_ADMIN", "FEEDBACK_ISSUES", "FEEDBACK_SCHEDULE"] },
@@ -317,7 +319,7 @@ export default function FeedbackLayout() {
         <div className="mobile-tabbar three-col">
           {!deptOnly && (
             <button onClick={() => go(FEEDBACK_HOME)} className={isActive(NAV[0]) && !menuOpen ? "active" : ""}>
-              Dashboard
+              Home page
             </button>
           )}
           <button onClick={() => go(`${FEEDBACK_HOME}/tickets`)} className={isActive(NAV[1]) && !menuOpen ? "active" : ""}>

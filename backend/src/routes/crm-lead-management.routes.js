@@ -6,7 +6,8 @@ const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, isValidDate, logLeadHistory, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,
-  isAllowedIndustryType, loadIndustryTypes, resolveLeadServices, LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields,
+  isAllowedIndustryType, loadIndustryTypes, resolveLeadServices, readPincode, saveLeadPincode,
+  LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const { notifyUsers } = require("../services/notifications.service");
@@ -69,22 +70,44 @@ function canManageLead(req, lead) {
 // master data. Any signed-in user may read these.
 // ---------------------------------------------------------------------------
 // ?all=1 (lead managers only) also returns switched-off sources, for the master screen.
+// `team`: "FIELD" (Field Sales), "INSIDE" (Inside Sales) or null (both) - migration 20261202.
+// Read with s.*, so it is simply null until that migration has been run.
+const SOURCE_TEAMS = ["FIELD", "INSIDE"];
+const teamOf = (row) => (SOURCE_TEAMS.includes(row.team) ? row.team : null);
 router.get("/lead-sources", auth, async (req, res) => {
   try {
     if (req.query.all === "1" && hasPerm(req, "MANAGE_LEADS")) {
       const [rows] = await pool.query(
-        `SELECT s.id, s.name, s.is_active,
+        `SELECT s.*,
                 (SELECT COUNT(*) FROM crm_leads l WHERE l.lead_type = 'commercial' AND l.lead_source = s.name) AS lead_count
            FROM crm_lead_sources s ORDER BY s.name ASC`
       );
-      return res.json(rows.map((r) => ({ id: r.id, name: r.name, is_active: Number(r.is_active) === 1, lead_count: Number(r.lead_count) })));
+      return res.json(rows.map((r) => ({ id: r.id, name: r.name, team: teamOf(r), is_active: Number(r.is_active) === 1, lead_count: Number(r.lead_count) })));
     }
-    const [rows] = await pool.query("SELECT id, name FROM crm_lead_sources WHERE is_active = 1 ORDER BY name ASC");
-    res.json(rows);
+    const [rows] = await pool.query("SELECT s.* FROM crm_lead_sources s WHERE s.is_active = 1 ORDER BY s.name ASC");
+    res.json(rows.map((r) => ({ id: r.id, name: r.name, team: teamOf(r) })));
   } catch (err) {
     sendError(res, err, "Failed to load lead sources");
   }
 });
+
+/** `team` from a request: undefined when not sent, null for both teams, else FIELD / INSIDE. */
+function readSourceTeam(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  const team = String(value).toUpperCase();
+  if (!SOURCE_TEAMS.includes(team)) throw new HttpError(400, "team must be FIELD, INSIDE or empty");
+  return team;
+}
+/** Saves a source's team. Before migration 20261202 there is no column to keep it in. */
+async function saveSourceTeam(executor, id, team) {
+  try {
+    await executor.query("UPDATE crm_lead_sources SET team = ? WHERE id = ?", [team, id]);
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") throw new HttpError(503, "Teams for lead sources are not set up on the server yet");
+    throw err;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // POST /api/crm/lead-sources, PATCH /api/crm/lead-sources/:id -- the lead
@@ -102,11 +125,15 @@ router.post("/lead-sources", auth, async (req, res) => {
   try {
     if (!hasPerm(req, "MANAGE_LEADS")) throw new HttpError(403, "You cannot manage lead sources");
     const name = sourceName(req.body?.name);
+    const team = readSourceTeam(req.body?.team) ?? null;
     const [[taken]] = await pool.query("SELECT id FROM crm_lead_sources WHERE name = ?", [name]);
     if (taken) throw new HttpError(409, "A source with this name already exists");
     const id = uuid();
-    await pool.query("INSERT INTO crm_lead_sources (id, name, is_active) VALUES (?, ?, 1)", [id, name]);
-    res.status(201).json({ id, name, is_active: true, lead_count: 0 });
+    await inTransaction(async (conn) => {
+      await conn.query("INSERT INTO crm_lead_sources (id, name, is_active) VALUES (?, ?, 1)", [id, name]);
+      if (team) await saveSourceTeam(conn, id, team);
+    });
+    res.status(201).json({ id, name, team, is_active: true, lead_count: 0 });
   } catch (err) {
     if (err?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "A source with this name already exists" });
     sendError(res, err, "Failed to add lead source");
@@ -116,10 +143,11 @@ router.post("/lead-sources", auth, async (req, res) => {
 router.patch("/lead-sources/:id", auth, async (req, res) => {
   try {
     if (!hasPerm(req, "MANAGE_LEADS")) throw new HttpError(403, "You cannot manage lead sources");
-    const [[source]] = await pool.query("SELECT id, name, is_active FROM crm_lead_sources WHERE id = ?", [req.params.id]);
+    const [[source]] = await pool.query("SELECT * FROM crm_lead_sources WHERE id = ?", [req.params.id]);
     if (!source) throw new HttpError(404, "Lead source not found");
 
     const body = req.body || {};
+    const team = readSourceTeam(body.team);
     const name = body.name !== undefined ? sourceName(body.name) : source.name;
     const isActive = body.is_active !== undefined ? (body.is_active ? 1 : 0) : Number(source.is_active);
     if (name !== source.name) {
@@ -129,12 +157,13 @@ router.patch("/lead-sources/:id", auth, async (req, res) => {
 
     await inTransaction(async (conn) => {
       await conn.query("UPDATE crm_lead_sources SET name = ?, is_active = ? WHERE id = ?", [name, isActive, source.id]);
+      if (team !== undefined) await saveSourceTeam(conn, source.id, team);
       // Leads keep the source as text, so a rename carries over to the commercial leads already using it.
       if (name !== source.name) {
         await conn.query("UPDATE crm_leads SET lead_source = ? WHERE lead_type = 'commercial' AND lead_source = ?", [name, source.name]);
       }
     });
-    res.json({ id: source.id, name, is_active: isActive === 1 });
+    res.json({ id: source.id, name, team: team !== undefined ? team : teamOf(source), is_active: isActive === 1 });
   } catch (err) {
     if (err?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "A source with this name already exists" });
     sendError(res, err, "Failed to update lead source");
@@ -352,11 +381,15 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
 
     const competitor = readCompetitor(body);
     if (competitor.error) throw new HttpError(400, competitor.error);
+    // Pincode: changed only when sent (null / "" clears it).
+    const pincode = body.pincode !== undefined ? readPincode(body.pincode) : undefined;
+    if (pincode === false) throw new HttpError(400, "Pincode must be 6 digits");
 
     await inTransaction(async (conn) => {
       if (competitor.present) {
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, lead.id]);
       }
+      if (pincode !== undefined) await saveLeadPincode(conn, lead.id, pincode);
       const [upd] = await conn.query(
         `UPDATE crm_leads SET company_name=?, customer_name=?, phone=?, alternate_phone=?, customer_email=?,
                 location=?, notes=?, amount=?, lead_source=?, industry_type=?, services_requested=?, row_version = row_version + 1
@@ -593,12 +626,13 @@ router.post("/leads/:id/reject", auth, requirePermission("CRM_VIEW_LEAD"), async
 
 // ---------------------------------------------------------------------------
 // POST /api/crm/leads/:id/temperature { temperature: "HOT" | "WARM" | "COLD" | null }
-//   -> { lead_temperature, temperature_set_by, temperature_set_by_name, temperature_set_at }
-// Hot / Warm / Cold: how interested the customer is. Optional; null clears it. Only the people
-// who own leads: the heads of sales (Sales Manager, MD, PA) and admin on any lead they can see,
-// a Sales Executive on their own leads (created by them or assigned to them). Not telecallers.
-// Open leads only. It does not bump row_version, so it never blocks someone editing the lead.
-// Logged to the timeline as TEMPERATURE_SET.
+//   -> { lead_temperature, temperature_picked, temperature_changes_on, temperature_set_by,
+//        temperature_set_by_name, temperature_set_at }
+// Hot / Warm / Cold, picked by hand; null clears it. Not converted, it then cools by itself: Hot
+// days 0-4, Warm days 4-10, Cold after 10 days, counted from when it was picked (see leadTemperatures). Picking again - even the
+// same one - starts the count again. Only the people who own leads: the heads of sales (Sales
+// Manager, MD, PA) and admin on any lead they can see, a Sales Executive on their own leads.
+// Open leads only. It does not bump row_version. Logged to the timeline as TEMPERATURE_SET.
 // ---------------------------------------------------------------------------
 router.post("/leads/:id/temperature", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
@@ -618,24 +652,23 @@ router.post("/leads/:id/temperature", auth, requirePermission("CRM_VIEW_LEAD"), 
     const next = raw === null || raw === undefined || raw === "" ? null : String(raw).toUpperCase();
     if (next !== null && !LEAD_TEMPERATURES.includes(next)) throw new HttpError(400, "temperature must be HOT, WARM, COLD or null");
 
-    let current;
+    // What it shows today (after cooling), for the timeline note.
+    const before = (await leadTemperatures(pool, [lead.id])).get(lead.id)?.lead_temperature || null;
     try {
-      [[current]] = await pool.query("SELECT lead_temperature FROM crm_leads WHERE id = ?", [lead.id]);
+      await inTransaction(async (conn) => {
+        await conn.query(
+          "UPDATE crm_leads SET lead_temperature = ?, temperature_set_by = ?, temperature_set_at = ? WHERE id = ?",
+          [next, next ? me : null, next ? istNowSql() : null, lead.id]
+        );
+        // "Hot", "Warm (was Hot)", "Cleared (was Cold)"
+        const note = next
+          ? `${TEMPERATURE_LABEL[next]}${before && before !== next ? ` (was ${TEMPERATURE_LABEL[before]})` : ""}`
+          : `Cleared${before ? ` (was ${TEMPERATURE_LABEL[before]})` : ""}`;
+        await logLeadHistory(conn, lead.id, "TEMPERATURE_SET", { note, changedBy: me });
+      });
     } catch (err) {
       if (err?.code === "ER_BAD_FIELD_ERROR") throw new HttpError(503, "Hot / Warm / Cold is not set up on the server yet");
       throw err;
-    }
-    const before = LEAD_TEMPERATURES.includes(current?.lead_temperature) ? current.lead_temperature : null;
-    if (before !== next) {
-      await inTransaction(async (conn) => {
-        await conn.query(
-          "UPDATE crm_leads SET lead_temperature = ?, temperature_set_by = ?, temperature_set_at = NOW() WHERE id = ?",
-          [next, me, lead.id]
-        );
-        // "Hot", "Warm (was Hot)", "Cleared (was Cold)"
-        const note = next ? `${TEMPERATURE_LABEL[next]}${before ? ` (was ${TEMPERATURE_LABEL[before]})` : ""}` : `Cleared (was ${TEMPERATURE_LABEL[before]})`;
-        await logLeadHistory(conn, lead.id, "TEMPERATURE_SET", { note, changedBy: me });
-      });
     }
     const map = await leadTemperatures(pool, [lead.id]);
     res.json(temperatureFields(map, lead.id));

@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, logLeadHistory, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
-  findLeadAssignee, isValidDate,
+  findLeadAssignee, isValidDate, discountLimitProblem,
 } = require("../utils/crmLeadManagement");
 const { nextCompanyId } = require("../utils/crmCustomerCompany");
 const { notifyLead } = require("../utils/crmLeadNotifications");
@@ -257,6 +257,9 @@ async function readContent(req) {
     if (err instanceof QuotationInputError) throw new HttpError(400, err.message);
     throw err;
   }
+  // A Sales Executive's discount may not go above the maximum the sales manager set (in rupees).
+  const tooMuch = await discountLimitProblem(pool, req, content.totals.discount);
+  if (tooMuch) throw new HttpError(400, tooMuch);
   const [locked] = await pool.query(
     "SELECT kind, text FROM crm_quote_clauses WHERE is_active = 1 AND is_default = 1 ORDER BY sort_order, created_at"
   );

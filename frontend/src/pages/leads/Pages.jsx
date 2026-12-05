@@ -605,8 +605,12 @@ export function LeadFollowUps() {
                   <dd>
                     <a href={`tel:${lead.phone}`}>{lead.phone}</a>
                   </dd>
-                  <dt>Quote</dt>
-                  <dd>{lead.quote ? compactMoney(lead.quote) : "-"}</dd>
+                  {lead.stage === "WON" && lead.quote > 0 && (
+                    <>
+                      <dt>Deal value</dt>
+                      <dd>{compactMoney(lead.quote)}</dd>
+                    </>
+                  )}
                   {!!telecaller && (
                     <>
                       <dt>Telecaller</dt>

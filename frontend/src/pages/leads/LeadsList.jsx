@@ -3,8 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FiCheckSquare, FiChevronRight, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
 import { AddLeadModal, CallVerifyModal, ScheduleMeetingModal } from "./dialogs";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, providerName, providerSources, useLeadData, userName } from "./leadsApi";
-import { TemperatureChip } from "./temperature";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, providerName, providerSources, useLeadData, userName } from "./leadsApi";
+import { NeedsQuotationChip, TemperatureChip } from "./temperature";
 import { compactMoney, dayLabel, nextAction } from "./format";
 import { useLoaded, usePaged } from "./hooks";
 import { Button, Card, Empty, Pager, SkeletonRows, StageBadge, Tabs } from "./ui";
@@ -55,7 +55,7 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
             {!provider && <th>Status</th>}
             {full && showConverted && <th>Converted On</th>}
             {full && <th>Next Action</th>}
-            {full && <th>Quote</th>}
+            {full && <th>Deal Value</th>}
             <th aria-label="Open" />
           </tr>
         </thead>
@@ -79,12 +79,13 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <StageBadge stage={lead.stage} />
                     <TemperatureChip value={lead.temperature} />
+                    <NeedsQuotationChip lead={lead} />
                   </span>
                 </td>
               )}
               {full && showConverted && <td className="num muted">{lead.convertedOn ? dayLabel(`${lead.convertedOn}T12:00:00`) : "-"}</td>}
               {full && <td className="muted">{nextAction(lead)}</td>}
-              {full && <td className="num">{compactMoney(lead.quote)}</td>}
+              {full && <td className="num">{lead.stage === "WON" && lead.quote > 0 ? compactMoney(lead.quote) : "-"}</td>}
               <td onClick={(e) => e.stopPropagation()}>
                 {onCall && QUEUE.includes(lead.stage) ? (
                   // Opens the verification form (record the call's result), so it says so.
@@ -149,7 +150,7 @@ export default function LeadsList() {
   // Pre-set when opened from a card on the sales manager's dashboard with a person picked (?sales=<id>).
   const [salesPerson, setSalesPerson] = useState(params.get("sales") || "");
   const [created, setCreated] = useState("");
-  // Hot / Warm / Cold ("" = any, "NONE" = not marked yet).
+  // Hot / Warm / Cold ("" = any, "NONE" = not marked, "NEEDS_QUOTE" = Hot with no quotation yet).
   const [temperature, setTemperature] = useState("");
   const [adding, setAdding] = useState(false);
   const [calling, setCalling] = useState(null);
@@ -185,8 +186,8 @@ export default function LeadsList() {
       .filter((l) => !telecaller || String(l.telecallerId) === telecaller)
       .filter((l) => !salesPerson || String(l.salesId) === salesPerson)
       .filter((l) => createdIn(created, l.createdAt))
-      .filter((l) => !temperature || (temperature === "NONE" ? !l.temperature : l.temperature === temperature))
-      .filter((l) => !q || [l.company, l.contact, l.phone, l.number, l.area].some((v) => String(v).toLowerCase().includes(q)))
+      .filter((l) => !temperature || (temperature === "NONE" ? !l.temperature : temperature === "NEEDS_QUOTE" ? needsQuotation(l) : l.temperature === temperature))
+      .filter((l) => !q || [l.company, l.contact, l.phone, l.number, l.area, l.pincode].some((v) => String(v).toLowerCase().includes(q)))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }, [mine, active, source, creator, telecaller, salesPerson, created, temperature, query]);
 
@@ -266,6 +267,7 @@ export default function LeadsList() {
                   {TEMPERATURE_LABEL[k]}
                 </option>
               ))}
+              <option value="NEEDS_QUOTE">Hot - quotation not sent</option>
               <option value="NONE">Not marked</option>
             </select>
           )}
