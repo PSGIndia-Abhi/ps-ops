@@ -49,6 +49,7 @@ interface ApiLead {
   amount: number;
   coupon_code: string;
   location: string;
+  pincode?: string | null;
   lead_source: LeadSource | null;
   reference_by: string;
   notes: string;
@@ -92,6 +93,7 @@ function toLead(row: ApiLead): Lead {
     amount: row.amount,
     coupon: row.coupon_code,
     location: row.location,
+    pincode: row.pincode ?? '',
     source: row.lead_source,
     referenceBy: row.reference_by ?? '',
     notes: row.notes,
@@ -144,6 +146,8 @@ function toApiBody(input: NewLeadInput) {
     // Competitor details: commercial leads only (a residential save leaves them out).
     ...(input.leadType === 'commercial'
       ? {
+          // Sent only when the form has it, so a save without it never clears the saved pincode.
+          ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
           competitor_name: input.competitorName ?? '',
           competitor_amount: input.competitorAmount ?? null,
           competitor_contract_end: input.competitorContractEnd ?? null,

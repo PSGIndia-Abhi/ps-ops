@@ -10,13 +10,14 @@ import { BellIcon, CalendarIcon, ChevronRightIcon, PersonIcon } from '../../comp
 import { toneColors } from '../../crm/ui/StatusBadge';
 import { initials } from '../../tasks/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadRootStackParamList, LeadStackParamList } from '../navigation';
 import { SiteVisitsCard } from '../SiteVisitsCard';
 import { leadActions } from '../stage';
 import { meetingWhen, personTone, StageBadge, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { LeadPageSkeleton, RowListSkeleton } from '../skeletons';
 
 const factory = (t: CrmTheme) => ({
   body: { padding: spacing.lg, gap: spacing.md },
@@ -73,15 +74,18 @@ export function LeadDetailScreen() {
     // A residential lead has no pipeline: it opens on its own details page (see below).
     const first = await crmApi.getLead(leadId);
     if (first.leadType !== 'commercial') return { lead: first, residential: true as const };
-    const [lead, pipeline, visits, openMeeting, people] = await Promise.all([
+    const [lead, pipeline, visits, openMeeting, people, quotations] = await Promise.all([
       first,
       api.getLead(leadId),
       // The visit history is extra: if it cannot load, the lead still shows.
       api.leadVisits(leadId).catch(() => [] as api.LeadVisit[]),
       api.openMeeting(leadId).catch(() => null),
       manager ? api.leadAssignees().catch(() => []) : Promise.resolve([]),
+      // The latest quotation's total shows on the card as "Quoted"; extra, like the visits.
+      api.getQuotations(leadId).catch(() => []),
     ]);
-    return { lead, pipeline, visits, openMeeting, people, residential: false as const };
+    const quoted = quotations.find((q) => q.status !== 'CANCELLED')?.total ?? null;
+    return { lead, pipeline, visits, openMeeting, people, quoted, residential: false as const };
   }, [leadId, manager]);
   const { data, error, reload } = useLoad(loader, 'Could not load this lead.');
   const residential = !!data && data.residential;
@@ -97,9 +101,8 @@ export function LeadDetailScreen() {
           <CrmErrorBanner message={error} onRetry={reload} />
           {!error && (
             <>
-              <CrmSkeleton height={190} radius={radii.xl} />
-              <CrmSkeleton height={52} radius={radii.lg} />
-              <CrmSkeleton height={220} radius={radii.xl} />
+              <LeadPageSkeleton withActions={false} />
+              <RowListSkeleton count={2} />
             </>
           )}
         </View>
@@ -107,7 +110,7 @@ export function LeadDetailScreen() {
     );
   }
 
-  const { lead, pipeline, visits, openMeeting, people } = data;
+  const { lead, pipeline, visits, openMeeting, people, quoted } = data;
   const name = pipeline.companyName || lead.companyName || lead.customerName;
   const closed = ['WON', 'CONVERTED', 'NOT_GENUINE', 'LOST', 'CANCELLED'].includes(pipeline.stage);
   const holderId = pipeline.salesEmployeeId || pipeline.telecallerId;
@@ -136,6 +139,7 @@ export function LeadDetailScreen() {
       lead={lead}
       stage={<StageBadge stage={pipeline.stage} />}
       contractType={pipeline.contractType ?? null}
+      quoted={quoted}
       onManage={() => navigation.navigate('LeadWork', { leadId })}
       onFollowUp={canFollowUp ? () => navigation.navigate('LeadFollowUp', { leadId, name }) : undefined}
       onEdit={canEdit ? edit : null}

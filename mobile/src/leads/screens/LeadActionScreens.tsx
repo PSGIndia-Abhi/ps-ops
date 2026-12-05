@@ -19,7 +19,7 @@ import { useLeads } from '../../crm/LeadsContext';
 import { useAuth } from '../../auth/AuthContext';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { Option } from '../../crm/types';
-import { CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { SelectField } from '../../crm/ui/SelectField';
@@ -37,6 +37,7 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import type { CallOutcome, LocalFile, MeetingType, NamedOption, Person, PipelineLead, Qualification } from '../types';
 import { Card, errorMessage, FieldLabel, FieldRow, InfoLine, LeadHeader, personTone, PickField, RadioRow, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { BlockSkeleton } from '../skeletons';
 
 /**
  * The small forms that act on one lead: log a call, schedule a meeting or a
@@ -473,9 +474,9 @@ export function LeadFollowUpScreen() {
       <LeadScreen edges={['top', 'bottom']}>
         <TopBar title="Follow-ups" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
           <View style={styles.gap} />
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
         </CrmScreen>
       </LeadScreen>
     );
@@ -736,7 +737,7 @@ export function LeadAssignScreen() {
         </Text>
       </View>
       {!people ? (
-        <CrmSkeleton height={180} radius={16} />
+        <BlockSkeleton height={180} radius={16} />
       ) : (
         <>
           <PersonPick name="Myself" me now={current === myIdNum} selected={picked === myIdNum} onPress={() => setPicked(myIdNum)} />
@@ -902,9 +903,9 @@ export function LeadMeetingNewScreen() {
       <LeadScreen edges={['top', 'bottom']}>
         <TopBar title="Schedule meeting" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
           <View style={styles.gap} />
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
         </CrmScreen>
       </LeadScreen>
     );
@@ -1184,7 +1185,7 @@ export function LeadConvertScreen() {
       </View> */}
 
       {!lead ? (
-        <CrmSkeleton height={260} radius={16} />
+        <BlockSkeleton height={260} radius={16} />
       ) : (
         <>
           {/* The closure amount - what this conversion adds to the target. */}

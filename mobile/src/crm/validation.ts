@@ -90,17 +90,30 @@ export interface CommercialLeadFormValues {
   referenceBy: string;
   /** One or more of the commercial services. */
   services: string[];
-  /** Approximate quote; kept as text while editing, parsed on save. */
+  /** Approximate quote - no longer asked (as on the web); kept so an edit saves the lead's own amount. */
   amount: string;
+  /** The customer's 6-digit pincode - required (as on the web); fills in from the address. */
+  pincode: string;
   notes: string;
+}
+
+/** A 6-digit pincode written in an address ("... Bengaluru, Karnataka 560001, India"), or "". */
+export function pincodeIn(text: string | null | undefined): string {
+  return (String(text ?? '').match(/(?:^|\D)([1-9]\d{5})(?!\d)/) || [])[1] || '';
+}
+
+/** What is wrong with a pincode, or null when it is fine (6 digits, not starting with 0). */
+export function pincodeError(pin: string): string | null {
+  if (!pin) return 'Enter the pincode.';
+  return /^[1-9]\d{5}$/.test(pin) ? null : 'A pincode has 6 digits.';
 }
 
 export type CommercialLeadFormErrors = Partial<Record<keyof CommercialLeadFormValues, string>>;
 
 /**
- * Required: industry type, company, contact person, phone, source, at least one service and a
- * positive quote - plus where the business is: the phone's location (`hasLocation`) or, when that
- * could not be read, a typed address.
+ * Required: industry type, company, contact person, phone, pincode, source and at least one service
+ * - plus where the business is: the phone's location (`hasLocation`) or, when that could not be
+ * read, a typed address.
  */
 export function validateCommercialLead(
   values: CommercialLeadFormValues,
@@ -131,10 +144,12 @@ export function validateCommercialLead(
     errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
   }
 
+  const pincode = pincodeError(values.pincode.trim());
+  if (pincode) errors.pincode = pincode;
+
   if (!values.source) errors.source = 'Select where this lead came from.';
   if (values.services.length === 0) errors.services = 'Select at least one service.';
-  // The quote must be more than 0.
-  if (parseAmount(values.amount) <= 0) errors.amount = 'Enter the approximate quote (more than 0).';
+  // The approximate quote is no longer asked for (as on the web).
 
   return errors;
 }

@@ -14,7 +14,7 @@ import {
   UsersIcon,
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { StatusBadge, toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import { addDays, fmtDateShort, fmtTime, initials, todayStr } from '../../tasks/format';
 import { radii, spacing, typography } from '../../theme';
@@ -22,6 +22,7 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import { PlaceLine } from '../PlaceLine';
 import { useLoad } from '../ui';
+import { BlockSkeleton } from '../skeletons';
 
 type State = 'done' | 'progress' | 'missed' | 'upcoming' | 'cancelled';
 type Filter = 'all' | State;
@@ -386,7 +387,7 @@ export function TeamVisitsScreen() {
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={reload} />
-          {loading && !data && [0, 1].map((i) => <CrmSkeleton key={i} height={260} radius={radii.xl} style={{ marginBottom: spacing.lg }} />)}
+          {loading && !data && [0, 1].map((i) => <BlockSkeleton key={i} height={260} radius={radii.xl} style={{ marginBottom: spacing.lg }} />)}
 
           {!!data && groups.length === 0 && !error && (
             <CrmEmptyState

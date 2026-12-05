@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ChevronRightIcon } from '../../components/icons';
 import { formatINR } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SearchIcon } from '../../crm/ui/crmIcons';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
@@ -17,6 +17,7 @@ import { STAGE_META } from '../stage';
 import { teamItems } from '../teamTotals';
 import type { PipelineStage } from '../types';
 import { StageBadge, useLoad, LeadScreen, LeadTopBar } from '../ui';
+import { RowListSkeleton } from '../skeletons';
 
 const factory = (t: CrmTheme) => ({
   list: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
@@ -175,7 +176,7 @@ export function PerformanceItemsScreen() {
         }
         ListEmptyComponent={
           loading && !data ? (
-            <CrmSkeleton height={260} radius={radii.lg} />
+            <RowListSkeleton count={5} />
           ) : !error ? (
             <CrmEmptyState
               title={narrowed ? 'No matches' : 'Nothing here'}

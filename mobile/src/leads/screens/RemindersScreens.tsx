@@ -6,7 +6,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { AlertTriangleIcon, BellIcon, BriefcaseIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon, PhoneIcon, PlusIcon } from '../../components/icons';
 import { GlossyBadge } from '../../components/GlossyBadge';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import type { ReminderItem, ReminderKind } from '../../reminders-engine/engine';
@@ -27,6 +27,7 @@ import { radii, spacing, typography } from '../../theme';
 import type { LeadStackParamList } from '../navigation';
 import { errorMessage, FieldRow, PickField, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import * as api from '../api';
+import { RowListSkeleton } from '../skeletons';
 
 type Nav = NativeStackNavigationProp<LeadStackParamList>;
 
@@ -297,7 +298,7 @@ export function RemindersScreen({ embedded = false }: { embedded?: boolean } = {
           !!data &&
           shownCount > 0 && <Text style={styles.intro}>Your reminders, meetings, follow-ups and task reminders ring at their time.</Text>
         )}
-        {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={76} radius={radii.lg} style={{ marginBottom: spacing.sm }} />)}
+        {loading && !data && <RowListSkeleton count={4} />}
 
         {!!data && shownCount === 0 && !error && (
           <View style={styles.empty}>

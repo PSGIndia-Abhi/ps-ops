@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
@@ -15,6 +15,7 @@ import { QuotationPdfDialog } from '../QuotationDialogs';
 import { actionLabel, isConvertedStage, isTerminal } from '../stage';
 import type { Quotation } from '../types';
 import { useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { DocListSkeleton } from '../skeletons';
 
 // A lead's quotations on their own page (opened from Manage lead): newest first, the latest one
 // that still stands tagged LATEST, cancelled ones greyed. A tap opens the PDF card - Share, Open,
@@ -50,10 +51,7 @@ export function LeadQuotationsScreen() {
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
         {loading && !data ? (
-          <>
-            <CrmSkeleton height={130} radius={18} />
-            <CrmSkeleton height={130} radius={18} />
-          </>
+          <DocListSkeleton count={3} />
         ) : list.length === 0 ? (
           <CrmEmptyState title="No quotations yet" subtitle="Create one from Manage lead - Next step." icon={<DocumentIcon size={30} color={theme.textMuted} />} />
         ) : (

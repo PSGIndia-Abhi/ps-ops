@@ -50,11 +50,17 @@ export interface PipelineLead {
   createdAt: string;
   /** One-time or AMC (the lead list's tag): chosen at conversion, else the latest quotation's. */
   contractType?: 'ONE_TIME' | 'AMC' | null;
+  /** The customer's 6-digit pincode ('' when not given). */
+  pincode?: string;
   /** Hot / Warm / Cold - how interested the customer is (null = not marked), and who set it last. */
   temperature?: LeadTemperature | null;
   temperatureBy?: string;
   /** 'YYYY-MM-DD HH:MM:SS' wall clock. */
   temperatureAt?: string | null;
+  /** What was picked by hand - `temperature` is today's after cooling (Hot days 0-4, Warm 4-10, then Cold). */
+  temperaturePicked?: LeadTemperature | null;
+  /** 'YYYY-MM-DD' it cools next if not converted (null once Cold). */
+  temperatureChangesOn?: string | null;
 }
 
 export type LeadTemperature = 'HOT' | 'WARM' | 'COLD';

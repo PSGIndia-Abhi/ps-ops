@@ -3,7 +3,7 @@ import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'rea
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SearchIcon } from '../../crm/ui/crmIcons';
 import { toneColors } from '../../crm/ui/StatusBadge';
@@ -13,9 +13,10 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import { countByGroup, inGroup, STAGE_GROUP_ORDER, STAGE_GROUPS, type StageGroup } from '../stage';
 import type { LeadTemperature, Person, PipelineLead } from '../types';
-import { TEMPERATURE_LABEL, TEMPERATURES } from '../Temperature';
+import { needsQuotation, TEMPERATURE_LABEL, TEMPERATURES } from '../Temperature';
 import { ActiveFilterChips, ANY_TIME, FilterButton, LeadFilterSheet, whenDay, whenLabel, whenRange, type WhenFilter, type WhoOption } from '../LeadFilterSheet';
 import { LeadRow, personTone, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { LeadListSkeleton } from '../skeletons';
 
 const factory = (t: CrmTheme) => ({
   list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
@@ -74,7 +75,8 @@ export function LeadListScreen() {
   const { styles, theme } = useCrmStyles(factory);
   const [group, setGroup] = useState<StageGroup>(route.params?.group ?? 'all');
   // Hot / Warm / Cold chips sit in the same row as the stages: picking one shows all leads with that tag.
-  const [temp, setTemp] = useState<LeadTemperature | null>(null);
+  // Hot / Warm / Cold, or 'NEEDS_QUOTE' = Hot with no quotation yet (as on the web).
+  const [temp, setTemp] = useState<LeadTemperature | 'NEEDS_QUOTE' | null>(null);
   const [query, setQuery] = useState('');
 
   // A home tile re-opens this (already mounted) tab with a new group.
@@ -143,12 +145,13 @@ export function LeadListScreen() {
     return (data ?? []).filter(
       (l: PipelineLead) =>
         inGroup(l, group) &&
-        (!temp || l.temperature === temp) &&
+        (!temp || (temp === 'NEEDS_QUOTE' ? needsQuotation(l) : l.temperature === temp)) &&
         (!q ||
           l.companyName.toLowerCase().includes(q) ||
           l.contactPerson.toLowerCase().includes(q) ||
           l.phone.includes(q) ||
-          (l.leadNumber ?? '').toLowerCase().includes(q)),
+          (l.leadNumber ?? '').toLowerCase().includes(q) ||
+          (l.pincode ?? '').includes(q)),
     );
   }, [data, group, temp, query]);
   const tempCounts = useMemo(() => {
@@ -156,6 +159,7 @@ export function LeadListScreen() {
     for (const l of data ?? []) if (l.temperature) out[l.temperature] += 1;
     return out;
   }, [data]);
+  const needQuoteCount = useMemo(() => (data ?? []).filter((l: PipelineLead) => needsQuotation(l)).length, [data]);
 
   return (
     <LeadScreen edges={['top']}>
@@ -219,6 +223,24 @@ export function LeadListScreen() {
                 </Pressable>
               );
             })}
+          {/* Hot leads with no quotation yet - the ones to send a quotation to. */}
+          {persona !== 'telecaller' && (() => {
+            const on = temp === 'NEEDS_QUOTE';
+            const c = toneColors(theme, 'danger');
+            return (
+              <Pressable
+                onPress={() => {
+                  setTemp(on ? null : 'NEEDS_QUOTE');
+                  setGroup('all');
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                style={[styles.chip, styles.tempChip, on ? { backgroundColor: c.fg, borderColor: c.fg } : { borderColor: c.bg }]}
+              >
+                <Text style={[styles.chipText, on ? styles.chipTextOn : { color: c.fg }]}>Send quotation ({needQuoteCount})</Text>
+              </Pressable>
+            );
+          })()}
         </ScrollView>
       </View>
       <FlatList
@@ -230,7 +252,7 @@ export function LeadListScreen() {
         ListHeaderComponent={<CrmErrorBanner message={error} onRetry={reload} />}
         ListEmptyComponent={
           loading ? (
-            <CrmSkeleton height={120} radius={radii.lg} />
+            <LeadListSkeleton count={4} />
           ) : error ? undefined : (
             <CrmEmptyState
               title="No leads here"

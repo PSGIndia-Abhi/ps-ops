@@ -30,8 +30,8 @@ import { StatusBadge, toneColors, type Tone } from '../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime, initials, todayStr } from '../tasks/format';
 import { radii, spacing, typography } from '../theme';
 import { formatDate } from '../utils/date';
-import { leadPersonaForRole, STAGE_META } from './stage';
-import { FlameIcon, SnowIcon, TemperatureChip } from './Temperature';
+import { isConvertedStage, leadPersonaForRole, STAGE_META } from './stage';
+import { FlameIcon, NeedsQuotationChip, SnowIcon, TemperatureChip } from './Temperature';
 import type { LeadPersona, Meeting, PipelineLead, PipelineStage } from './types';
 
 /** Shared building blocks for the lead screens - same look as the CRM and Task apps (CRM theme). */
@@ -484,10 +484,13 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
             </Text>
           )}
         </View>
-        <View style={styles.money}>
-          <Text style={styles.amount}>{formatINR(lead.amount)}</Text>
-          <Text style={styles.amountLabel}>Approx. quote</Text>
-        </View>
+        {/* The approximate quote is no longer asked for; a converted lead shows what the deal closed at. */}
+        {isConvertedStage(lead.stage) && lead.amount > 0 && (
+          <View style={styles.money}>
+            <Text style={styles.amount}>{formatINR(lead.amount)}</Text>
+            <Text style={styles.amountLabel}>Deal value</Text>
+          </View>
+        )}
       </View>
       <View style={styles.bottom}>
         {byName ? (
@@ -499,6 +502,7 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
           <View style={styles.by} />
         )}
         <View style={styles.badges}>
+          <NeedsQuotationChip lead={lead} />
           <TemperatureChip value={lead.temperature} />
           <StageBadge stage={lead.stage} />
         </View>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Modal, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { GlossyBadge } from '../components/GlossyBadge';
+import { BrandLoaderOverlay } from '../components/BrandLoader';
 import { CheckCircleIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon, SendIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { radii, spacing, typography } from '../theme';
@@ -260,6 +261,11 @@ export function QuotationPdfDialog({
       <Pressable onPress={onClose} disabled={!!busy} style={({ pressed }) => [styles.done, pressed && styles.pressed]} accessibilityRole="button">
         <Text style={styles.doneText}>Done</Text>
       </Pressable>
+      {/* The branded loader while the file is fetched / made, or the email goes. */}
+      <BrandLoaderOverlay
+        visible={!!busy}
+        message={busy === 'email' ? 'Sending the email' : busy === 'wordShare' || busy === 'wordOpen' ? 'Making the Word file' : 'Preparing the PDF'}
+      />
     </Card>
   );
 }
