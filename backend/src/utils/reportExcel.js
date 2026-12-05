@@ -26,14 +26,18 @@ function addFullSheet(wb, title, sheets) {
   }));
   const t = ws.addRow([title]);
   t.font = { bold: true, size: 15, color: { argb: BLUE } };
-  t.height = 24;
+  // Tall enough for the 15pt title, text centred - a shorter row crops the top of the letters.
+  t.height = 30;
+  t.alignment = { vertical: "middle" };
   ws.mergeCells(t.number, 1, t.number, width);
   sheets.forEach((sheet, idx) => {
     ws.addRow([]);
     const bar = ws.addRow([`${idx + 1}. ${sheet.name}${sheet.rows.length ? `  (${sheet.rows.length})` : "  (none)"}`]);
     bar.font = { bold: true, size: 12, color: { argb: "FF1E3A8A" } };
     bar.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDBEAFE" } };
-    bar.height = 20;
+    // Tall enough for the 12pt bold section title, text centred (20 cropped it).
+    bar.height = 26;
+    bar.alignment = { vertical: "middle" };
     ws.mergeCells(bar.number, 1, bar.number, width);
     styleHeader(ws.addRow(sheet.columns.map((c) => c.header)));
     for (const row of sheet.rows) {
@@ -44,7 +48,8 @@ function addFullSheet(wb, title, sheets) {
 }
 
 async function sendReportWorkbook(res, filename, sheets, only = null) {
-  filename = filename.replace(/ (\d{4})-(\d{2})/, (_, y, m) => ` - ${MONTHS[Number(m) - 1] || m} ${y}`);
+  // Only a month on its own ("2026-11"), never the start of a full date ("2026-12-01 to 2026-12-05").
+  filename = filename.replace(/ (\d{4})-(\d{2})(?![-\d])/, (_, y, m) => ` - ${MONTHS[Number(m) - 1] || m} ${y}`);
   if (only) {
     const pick = sheets.filter((s) => s.name.toLowerCase() === String(only).toLowerCase());
     if (!pick.length) return res.status(400).json({ error: `Unknown sheet: ${only}` });

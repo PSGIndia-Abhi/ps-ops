@@ -18,7 +18,9 @@ export const REPORTS = [
     title: "Supervisor",
     icon: FiUsers,
     tone: "indigo",
-    summary: "How each supervisor's team performs on the jobs they supervise.",
+    // Live: SupervisorReport (admin; the server also allows the Managing Director).
+    ready: true,
+    summary: "Team visits done / missed, visit approvals, site audits, complaints, feedback follow-ups and reschedules, per supervisor.",
     metrics: [
       ["Jobs supervised", "Jobs assigned to the supervisor in the period"],
       ["Visits done / missed / pending", "Visits on those jobs, by status"],
