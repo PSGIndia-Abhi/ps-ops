@@ -69,8 +69,10 @@ async function downloadExcel(path, fallbackName) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function TechnicianReports() {
+// mine: the technician's own report (Technician panel > My report): their detail only, from /technicians/me.
+export default function TechnicianReports({ mine = false }) {
   const navigate = useNavigate();
+  const jobBase = mine ? "/technician/jobs" : "/admin/jobs";
   const [mode, setMode] = useState("month"); // month | custom
   const [month, setMonth] = useState(thisMonth());
   const [from, setFrom] = useState(monthRange(thisMonth()).from);
@@ -79,7 +81,7 @@ export default function TechnicianReports() {
   const qs = `from=${period.from}&to=${period.to}`;
 
   const [list, setList] = useState(null);
-  const [selected, setSelected] = useState(null); // technician id
+  const [selected, setSelected] = useState(mine ? "me" : null); // technician id ("me" = the logged-in technician)
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -105,8 +107,9 @@ export default function TechnicianReports() {
   }, [qs]);
 
   useEffect(() => {
+    if (mine) return; // a technician cannot load the full list
     loadList();
-  }, [loadList, reloadKey]);
+  }, [loadList, reloadKey, mine]);
 
   const loadDetail = useCallback(async (id, live) => {
     setDetail(null);
@@ -184,10 +187,10 @@ export default function TechnicianReports() {
     <div className="rh-page rp-page tk-page">
       <div className="rh-head rp-head">
         <div>
-          <button type="button" className="rh-back" onClick={() => (selected ? pick(null) : navigate("/admin/reports"))}>
+          {!mine && <button type="button" className="rh-back" onClick={() => (selected ? pick(null) : navigate("/admin/reports"))}>
             <FiArrowLeft aria-hidden="true" /> {selected ? "All technicians" : "All reports"}
-          </button>
-          <h2>{name ? `Technician report · ${name}` : "Technician report"}</h2>
+          </button>}
+          <h2>{mine ? "My report" : name ? `Technician report · ${name}` : "Technician report"}</h2>
           <p className="rh-sub">
             {periodLabel} · {name ? `${name}'s visits, reschedules and reassignments${detail?.technician?.branch ? ` · ${detail.technician.branch}` : ""}` : "All technicians: visits done, missed and pending, reschedules and reassignments"}
           </p>
@@ -219,7 +222,7 @@ export default function TechnicianReports() {
             </label>
           </>
         )}
-        <PersonPicker people={techs.map((t) => ({ id: t.id, name: t.name }))} value={selected} allLabel="All technicians" onChange={pick} />
+        {!mine && <PersonPicker people={techs.map((t) => ({ id: t.id, name: t.name }))} value={selected} allLabel="All technicians" onChange={pick} />}
         <div className="rp-tabs" role="tablist">
           {tabs.map(([k, l, n]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
@@ -247,7 +250,7 @@ export default function TechnicianReports() {
         <div className="rp-loading">Loading report…</div>
       ) : tab === "dashboard" ? (
         selected
-          ? <TechDashboard d={detail} onOpenTab={(t) => { setF(NO_F); setSearch(""); setTab(t); }} onOpenJob={(id) => navigate(`/admin/jobs/${id}`)} />
+          ? <TechDashboard d={detail} onOpenTab={(t) => { setF(NO_F); setSearch(""); setTab(t); }} onOpenJob={(id) => navigate(`${jobBase}/${id}`)} />
           : <TeamDashboard techs={techs} totals={totals} onPick={pick} onOpenTab={(t) => { setF(NO_F); setSearch(""); setTab(t); }} />
       ) : (
         <>
@@ -299,7 +302,7 @@ export default function TechnicianReports() {
                 rows={visits.map((v) => [
                   showDate(v.scheduled_date),
                   <span key="j" className="tk-job">
-                    <button type="button" className="tk-name" onClick={() => navigate(`/admin/jobs/${v.job_id}`)}>{v.job_code || "Job"}</button>
+                    <button type="button" className="tk-name" onClick={() => navigate(`${jobBase}/${v.job_id}`)}>{v.job_code || "Job"}</button>
                     {v.job_title && <small title={v.job_title}>{v.job_title}</small>}
                   </span>,
                   v.customer,
@@ -321,7 +324,7 @@ export default function TechnicianReports() {
                 rows={changes.map((c) => [
                   showDateTime(c.at),
                   <Pill key="t" map={CHANGE} value={c.type} />,
-                  <button key="j" type="button" className="tk-name" onClick={() => navigate(`/admin/jobs/${c.job_id}`)}>{c.job_code || "Job"}</button>,
+                  <button key="j" type="button" className="tk-name" onClick={() => navigate(`${jobBase}/${c.job_id}`)}>{c.job_code || "Job"}</button>,
                   c.customer,
                   c.change,
                   c.reason || <span key="r" className="rp-muted">No reason given</span>,

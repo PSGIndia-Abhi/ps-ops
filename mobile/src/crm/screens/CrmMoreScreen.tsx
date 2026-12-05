@@ -31,6 +31,7 @@ const APP_NAMES: Record<AppKind, string> = {
   sales: 'Sales',
   reminders: 'Payment Reminders',
   feedback: 'Customer Feedback',
+  tenders: 'Tenders',
 };
 
 const factory = (t: CrmTheme) => ({

@@ -109,6 +109,11 @@ const PERMISSIONS = {
   SHARE_INVOICE: 'SHARE_INVOICE',
   MANAGE_SERVICE_PLANS: 'MANAGE_SERVICE_PLANS',
   VIEW_SERVICE_TRACKER: 'VIEW_SERVICE_TRACKER',
+
+  // Tenders (routes/tenders.routes.js, migration 20261205_tenders.sql).
+  TENDER_CREATE: 'TENDER_CREATE',     // Tender Executive: enter tenders, send them to the PA
+  TENDER_MANAGE: 'TENDER_MANAGE',     // Personal Assistant: documents, submit, stage, result
+  TENDER_VIEW_ALL: 'TENDER_VIEW_ALL', // Managing Director (and PA): see every tender
 };
 
 module.exports = PERMISSIONS;

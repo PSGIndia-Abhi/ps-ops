@@ -12,6 +12,7 @@ import {
   HiOutlineBanknotes,
   HiOutlineArrowUpTray,
   HiOutlineReceiptPercent,
+  HiOutlineChartBar,
   HiOutlineChevronDown,
   HiOutlineBars3,
   HiOutlineArrowRightOnRectangle,
@@ -49,6 +50,7 @@ const NAV = [
   { path: "/brigade/billing", label: "Billing", icon: HiOutlineBanknotes, tone: "emerald" },
   { path: "/brigade/invoices", label: "Issued Invoices", icon: HiOutlineReceiptPercent, tone: "indigo" },
   { path: "/brigade/import", label: "Import", icon: HiOutlineArrowUpTray, tone: "pink" },
+  { path: "/brigade/report", label: "Report", icon: HiOutlineChartBar, tone: "slate" },
   MASTERS,
 ];
 

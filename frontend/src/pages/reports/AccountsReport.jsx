@@ -30,7 +30,8 @@ const BILL_STATE = { DELIVERED: ["Sent", "ok"], NOT_SENT: ["Not sent yet", "warn
 const billState = (b) => (b.status === "CANCELLED" ? "CANCELLED" : b.delivered ? "DELIVERED" : b.email_failed ? "FAILED" : "NOT_SENT");
 const uniqSorted = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
-export default function AccountsReport() {
+// mine: the Accounts Executive's own report (Billing > My report) - the server limits it to them.
+export default function AccountsReport({ mine = false }) {
   const navigate = useNavigate();
   const [month, setMonth] = useState(thisMonth());
   const [tab, setTab] = useState("dashboard");
@@ -38,7 +39,7 @@ export default function AccountsReport() {
   const [person, setPerson] = useState(null);
   const { data, loading, error, startLoading } = useMonthReport("/api/reports/accounts-executive", month, person);
   const personName = data?.person?.name;
-  const single = Boolean(person);
+  const single = Boolean(person) || mine;
 
   const NO_F = { by: "", state: "", channel: "", customer: "", status: "" };
   const [f, setF] = useState(NO_F);
@@ -76,15 +77,17 @@ export default function AccountsReport() {
     <div className="rh-page rp-page">
       <div className="rh-head rp-head">
         <div>
-          <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
-            <FiArrowLeft aria-hidden="true" /> All reports
-          </button>
-          <h2>{personName ? `Accounts Executive report · ${personName}` : "Accounts Executive report"}</h2>
+          {!mine && (
+            <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
+              <FiArrowLeft aria-hidden="true" /> All reports
+            </button>
+          )}
+          <h2>{mine ? "My report" : personName ? `Accounts Executive report · ${personName}` : "Accounts Executive report"}</h2>
           <p className="rh-sub">
             {monthLabel(month)} · {personName ? `${personName}'s bills and how they reached customers` : "All accounts executives: bills generated, how they reached customers, and profiles created"}
           </p>
         </div>
-        <ExportButton path="/api/reports/accounts-executive" month={month} userId={person} name="Accounts Executive report"
+        <ExportButton path="/api/reports/accounts-executive" month={month} userId={person} name={mine ? "My accounts report" : "Accounts Executive report"}
           sheet={{ executives: "By executive", bills: "Bills", deliveries: "Deliveries", profiles: "Profiles" }[tab] || null} />
       </div>
 
@@ -94,8 +97,10 @@ export default function AccountsReport() {
           <input type="month" value={month} max={thisMonth()} aria-label="Month"
             onChange={(e) => { if (!e.target.value) return; startLoading(); setMonth(e.target.value); }} />
         </label>
-        <PersonPicker people={data?.people || []} value={person} allLabel="All accounts executives"
-          onChange={(id) => { startLoading(); setPerson(id); setF(NO_F); if (id && tab === "executives") setTab("dashboard"); }} />
+        {!mine && (
+          <PersonPicker people={data?.people || []} value={person} allLabel="All accounts executives"
+            onChange={(id) => { startLoading(); setPerson(id); setF(NO_F); if (id && tab === "executives") setTab("dashboard"); }} />
+        )}
         <div className="rp-tabs" role="tablist">
           {tabs.map(([k, l, n]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>

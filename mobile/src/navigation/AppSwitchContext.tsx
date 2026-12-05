@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 
-export type AppKind = 'tasks' | 'sales' | 'leads' | 'reminders' | 'residential' | 'feedback';
+export type AppKind = 'tasks' | 'sales' | 'leads' | 'reminders' | 'residential' | 'feedback' | 'tenders';
 
 /**
  * Some Task Management roles (Managing Director, Personal Assistant) also work in the Sales app,

@@ -81,6 +81,18 @@ export function canSwitchToSales(role: string | null | undefined): boolean {
   return !!role && SALES_SWITCH_ROLES.includes(role.toLowerCase().trim());
 }
 
+/**
+ * Tenders: the Tender Executive enters tenders (their only app); the Managing Director and the
+ * Personal Assistant switch to the Tender app from their other apps. The server decides what each
+ * may do there (TENDER_* permissions).
+ */
+export function isTenderExecutiveRole(role: string | null | undefined): boolean {
+  return !!role && role.toLowerCase().trim() === 'tender executive';
+}
+export function canSwitchToTenders(role: string | null | undefined): boolean {
+  return !!role && SALES_SWITCH_ROLES.includes(role.toLowerCase().trim());
+}
+
 /** A role as people read it: "Sales Manager", "Commercial Sales", "Managing Director". */
 export function displayRole(role: string | null | undefined): string {
   const known = normalizeRole(role);
