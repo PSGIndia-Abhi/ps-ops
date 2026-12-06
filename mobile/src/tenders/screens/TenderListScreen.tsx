@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CalendarIcon, CloseIcon } from '../../components/icons';
@@ -15,6 +15,7 @@ import { useTenderAccess } from '../TenderAccessContext';
 import type { Tender } from '../types';
 import { IllusEmpty, IllusTrophy } from '../illustrations';
 import { IllusCalendar } from '../illustrations';
+import { brandRefreshControl, RefreshBanner } from '../../components/BrandRefresh';
 import { EmptyIllus, NAVBAR_SPACE, NAVY, Popup, SoftWash, SOFT_BLUE, stageLabel, TButton, TenderCard, TenderCardSkeleton } from '../ui';
 
 const factory = (t: CrmTheme) => ({
@@ -267,6 +268,7 @@ function TenderListBase({ closed }: { closed: boolean }) {
           <TenderCardSkeleton />
           <TenderCardSkeleton />
           <TenderCardSkeleton />
+          <TenderCardSkeleton />
         </View>
       ) : (
         <FlatList
@@ -274,17 +276,11 @@ function TenderListBase({ closed }: { closed: boolean }) {
           keyExtractor={(t) => t.id}
           contentContainerStyle={styles.list}
           renderItem={({ item }) => <TenderCard tender={item} onPress={() => navigation.navigate('TenderDetail', { tenderId: item.id })} />}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => {
-                setRefreshing(true);
-                load();
-              }}
-              tintColor={theme.primary}
-              colors={[theme.primary]}
-            />
-          }
+          refreshControl={brandRefreshControl(refreshing, () => {
+            setRefreshing(true);
+            load();
+          })}
+          ListHeaderComponent={<RefreshBanner refreshing={refreshing} />}
           ListEmptyComponent={
             <EmptyIllus
               art={closed && !q ? <IllusTrophy size={96} /> : <IllusEmpty size={96} />}

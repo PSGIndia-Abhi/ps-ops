@@ -1,9 +1,10 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BrandLoader } from '../../components/BrandLoader';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
+import { brandRefreshControl, RefreshOverlay } from '../../components/BrandRefresh';
 import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, PencilIcon, PlusIcon, TrashIcon, UploadIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
@@ -14,6 +15,7 @@ import { CATEGORY_LABEL, clock, DOC_GROUPS, fmtDate, fmtDateTime, historyText, i
 import { IllusCalendar, IllusClosed, IllusDraft, IllusPerson, IllusRupee, IllusSubmitted, IllusTrophy, IllusUpload } from '../illustrations';
 import type { TenderStackParamList } from '../navigation';
 import { pickOne, type PickSource } from '../picker';
+import { TenderDetailSkeleton } from '../skeletons';
 import { useTenderAccess } from '../TenderAccessContext';
 import type { DocCategory, TenderDetail, TenderDocument } from '../types';
 import { ConfirmPopup, NAVY, Popup, RED, SectionHeader, SoftWash, SourcePopup, SOFT_BLUE, STAGE_TINT, StagePill, StageWell, TButton, TONE_TINT, useStageLabel, useToast } from '../ui';
@@ -133,6 +135,7 @@ export function TenderDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [uploadFor, setUploadFor] = useState<UploadTarget | null>(null);
   const [busyDoc, setBusyDoc] = useState<string | null>(null);
+  const [busyMsg, setBusyMsg] = useState('');
   const [removeDoc, setRemoveDoc] = useState<TenderDocument | null>(null);
   const [confirm, setConfirm] = useState<'send' | 'delete' | null>(null);
   const [working, setWorking] = useState(false);
@@ -164,6 +167,7 @@ export function TenderDetailScreen() {
       await new Promise<void>((r) => setTimeout(r, 250));
       const file = await pickOne(source);
       if (!file) return;
+      setBusyMsg(`Uploading ${target.label}`);
       setBusyDoc('documentId' in target ? target.documentId : target.category);
       await api.uploadDocument(t.id, file, 'documentId' in target ? { documentId: target.documentId } : { category: target.category, label: target.label });
       show(`${target.label} uploaded`);
@@ -177,6 +181,7 @@ export function TenderDetailScreen() {
 
   async function open(doc: TenderDocument) {
     if (!t || !doc.has_file) return;
+    setBusyMsg('Opening file');
     setBusyDoc(doc.id);
     try {
       await api.openDocument(t.id, doc);
@@ -190,6 +195,7 @@ export function TenderDetailScreen() {
   async function doRemove() {
     const doc = removeDoc;
     if (!doc || !t) return;
+    setBusyMsg('Removing');
     setWorking(true);
     try {
       await api.deleteDocument(t.id, doc.id);
@@ -205,6 +211,7 @@ export function TenderDetailScreen() {
 
   async function doConfirm() {
     if (!t || !confirm) return;
+    setBusyMsg(confirm === 'send' ? 'Sending to the PA' : 'Deleting draft');
     setWorking(true);
     try {
       if (confirm === 'send') {
@@ -225,6 +232,7 @@ export function TenderDetailScreen() {
 
   async function addItem() {
     if (!t || !newLabel.trim()) return;
+    setBusyMsg('Adding');
     setWorking(true);
     try {
       await api.addChecklistItem(t.id, newLabel.trim(), newCat);
@@ -239,16 +247,13 @@ export function TenderDetailScreen() {
   }
 
   if (!t) {
+    if (!error) return <TenderDetailSkeleton onBack={() => navigation.goBack()} topInset={insets.top} />;
     return (
       <View style={[styles.centered, { paddingTop: insets.top }]}>
-        {error ? (
-          <View style={{ width: '100%' }}>
-            <CrmErrorBanner message={error} onRetry={load} />
-            <TButton label="Go back" variant="soft" onPress={() => navigation.goBack()} />
-          </View>
-        ) : (
-          <BrandLoader size={44} message="Loading tender" />
-        )}
+        <View style={{ width: '100%' }}>
+          <CrmErrorBanner message={error} onRetry={load} />
+          <TButton label="Go back" variant="soft" onPress={() => navigation.goBack()} />
+        </View>
       </View>
     );
   }
@@ -293,9 +298,7 @@ export function TenderDetailScreen() {
             <Text style={styles.docMissing}>Missing</Text>
           )}
         </View>
-        {busy ? (
-          <ActivityIndicator color={NAVY} />
-        ) : (
+        {busy ? null : (
           <>
             {can.upload && manager && !d.has_file && (
               <Pressable onPress={() => setUploadFor({ documentId: d.id, label: d.label })} style={({ pressed }) => [styles.uploadPill, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`Upload ${d.label}`}>
@@ -325,18 +328,10 @@ export function TenderDetailScreen() {
       <ScrollView
         contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.xs }]}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => {
-              setRefreshing(true);
-              load();
-            }}
-            tintColor={NAVY}
-            colors={[NAVY]}
-            progressViewOffset={insets.top}
-          />
-        }
+        refreshControl={brandRefreshControl(refreshing, () => {
+          setRefreshing(true);
+          load();
+        })}
       >
         <View style={styles.topBar}>
           <Pressable onPress={() => navigation.goBack()} style={styles.roundBtn} accessibilityRole="button" accessibilityLabel="Back">
@@ -531,7 +526,7 @@ export function TenderDetailScreen() {
           )}
           {can.upload && !manager && !t.documents.some((d) => d.category === 'NOTICE') && (
             <Pressable onPress={() => setUploadFor({ category: 'NOTICE', label: 'Tender notice' })} style={({ pressed }) => [styles.dashed, pressed && styles.pressed]} accessibilityRole="button">
-              {busyDoc === 'NOTICE' ? <ActivityIndicator color={NAVY} /> : <UploadIcon size={16} color="#2F5BD3" />}
+              <UploadIcon size={16} color="#2F5BD3" />
               <Text style={styles.dashedText}>Attach the tender notice (optional)</Text>
             </Pressable>
           )}
@@ -616,7 +611,10 @@ export function TenderDetailScreen() {
         onConfirm={doConfirm}
         onCancel={() => setConfirm(null)}
       />
+      <RefreshOverlay refreshing={refreshing} top={insets.top + 18} />
+      <BrandLoaderOverlay visible={!!busyDoc || working} message={busyMsg} />
       {toastView}
     </View>
   );
 }
+

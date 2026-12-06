@@ -1,12 +1,14 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/AuthContext';
 import { useRawRole } from '../../auth/role';
 import { ChevronRightIcon, PlusIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { brandRefreshControl, RefreshOverlay } from '../../components/BrandRefresh';
+import { Bone, SkeletonGroup } from '../../components/Shimmer';
+import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import { SwitchCountBadge } from '../../navigation/SwitchCountBadge';
 import { spacing, typography } from '../../theme';
@@ -84,6 +86,11 @@ const factory = (t: CrmTheme) => {
     actTitle: { ...typography.bodyMedium, color: ink },
     actText: { ...typography.caption, color: t.textSecondary, marginTop: 1 },
     actTime: { ...typography.caption, fontSize: 11, color: t.textMuted },
+    heroSkel: { gap: 10, marginTop: 8 },
+    statsSkel: { flex: 1, flexDirection: 'row' as const },
+    tileSkel: { backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
+    tileSkelRow: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
+    tileSkelGap: { marginTop: 8 },
     sep: { height: 1, backgroundColor: t.border, marginLeft: 52 },
   };
 };
@@ -145,18 +152,10 @@ export function TenderHomeScreen() {
       <ScrollView
         contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.md }]}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => {
-              setRefreshing(true);
-              load();
-            }}
-            tintColor={NAVY}
-            colors={[NAVY]}
-            progressViewOffset={insets.top}
-          />
-        }
+        refreshControl={brandRefreshControl(refreshing, () => {
+          setRefreshing(true);
+          load();
+        })}
       >
         <View style={styles.top}>
           <View style={styles.logo}>
@@ -200,10 +199,10 @@ export function TenderHomeScreen() {
                   </Text>
                 </>
               ) : (
-                <>
-                  <CrmSkeleton width={90} height={40} style={{ marginTop: 8 }} />
-                  <CrmSkeleton width={150} height={12} style={{ marginTop: 8 }} />
-                </>
+                <SkeletonGroup style={styles.heroSkel}>
+                  <Bone width={96} height={40} radius={10} />
+                  <Bone width={160} height={12} />
+                </SkeletonGroup>
               )}
             </View>
             <IllusTender size={104} />
@@ -218,12 +217,15 @@ export function TenderHomeScreen() {
                 {stat(<IllusTrophy size={42} />, STAGE_TINT.WON.bg, data.won, 'Won', openResults)}
               </>
             ) : (
-              [0, 1, 2, 3].map((i) => (
-                <View key={i} style={styles.stat}>
-                  <CrmSkeleton width={56} height={56} radius={28} />
-                  <CrmSkeleton width={30} height={14} />
-                </View>
-              ))
+              <SkeletonGroup style={styles.statsSkel}>
+                {[0, 1, 2, 3].map((i) => (
+                  <View key={i} style={styles.stat}>
+                    <Bone width={56} height={56} radius={28} />
+                    <Bone width={26} height={16} radius={6} />
+                    <Bone width={46} height={10} />
+                  </View>
+                ))}
+              </SkeletonGroup>
             )}
           </View>
         </View>
@@ -259,7 +261,18 @@ export function TenderHomeScreen() {
             <SectionHeader title="Pipeline" action="See all" onAction={() => openList('ACTIVE')} />
             <View style={styles.tiles}>
               {PIPELINE.map((k) => {
-                if (!data) return <CrmSkeleton key={k} height={72} radius={20} style={styles.tile} />;
+                if (!data)
+                  return (
+                    <SkeletonGroup key={k} style={[styles.tile, styles.tileSkel]}>
+                      <View style={styles.tileSkelRow}>
+                        <Bone width={46} height={46} radius={15} />
+                        <View style={styles.tileText}>
+                          <Bone width={28} height={20} radius={6} />
+                          <Bone width="70%" height={10} style={styles.tileSkelGap} />
+                        </View>
+                      </View>
+                    </SkeletonGroup>
+                  );
                 const n = data.byStage[k] || 0;
                 const tint = STAGE_TINT[k];
                 return (
@@ -323,6 +336,7 @@ export function TenderHomeScreen() {
         )}
 
       </ScrollView>
+      <RefreshOverlay refreshing={refreshing} top={insets.top + 18} />
     </View>
   );
 }

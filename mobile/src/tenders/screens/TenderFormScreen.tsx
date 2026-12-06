@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BrandLoader } from '../../components/BrandLoader';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
+import { Bone, SkeletonGroup } from '../../components/Shimmer';
 import { BuildingIcon, CalendarIcon, CloseIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
@@ -16,6 +17,7 @@ import { fmtDateTime, parseDateTime } from '../format';
 import type { TenderStackParamList } from '../navigation';
 import type { Organisation, TenderDetail, TenderInput, TenderSource } from '../types';
 import { IllusDraft, IllusSubmitted } from '../illustrations';
+import { TenderFormSkeleton } from '../skeletons';
 import { ConfirmPopup, NAVY, Popup, SoftWash, TButton, useToast } from '../ui';
 
 const factory = (t: CrmTheme) => ({
@@ -76,6 +78,8 @@ const factory = (t: CrmTheme) => ({
   orgNew: { ...typography.bodyMedium, color: t.primary, flex: 1 },
   orgList: { maxHeight: 320 },
   muted: { ...typography.caption, color: t.textMuted, paddingVertical: spacing.sm, textAlign: 'center' as const },
+  orgSkel: { gap: 14, paddingVertical: spacing.sm },
+  orgSkelRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
 });
 
 const EMPTY: TenderInput = {
@@ -254,13 +258,7 @@ export function TenderFormScreen() {
     );
   };
 
-  if (loading) {
-    return (
-      <SafeAreaView style={[styles.screen, { justifyContent: 'center', alignItems: 'center' }]}>
-        <BrandLoader size={44} message="Loading tender" />
-      </SafeAreaView>
-    );
-  }
+  if (loading) return <TenderFormSkeleton onBack={() => navigation.goBack()} topInset={insets.top} />;
 
   const typed = orgQ.trim();
   const exact = orgs?.some((o) => o.name.toLowerCase() === typed.toLowerCase());
@@ -410,7 +408,14 @@ export function TenderFormScreen() {
             </Pressable>
           )}
           {orgs === null ? (
-            <ActivityIndicator color={theme.primary} style={{ marginVertical: spacing.md }} />
+            <SkeletonGroup style={styles.orgSkel}>
+              {[0, 1, 2].map((i) => (
+                <View key={i} style={styles.orgSkelRow}>
+                  <Bone width={34} height={34} radius={12} />
+                  <Bone width={i === 1 ? '50%' : '65%'} height={13} />
+                </View>
+              ))}
+            </SkeletonGroup>
           ) : orgs.length === 0 ? (
             <Text style={styles.muted}>{typed ? 'No company with that name - use the name you typed.' : 'Type to search companies.'}</Text>
           ) : (
@@ -469,6 +474,7 @@ export function TenderFormScreen() {
         onCancel={() => setConfirmSend(false)}
         loading={busy === 'send'}
       />
+      <BrandLoaderOverlay visible={!!busy} message={busy === 'send' ? 'Sending to the PA' : 'Saving'} />
       {toastView}
     </SafeAreaView>
   );

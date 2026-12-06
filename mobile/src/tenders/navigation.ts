@@ -19,4 +19,6 @@ export type TenderStackParamList = {
   TenderForm: { editId?: string } | undefined;
   TenderSubmit: { tenderId: string };
   TenderStage: { tenderId: string };
+  /** The Tender app's own profile (bottom bar "Profile", avatar's "View profile"). */
+  Profile: undefined;
 };

@@ -1,10 +1,10 @@
 import React, { memo, useCallback, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Ellipse } from 'react-native-svg';
 import { ChevronRightIcon, ClockIcon } from '../components/icons';
 import { Toast, type ToastMessage } from '../components/Toast';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
-import { CrmSkeleton } from '../crm/ui/CrmScreen';
+import { Bone, SkeletonGroup } from '../components/Shimmer';
 import type { Tone } from '../crm/ui/StatusBadge';
 import { spacing, typography } from '../theme';
 import { toneSolid } from '../tasks/theme';
@@ -74,6 +74,8 @@ const factory = (t: CrmTheme) => ({
   sectionActionText: { ...typography.caption, fontSize: 13, fontWeight: '700' as const, color: '#2F5BD3' },
   btn: { minHeight: 52, borderRadius: 999, paddingHorizontal: spacing.lg, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: spacing.xs },
   btnText: { ...typography.button, fontSize: 15 },
+  btnInner: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: spacing.xs },
+  btnBusy: { opacity: 0.55 },
   disabled: { opacity: 0.45 },
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', alignItems: 'center' as const, justifyContent: 'center' as const, padding: spacing.lg },
   popup: { width: '100%' as const, maxWidth: 420, backgroundColor: t.surface, borderRadius: 28, padding: spacing.lg },
@@ -173,17 +175,19 @@ export function TenderCardSkeleton() {
   const { styles } = useCrmStyles(factory);
   return (
     <View style={styles.card}>
-      <View style={styles.row}>
-        <CrmSkeleton width={58} height={58} radius={20} />
-        <View style={[styles.grow, skel.gap]}>
-          <CrmSkeleton width="80%" height={15} />
-          <CrmSkeleton width="55%" height={11} />
+      <SkeletonGroup>
+        <View style={styles.row}>
+          <Bone width={58} height={58} radius={20} />
+          <View style={[styles.grow, skel.gap]}>
+            <Bone width="80%" height={15} />
+            <Bone width="55%" height={11} />
+          </View>
         </View>
-      </View>
-      <View style={[styles.meta, skel.gap]}>
-        <CrmSkeleton width={70} height={24} radius={12} />
-        <CrmSkeleton width={110} height={24} radius={12} />
-      </View>
+        <View style={[styles.meta, skel.gap]}>
+          <Bone width={70} height={24} radius={12} />
+          <Bone width={110} height={24} radius={12} />
+        </View>
+      </SkeletonGroup>
     </View>
   );
 }
@@ -240,14 +244,11 @@ export function TButton({
       accessibilityState={{ disabled: off, busy: !!loading }}
       style={({ pressed }) => [styles.btn, { backgroundColor: colors.bg }, disabled && styles.disabled, pressed && !off && styles.pressed, style]}
     >
-      {loading ? (
-        <ActivityIndicator color={colors.fg} />
-      ) : (
-        <>
-          {icon}
-          <Text style={[styles.btnText, { color: colors.fg }]}>{label}</Text>
-        </>
-      )}
+      {/* While busy the button just dims: the screen shows the BestServe loader (BrandLoaderOverlay). */}
+      <View style={[styles.btnInner, loading && styles.btnBusy]}>
+        {icon}
+        <Text style={[styles.btnText, { color: colors.fg }]}>{label}</Text>
+      </View>
     </Pressable>
   );
 }

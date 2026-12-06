@@ -15,6 +15,7 @@ import { TenderDetailScreen } from '../tenders/screens/TenderDetailScreen';
 import { TenderFormScreen } from '../tenders/screens/TenderFormScreen';
 import { TenderHomeScreen } from '../tenders/screens/TenderHomeScreen';
 import { TenderListScreen, TenderResultsScreen } from '../tenders/screens/TenderListScreen';
+import { TenderProfileScreen } from '../tenders/screens/TenderProfileScreen';
 import { TenderStageScreen } from '../tenders/screens/TenderStageScreen';
 import { TenderSubmitScreen } from '../tenders/screens/TenderSubmitScreen';
 
@@ -73,7 +74,7 @@ function TenderTabs() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<NativeStackNavigationProp<TenderStackParamList>>();
   const { access } = useTenderAccess();
-  // Profile lives in the app's outer stack, shared by every app (navigate bubbles up to it).
+  // The Tender app's own profile (TenderProfileScreen, on this app's stack).
   const openProfile = () => (navigation as unknown as NavigationProp<{ Profile: undefined }>).navigate('Profile');
 
   const screenOptions: BottomTabNavigationOptions = {
@@ -140,6 +141,7 @@ export function TenderNavigator() {
         <Stack.Screen name="TenderForm" component={TenderFormScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="TenderSubmit" component={TenderSubmitScreen} />
         <Stack.Screen name="TenderStage" component={TenderStageScreen} options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="Profile" component={TenderProfileScreen} />
       </Stack.Navigator>
     </TenderAccessProvider>
   );
