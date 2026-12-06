@@ -1,16 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { brandRefreshControl, RefreshBanner } from '../../components/BrandRefresh';
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
-import { AlertTriangleIcon, CameraIcon, CheckCircleIcon, ClockIcon, PersonIcon, PinIcon, PlusIcon, SparkleIcon } from '../../components/icons';
+import { CameraIcon, CheckCircleIcon, ClockIcon, PlusIcon, SparkleIcon } from '../../components/icons';
+import { initials } from '../../tasks/format';
+import { avatarColor } from '../../tasks/theme';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
-import { radii, spacing, typography } from '../../theme';
+import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
+import { Bone, SkeletonGroup } from '../../components/Shimmer';
+import { radii, shadows, spacing, typography } from '../../theme';
 import { getJob, jobAttachmentPath, type ClientJobDetail, type JobTimelineEntry } from '../api';
-import { formatDate, formatDateTime, relativeDay, serviceLabel, statusInfo } from '../format';
+import { SUPPORT_CONTACT, formatDate, formatDateTime, relativeDay, serviceLabel, statusInfo } from '../format';
 import type { ClientStackParamList } from '../navigation';
-import { ClientPage, PhotoViewer, PortalImage, SOFT, TONES, type ToneKey } from '../ui/page';
-import { STATUS_TONE, serviceIcon } from './ClientJobsScreen';
+import { ClientPage, PhotoViewer, PortalImage, TONES, type ToneKey } from '../ui/page';
+import { BRAND_NAVY, BRAND_RED } from '../ui/ClientIcons';
+import { ComplaintArt, PhotosArt, SupportArt } from '../ui/IllustratedIcons';
+import { ActionSheet } from '../../tasks/ui/sheets';
+import { CalendarTile } from '../ui/JobCard';
+import { FlagGlyph, PinMark, SupervisorBadge, TechnicianBadge } from '../ui/JobArt';
 
 type IconType = React.ComponentType<{ size?: number; color?: string }>;
 
@@ -33,64 +41,38 @@ const factory = (t: CrmTheme) => ({
   flex1: { flex: 1 },
   pressed: { opacity: 0.7 },
   content: { paddingBottom: spacing.xxxl },
-  hero: { alignItems: 'center' as const, paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
-  heroIcon: { width: 72, height: 72, borderRadius: 36, alignItems: 'center' as const, justifyContent: 'center' as const },
-  heroTitle: { ...typography.title, fontSize: 22, color: t.textPrimary, marginTop: spacing.md, textAlign: 'center' as const },
-  heroSub: { ...typography.body, color: t.textMuted, marginTop: 2, textAlign: 'center' as const },
-  statusPill: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: spacing.sm, paddingHorizontal: 12, paddingVertical: 5, borderRadius: radii.pill },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  statusText: { ...typography.captionMedium, fontSize: 13 },
-  outlet: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: spacing.sm,
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.lg,
-    padding: spacing.md,
-    borderRadius: 18,
-    backgroundColor: SOFT(t),
-  },
-  outletName: { ...typography.bodyMedium, color: t.textPrimary },
-  outletAddr: { ...typography.caption, color: t.textMuted, marginTop: 1 },
-  card: { marginHorizontal: spacing.lg, marginTop: spacing.md, borderRadius: 20, borderWidth: 1, borderColor: t.border, padding: spacing.md },
-  progressRow: { flexDirection: 'row' as const, alignItems: 'center' as const, marginBottom: 10 },
-  progressLabel: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
-  progressPct: { ...typography.bodyMedium, color: TONES.green.fg },
-  track: { height: 8, borderRadius: 4, backgroundColor: SOFT(t), overflow: 'hidden' as const },
-  fill: { height: 8, borderRadius: 4, backgroundColor: TONES.green.fg },
-  facts: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, marginTop: spacing.md },
-  fact: { width: '50%' as const, paddingVertical: spacing.xs },
-  factLabel: { ...typography.caption, color: t.textMuted },
-  factValue: { ...typography.bodyMedium, color: t.textPrimary, marginTop: 2 },
-  issue: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: spacing.xs,
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.md,
-    minHeight: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: t.border,
-  },
-  issueText: { ...typography.bodyMedium, color: TONES.amber.fg },
-  rule: { height: 8, backgroundColor: SOFT(t), marginTop: spacing.xl, opacity: t.isDark ? 1 : 0.6 },
-  section: { paddingHorizontal: spacing.lg, marginTop: spacing.xl },
+  // Navy hero card
+  hero: { marginHorizontal: spacing.lg, marginTop: spacing.sm, borderRadius: 26, overflow: 'hidden' as const, padding: spacing.lg, backgroundColor: BRAND_NAVY, ...shadows.raised },
+  heroBg: { position: 'absolute' as const, top: 0, left: 0 },
+  heroTitle: { fontSize: 21, lineHeight: 27, fontWeight: '800' as const, color: '#FFFFFF', marginTop: 4 },
+  heroOutlet: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, marginTop: 10 },
+  heroOutletText: { ...typography.caption, fontSize: 13, color: 'rgba(255,255,255,0.8)', flexShrink: 1 },
+  flag: { width: 42, height: 42, borderRadius: 21, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.isDark ? 'rgba(198,40,53,0.18)' : '#FDECEE' },
+  cardRule: { height: 1, backgroundColor: t.isDark ? t.border : '#F0F1F4', marginVertical: spacing.md },
+  teamGrid: { gap: 12 },
+  heroPin: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF', alignItems: 'center' as const, justifyContent: 'center' as const },
+  member: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
+  memberAvatar: { width: 46, height: 46, borderRadius: 23, alignItems: 'center' as const, justifyContent: 'center' as const },
+  memberInitials: { color: '#FFFFFF', fontWeight: '700' as const, fontSize: 16 },
+  memberBadge: { position: 'absolute' as const, right: -3, bottom: -3, borderRadius: 11, borderWidth: 2, borderColor: t.surface },
+  memberName: { ...typography.bodyMedium, fontSize: 15.5, color: t.textPrimary },
+  memberRole: { ...typography.caption, fontSize: 12.5, color: t.textMuted, marginTop: 1 },
+  heroPill: { flexDirection: 'row' as const, alignItems: 'center' as const, alignSelf: 'flex-start' as const, gap: 6, marginTop: spacing.md, paddingHorizontal: 11, paddingVertical: 5, borderRadius: radii.pill, backgroundColor: 'rgba(255,255,255,0.14)' },
+  heroDot: { width: 7, height: 7, borderRadius: 4 },
+  heroPillText: { fontSize: 12.5, fontWeight: '700' as const, color: '#FFFFFF' },
+  // Cards
+  card: { marginHorizontal: spacing.lg, marginTop: spacing.md, borderRadius: 22, borderWidth: 1, borderColor: t.isDark ? t.border : '#ECEEF3', backgroundColor: t.surface, padding: spacing.md, ...(t.isDark ? {} : shadows.card) },
+  cardLabel: { ...typography.overline, fontSize: 10.5, letterSpacing: 0.8, color: t.textMuted, marginBottom: 10 },
+  nextRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
+  nextTitle: { ...typography.bodyMedium, fontSize: 16, color: t.textPrimary },
+  nextBadge: { alignSelf: 'flex-start' as const, borderRadius: radii.pill, paddingHorizontal: 10, paddingVertical: 3, marginTop: 6 },
+  nextBadgeText: { fontSize: 12, fontWeight: '700' as const },
+  facts: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 10, marginHorizontal: spacing.lg, marginTop: spacing.md },
+  sectionCard: { marginHorizontal: spacing.lg, marginTop: spacing.md, borderRadius: 22, borderWidth: 1, borderColor: t.isDark ? t.border : '#ECEEF3', backgroundColor: t.surface, padding: spacing.md, ...(t.isDark ? {} : shadows.card) },
+  emptyRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
   sectionHead: { flexDirection: 'row' as const, alignItems: 'baseline' as const, marginBottom: spacing.sm },
-  sectionTitle: { ...typography.subtitle, fontSize: 18, color: t.textPrimary, flex: 1 },
+  sectionTitle: { ...typography.subtitle, fontSize: 17, color: t.textPrimary, flex: 1 },
   sectionCount: { ...typography.caption, color: t.textMuted },
-  step: { flexDirection: 'row' as const, gap: spacing.md },
-  stepRail: { alignItems: 'center' as const, width: 24 },
-  stepDot: { width: 24, height: 24, borderRadius: 12, alignItems: 'center' as const, justifyContent: 'center' as const },
-  stepLine: { flex: 1, width: 2, backgroundColor: t.border, marginVertical: 2 },
-  stepBody: { flex: 1, paddingBottom: spacing.lg },
-  stepTop: { flexDirection: 'row' as const, alignItems: 'center' as const },
-  stepTitle: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
-  stepStatus: { ...typography.captionMedium, fontSize: 12.5 },
-  stepSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
-  stepTech: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, marginTop: 4 },
-  stepTechText: { ...typography.caption, color: t.textSecondary },
   photos: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: spacing.xs },
   photoWrap: { alignItems: 'center' as const },
   photoTag: { position: 'absolute' as const, left: 6, bottom: 6, paddingHorizontal: 7, paddingVertical: 2, borderRadius: radii.pill, backgroundColor: 'rgba(0,0,0,0.55)' },
@@ -100,14 +82,14 @@ const factory = (t: CrmTheme) => ({
   rowTitle: { ...typography.bodyMedium, color: t.textPrimary },
   rowSub: { ...typography.caption, color: t.textMuted, marginTop: 1 },
   emptyText: { ...typography.body, color: t.textMuted, paddingVertical: spacing.sm },
-  loading: { padding: spacing.lg, gap: spacing.md, alignItems: 'center' as const },
+  loading: { paddingTop: spacing.sm, gap: spacing.md },
   errorWrap: { padding: spacing.lg },
 });
 
 export function ClientJobDetailScreen() {
   const navigation = useNavigation<NavigationProp<ClientStackParamList>>();
   const { params } = useRoute<RouteProp<ClientStackParamList, 'ClientJobDetail'>>();
-  const { styles, theme } = useCrmStyles(factory);
+  const { styles } = useCrmStyles(factory);
   const { width } = useWindowDimensions();
   const [data, setData] = useState<ClientJobDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -115,6 +97,8 @@ export function ClientJobDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [viewer, setViewer] = useState<{ path: string; caption: string } | null>(null);
+  const [heroSize, setHeroSize] = useState<{ w: number; h: number } | null>(null);
+  const [helpSheet, setHelpSheet] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -143,14 +127,24 @@ export function ClientJobDetailScreen() {
 
   if (!data) {
     return (
-      <ClientPage title="Job" back>
+      <ClientPage title="Job details" back>
         {loading ? (
-          <View style={styles.loading}>
-            <CrmSkeleton width={72} height={72} radius={36} />
-            <CrmSkeleton width="60%" height={20} />
-            <CrmSkeleton height={120} radius={20} />
-            <CrmSkeleton height={200} radius={20} />
-          </View>
+          <SkeletonGroup style={styles.loading}>
+            <View style={{ marginHorizontal: spacing.lg }}>
+              <Bone height={180} radius={26} />
+            </View>
+            <View style={{ marginHorizontal: spacing.lg }}>
+              <Bone height={96} radius={22} />
+            </View>
+            <View style={[styles.facts, { marginTop: 0 }]}>
+              {[0, 1, 2, 3].map((i) => (
+                <Bone key={i} height={68} radius={18} style={{ width: '48%', flexGrow: 1 }} />
+              ))}
+            </View>
+            <View style={{ marginHorizontal: spacing.lg }}>
+              <Bone height={120} radius={22} />
+            </View>
+          </SkeletonGroup>
         ) : (
           <View style={styles.errorWrap}>
             <CrmErrorBanner message={error || 'Could not load this job'} onRetry={() => setReloadKey((n) => n + 1)} />
@@ -162,133 +156,131 @@ export function ClientJobDetailScreen() {
 
   const { job, visits, timeline } = data;
   const st = statusInfo(job.status);
-  const tone = TONES[STATUS_TONE[st.tone] || 'slate'];
-  const svc = serviceIcon(job.service_type);
-  const done = visits.filter((v) => v.status === 'COMPLETED').length;
-  const pct = visits.length ? Math.round((done / visits.length) * 100) : 0;
   const today = new Date(new Date().toDateString());
   const nextVisit = visits.find((v) => v.status === 'SCHEDULED' && new Date(v.scheduled_date) >= today);
   const photos = timeline.flatMap((e) => e.attachments.map((a) => ({ ...a, action: e.action })));
   const photoSize = Math.floor((width - spacing.lg * 2 - spacing.xs * 2) / 3);
-  const facts = [
-    { label: 'Start date', value: formatDate(job.start_date || job.created_at) },
-    { label: 'Due date', value: formatDate(job.due_date) },
-    { label: 'Next visit', value: nextVisit ? `${formatDate(nextVisit.scheduled_date, { day: 'numeric', month: 'short' })} · ${relativeDay(nextVisit.scheduled_date)}` : '—' },
-    { label: 'Completed', value: formatDate(job.completed_at) },
+  const title = job.sub_service || serviceLabel(job.service_type);
+  // A job is one visit: show that visit (the upcoming one, else the latest).
+  const visit = nextVisit || visits[visits.length - 1] || null;
+  const visitDone = visit?.status === 'COMPLETED';
+  const visitDate = visit ? (visitDone ? visit.completed_at || visit.scheduled_date : visit.scheduled_date) : null;
+  const visitWhen = visit ? (visitDone ? 'Completed' : relativeDay(visit.scheduled_date)) : '';
+  const visitTone = visitDone ? TONES.green : visitWhen === 'Today' ? TONES.green : TONES.blue;
+  // Service team: the supervisor (when the server sends one) and the technicians.
+  const techNames = Array.from(new Set(visits.flatMap((v) => v.technicians)));
+  const team: { key: string; name: string; role: 'Supervisor' | 'Technician' }[] = [
+    ...(data.team?.supervisor ? [{ key: 'sup', name: data.team.supervisor.name, role: 'Supervisor' as const }] : []),
+    ...techNames.map((n, i) => ({ key: `t${i}`, name: n, role: 'Technician' as const })),
   ];
+  const heroDot = st.tone === 'success' ? '#4ADE80' : st.tone === 'danger' ? '#F87171' : st.tone === 'warning' ? '#FBBF24' : '#93C5FD';
 
   return (
-    <ClientPage title={`Job #${job.code || job.id}`} back>
+    <ClientPage
+      title="Job details"
+      back
+      right={
+        <Pressable onPress={() => setHelpSheet(true)} style={({ pressed }) => [styles.flag, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Report an issue or call support">
+          <FlagGlyph size={20} />
+        </Pressable>
+      }
+    >
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={brandRefreshControl(refreshing, onRefresh)}
       >
         <RefreshBanner refreshing={refreshing} />
-        {/* Summary */}
-        <View style={styles.hero}>
-          <View style={[styles.heroIcon, { backgroundColor: TONES[svc.tone].bg }]}>
-            <svc.Icon size={32} color={TONES[svc.tone].fg} />
-          </View>
-          <Text style={styles.heroTitle}>{serviceLabel(job.service_type)}</Text>
-          {!!job.sub_service && <Text style={styles.heroSub}>{job.sub_service}</Text>}
-          <View style={[styles.statusPill, { backgroundColor: tone.bg }]}>
-            <View style={[styles.statusDot, { backgroundColor: tone.fg }]} />
-            <Text style={[styles.statusText, { color: tone.fg }]}>{st.label}</Text>
-          </View>
-        </View>
 
-        <View style={styles.outlet}>
-          <PinIcon size={20} color={theme.primary} />
-          <View style={styles.flex1}>
-            <Text style={styles.outletName}>{job.site_name || 'Outlet'}</Text>
-            {!!(job.site_address || job.address) && (
-              <Text style={styles.outletAddr} numberOfLines={2}>
-                {job.site_address || job.address}
-              </Text>
-            )}
-          </View>
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.progressRow}>
-            <Text style={styles.progressLabel}>
-              {done} of {visits.length} visit{visits.length === 1 ? '' : 's'} completed
-            </Text>
-            <Text style={styles.progressPct}>{pct}%</Text>
-          </View>
-          <View style={styles.track}>
-            <View style={[styles.fill, { width: `${pct}%` }]} />
-          </View>
-          <View style={styles.facts}>
-            {facts.map((f) => (
-              <View key={f.label} style={styles.fact}>
-                <Text style={styles.factLabel}>{f.label}</Text>
-                <Text style={styles.factValue}>{f.value}</Text>
+        {/* Hero: treatment, outlet, status */}
+        <View style={styles.hero} onLayout={(e) => setHeroSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
+          {!!heroSize && (
+            <Svg style={styles.heroBg} width={heroSize.w} height={heroSize.h} pointerEvents="none">
+              <Defs>
+                <LinearGradient id="jobHero" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0" stopColor="#2A3A78" stopOpacity="1" />
+                  <Stop offset="1" stopColor={BRAND_NAVY} stopOpacity="1" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width={heroSize.w} height={heroSize.h} fill="url(#jobHero)" />
+              <Circle cx={heroSize.w - 20} cy={10} r={90} fill="#FFFFFF" opacity={0.06} />
+              <Circle cx={18} cy={heroSize.h} r={48} fill={BRAND_RED} opacity={0.2} />
+            </Svg>
+          )}
+          <Text style={styles.heroTitle} numberOfLines={3}>
+            {title}
+          </Text>
+          {!!job.site_name && (
+            <View style={styles.heroOutlet}>
+              <View style={styles.heroPin}>
+                <PinMark size={17} />
               </View>
-            ))}
+              <Text style={styles.heroOutletText} numberOfLines={1}>
+                {job.site_name}
+              </Text>
+            </View>
+          )}
+          <View style={styles.heroPill}>
+            <View style={[styles.heroDot, { backgroundColor: heroDot }]} />
+            <Text style={styles.heroPillText}>{st.label}</Text>
           </View>
         </View>
 
-        <Pressable onPress={() => navigation.navigate('ClientNewComplaint', { siteId: job.site_id || undefined, jobId: job.id, jobLabel: `${serviceLabel(job.service_type)} · #${job.code || job.id}` })} style={({ pressed }) => [styles.issue, pressed && styles.pressed]} accessibilityRole="button">
-          <AlertTriangleIcon size={18} color={TONES.amber.fg} />
-          <Text style={styles.issueText}>Report an issue with this job</Text>
-        </Pressable>
-
-        <View style={styles.rule} />
-
-        {/* Visits */}
-        <View style={styles.section}>
-          <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>Visits</Text>
-            <Text style={styles.sectionCount}>{visits.length} total</Text>
-          </View>
-          {visits.length === 0 ? (
-            <Text style={styles.emptyText}>No visits planned yet.</Text>
-          ) : (
-            visits.map((v, i) => {
-              const vs = statusInfo(v.status);
-              const vt = TONES[STATUS_TONE[vs.tone] || 'slate'];
-              const last = i === visits.length - 1;
-              return (
-                <View key={v.id} style={styles.step}>
-                  <View style={styles.stepRail}>
-                    <View style={[styles.stepDot, { backgroundColor: vt.bg }]}>
-                      {v.status === 'COMPLETED' ? <CheckCircleIcon size={14} color={vt.fg} /> : <ClockIcon size={13} color={vt.fg} />}
+        {/* Visit + service team, one card */}
+        {(visit || team.length > 0) && (
+          <View style={styles.card}>
+            {visit && (
+              <>
+                <Text style={styles.cardLabel}>VISIT</Text>
+                <View style={styles.nextRow}>
+                  <CalendarTile date={visitDate} color={visitTone.fg} size={58} />
+                  <View style={styles.flex1}>
+                    <Text style={styles.nextTitle}>{formatDate(visitDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</Text>
+                    <View style={[styles.nextBadge, { backgroundColor: visitTone.bg }]}>
+                      <Text style={[styles.nextBadgeText, { color: visitTone.fg }]}>{visitWhen}</Text>
                     </View>
-                    {!last && <View style={styles.stepLine} />}
-                  </View>
-                  <View style={[styles.stepBody, last && { paddingBottom: 0 }]}>
-                    <View style={styles.stepTop}>
-                      <Text style={styles.stepTitle}>Visit {v.visit_number || i + 1}</Text>
-                      <Text style={[styles.stepStatus, { color: vt.fg }]}>{vs.label}</Text>
-                    </View>
-                    <Text style={styles.stepSub}>
-                      {v.status === 'COMPLETED' && v.completed_at
-                        ? `Completed ${formatDateTime(v.completed_at)}`
-                        : `${formatDate(v.scheduled_date)} · ${relativeDay(v.scheduled_date)}`}
-                    </Text>
-                    {v.technicians.length > 0 && (
-                      <View style={styles.stepTech}>
-                        <PersonIcon size={12} color={theme.textMuted} />
-                        <Text style={styles.stepTechText}>{v.technicians.join(', ')}</Text>
-                      </View>
-                    )}
                   </View>
                 </View>
-              );
-            })
-          )}
-        </View>
+              </>
+            )}
+            {team.length > 0 && (
+              <>
+                {visit && <View style={styles.cardRule} />}
+                <Text style={styles.cardLabel}>SERVICE TEAM</Text>
+                <View style={styles.teamGrid}>
+                  {team.map((m) => (
+                    <View key={m.key} style={styles.member}>
+                      <View>
+                        <View style={[styles.memberAvatar, { backgroundColor: avatarColor(m.name) }]}>
+                          <Text style={styles.memberInitials}>{initials(m.name)}</Text>
+                        </View>
+                        <View style={styles.memberBadge}>{m.role === 'Supervisor' ? <SupervisorBadge size={18} /> : <TechnicianBadge size={18} />}</View>
+                      </View>
+                      <View style={styles.flex1}>
+                        <Text style={styles.memberName} numberOfLines={1}>
+                          {m.name}
+                        </Text>
+                        <Text style={styles.memberRole}>{m.role}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+        )}
 
         {/* Photos */}
-        <View style={styles.section}>
+        <View style={styles.sectionCard}>
           <View style={styles.sectionHead}>
             <Text style={styles.sectionTitle}>Service photos</Text>
             <Text style={styles.sectionCount}>{photos.length}</Text>
           </View>
           {photos.length === 0 ? (
-            <Text style={styles.emptyText}>No photos shared for this job yet.</Text>
+            <View style={styles.emptyRow}>
+              <PhotosArt size={44} />
+              <Text style={[styles.emptyText, styles.flex1]}>Before and after photos appear here after each visit.</Text>
+            </View>
           ) : (
             <View style={styles.photos}>
               {photos.map((p) => {
@@ -313,7 +305,7 @@ export function ClientJobDetailScreen() {
         </View>
 
         {/* Updates */}
-        <View style={styles.section}>
+        <View style={styles.sectionCard}>
           <View style={styles.sectionHead}>
             <Text style={styles.sectionTitle}>Updates</Text>
             <Text style={styles.sectionCount}>Newest first</Text>
@@ -343,6 +335,35 @@ export function ClientJobDetailScreen() {
       </ScrollView>
 
       <PhotoViewer path={viewer?.path ?? null} caption={viewer?.caption} onClose={() => setViewer(null)} />
+      <ActionSheet
+        visible={helpSheet}
+        onClose={() => setHelpSheet(false)}
+        title="Need help with this job?"
+        actions={[
+          {
+            key: 'report',
+            label: 'Report an issue',
+            sub: 'Something not right? Tell us and we will fix it',
+            icon: <ComplaintArt size={30} />,
+            iconBg: 'transparent',
+            onPress: () => {
+              setHelpSheet(false);
+              navigation.navigate('ClientNewComplaint', { siteId: job.site_id || undefined, jobId: job.id, jobLabel: [serviceLabel(job.service_type), job.sub_service].filter(Boolean).join(' · ') });
+            },
+          },
+          {
+            key: 'support',
+            label: 'Call support',
+            sub: `Talk to BestServe · ${SUPPORT_CONTACT.phoneDisplay}`,
+            icon: <SupportArt size={30} />,
+            iconBg: 'transparent',
+            onPress: () => {
+              setHelpSheet(false);
+              Linking.openURL(`tel:${SUPPORT_CONTACT.phone}`);
+            },
+          },
+        ]}
+      />
     </ClientPage>
   );
 }
