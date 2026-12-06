@@ -76,6 +76,8 @@ const serviceRequestsRoutes = require("./src/routes/service-requests.routes");
 const billingRoutes = require("./src/routes/billing.routes");
 const billingPublicRoutes = require("./src/routes/billing.public.routes");
 const { startBillingDailyCron } = require("./src/jobs/billingDaily.cron");
+const tendersRoutes = require("./src/routes/tenders.routes");
+const { startTenderDeadlineCron } = require("./src/jobs/tenderDeadline.cron");
 const { startWorkTaskScheduler } = require("./src/utils/workTaskRecurrence");
 const { connectRedis } = require("./src/utils/redis");
 
@@ -173,6 +175,8 @@ app.use("/api/service-requests", serviceRequestsRoutes);
 // Invoice Generation (Billing): service plans, tracker, contracts, POs, bill run, invoices, share.
 app.use("/api/billing", billingRoutes);
 app.use("/api/public/billing", billingPublicRoutes); // shared invoice link (no login, token in the link)
+// Tenders (staff mobile app): tender person enters, PA works it, MD views (tenders* tables).
+app.use("/api/tenders", tendersRoutes);
 
 
 
@@ -197,6 +201,7 @@ const PORT = process.env.PORT || 3000;
     startAuditQueueCron();
     startFeedbackCron();
     startBillingDailyCron();
+    startTenderDeadlineCron();
     startWorkTaskScheduler(pool);
   } catch (err) {
     console.error('MySQL connection failed:', err.message);

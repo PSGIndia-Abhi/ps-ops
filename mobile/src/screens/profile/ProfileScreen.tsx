@@ -15,7 +15,7 @@ import {
   SettingsIcon,
 } from '../../components/icons';
 import { useAuth } from '../../auth/AuthContext';
-import { useUserRole, normalizeRole, roleLabel } from '../../auth/role';
+import { canSwitchToTenders, isTenderExecutiveRole, useUserRole, normalizeRole, roleLabel } from '../../auth/role';
 import { showRole } from '../../utils/roleDisplay';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
@@ -64,7 +64,8 @@ export function ProfileScreen() {
         </View>
       </View>
 
-      {!role && (
+      {/* Not for the Tender Executive, MD or PA: they have their apps (Tenders, Task Management...). */}
+      {!role && !isTenderExecutiveRole(user?.role) && !canSwitchToTenders(user?.role) && (
         <Banner
           variant="permission"
           message="Your role doesn't have a dedicated dashboard in the app yet. You can still view your profile and sign out below."

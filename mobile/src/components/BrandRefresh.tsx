@@ -70,6 +70,69 @@ export function RefreshBanner({ refreshing }: { refreshing: boolean }) {
   );
 }
 
+/**
+ * The same refresh loader as a floating round card over the screen (like Android's own refresh
+ * circle), so the content does not move. Put it outside the ScrollView, in a parent that fills
+ * the screen; `top` is where the card sits.
+ */
+export function RefreshOverlay({ refreshing, top = 96 }: { refreshing: boolean; top?: number }) {
+  const shown = useRef(new Animated.Value(refreshing ? 1 : 0)).current;
+  const openedAt = useRef(0);
+
+  useEffect(() => {
+    const animate = (to: number) =>
+      Animated.timing(shown, {
+        toValue: to,
+        duration: to ? 200 : 240,
+        easing: to ? Easing.out(Easing.back(1.6)) : Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    if (refreshing) {
+      openedAt.current = Date.now();
+      animate(1);
+      return;
+    }
+    const wait = Math.max(0, MIN_VISIBLE_MS - (Date.now() - openedAt.current));
+    const timer = setTimeout(() => animate(0), wait);
+    return () => clearTimeout(timer);
+  }, [shown, refreshing]);
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.overlay,
+        {
+          top,
+          opacity: shown,
+          transform: [
+            { translateY: shown.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) },
+            { scale: shown.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) },
+          ],
+        },
+      ]}
+    >
+      <BrandLoader size={34} />
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
   strip: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  overlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#1B2A4A',
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+    zIndex: 50,
+  },
 });
