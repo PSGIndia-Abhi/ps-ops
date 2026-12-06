@@ -8,7 +8,7 @@ import { httpClient } from '../../api/httpClient';
 import { HomeIcon, PhoneIcon } from '../../components/icons';
 import { formatINR } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { StatusBadge, type Tone } from '../../crm/ui/StatusBadge';
 import { fmtTimestamp } from '../../tasks/format';
 import { ScreenHeader } from '../../tasks/ui/parts';
@@ -16,6 +16,7 @@ import { Sheet } from '../../tasks/ui/sheets';
 import { SearchIcon } from '../../tasks/ui/taskIcons';
 import { radii, spacing, typography } from '../../theme';
 import { Card, useLoad } from '../ui';
+import { LeadListSkeleton } from '../skeletons';
 
 /**
  * Residential leads for the sales manager: the home-service leads the sales app and the website
@@ -226,7 +227,7 @@ export function ResidentialLeadsBody({ header, embedded = false }: { header?: Re
       <Chips options={PAYMENT_FILTERS} value={payment} onChange={setPayment} />
 
       {loading && !data ? (
-        [0, 1, 2, 3].map(i => <CrmSkeleton key={i} height={92} style={{ marginBottom: spacing.sm }} />)
+        <LeadListSkeleton count={4} />
       ) : (
         <>
           <View style={styles.summary}>

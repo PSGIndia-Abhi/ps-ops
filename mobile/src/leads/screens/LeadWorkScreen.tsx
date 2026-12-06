@@ -13,6 +13,7 @@ import {
   ClockIcon,
   CloseIcon,
   DocumentIcon,
+  EmailIcon,
   PersonIcon,
   PhoneIcon,
   PinIcon,
@@ -28,17 +29,18 @@ import { formatINR } from '../../crm/format';
 import { whatsappUrl } from '../../crm/leadHelpers';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { WhatsAppIcon } from '../../crm/ui/crmIcons';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton, NoticeBanner } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, NoticeBanner } from '../../crm/ui/CrmScreen';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime } from '../../tasks/format';
 import { formatDate, formatTime, isToday } from '../../utils/date';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
-import { actionLabel, isTerminal, leadActions, type LeadAction } from '../stage';
+import { actionLabel, isConvertedStage, isTerminal, leadActions, type LeadAction } from '../stage';
 import { TemperaturePicker, canSetTemperature } from '../Temperature';
 import type { LeadTemperature, PipelineLead, PipelineStage, TimelineEntry } from '../types';
 import { errorMessage, StageBadge, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { LeadPageSkeleton } from '../skeletons';
 
 const HISTORY_PREVIEW = 4;
 
@@ -355,6 +357,7 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   VISIT_COMPLETED: { title: 'Visit completed', tone: 'accent', icon: (c) => <PinIcon size={15} color={c} /> },
   FOLLOW_UP_SCHEDULED: { title: 'Follow-up set', tone: 'warning', icon: (c) => <ClockIcon size={15} color={c} /> },
   QUOTATION_SENT: { title: 'Quotation sent', tone: 'info', icon: (c) => <SendIcon size={14} color={c} /> },
+  QUOTATION_EMAILED: { title: 'Quotation emailed to client', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
   CONVERTED: { title: 'Converted to customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_CREATED: { title: 'Agreement created', tone: 'accent', icon: (c) => <DocumentIcon size={15} color={c} /> },
   CONTRACT_TYPE_SET: { title: 'One-time / AMC set', tone: 'success', icon: (c) => <TagIcon size={15} color={c} /> },
@@ -569,11 +572,7 @@ export function LeadWorkScreen() {
         <NoticeBanner message={notice} onDismiss={() => setNotice(null)} />
 
         {loading && !lead && (
-          <>
-            <CrmSkeleton height={190} radius={radii.xl} style={{ marginBottom: spacing.md }} />
-            <CrmSkeleton height={96} radius={radii.xl} style={{ marginBottom: spacing.md }} />
-            <CrmSkeleton height={200} radius={radii.xl} />
-          </>
+          <LeadPageSkeleton />
         )}
 
         {!loading && !lead && !error && <CrmEmptyState title="Lead not found" subtitle="It may have been removed, or you no longer have access to it." />}
@@ -631,10 +630,21 @@ export function LeadWorkScreen() {
                 </View>
               </View>
               <View style={styles.quoteRow}>
-                <View>
-                  <Text style={styles.quoteLabel}>Approximate quote</Text>
-                  <Text style={styles.quote}>{formatINR(lead.amount)}</Text>
-                </View>
+                {isConvertedStage(lead.stage) && lead.amount > 0 ? (
+                  <View>
+                    <Text style={styles.quoteLabel}>Deal value</Text>
+                    <Text style={styles.quote}>{formatINR(lead.amount)}</Text>
+                  </View>
+                ) : latestQuote && latestQuote.total > 0 ? (
+                  // Until the deal closes: what was quoted (the newest quotation still standing).
+                  <View>
+                    <Text style={styles.quoteLabel}>Quoted</Text>
+                    <Text style={styles.quote}>{formatINR(latestQuote.total)}</Text>
+                  </View>
+                ) : (
+                  // The pincode lives in Lead details > Details.
+                  <Text style={styles.quoteLabel}>Current stage</Text>
+                )}
                 <StageBadge stage={lead.stage} />
               </View>
               <View style={styles.progress}>

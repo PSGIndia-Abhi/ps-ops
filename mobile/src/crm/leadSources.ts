@@ -12,13 +12,49 @@ import { httpClient } from '../api/httpClient';
 let cache: string[] | null = null;
 let pending: Promise<string[]> | null = null;
 
+/** Which team a source belongs to: Field Sales, Inside Sales, or null (both). */
+export type SourceTeam = 'FIELD' | 'INSIDE';
+const TEAM_LABEL: Record<SourceTeam, string> = { FIELD: 'Field Sales', INSIDE: 'Inside Sales' };
+/** Each loaded source's team (name -> team; missing / null = both teams). */
+const teams = new Map<string, SourceTeam | null>();
+
+/** The team whose sources a Lead app persona is offered: null = every source (managers, MD, PA, admin). */
+export function sourceTeamForPersona(persona: string | null | undefined): SourceTeam | null {
+  return persona === 'sales' ? 'FIELD' : persona === 'telecaller' ? 'INSIDE' : null;
+}
+
+/**
+ * The sources a form offers, as the web does: a sales executive the Field Sales ones, a telecaller
+ * the Inside Sales ones (each plus those with no team); `team` null = all of them, Field Sales
+ * first, then Inside Sales, then the rest - labelled with their team when there are several.
+ */
+export function sourceOptionsFor(names: string[], team: SourceTeam | null): { value: string; label: string }[] {
+  const teamOf = (n: string) => teams.get(n) ?? null;
+  if (team) return names.filter(n => teamOf(n) === team || teamOf(n) === null).map(n => ({ value: n, label: n }));
+  const grouped = names.some(n => teamOf(n) !== null);
+  const order = (n: string) => (teamOf(n) === 'FIELD' ? 0 : teamOf(n) === 'INSIDE' ? 1 : 2);
+  return [...names]
+    .sort((a, b) => order(a) - order(b))
+    .map(n => {
+      const t = teamOf(n);
+      return { value: n, label: grouped && t ? `${n}  ·  ${TEAM_LABEL[t]}` : n };
+    });
+}
+
 export function loadLeadSources(force = false): Promise<string[]> {
   if (cache && !force) return Promise.resolve(cache);
   if (!pending) {
     pending = httpClient
-      .get<{ name: unknown }[]>('/api/crm/lead-sources')
+      .get<{ name: unknown; team?: unknown }[]>('/api/crm/lead-sources')
       .then(({ data }) => {
-        cache = (data || []).map(s => String(s.name)).filter(Boolean);
+        teams.clear();
+        cache = (data || [])
+          .map(s => {
+            const name = String(s.name ?? '');
+            teams.set(name, s.team === 'FIELD' || s.team === 'INSIDE' ? s.team : null);
+            return name;
+          })
+          .filter(Boolean);
         return cache;
       })
       .finally(() => {

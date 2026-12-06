@@ -30,6 +30,7 @@ const pushRoutes = require("./src/routes/push.routes");
 const rolesRoutes = require("./src/routes/roles.routes");
 const { startVisitMissedCron } = require("./src/jobs/visitMissed.cron");
 const { startInvoiceStatusCron } = require("./src/jobs/invoiceStatus.cron");
+const { startCollectionMonthEndCron } = require("./src/jobs/collectionMonthEnd.cron");
 const { startShiftAutoEndCron } = require("./src/jobs/shiftAutoEnd.cron");
 const { startPaymentReminderCron } = require("./src/jobs/paymentReminder.cron");
 const { startLeadReminderCron } = require("./src/jobs/leadReminder.cron");
@@ -41,6 +42,7 @@ const shiftRoutes = require("./src/routes/shifts.routes");
 const invoicesRoutes = require("./src/routes/invoices.routes");
 const paymentsRoutes = require("./src/routes/payments.routes");
 const auditRoutes = require("./src/routes/audit.routes");
+const reportsRoutes = require("./src/routes/reports.routes");
 const tasksRoutes = require("./src/routes/tasks.routes");
 const designationsRoutes = require("./src/routes/designations.routes");
 const orgUnitsRoutes = require("./src/routes/org-units.routes");
@@ -121,6 +123,12 @@ app.use(express.json());
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/visits", visitRoutes);
 app.use("/api/reports", require("./src/routes/technician-reports.routes"));
+app.use("/api/reports", require("./src/routes/coordinator-reports.routes"));
+app.use("/api/reports", require("./src/routes/feedback-reports.routes"));
+app.use("/api/reports", require("./src/routes/sales-reports.routes"));
+app.use("/api/reports", require("./src/routes/accounts-reports.routes"));
+app.use("/api/reports", require("./src/routes/brigade-reports.routes")); // Reports > Brigade (admin)
+app.use("/api/reports", require("./src/routes/supervisor-reports.routes")); // Reports > Supervisor (admin, MD)
 app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/notifications", notificationsRoutes);
@@ -132,6 +140,8 @@ app.use("/api/shifts", shiftRoutes);
 app.use("/api/invoices", invoicesRoutes);
 app.use("/api/payments", paymentsRoutes);
 app.use("/api/audit-logs", auditRoutes);
+// Accountant Panel > Reports (Collection Report, monthly collection targets).
+app.use("/api/reports", reportsRoutes);
 app.use("/api/tasks", tasksRoutes);
 app.use("/api/designations", designationsRoutes);
 app.use("/api/org-units", orgUnitsRoutes);
@@ -152,6 +162,8 @@ app.use("/api/crm", crmLeadMobileRoutes);
 app.use("/api/crm", crmLeadWorkspaceRoutes);
 app.use("/api/crm", crmQuoteMasterRoutes);
 app.use("/api/public", crmPublicRoutes);
+// Images inside the quotation email (utils/quotationEmail.js): public, so the client's mail app can load them.
+app.use("/api/public/email-assets", express.static(require("path").join(__dirname, "assets", "email"), { maxAge: "7d", index: false }));
 // Generic Task Management module -- separate from /api/tasks (Accountant module).
 app.use("/api/work-tasks", workTasksRoutes);
 app.use("/api/employee-feedback", employeeFeedbackRoutes);
@@ -191,6 +203,7 @@ const PORT = process.env.PORT || 3000;
     startRecurringScheduler(pool);
     startVisitMissedCron();
     startInvoiceStatusCron();
+    startCollectionMonthEndCron(); // Collection Report month-end snapshot (1st of the month; catch-up at start)
     startShiftAutoEndCron();
     startPaymentReminderCron();
     startLeadReminderCron();

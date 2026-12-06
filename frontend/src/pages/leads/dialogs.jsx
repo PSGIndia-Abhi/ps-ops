@@ -15,7 +15,7 @@ import {
   getOpenMeeting,
   loadWorkspace,
   lossReasons,
-  providerSources,
+  sourceGroupsFor,
   request,
   rescheduleMeeting,
   salesTeam,
@@ -80,8 +80,54 @@ function Choice({ name, value, onChange, options }) {
 
 /* ------------------------------------------------------------ lead form */
 
+/** What is wrong with a pincode, or "" when it is fine (6 digits, not starting with 0). */
+const pincodeProblem = (pin) => (!pin ? "Enter the pincode." : /^[1-9]\d{5}$/.test(pin) ? "" : "A pincode has 6 digits.");
+
+/** A 6-digit pincode written in an address ("... Bengaluru, Karnataka 560001, India"), or "". */
+const pinIn = (text) => (String(text || "").match(/(?:^|\D)([1-9]\d{5})(?!\d)/) || [])[1] || "";
+
+/**
+ * The pincode fills in from the address: from the place picked on Google, or a 6-digit pincode
+ * written in the address. It always stays editable. A pincode typed by hand is never overwritten
+ * when the address has none. `setPin(value)` sets the form's pincode.
+ * -> { auto, fromAddress(text, postalCode), edited(), reset() } - `auto`: it came from the address.
+ */
+function usePincodeFromAddress(initialAddress, initialPin, setPin) {
+  const [auto, setAuto] = useState(() => !!initialPin && pinIn(initialAddress) === initialPin);
+  const fromAddress = (text, postalCode) => {
+    const pin = /^[1-9]\d{5}$/.test(postalCode || "") ? postalCode : pinIn(text);
+    if (pin) {
+      setPin(pin);
+      setAuto(true);
+    } else if (auto) {
+      // The address it came from was changed and has none now: clear it to be typed in.
+      setPin("");
+      setAuto(false);
+    }
+  };
+  return { auto, fromAddress, edited: () => setAuto(false), reset: () => setAuto(false) };
+}
+
+function PincodeField({ value, auto, error, onChange, onEdited }) {
+  return (
+    <Field label="Pincode" required error={error} hint={auto ? "Taken from the address - change it if needed." : "Fills in from the address - or type it in."}>
+      <input
+        className={`lm-input${error ? " bad" : ""}`}
+        value={value}
+        onChange={(e) => {
+          onEdited?.();
+          onChange(e);
+        }}
+        inputMode="numeric"
+        placeholder="6-digit pincode"
+        maxLength={6}
+      />
+    </Field>
+  );
+}
+
 const BLANK_LEAD = {
-  company: "", contact: "", phone: "", altPhone: "", email: "", address: "", area: "", source: "", quote: "", requirement: "",
+  company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
   industry: "", services: [],
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
@@ -205,15 +251,25 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const set = (key) => (e) => {
-    const value = key === "phone" || key === "altPhone" ? digits(e.target.value) : key === "quote" || key === "competitorAmount" ? e.target.value.replace(/\D/g, "").slice(0, 9) : e.target.value;
+    const value =
+      key === "phone" || key === "altPhone"
+        ? digits(e.target.value)
+        : key === "pincode"
+          ? e.target.value.replace(/\D/g, "").slice(0, 6)
+          : key === "competitorAmount"
+            ? e.target.value.replace(/\D/g, "").slice(0, 9)
+            : e.target.value;
     setValues((v) => ({ ...v, [key]: value }));
     setErrors((er) => ({ ...er, [key]: "" }));
   };
+  const pin = usePincodeFromAddress("", "", (p) => set("pincode")({ target: { value: p } }));
 
   const duplicates = useMemo(() => findDuplicates(values), [values]);
-  // Everyone picks from the lead source master; staff fall back to the fixed codes if it could not be read.
-  const master = providerSources().map((name) => ({ value: name, label: name }));
-  const sources = master.length > 0 || viewer.persona === "lead_provider" ? master : FORM_SOURCES;
+  // Everyone picks from the lead source master, by team: a sales executive gets the Field Sales
+  // sources, a telecaller the Inside Sales ones, the managers all of them. Staff fall back to the
+  // fixed codes if the master could not be read.
+  const groups = sourceGroupsFor(viewer.persona);
+  const sources = groups.length > 0 || viewer.persona === "lead_provider" ? null : FORM_SOURCES;
 
   function validate() {
     const found = {};
@@ -223,10 +279,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     if (values.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) found.email = "That email looks incomplete.";
     if (!values.address.trim()) found.address = "Enter the address.";
+    if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     if (!values.source) found.source = "Choose the source of this lead.";
-    // The quote must be more than 0.
-    if (!(Number(values.quote) > 0)) found.quote = "Enter the approximate quote (more than 0).";
-    if (values.requirement.trim().length < 5) found.requirement = "Describe what the customer needs.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     setErrors(found);
     return Object.keys(found).length === 0;
@@ -248,6 +302,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       );
       toast(`Lead ${lead.number} submitted`);
       setValues({ ...BLANK_LEAD, source: fixedSource || "" });
+      pin.reset();
       setLeadDate(today);
       onSaved?.(lead);
     } catch (err) {
@@ -291,19 +346,45 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           {/* Google suggestions while typing; a picked place fills in its full address. Typed text is kept as it is too. */}
           <PlacesSearchInput
             value={values.address}
-            onInput={(text) => set("address")({ target: { value: text } })}
-            onSelect={(place) => set("address")({ target: { value: place.address.slice(0, 255) } })}
+            onInput={(text) => {
+              set("address")({ target: { value: text } });
+              pin.fromAddress(text);
+            }}
+            onSelect={(place) => {
+              set("address")({ target: { value: place.address.slice(0, 255) } });
+              pin.fromAddress(place.address, place.postalCode);
+            }}
             inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
           />
         </Field>
+        <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
         <Field label="Source of Lead" required error={errors.source}>
           <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
             <option value="">Select source</option>
-            {sources.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
+            {sources
+              ? sources.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))
+              : groups.map((g) =>
+                  // One group needs no heading; several are shown as Field Sales / Inside Sales / Other.
+                  groups.length > 1 && g.label ? (
+                    <optgroup key={g.team || "none"} label={g.label}>
+                      {g.names.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : (
+                    g.names.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))
+                  ),
+                )}
           </select>
         </Field>
         {viewer.persona !== "lead_provider" && <IndustryServiceFields values={values} setValues={setValues} />}
@@ -326,11 +407,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             <input className={cls("leadDate")} type="date" value={leadDate} max={today} onChange={(e) => setLeadDate(e.target.value)} />
           </Field>
         )}
-        <Field label="Approximate Quote (₹)" required error={errors.quote}>
-          <input className={cls("quote")} value={values.quote} onChange={set("quote")} inputMode="numeric" placeholder="0" />
-        </Field>
-        <Field label="Requirement / Description" required error={errors.requirement} wide>
-          <textarea className={`lm-textarea${errors.requirement ? " bad" : ""}`} value={values.requirement} onChange={set("requirement")} placeholder="e.g. Need pest control contract for factory and warehouse." />
+        <Field label="Requirement / Description" error={errors.requirement} wide>
+          <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional - e.g. Need pest control contract for factory and warehouse." />
         </Field>
         {viewer.persona !== "lead_provider" && <CompetitorFields values={values} set={set} />}
       </div>
@@ -786,7 +864,8 @@ export function EditLeadModal({ lead, onClose }) {
     altPhone: lead.altPhone,
     email: lead.email,
     address: lead.address,
-    quote: lead.quote !== null && lead.quote !== undefined && Number.isFinite(Number(lead.quote)) ? String(Math.round(lead.quote)) : "",
+    // An older lead without one takes the pincode written in its address, if there is one.
+    pincode: lead.pincode || pinIn(lead.address),
     requirement: lead.requirement,
     competitorName: lead.competitorName || "",
     competitorAmount: lead.competitorAmount || "",
@@ -798,10 +877,18 @@ export function EditLeadModal({ lead, onClose }) {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const set = (key) => (e) => {
-    const value = key === "phone" || key === "altPhone" ? digits(e.target.value) : key === "quote" || key === "competitorAmount" ? e.target.value.replace(/\D/g, "").slice(0, 8) : e.target.value;
+    const value =
+      key === "phone" || key === "altPhone"
+        ? digits(e.target.value)
+        : key === "pincode"
+          ? e.target.value.replace(/\D/g, "").slice(0, 6)
+          : key === "competitorAmount"
+            ? e.target.value.replace(/\D/g, "").slice(0, 8)
+            : e.target.value;
     setValues((v) => ({ ...v, [key]: value }));
     setErrors((er) => ({ ...er, [key]: "" }));
   };
+  const pin = usePincodeFromAddress(lead.address, lead.pincode || pinIn(lead.address), (p) => set("pincode")({ target: { value: p } }));
 
   function validate() {
     const found = {};
@@ -811,9 +898,7 @@ export function EditLeadModal({ lead, onClose }) {
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     if (values.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) found.email = "That email looks incomplete.";
     if (!values.address.trim()) found.address = "Enter the address.";
-    // The quote must be more than 0.
-    if (!(Number(values.quote) > 0)) found.quote = "Enter the approximate quote (more than 0).";
-    if (values.requirement.trim().length < 5) found.requirement = "Describe what the customer needs.";
+    if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     setErrors(found);
     return Object.keys(found).length === 0;
   }
@@ -866,15 +951,21 @@ export function EditLeadModal({ lead, onClose }) {
         <Field label="Email" error={errors.email}>
           <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="Optional" maxLength={150} />
         </Field>
-        <Field label="Approximate Quote (₹)" required error={errors.quote}>
-          <input className={cls("quote")} value={values.quote} onChange={set("quote")} inputMode="numeric" />
-        </Field>
+        <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
         <Field label="Address" required error={errors.address} wide>
-          <input className={cls("address")} value={values.address} onChange={set("address")} maxLength={255} />
+          <input
+            className={cls("address")}
+            value={values.address}
+            onChange={(e) => {
+              set("address")(e);
+              pin.fromAddress(e.target.value);
+            }}
+            maxLength={255}
+          />
         </Field>
         <IndustryServiceFields values={values} setValues={setValues} />
-        <Field label="Requirement / Description" required error={errors.requirement} wide>
-          <textarea className={`lm-textarea${errors.requirement ? " bad" : ""}`} value={values.requirement} onChange={set("requirement")} />
+        <Field label="Requirement / Description" wide>
+          <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional" />
         </Field>
         <CompetitorFields values={values} set={set} />
       </div>

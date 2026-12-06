@@ -306,7 +306,7 @@ function TelecallerHome() {
                   <div className="lm-slot-main">
                     <strong>{l.company}</strong>
                     <small>
-                      {l.contact} · <FiMapPin /> {l.area} · {compactMoney(l.quote)}
+                      {l.contact} · <FiMapPin /> {l.area}
                     </small>
                   </div>
                   <Button size="sm" icon={<FiCalendar />} onClick={() => setScheduling(l)}>
@@ -486,7 +486,6 @@ function SalesHome() {
                       <FiMapPin /> {l.area} · {l.contact}
                     </small>
                   </div>
-                  <Badge tone="violet">{compactMoney(l.quote)}</Badge>
                 </button>
               ))}
             </div>

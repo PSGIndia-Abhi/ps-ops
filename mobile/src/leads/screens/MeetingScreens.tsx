@@ -18,7 +18,7 @@ import {
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { Option } from '../../crm/types';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton, NoticeBanner } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, NoticeBanner } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { StatusBadge, type Tone } from '../../crm/ui/StatusBadge';
@@ -32,6 +32,7 @@ import { PlaceLine } from '../PlaceLine';
 import { VISIT_OUTCOMES, visitOutcomeText, type VisitNext } from '../stage';
 import type { Coords, Meeting, PipelineLead } from '../types';
 import { errorMessage, MEETING_STATUS_META, MeetingRow, meetingWhen, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { BlockSkeleton, RowListSkeleton } from '../skeletons';
 
 type Nav = NativeStackNavigationProp<LeadStackParamList>;
 
@@ -242,7 +243,7 @@ export function MeetingsScreen({ embedded = false }: { embedded?: boolean } = {}
         ListHeaderComponent={<CrmErrorBanner message={error} onRetry={reload} />}
         ListEmptyComponent={
           loading ? (
-            <CrmSkeleton height={110} radius={radii.lg} />
+            <RowListSkeleton count={4} />
           ) : error ? undefined : (
             <CrmEmptyState
               title={tab === 'today' ? 'No meetings today' : 'No upcoming meetings'}
@@ -434,9 +435,9 @@ export function MeetingScreen() {
 
         {loading && !meeting && (
           <>
-            <CrmSkeleton height={170} radius={radii.xl} />
+            <BlockSkeleton height={170} radius={radii.xl} />
             <View style={styles.gap} />
-            <CrmSkeleton height={110} radius={radii.xl} />
+            <BlockSkeleton height={110} radius={radii.xl} />
           </>
         )}
 

@@ -6,13 +6,15 @@ import Svg, { Path } from 'react-native-svg';
 import { GlossyBadge } from '../../components/GlossyBadge';
 import { CheckCircleIcon, DocumentIcon, EyeIcon, UploadIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
-import { savedAgreementPdf, saveToDownloads } from '../quotation';
+import { openPdf, savedAgreementPdf, saveToDownloads } from '../quotation';
 import { QuotationPdfDialog } from '../QuotationDialogs';
 import { errorMessage, useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { DocListSkeleton } from '../skeletons';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
 
 // A customer's service agreements (sales managers only), in two parts so they are never confused:
 //  - FINAL AGREEMENT: the one uploaded signed copy (tagged Latest) - download it, or upload / replace it;
@@ -56,8 +58,11 @@ export function LeadAgreementsScreen() {
     setMessage(null);
     setDownloading(doc.key);
     try {
-      await saveToDownloads(await savedAgreementPdf(leadId, doc.agreementId, doc.fileName, doc.signed));
+      const path = await savedAgreementPdf(leadId, doc.agreementId, doc.fileName, doc.signed);
+      await saveToDownloads(path);
       setDownloaded((d) => ({ ...d, [doc.key]: true }));
+      // Saved: open it straight away (a phone without a PDF viewer keeps the saved copy).
+      await openPdf(path).catch(() => setMessage('Saved to Downloads. No app on this phone can open PDF files.'));
     } catch (err) {
       setMessage(errorMessage(err, 'Could not save the PDF to Downloads.'));
     } finally {
@@ -122,10 +127,7 @@ export function LeadAgreementsScreen() {
         <CrmErrorBanner message={error} onRetry={reload} />
 
         {loading && !data ? (
-          <>
-            <CrmSkeleton height={110} radius={18} />
-            <CrmSkeleton height={110} radius={18} />
-          </>
+          <DocListSkeleton count={2} />
         ) : list.length === 0 ? (
           <CrmEmptyState
             title="No agreements yet"
@@ -209,6 +211,8 @@ export function LeadAgreementsScreen() {
           </>
         )}
       </CrmScreen>
+
+      <BrandLoaderOverlay visible={!!downloading || uploading} message={uploading ? 'Uploading the signed copy' : 'Preparing the PDF'} />
 
       {pdf && (
         <QuotationPdfDialog

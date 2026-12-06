@@ -1,11 +1,12 @@
-// Hot / Warm / Cold - how interested the customer is. Separate from the lead's stage.
-// Set by the people who own leads (sales executive on their own leads; sales manager, MD, PA and
-// admin on any). Optional. Every change lands on the lead's Activities tab.
-// Same design as the Android app: three compact cards, a "What's this" popup, a small "Saved".
+// Hot / Warm / Cold - picked by hand by the people who own leads, then it cools by itself while the
+// lead is not converted (the server works it out), counted from when it was marked: Hot days 0-4,
+// Warm days 4-10, Cold after 10 days.
+// Picking again starts the count again. Closed leads (converted, lost, not genuine) show none.
+// Also here: the "Send quotation" flag on a Hot lead that has no quotation yet.
 import { useEffect, useRef, useState } from "react";
-import { FiCheck, FiCheckCircle, FiHelpCircle, FiSun, FiX } from "react-icons/fi";
-import { dateTime } from "./format";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, setLeadTemperature } from "./leadsApi";
+import { FiCheck, FiCheckCircle, FiFileText, FiHelpCircle, FiSun, FiX } from "react-icons/fi";
+import { dayLabel } from "./format";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, setLeadTemperature } from "./leadsApi";
 import { useToast } from "./hooks";
 
 const Flame = () => (
@@ -22,10 +23,12 @@ const Snow = () => (
 const ICON = { HOT: <Flame />, WARM: <FiSun />, COLD: <Snow /> };
 
 const MEANING = {
-  HOT: { title: "Ready to take the service", text: "Wants to start soon, asked for the quotation or the price is agreed.", next: "Call again tomorrow" },
-  WARM: { title: "Interested, not yet ready", text: "Likes the service but is comparing prices or asked to call back later.", next: "Call again in 3-7 days" },
-  COLD: { title: "Not interested right now", text: "Not needed now, no response, or only asking for prices.", next: "Call again in a month" },
+  HOT: { title: "Convert within 4 days", text: "Ready to take the service: wants to start soon, asked for the quotation or the price is agreed.", next: "Days 0 - 4 · then turns Warm" },
+  WARM: { title: "Convert in 4 to 10 days", text: "Interested, not yet ready: comparing prices or asked to call back later.", next: "Days 4 - 10 · then turns Cold" },
+  COLD: { title: "After 10 days", text: "Not interested right now: not needed now, no response, or only asking for prices.", next: "After 10 days · stays Cold" },
 };
+
+const day = (ymd) => dayLabel(`${ymd}T12:00:00`);
 
 /** The small coloured tag on a lead row. Nothing when not set. */
 export function TemperatureChip({ value }) {
@@ -38,7 +41,18 @@ export function TemperatureChip({ value }) {
   );
 }
 
-/** "What's this" popup: what Hot, Warm and Cold mean. */
+/** "Send quotation" tag for a Hot lead with no quotation yet. Nothing otherwise. */
+export function NeedsQuotationChip({ lead }) {
+  if (!needsQuotation(lead)) return null;
+  return (
+    <span className="lm-temp-chip hot" title="Hot lead with no quotation yet - send the quotation">
+      <FiFileText />
+      Send quotation
+    </span>
+  );
+}
+
+/** "What's this" popup: what Hot, Warm and Cold mean, and how they cool. */
 function TemperatureHelp({ onClose }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -54,7 +68,7 @@ function TemperatureHelp({ onClose }) {
           </button>
           <small>CUSTOMER INTEREST</small>
           <h3>Hot, Warm or Cold?</h3>
-          <p>Mark how ready the customer is to take the service after you talk to them.</p>
+          <p>Mark how ready the customer is. If the lead is not converted, it changes by itself, counted from the day it was marked: Hot days 0 - 4, Warm days 4 - 10, Cold after 10 days.</p>
         </div>
         <div className="lm-temp-help-body">
           {TEMPERATURE_KEYS.map((k) => (
@@ -69,7 +83,7 @@ function TemperatureHelp({ onClose }) {
             </div>
           ))}
         </div>
-        <p className="lm-temp-help-note">Optional - change it any time. Click the selected one again to clear it.</p>
+        <p className="lm-temp-help-note">Marking it again starts the days again. Not interested: mark the lead as lost and it is closed.</p>
         <button type="button" className="lm-temp-help-ok" onClick={onClose}>
           Got it
         </button>
@@ -78,9 +92,22 @@ function TemperatureHelp({ onClose }) {
   );
 }
 
+/** The line under the cards: when it was marked, and when it cools next. */
+function statusLine(lead) {
+  const current = lead.temperature;
+  if (!current) return "";
+  const picked = lead.temperaturePicked;
+  const on = lead.temperatureAt ? day(lead.temperatureAt.slice(0, 10)) : "";
+  const by = lead.temperatureBy ? ` by ${lead.temperatureBy}` : "";
+  const parts = [];
+  parts.push(picked && picked !== current ? `Marked ${TEMPERATURE_LABEL[picked]}${by}${on ? ` on ${on}` : ""}, not converted - now ${TEMPERATURE_LABEL[current]}` : `${TEMPERATURE_LABEL[current]} since ${on || "-"}${by}`);
+  if (lead.temperatureChangesOn) parts.push(`turns ${current === "HOT" ? "Warm" : "Cold"} on ${day(lead.temperatureChangesOn)} if not converted`);
+  return parts.join(" · ");
+}
+
 /**
- * The three cards on the lead page, with who set it last. Read-only (just the current one) for
- * someone who may not change it; hidden entirely when it is not set and cannot be set.
+ * The three cards on the lead page. Clicking one marks it (and starts its days again); someone who
+ * may not set it only sees the current one. Hidden on closed leads.
  */
 export function TemperaturePicker({ lead, canSet }) {
   const toast = useToast();
@@ -89,15 +116,15 @@ export function TemperaturePicker({ lead, canSet }) {
   const [help, setHelp] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
+  if (["WON", "LOST", "NOT_GENUINE"].includes(lead.stage)) return null;
   const current = lead.temperature;
   if (!canSet && !current) return null;
 
-  const pick = async (key) => {
-    const next = key === current ? null : key; // clicking the chosen one again clears it
-    setSaving(key);
+  const save = async (key) => {
+    setSaving(key || "clear");
     setSaved(false);
     try {
-      await setLeadTemperature(lead.id, next);
+      await setLeadTemperature(lead.id, key);
       setSaved(true);
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setSaved(false), 2200);
@@ -108,7 +135,7 @@ export function TemperaturePicker({ lead, canSet }) {
     }
   };
 
-  const setBy = current && lead.temperatureBy ? `Set by ${lead.temperatureBy}${lead.temperatureAt ? ` · ${dateTime(lead.temperatureAt.replace(" ", "T"))}` : ""}` : canSet ? "Not marked yet" : "";
+  const line = statusLine(lead);
 
   return (
     <div className="lm-temp">
@@ -127,10 +154,10 @@ export function TemperaturePicker({ lead, canSet }) {
               type="button"
               role="radio"
               aria-checked={on}
-              className={`lm-temp-btn ${key.toLowerCase()}${on ? " on" : ""}${saving && saving !== key ? " dim" : ""}`}
-              disabled={!canSet || !!saving}
-              onClick={() => pick(key)}
-              title={canSet ? (on ? "Click again to clear" : `Mark ${TEMPERATURE_LABEL[key]}`) : undefined}
+              className={`lm-temp-btn ${key.toLowerCase()}${on ? " on" : ""}${saving && saving !== key ? " dim" : ""}${canSet ? "" : " static"}`}
+              disabled={!!saving}
+              onClick={canSet ? () => save(key) : undefined}
+              title={canSet ? (on ? `Mark ${TEMPERATURE_LABEL[key]} again - starts the days again` : `Mark ${TEMPERATURE_LABEL[key]}`) : undefined}
             >
               <span className="lm-temp-ico">{saving === key ? <span className="lm-temp-spin" /> : ICON[key]}</span>
               <span className="lm-temp-name">{TEMPERATURE_LABEL[key]}</span>
@@ -140,9 +167,22 @@ export function TemperaturePicker({ lead, canSet }) {
         })}
       </div>
       <div className="lm-temp-foot">
-        <small>{setBy}</small>
-        <span className={`lm-temp-saved${saved ? " show" : ""}`} aria-live="polite">
-          <FiCheckCircle /> Saved
+        <small>
+          {line || (canSet ? "Not marked yet" : "")}
+          {canSet && current && (
+            <>
+              {" · "}
+              <button type="button" className="lm-link" onClick={() => save(null)} disabled={!!saving} style={{ border: 0, background: "none", padding: 0, color: "var(--lm-primary)", cursor: "pointer", font: "inherit" }}>
+                Clear
+              </button>
+            </>
+          )}
+        </small>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <NeedsQuotationChip lead={lead} />
+          <span className={`lm-temp-saved${saved ? " show" : ""}`} aria-live="polite">
+            <FiCheckCircle /> Saved
+          </span>
         </span>
       </div>
       {help && <TemperatureHelp onClose={() => setHelp(false)} />}

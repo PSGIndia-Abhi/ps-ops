@@ -2,21 +2,20 @@ import React, { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ChevronRightIcon, DocumentIcon } from '../../components/icons';
+import { ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
-import { useAuth } from '../../auth/AuthContext';
 import * as api from '../api';
-import { proposalEmail } from '../proposalEmail';
 import type { LeadStackParamList } from '../navigation';
-import { getQuotationContent, savedQuotationPdf } from '../quotation';
+import { getQuotationContent, savedQuotationPdf, sendQuotationEmail } from '../quotation';
 import { quotationWordFile } from '../quotationWord';
 import { QuotationPdfDialog } from '../QuotationDialogs';
 import { actionLabel, isConvertedStage, isTerminal } from '../stage';
 import type { Quotation } from '../types';
 import { useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { DocListSkeleton } from '../skeletons';
 
 // A lead's quotations on their own page (opened from Manage lead): newest first, the latest one
 // that still stands tagged LATEST, cancelled ones greyed. A tap opens the PDF card - Share, Open,
@@ -26,7 +25,6 @@ export function LeadQuotationsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
   const { leadId, name } = useRoute<RouteProp<LeadStackParamList, 'LeadQuotations'>>().params;
   const { myId, persona } = useMe();
-  const { user } = useAuth();
   const { styles, theme } = useCrmStyles(factory);
   const loader = useCallback(async () => {
     const [lead, quotations] = await Promise.all([api.getLead(leadId), api.getQuotations(leadId)]);
@@ -53,10 +51,7 @@ export function LeadQuotationsScreen() {
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
         {loading && !data ? (
-          <>
-            <CrmSkeleton height={130} radius={18} />
-            <CrmSkeleton height={130} radius={18} />
-          </>
+          <DocListSkeleton count={3} />
         ) : list.length === 0 ? (
           <CrmEmptyState title="No quotations yet" subtitle="Create one from Manage lead - Next step." icon={<DocumentIcon size={30} color={theme.textMuted} />} />
         ) : (
@@ -99,6 +94,14 @@ export function LeadQuotationsScreen() {
                       <Text style={styles.qSub} numberOfLines={2}>
                         {[q.number, q.sentAt ? formatLeadWhen(q.sentAt) : ''].filter(Boolean).join('  ·  ')}
                       </Text>
+                      {!!q.emailedAt && (
+                        <View style={styles.qEmailed}>
+                          <EmailIcon size={13} color={theme.successText} />
+                          <Text style={styles.qEmailedText} numberOfLines={1}>
+                            {`Emailed ${formatLeadWhen(q.emailedAt)}${q.emailedBy ? ` · ${q.emailedBy}` : ''}`}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                     {q.hasPdf && <ChevronRightIcon size={18} color={theme.textMuted} />}
                   </View>
@@ -125,7 +128,9 @@ export function LeadQuotationsScreen() {
       {pdfFor && lead && (
         <QuotationPdfDialog
           name={pdfFor.clientName || lead.companyName || ''}
-          email={proposalEmail(lead, user)}
+          sendEmail={pdfFor.status !== 'CANCELLED' ? () => sendQuotationEmail(leadId, pdfFor.id) : undefined}
+          emailed={pdfFor.emailedAt ? `Emailed ${formatLeadWhen(pdfFor.emailedAt)}${pdfFor.emailedBy ? ` · ${pdfFor.emailedBy}` : ''}` : undefined}
+          onEmailed={refresh}
           getFile={() => savedQuotationPdf(leadId, pdfFor.id, pdfFor.fileName)}
           onOpened={() => setPdfFor(null)}
           onClose={() => setPdfFor(null)}
@@ -179,6 +184,8 @@ const factory = (t: CrmTheme) => ({
   qTitleBox: { flex: 1, paddingRight: spacing.lg },
   qTitle: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
   qSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
+  qEmailed: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, marginTop: 4 },
+  qEmailedText: { ...typography.captionMedium, color: t.successText, flexShrink: 1 },
   qBottom: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,

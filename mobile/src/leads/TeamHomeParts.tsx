@@ -3,7 +3,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { ChevronRightIcon, PinIcon } from '../components/icons';
 import { formatINR } from '../crm/format';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
-import { CrmSkeleton } from '../crm/ui/CrmScreen';
+import { } from '../crm/ui/CrmScreen';
 import { StarIcon } from '../crm/ui/crmIcons';
 import { initials } from '../tasks/format';
 import { TONE_GRADIENT } from '../tasks/theme';
@@ -15,6 +15,7 @@ import { targetPercent } from './TargetCard';
 import { monthLabel, ProgressRing } from './TeamReportParts';
 import { personTone } from './ui';
 import { showRole } from '../utils/roleDisplay';
+import { BlockSkeleton } from './skeletons';
 
 /**
  * The sales manager's Home, built from the Team performance page (ReportScreens.tsx): one compact
@@ -262,7 +263,7 @@ export function MyPulseCard({
 }
 
 export function TeamPulseSkeleton() {
-  return <CrmSkeleton height={168} radius={22} />;
+  return <BlockSkeleton height={168} radius={22} />;
 }
 
 // ---------------------------------------------------------------------------- people

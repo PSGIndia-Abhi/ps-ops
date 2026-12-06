@@ -7,7 +7,7 @@ import { AlertTriangleIcon, CalendarIcon, ChevronRightIcon, ClockIcon, PersonIco
 import Svg, { Circle, Line } from 'react-native-svg';
 import { formatShiftClock } from '../../screens/technician/shiftTime';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SearchIcon, TrendUpIcon } from '../../crm/ui/crmIcons';
 import { fmtTime, fmtTimestamp, todayStr } from '../../tasks/format';
@@ -22,6 +22,7 @@ import type { FieldShift } from '../fieldApi';
 import type { LeadStackParamList } from '../navigation';
 import type { Coords, PipelineLead, PipelineStage } from '../types';
 import { errorMessage, GradientFill, LeadRow, MeetingRow, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { BlockSkeleton } from '../skeletons';
 
 /**
  * Sales Executive field day: Start Shift (from wherever they are - petrol is counted from that
@@ -445,7 +446,7 @@ export function ShiftCard({ showMyDayLink = false, onChange }: { showMyDayLink?:
     return () => loop.stop();
   }, [active, isFocused, pulse]);
 
-  if (!loaded) return <CrmSkeleton height={showMyDayLink ? 150 : 98} radius={22} />;
+  if (!loaded) return <BlockSkeleton height={showMyDayLink ? 150 : 98} radius={22} />;
 
   // started_at is the server's wall-clock time, read as local time on the phone.
   const elapsed = shift ? Math.max(0, now - new Date(shift.startedAt.replace(' ', 'T')).getTime()) : 0;
@@ -595,7 +596,7 @@ export function MyDayScreen() {
         <CrmErrorBanner message={error} onRetry={reload} />
 
         {loading && !data ? (
-          <CrmSkeleton height={118} radius={radii.lg} />
+          <BlockSkeleton height={118} radius={radii.lg} />
         ) : (
           data && (
             <View style={styles.stats}>
@@ -630,7 +631,7 @@ export function MyDayScreen() {
           <Text style={styles.hint}>Tap a visit to punch in / out</Text>
         </View>
 
-        {loading && !data && [0, 1].map((i) => <CrmSkeleton key={i} height={96} radius={radii.lg} />)}
+        {loading && !data && [0, 1].map((i) => <BlockSkeleton key={i} height={96} radius={radii.lg} />)}
         {!!data && data.meetings.length === 0 && (
           <CrmEmptyState
             title="No visits today"
@@ -772,7 +773,7 @@ export function UnplannedVisitScreen() {
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           loading ? (
-            <CrmSkeleton height={92} radius={radii.lg} />
+            <BlockSkeleton height={92} radius={radii.lg} />
           ) : error ? undefined : (
             <CrmEmptyState
               title={query ? 'No matching client' : 'No leads to visit'}

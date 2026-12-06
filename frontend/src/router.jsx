@@ -48,6 +48,10 @@ import PaymentTracking from "./pages/accountant/PaymentTracking";
 import Outstanding from "./pages/accountant/Outstanding";
 import PaymentList from "./pages/accountant/PaymentList";
 import CustomerOutstanding from "./pages/accountant/CustomerOutstanding";
+import CollectionReport from "./pages/accountant/reports/CollectionReport";
+import SetTargets from "./pages/accountant/reports/SetTargets";
+import BucketDetails from "./pages/accountant/reports/BucketDetails";
+import CustomerSummary from "./pages/accountant/reports/CustomerSummary";
 import TdsSettings from "./pages/accountant/TdsSettings";
 import FollowUpDetails from "./pages/accountant/FollowUpDetails";
 import CustomerContactsPage from "./pages/accountant/CustomerContactsPage";
@@ -67,6 +71,14 @@ import AdminGroupManagement from "./pages/AdminGroupManagement";
 import ClientAccounts from "./pages/clientAccounts/ClientAccounts";
 import ServiceRequests from "./pages/serviceRequests/ServiceRequests";
 import TechnicianReports from "./pages/reports/TechnicianReports";
+import ReportsHub from "./pages/reports/ReportsHub";
+import RoleReport from "./pages/reports/RoleReport";
+import ServiceCoordinatorReport from "./pages/reports/ServiceCoordinatorReport";
+import FeedbackReport from "./pages/reports/FeedbackReport";
+import SalesReport from "./pages/reports/SalesReport";
+import AccountsReport from "./pages/reports/AccountsReport";
+import BrigadeReport from "./pages/reports/BrigadeReport";
+import SupervisorReport from "./pages/reports/SupervisorReport";
 import AdminUserHierarchy from "./pages/AdminUserHierarchy";
 import AdminDepartments from "./pages/AdminDepartments";
 import AdminUserActivity from "./pages/AdminUserActivity";
@@ -207,7 +219,23 @@ const router = createBrowserRouter([
       { path: "companies", element: <AdminCompanies /> },
       { path: "client-accounts", element: <ClientAccounts /> },
       { path: "service-requests", element: <ServiceRequests /> },
-      { path: "reports", element: <TechnicianReports /> },
+      // Reports hub: one card per role; Technician is live, the others are being built.
+      { path: "reports", element: <ReportsHub /> },
+      { path: "reports/technicians", element: <TechnicianReports /> },
+      { path: "reports/service-coordinators", element: <ServiceCoordinatorReport /> },
+      { path: "reports/feedback", element: <FeedbackReport /> },
+      { path: "reports/sales-executives", element: <SalesReport /> },
+      { path: "reports/accounts-executives", element: <AccountsReport /> },
+      // Brigade: admin only (the server checks too).
+      { path: "reports/brigade", element: <ProtectedRoute allowedRoles={["admin"]}><BrigadeReport /></ProtectedRoute> },
+      // Supervisor: admin (the server also allows the Managing Director).
+      { path: "reports/supervisors", element: <ProtectedRoute allowedRoles={["admin"]}><SupervisorReport /></ProtectedRoute> },
+      // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
+      { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
+      { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },
+      { path: "reports/collection-executives/buckets/:bucket", element: <ProtectedRoute allowedRoles={["admin"]}><BucketDetails /></ProtectedRoute> },
+      { path: "reports/collection-executives/customers", element: <ProtectedRoute allowedRoles={["admin"]}><CustomerSummary /></ProtectedRoute> },
+      { path: "reports/:role", element: <RoleReport /> },
       { path: "branches", element: <AdminBranches /> },
       { path: "map", element: <MapView /> },
       { path: "jobs/:jobId", element: <JobPage /> },
@@ -251,6 +279,8 @@ const router = createBrowserRouter([
       { path: "billing", element: <BrigadeBilling /> },
       { path: "invoices", element: <BrigadeInvoices /> },
       { path: "import", element: <BrigadeImport /> },
+      // The Brigade report (requests, completed, paint, deep cleaning, invoice copies, floor guards).
+      { path: "report", element: <BrigadeReport inPanel /> },
       { path: "jobs/:jobId", element: <JobPage /> },
       { path: "profile", element: <ProfilePage /> },
     ],
@@ -293,6 +323,8 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <TechnicianDashboard /> },
       { path: "jobs/:jobId", element: <JobPage /> },
+      // The technician's own report (visits done / missed, reschedules) with Excel download.
+      { path: "my-report", element: <TechnicianReports mine /> },
       { path: "profile", element: <ProfilePage /> },
     ],
   },
@@ -385,6 +417,10 @@ const router = createBrowserRouter([
       { path: "follow-ups/:taskId", element: <FollowUpDetails /> },
       { path: "contacts", element: <CustomerContactsPage /> },
       { path: "settings", element: <TdsSettings /> },
+      // Reports: the Collection Report and the monthly collection targets behind it.
+      { path: "reports", element: <Navigate to="/accountant/reports/collection" replace /> },
+      { path: "reports/collection", element: <CollectionReport /> },
+      { path: "reports/targets", element: <SetTargets /> },
     ],
   },
 
@@ -415,6 +451,8 @@ const router = createBrowserRouter([
       { path: "sources", element: <LeadSources /> },
       { path: "industry-types", element: <IndustryTypes /> },
       { path: "my-signature", element: <MySignature /> },
+      // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
+      { path: "my-report", element: <SalesReport mine /> },
       { path: "quote-master", element: <QuoteMaster /> },
       // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
       {
@@ -497,6 +535,10 @@ const router = createBrowserRouter([
       // Accounts: the billing dashboard (one-click generate / issue / download, late alerts).
       { path: "dashboard", element: <BillingAccountsDashboard /> },
       { path: "sos", element: <BillingSosList /> },
+      // Service Coordinator: their own report (SOS, service start / stop) with Excel download.
+      { path: "my-report", element: <ServiceCoordinatorReport mine /> },
+      // The Accounts Executive's own report (bills generated and how they reached customers) with Excel download.
+      { path: "my-accounts-report", element: <AccountsReport mine /> },
       { path: "sos/:companyId", element: <BillingSosEntry /> },
       // Old Service Tracker / Service Plans pages: replaced by the monthly SOS.
       { path: "tracker", element: <Navigate to="/billing/sos" replace /> },
@@ -552,6 +594,8 @@ const router = createBrowserRouter([
           { path: "schedule", element: <FeedbackSchedule /> },
       { path: "requests", element: <FeedbackRequests /> },
       { path: "settings", element: <FeedbackTemplatesSettings /> },
+      // A feedback collector's own report (their calls and tickets) with Excel download.
+      { path: "my-report", element: <FeedbackReport mine /> },
     ],
   },
   // The customer's feedback form from the WhatsApp link — no login, the token is the key.

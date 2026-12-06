@@ -119,6 +119,7 @@ function navFor(persona, counts) {
         { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar />, count: counts.today },
         { to: `${LEADS_HOME}/targets`, label: "My Target", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "My Performance", icon: <FiTrendingUp /> },
+        { to: `${LEADS_HOME}/my-report`, label: "My report", icon: <FiBarChart2 /> },
         { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
       ];
     default:

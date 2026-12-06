@@ -10,7 +10,7 @@ import { BellIcon, CheckCircleIcon, ClockIcon, CloseIcon, PersonIcon, PhoneIcon,
 import { formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { ClipboardListIcon } from '../../crm/ui/crmIcons';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
@@ -19,6 +19,7 @@ import type { LeadRootStackParamList, LeadTabParamList } from '../navigation';
 import { countByGroup, inGroup, type StageGroup } from '../stage';
 import type { LeadTask, PipelineLead } from '../types';
 import { LeadRow, LeadWash, StageBadge, useLoad, useMe } from '../ui';
+import { BlockSkeleton, LeadCardSkeleton, LeadListSkeleton } from '../skeletons';
 
 const RECENT_LIMIT = 3;
 
@@ -29,7 +30,6 @@ const factory = (t: CrmTheme) => ({
   body: { paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   section: { marginTop: spacing.lg },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
-  skeleton: { marginBottom: spacing.sm },
 
   // Call next
   next: {
@@ -145,7 +145,7 @@ export function TelecallerHome() {
 
         <View style={styles.tiles}>
           {loading && !data ? (
-            [0, 1, 2].map((i) => <CrmSkeleton key={i} height={128} radius={22} style={styles.flex1} />)
+            [0, 1, 2].map((i) => <BlockSkeleton key={i} height={128} radius={22} style={styles.flex1} />)
           ) : (
             <>
               <HomeTile icon={<PhoneIcon size={18} color={white} />} value={counts.to_call} label="To call" tone="danger" onPress={() => openGroup('to_call')} />
@@ -161,7 +161,7 @@ export function TelecallerHome() {
 
           {/* Who to call now */}
           {loading && !data ? (
-            <CrmSkeleton height={190} radius={radii.xl} />
+            <LeadCardSkeleton />
           ) : next ? (
             <View style={styles.next}>
               <Text style={styles.nextKicker}>{next.telecallerId === myId ? 'CALL NEXT' : 'NEW LEAD - PICK UP'}</Text>
@@ -214,7 +214,7 @@ export function TelecallerHome() {
           {/* Newest leads */}
           <View style={styles.section}>
             <SectionTitle title="Recent Leads" icon="leads" subtitle="Your newest leads" onViewAll={recent.length > 0 ? () => openGroup('all') : undefined} />
-            {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={92} radius={radii.lg} style={styles.skeleton} />)}
+            {loading && !data && <LeadListSkeleton count={3} />}
             {!!data && recent.length === 0 && !error && <CrmEmptyState title="No leads yet" subtitle="New leads to verify will appear here." />}
             {recent.map((lead) => (
               <LeadRow key={lead.id} lead={lead} onPress={() => navigation.navigate('LeadDetail', { leadId: lead.id })} />

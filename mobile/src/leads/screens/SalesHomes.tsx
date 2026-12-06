@@ -17,10 +17,10 @@ import {
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { ClipboardListIcon } from '../../crm/ui/crmIcons';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import { todayStr } from '../../tasks/format';
-import { radii, spacing } from '../../theme';
+import { spacing } from '../../theme';
 import * as api from '../api';
 import { HomeBand, QuickAction, SectionTitle, TILE_OVERLAP } from '../homeParts';
 import type { LeadRootStackParamList, LeadTabParamList } from '../navigation';
@@ -32,6 +32,7 @@ import { LeadRow, LeadWash, useLoad, useMe } from '../ui';
 import { targetPercent } from '../TargetCard';
 import { MyPulseCard, TeamPeopleRow, TeamPulseCard, TeamPulseSkeleton, type TeamPerson } from '../TeamHomeParts';
 import { loadTeam } from './ReportScreens';
+import { LeadListSkeleton, TeamRowSkeleton } from '../skeletons';
 
 const RECENT_LIMIT = 3;
 const WHITE = '#FFFFFF';
@@ -46,7 +47,6 @@ const factory = (t: CrmTheme) => ({
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
   pulse: { marginHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
   firstSection: { marginTop: 0 },
-  skeleton: { marginBottom: spacing.sm },
 });
 
 type HomeNav = CompositeNavigationProp<BottomTabNavigationProp<LeadTabParamList, 'Home'>, NativeStackNavigationProp<LeadRootStackParamList>>;
@@ -138,7 +138,7 @@ export function SalesExecHome() {
 
           <View style={styles.section}>
             <SectionTitle title="Recent Leads" icon="leads" subtitle="Your newest leads" onViewAll={leads.length > 0 ? () => openGroup('all') : undefined} />
-            {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={92} radius={radii.lg} style={styles.skeleton} />)}
+            {loading && !data && <LeadListSkeleton count={3} />}
             {!!data && leads.length === 0 && !error && <CrmEmptyState title="No leads yet" subtitle="Leads you add or are given will appear here." />}
             {leads.slice(0, RECENT_LIMIT).map((lead) => (
               <LeadRow key={lead.id} lead={lead} onPress={() => navigation.navigate('LeadDetail', { leadId: lead.id })} />
@@ -254,7 +254,7 @@ export function SalesManagerHome() {
           <View style={styles.firstSection}>
             <SectionTitle title="My team" icon="leads" subtitle="This month, best first" onViewAll={() => navigation.navigate('LeadTeam')} />
             {loading && !data ? (
-              <CrmSkeleton height={190} radius={radii.xl} />
+              <TeamRowSkeleton />
             ) : data && data.people.length > 0 ? (
               <TeamPeopleRow people={data.people} onOpen={(p) => navigation.navigate('LeadPerformance', { employeeId: p.id, name: p.name })} />
             ) : (

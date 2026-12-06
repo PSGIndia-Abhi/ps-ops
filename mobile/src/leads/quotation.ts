@@ -25,12 +25,29 @@ export type TreatmentRow = { defense_area: string; material_used: string; treatm
 export type MasterService = { id: string; name: string; treatments: TreatmentRow[]; prices: { plan_id: string; price: number }[] };
 export type MasterPlan = { id: string; name: string; billing: Billing; visits_per_month: number | null; sort_order: number };
 export type MasterClause = { id: string; kind: 'VALUE_ADDED' | 'TERMS'; text: string; is_default: boolean };
-export type QuoteMaster = { services: MasterService[]; plans: MasterPlan[]; clauses: MasterClause[] };
+export type QuoteMaster = {
+  services: MasterService[];
+  plans: MasterPlan[];
+  clauses: MasterClause[];
+  /** The most a Sales Executive may give as a special discount, in rupees (null = no limit) - set by the sales manager. */
+  maxDiscount: number | null;
+};
+
+/** The title printed on the quotation (the server prints the same). */
+export type ProposalType = 'PEST' | 'GENERAL';
+export const PROPOSAL_TYPES: { key: ProposalType; label: string; hint: string }[] = [
+  { key: 'PEST', label: 'Proposal for Pest Control Services', hint: 'Pest control services' },
+  { key: 'GENERAL', label: 'Proposal for General Services', hint: 'Other services' },
+];
 
 /** The body the preview / generate routes take (see backend utils/crmQuotationDocument.js). */
 export type QuotationContent = {
   customer: { name: string; address: string; attention: string; phone: string };
   subject: string;
+  /** The customer's own specific request (optional) - printed above the services. */
+  specificRequest?: string;
+  /** The title printed on the quotation: Pest Control (default) or General Services. */
+  proposalType?: ProposalType;
   revised: boolean;
   /** The date printed at the top of the PDF, 'YYYY-MM-DD' - chosen in the builder (older quotations: none). */
   quotationDate?: string;
@@ -54,7 +71,8 @@ export type QuotationContent = {
 
 /** GET /api/crm/quote-master - the active services (with rows and prices), plans and clauses. */
 export async function getQuoteMaster(): Promise<QuoteMaster> {
-  const { data } = await httpClient.get<{ services: Row[]; plans: Row[]; clauses: Row[] }>('/api/crm/quote-master');
+  const { data } = await httpClient.get<{ services: Row[]; plans: Row[]; clauses: Row[]; settings?: { max_discount?: unknown } }>('/api/crm/quote-master');
+  const max = data.settings?.max_discount;
   const byOrder = (a: MasterPlan, b: MasterPlan) => a.sort_order - b.sort_order || a.name.localeCompare(b.name);
   return {
     services: data.services.map((s) => ({
@@ -78,6 +96,7 @@ export async function getQuoteMaster(): Promise<QuoteMaster> {
       }))
       .sort(byOrder),
     clauses: data.clauses.map((c) => ({ id: str(c.id), kind: str(c.kind) as MasterClause['kind'], text: str(c.text), is_default: !!c.is_default })),
+    maxDiscount: max === null || max === undefined || max === '' || !Number.isFinite(Number(max)) ? null : Number(max),
   };
 }
 
@@ -112,6 +131,8 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     fileName: proposalFileName(content.customer.name),
     hasContent: true,
     createdBy: str(data.created_by),
+    emailedAt: null, // just made - not emailed yet
+    emailedBy: '',
   };
 }
 
@@ -190,46 +211,24 @@ export async function openPdf(path: string): Promise<void> {
 const { FileSharer } = NativeModules as {
   FileSharer?: {
     share(path: string, mimeType: string, title: string, message: string | null): Promise<boolean>;
-    email?(paths: string[], to: string | null, subject: string, body: string): Promise<boolean>;
   };
 };
 
-// The company profile that goes with the proposal email. It is a public file on the website
-// (frontend/public/BestServe_Company_Profile.pdf), downloaded once and kept on the phone for a week,
-// so the 13 MB file is not inside the app.
-const PROFILE_URL = 'https://bestserve.co.in/BestServe_Company_Profile.pdf';
-const PROFILE_PATH = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/company-profile/BestServe_Company_Profile.pdf`;
-const PROFILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Who a quotation email went to: the lead (`to`) and the sender in CC. */
+export type SentQuotationEmail = { to: string[]; cc: string[]; emailedAt: string | null; emailedBy: string };
 
-/** The company profile PDF on the phone (downloaded when missing or a week old); returns its path. */
-export async function companyProfilePdf(): Promise<string> {
-  const fs = ReactNativeBlobUtil.fs;
-  const stat = (await fs.exists(PROFILE_PATH)) ? await fs.stat(PROFILE_PATH).catch(() => null) : null;
-  if (stat && Number(stat.size) > 0 && Date.now() - Number(stat.lastModified) < PROFILE_MAX_AGE_MS) return PROFILE_PATH;
-  const part = `${PROFILE_PATH}.part`;
-  const res = await ReactNativeBlobUtil.config({ path: part, overwrite: true, timeout: 120000 }).fetch('GET', PROFILE_URL);
-  const info = res.info();
-  const type = String(info.headers['Content-Type'] ?? info.headers['content-type'] ?? '');
-  // A missing file comes back as the website's page, not a PDF.
-  if (info.status !== 200 || !type.includes('pdf')) {
-    await fs.unlink(part).catch(() => undefined);
-    if (stat) return PROFILE_PATH; // an older copy is better than none
-    throw new ApiError('Could not download the company profile.');
-  }
-  await fs.unlink(PROFILE_PATH).catch(() => undefined);
-  await fs.mv(part, PROFILE_PATH);
-  return PROFILE_PATH;
-}
-
-/** Opens an email app (Gmail...) with the files attached and the to / subject / body filled in. */
-export async function emailFiles(paths: string[], email: { to: string; subject: string; body: string }): Promise<void> {
-  if (!FileSharer?.email) throw new ApiError('Email needs the latest version of the app. Use Share instead.');
-  try {
-    await FileSharer.email(paths, email.to || null, email.subject, email.body);
-  } catch (err) {
-    const msg = (err as { message?: string })?.message;
-    throw new ApiError(msg || 'Could not open the email app.');
-  }
+/**
+ * POST /leads/:id/quotations/:quotationId/send-email - the server emails the quotation to the lead
+ * from info@bestserve.in (designed email, quotation PDF attached, company profile linked), with the
+ * signed-in user in CC. Nothing opens on the phone.
+ */
+export async function sendQuotationEmail(leadId: string, quotationId: string): Promise<SentQuotationEmail> {
+  const { data } = await httpClient.post<{ to?: string[]; cc?: string[]; emailed_at?: string | null; emailed_by?: string }>(
+    `/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`,
+    {},
+    { timeout: 120000 },
+  );
+  return { to: data?.to ?? [], cc: data?.cc ?? [], emailedAt: data?.emailed_at ?? null, emailedBy: data?.emailed_by ?? '' };
 }
 
 /** A Word document's file type (the quotation's Word copy is a .doc). */

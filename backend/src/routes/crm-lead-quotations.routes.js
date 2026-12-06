@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, logLeadHistory, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
-  findLeadAssignee, isValidDate,
+  findLeadAssignee, isValidDate, discountLimitProblem,
 } = require("../utils/crmLeadManagement");
 const { nextCompanyId } = require("../utils/crmCustomerCompany");
 const { notifyLead } = require("../utils/crmLeadNotifications");
@@ -13,6 +13,9 @@ const multer = require("multer");
 const minioClient = require("../lib/minio");
 const { normalizeQuotationContent, renderQuotationPdf, QuotationInputError } = require("../utils/crmQuotationDocument");
 const { MAX_SIGNATURE_BYTES, signatureImageType, streamToBuffer, findSignature, loadSignatureImage } = require("../utils/userSignature");
+const { buildQuotationEmail, verifyQuotationLink, PROFILE_URL } = require("../utils/quotationEmail");
+const { Readable } = require("stream");
+const { sendQuotationEmail } = require("../utils/mailer");
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -254,6 +257,9 @@ async function readContent(req) {
     if (err instanceof QuotationInputError) throw new HttpError(400, err.message);
     throw err;
   }
+  // A Sales Executive's discount may not go above the maximum the sales manager set (in rupees).
+  const tooMuch = await discountLimitProblem(pool, req, content.totals.discount);
+  if (tooMuch) throw new HttpError(400, tooMuch);
   const [locked] = await pool.query(
     "SELECT kind, text FROM crm_quote_clauses WHERE is_active = 1 AND is_default = 1 ORDER BY sort_order, created_at"
   );
@@ -366,6 +372,16 @@ router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_
   }
 });
 
+// When each quotation was last emailed and by whom: read from the lead's history, where every send
+// is logged as QUOTATION_EMAILED with a note starting "<quotation number> emailed to ...".
+const EMAILED_HISTORY_MATCH = `h.lead_id = crm_lead_quotations.lead_id AND h.action = 'QUOTATION_EMAILED'
+                  AND h.note LIKE CONCAT(crm_lead_quotations.quotation_number, ' emailed to %')`;
+const LAST_EMAILED_COLUMNS = `
+              (SELECT DATE_FORMAT(MAX(h.changed_at), '%Y-%m-%d %H:%i:%s') FROM crm_lead_history h
+                WHERE ${EMAILED_HISTORY_MATCH}) AS last_emailed_at,
+              (SELECT u.name FROM crm_lead_history h LEFT JOIN users u ON u.id = h.changed_by
+                WHERE ${EMAILED_HISTORY_MATCH} ORDER BY h.changed_at DESC, h.id DESC LIMIT 1) AS last_emailed_by`;
+
 // GET /api/crm/leads/:id/quotations
 router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
@@ -377,7 +393,8 @@ router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), as
               (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) FROM crm_lead_quotation_documents d
                 WHERE d.quotation_id = crm_lead_quotations.id) AS client_name,
               (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) FROM crm_lead_quotation_documents d
-                WHERE d.quotation_id = crm_lead_quotations.id) AS contract_type
+                WHERE d.quotation_id = crm_lead_quotations.id) AS contract_type,
+              ${LAST_EMAILED_COLUMNS}
        FROM crm_lead_quotations WHERE lead_id = ? ORDER BY created_at DESC`,
       [lead.id]
     );
@@ -497,6 +514,152 @@ router.get("/leads/:id/quotations/:quotationId/pdf", auth, requirePermission("CR
     stream.pipe(res);
   } catch (err) {
     sendError(res, err, "Failed to load quotation PDF");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/crm/leads/:id/quotations/:quotationId/send-email -- emails the quotation to the lead
+// straight from the company mailbox (SMTP_USER, info@bestserve.in): the designed email
+// (utils/quotationEmail.js) with the quotation PDF attached (the company profile is a link in it), signed with
+// the sender's name, designation and phone, and the sender's login email in CC. Anyone who can
+// see the lead and its PDF can send it; a cancelled quotation cannot be sent. Each send is logged in
+// the lead's history (QUOTATION_EMAILED), which is where everyone's "Emailed on ..." comes from.
+// Returns { to, cc, emailed_at, emailed_by }.
+// ---------------------------------------------------------------------------
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+router.post("/leads/:id/quotations/:quotationId/send-email", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    const [[row]] = await pool.query(
+      `SELECT q.status, q.quotation_number, q.pdf_object_key, DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+              JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) AS client_name
+       FROM crm_lead_quotations q
+       LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+       WHERE q.id = ? AND q.lead_id = ?`,
+      [req.params.quotationId, lead.id]
+    );
+    if (!row) throw new HttpError(404, "Quotation not found");
+    if (row.status === "CANCELLED") throw new HttpError(400, "A cancelled quotation cannot be emailed");
+    if (!row.pdf_object_key) throw new HttpError(404, "This quotation has no PDF");
+
+    // The lead's email (one, or several separated by commas / semicolons).
+    const to = String(lead.customer_email || "").split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
+    if (!to.length) throw new HttpError(400, "This lead has no email address. Add it on the lead first.");
+    const bad = to.find((e) => !EMAIL_RE.test(e));
+    if (bad) throw new HttpError(400, `The lead's email address "${bad}" is not valid. Correct it on the lead first.`);
+
+    const [[me]] = await pool.query("SELECT email FROM users WHERE id = ?", [req.user.id]);
+    const myEmail = String(me?.email || "").trim();
+    const cc = EMAIL_RE.test(myEmail) && !to.some((e) => e.toLowerCase() === myEmail.toLowerCase()) ? [myEmail] : [];
+
+    const clientName = row.client_name || leadClientName(lead);
+    const fileName = proposalFileName(clientName, row.created_at);
+    const pdf = await minioClient
+      .getObject(process.env.MINIO_BUCKET, row.pdf_object_key)
+      .then(streamToBuffer)
+      .catch((err) => {
+        if (err?.code === "NoSuchKey") throw new HttpError(404, "This quotation's PDF file could not be found, so it cannot be emailed. Create the quotation again.");
+        throw err;
+      });
+    const sender = await preparedBy(req.user.id);
+    const { subject, html, text } = buildQuotationEmail({ quotationId: req.params.quotationId, clientName, fileName, sender });
+
+    const attachments = [{ filename: fileName, content: pdf, contentType: "application/pdf" }];
+    try {
+      await sendQuotationEmail({ to, cc, subject, html, text, attachments });
+    } catch (err) {
+      console.error("Quotation email failed:", err.message);
+      throw new HttpError(502, "The email could not be sent. Try again in a minute.");
+    }
+
+    // The email is gone; a history problem must not make it look as if it failed.
+    const [[{ now }]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS now");
+    try {
+      await logLeadHistory(pool, lead.id, "QUOTATION_EMAILED", {
+        note: `${row.quotation_number} emailed to ${to.join(", ")}${cc.length ? ` (CC ${cc.join(", ")})` : ""}`.slice(0, 500),
+        changedBy: req.user.id,
+      });
+    } catch (err) {
+      console.error("Quotation email history failed:", err.message);
+    }
+    res.json({ to, cc, emailed_at: now, emailed_by: sender?.name || "" });
+  } catch (err) {
+    sendError(res, err, "Failed to send the quotation email");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The download links inside the quotation email - PUBLIC (the client has no login). Both send the
+// file as a download (Content-Disposition: attachment) rather than opening it in the browser.
+//
+// GET /api/crm/public/quotations/:quotationId/pdf?e=<expiry>&s=<signature> -- the quotation's PDF.
+// The link is signed (utils/quotationEmail.js): it works only for that quotation, until it expires,
+// and never for a cancelled one.
+// ---------------------------------------------------------------------------
+function publicLinkError(res, status, message) {
+  res.status(status).type("text/plain").send(message);
+}
+router.get("/public/quotations/:quotationId/pdf", async (req, res) => {
+  try {
+    if (!verifyQuotationLink(req.params.quotationId, req.query.e, req.query.s)) {
+      return publicLinkError(res, 403, "This download link is not valid or has expired. Please ask Bestserve to send the quotation again.");
+    }
+    const [[row]] = await pool.query(
+      `SELECT q.status, q.pdf_object_key, DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+              l.company_name, l.customer_name,
+              JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) AS client_name
+       FROM crm_lead_quotations q
+       JOIN crm_leads l ON l.id = q.lead_id
+       LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+       WHERE q.id = ?`,
+      [req.params.quotationId]
+    );
+    if (!row || !row.pdf_object_key) return publicLinkError(res, 404, "This quotation is no longer available.");
+    if (row.status === "CANCELLED") return publicLinkError(res, 410, "This quotation has been withdrawn. Please contact Bestserve for the latest one.");
+
+    const stream = await minioClient.getObject(process.env.MINIO_BUCKET, row.pdf_object_key);
+    const fileName = proposalFileName(row.client_name || leadClientName(row), row.created_at);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    stream.on("error", (err) => {
+      console.error("Public quotation PDF stream failed:", err.message);
+      res.destroy(err);
+    });
+    stream.pipe(res);
+  } catch (err) {
+    if (err?.code === "NoSuchKey") return publicLinkError(res, 404, "This quotation is no longer available.");
+    console.error("Public quotation download failed:", err);
+    publicLinkError(res, 500, "The quotation could not be downloaded. Please try again.");
+  }
+});
+
+// GET /api/crm/public/company-profile -- the company profile from the website, passed through as a
+// download.
+router.get("/public/company-profile", async (req, res) => {
+  try {
+    const upstream = await fetch(PROFILE_URL, { signal: AbortSignal.timeout(60000) });
+    const type = upstream.headers.get("content-type") || "";
+    if (!upstream.ok || !type.includes("pdf") || !upstream.body) {
+      console.error("Company profile fetch failed:", upstream.status, type);
+      return publicLinkError(res, 502, "The company profile could not be downloaded. Please try again.");
+    }
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", 'attachment; filename="BestServe_Company_Profile.pdf"');
+    const length = upstream.headers.get("content-length");
+    if (length) res.setHeader("Content-Length", length);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    Readable.fromWeb(upstream.body)
+      .on("error", (err) => {
+        console.error("Company profile stream failed:", err.message);
+        res.destroy(err);
+      })
+      .pipe(res);
+  } catch (err) {
+    console.error("Company profile download failed:", err.message);
+    publicLinkError(res, 502, "The company profile could not be downloaded. Please try again.");
   }
 });
 

@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Modal, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { GlossyBadge } from '../components/GlossyBadge';
+import { BrandLoaderOverlay } from '../components/BrandLoader';
 import { CheckCircleIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon, SendIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { radii, spacing, typography } from '../theme';
-import type { ProposalEmail } from './proposalEmail';
-import { companyProfilePdf, emailFiles, openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME } from './quotation';
+import { openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME, type SentQuotationEmail } from './quotation';
 import { errorMessage } from './ui';
 
 // The quotation dialogs, in the app's own design instead of the plain Android alert: a card that
@@ -75,7 +75,9 @@ export function QuotationPdfDialog({
   getWordFile,
   title = 'Quotation PDF',
   shareMessage,
-  email,
+  sendEmail,
+  emailed,
+  onEmailed,
 }: {
   name: string;
   saved?: boolean;
@@ -83,8 +85,15 @@ export function QuotationPdfDialog({
   title?: string;
   /** The message sent with the PDF when it is shared (default: "Quotation for <name> - Bestserve..."). */
   shareMessage?: string;
-  /** The proposal email: when given, an Email button opens Gmail... with it written and the PDF attached. */
-  email?: ProposalEmail;
+  /**
+   * When given, an Email button: the server sends the quotation email to the lead straight away
+   * (from info@bestserve.in, the user in CC) - nothing opens on the phone.
+   */
+  sendEmail?: () => Promise<SentQuotationEmail>;
+  /** "Emailed 5 Dec, 3:40 PM · Ravi" when it was already emailed: the button becomes Resend and asks first. */
+  emailed?: string;
+  /** After an email went, so the list can show it. */
+  onEmailed?: () => void;
   /** Downloads the PDF to the phone and returns its path. */
   getFile: () => Promise<string>;
   /** After the PDF opened in the viewer. */
@@ -101,8 +110,26 @@ export function QuotationPdfDialog({
   const [busy, setBusy] = useState<'' | 'share' | 'email' | 'open' | 'save' | 'wordShare' | 'wordOpen'>('');
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [downloaded, setDownloaded] = useState(false);
+  const [justSent, setJustSent] = useState(false);
+  const emailedLine = justSent ? 'Emailed just now' : emailed;
 
-  async function run(kind: 'share' | 'email' | 'open' | 'save') {
+  // Email / Resend: the server sends it straight away - no file is needed on the phone.
+  async function email() {
+    if (busy || !sendEmail) return;
+    setBusy('email');
+    setResult(null);
+    try {
+      const sent = await sendEmail();
+      setJustSent(true);
+      onEmailed?.();
+      setResult({ ok: true, text: `Sent to ${sent.to.join(', ')}` });
+    } catch (err) {
+      setResult({ ok: false, text: errorMessage(err, 'Could not send the email. Try again.') });
+    }
+    setBusy('');
+  }
+
+  async function run(kind: 'share' | 'open' | 'save') {
     if (busy) return;
     setBusy(kind);
     setResult(null);
@@ -110,14 +137,6 @@ export function QuotationPdfDialog({
       const file = await getFile();
       if (kind === 'share') {
         await sharePdf(file, shareMessage ?? (name ? `Quotation for ${name} - Bestserve Pest Management Pvt. Ltd.` : undefined));
-        setBusy('');
-        return;
-      }
-      if (kind === 'email' && email) {
-        // The company profile goes with the quotation; without it (no network...) the email still opens.
-        const profile = await companyProfilePdf().catch(() => null);
-        await emailFiles(profile ? [file, profile] : [file], email);
-        if (!profile) setResult({ ok: false, text: 'The company profile could not be downloaded - the email has the quotation only.' });
         setBusy('');
         return;
       }
@@ -129,8 +148,10 @@ export function QuotationPdfDialog({
       }
       await saveToDownloads(file);
       setDownloaded(true);
+      // Saved: open it straight away so they see it (a phone without a PDF viewer keeps the saved copy).
+      await openPdf(file).catch(() => setResult({ ok: false, text: 'Saved to Downloads. No app on this phone can open PDF files.' }));
     } catch (err) {
-      const fallback = kind === 'share' ? 'Could not share the PDF. Try again.' : kind === 'email' ? 'Could not open the email app. Try again.' : kind === 'open' ? 'Could not open the PDF. Try again.' : 'Could not save the PDF. Try again.';
+      const fallback = kind === 'share' ? 'Could not share the PDF. Try again.' : kind === 'open' ? 'Could not open the PDF. Try again.' : 'Could not save the PDF. Try again.';
       setResult({ ok: false, text: errorMessage(err, fallback) });
     }
     setBusy('');
@@ -159,8 +180,24 @@ export function QuotationPdfDialog({
       />
       <Text style={styles.title}>{saved ? 'Quotation saved' : title}</Text>
       {!!name && <NameChip name={name} />}
+      {!!sendEmail && !!emailedLine && !justSent && (
+        <View style={styles.emailedRow}>
+          <EmailIcon size={14} color={theme.successText} />
+          <Text style={styles.emailedText} numberOfLines={2}>
+            {emailedLine}
+          </Text>
+        </View>
+      )}
 
-      {/* Only a problem is spelled out; a saved copy shows on its own button. */}
+      {/* Sent: a small one-line pill. A problem is spelled out; a saved copy shows on its own button. */}
+      {!!result && result.ok && (
+        <View style={styles.okPill}>
+          <CheckCircleIcon size={15} color={theme.successText} />
+          <Text style={styles.okPillText} numberOfLines={1} ellipsizeMode="middle">
+            {result.text}
+          </Text>
+        </View>
+      )}
       {!!result && !result.ok && (
         <View style={[styles.result, { backgroundColor: theme.dangerBg }]}>
           <Text style={[styles.resultText, { color: theme.dangerText }]}>{result.text}</Text>
@@ -169,7 +206,16 @@ export function QuotationPdfDialog({
 
       <View style={styles.actions}>
         <ActionButton color={theme.success} Icon={ShareIcon} label="Share" busy={busy === 'share'} disabled={!!busy} onPress={() => run('share')} />
-        {!!email && <ActionButton color="#DB4437" Icon={EmailIcon} label="Email" busy={busy === 'email'} disabled={!!busy} onPress={() => run('email')} />}
+        {!!sendEmail && (
+          <ActionButton
+            color={justSent ? theme.success : '#DB4437'}
+            Icon={justSent ? CheckCircleIcon : EmailIcon}
+            label={busy === 'email' ? 'Sending' : justSent ? 'Sent' : emailed ? 'Resend' : 'Email'}
+            busy={busy === 'email'}
+            disabled={!!busy || justSent}
+            onPress={email}
+          />
+        )}
         <ActionButton color={theme.primary} Icon={ExternalLinkIcon} label="Open" busy={busy === 'open'} disabled={!!busy} onPress={() => run('open')} />
         <ActionButton
           color={downloaded ? theme.success : theme.warning}
@@ -215,6 +261,11 @@ export function QuotationPdfDialog({
       <Pressable onPress={onClose} disabled={!!busy} style={({ pressed }) => [styles.done, pressed && styles.pressed]} accessibilityRole="button">
         <Text style={styles.doneText}>Done</Text>
       </Pressable>
+      {/* The branded loader while the file is fetched / made, or the email goes. */}
+      <BrandLoaderOverlay
+        visible={!!busy}
+        message={busy === 'email' ? 'Sending the email' : busy === 'wordShare' || busy === 'wordOpen' ? 'Making the Word file' : 'Preparing the PDF'}
+      />
     </Card>
   );
 }
@@ -380,6 +431,20 @@ const factory = (t: CrmTheme) => ({
     marginTop: spacing.md,
   },
   resultText: { ...typography.captionMedium, textAlign: 'center' as const, flexShrink: 1 },
+  emailedRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: spacing.sm, paddingHorizontal: spacing.sm },
+  emailedText: { ...typography.captionMedium, color: t.successText, textAlign: 'center' as const, flexShrink: 1 },
+  okPill: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    maxWidth: '100%' as const,
+    marginTop: spacing.md,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: t.successBg,
+  },
+  okPillText: { ...typography.captionMedium, color: t.successText, flexShrink: 1 },
   row: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.lg, marginBottom: spacing.xs, alignSelf: 'stretch' as const },
   grow: { flex: 1 },
   actions: { flexDirection: 'row' as const, justifyContent: 'space-around' as const, alignSelf: 'stretch' as const, marginTop: spacing.lg },

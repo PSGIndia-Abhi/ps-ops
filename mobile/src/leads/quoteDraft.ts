@@ -18,6 +18,11 @@ export type QuoteDraft = {
   perOutlet: boolean;
   subject: string;
   subjectEdited: boolean;
+  /** Added later: older drafts on the phone do not have these. */
+  specificRequest?: string;
+  proposalType?: 'PEST' | 'GENERAL';
+  pkgEdited?: boolean;
+  billingEdited?: boolean;
   validDays: string;
   contractMonths: string;
   oneTimeService: boolean;

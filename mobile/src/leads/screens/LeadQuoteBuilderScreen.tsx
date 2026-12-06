@@ -11,14 +11,13 @@ import { DateSheet } from '../../tasks/ui/sheets';
 import { CheckIcon } from '../../crm/ui/crmIcons';
 import { formatINR } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { SelectField } from '../../crm/ui/SelectField';
 import { radii, spacing, typography } from '../../theme';
 import { useAuth } from '../../auth/AuthContext';
 import * as api from '../api';
-import { proposalEmail, type ProposalEmail } from '../proposalEmail';
 import type { LeadStackParamList } from '../navigation';
 import * as quote from '../quotation';
 import { PriceTableEditor, priceTableForSave, priceTableFromContent, priceTableTotal, type PriceTable } from '../PriceTableEditor';
@@ -26,7 +25,9 @@ import { QuotationPdfDialog, SendQuotationDialog } from '../QuotationDialogs';
 import type { Billing, MasterPlan, MasterService, QuoteMaster, SavedQuotationContent, TreatmentRow } from '../quotation';
 import { isConvertedStage } from '../stage';
 import { clearQuoteDraft, loadQuoteDraft, quoteDraftKey, saveQuoteDraft, type QuoteDraft } from '../quoteDraft';
-import { errorMessage, FieldRow, LeadButton, LeadScreen, LeadTopBar, PickField, useLoad } from '../ui';
+import { errorMessage, FieldRow, LeadButton, LeadScreen, LeadTopBar, PickField, useLoad, useMe } from '../ui';
+import { BuilderSkeleton } from '../skeletons';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
 
 /**
  * Build a quotation from the quotation master - the phone version of the web's Create Quotation.
@@ -55,7 +56,7 @@ export function LeadQuoteBuilderScreen() {
   const navigation = useNavigation<Nav>();
   const { leadId, name, fromId, mode } = useRoute<RouteProp<LeadStackParamList, 'LeadQuoteBuild'>>().params;
   const { styles, theme } = useCrmStyles(factory);
-  const { user, session } = useAuth();
+  const { session } = useAuth();
   const scope = session?.userId ?? 'anon';
   const draftKey = quoteDraftKey(leadId, fromId, mode);
   // Edit: saves a new quotation that replaces this one. Duplicate: a new one from its details.
@@ -81,9 +82,7 @@ export function LeadQuoteBuilderScreen() {
       <LeadScreen edges={['top', 'bottom']}>
         <LeadTopBar title={title} subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <View style={styles.body}>
-          <CrmSkeleton height={120} radius={radii.xl} style={{ marginBottom: spacing.md }} />
-          <CrmSkeleton height={220} radius={radii.xl} style={{ marginBottom: spacing.md }} />
-          <CrmSkeleton height={160} radius={radii.xl} />
+          <BuilderSkeleton />
         </View>
         {askDraft && data?.draft && (
           <AppDialog
@@ -137,7 +136,6 @@ export function LeadQuoteBuilderScreen() {
       draft={{ scope, key: draftKey }}
       from={fromId ? { id: fromId, editing } : null}
       customerLead={isConvertedStage(data.lead.stage)}
-      email={proposalEmail(data.lead, user)}
       theme={theme}
     />
   );
@@ -170,6 +168,13 @@ type Start = {
   table: PriceTable | null;
   perOutlet: boolean;
   subject: string;
+  /** The customer's specific request (optional), printed above the services. */
+  specificRequest: string;
+  /** The title printed on the quotation. */
+  proposalType: quote.ProposalType;
+  /** The package amount / billing were typed by hand (else they follow the services picked). */
+  pkgEdited: boolean;
+  billingEdited: boolean;
   validDays: string;
   contractMonths: string;
   oneTimeService: boolean;
@@ -189,12 +194,17 @@ function blankStart(master: QuoteMaster, customer: Start['customer'], asked: str
   return {
     customer,
     order: asked.filter((id) => master.services.some((s) => s.id === id)),
-    picks: Object.fromEntries(services.map((s) => [s.id, startPick(s, master.plans, true)])),
-    mode: 'PER_SERVICE',
+    picks: Object.fromEntries(services.map((s) => [s.id, startPick(s, master.plans, false)])),
+    // A new quotation starts as one package price: the total of the picked services' prices (as on the web).
+    mode: 'PACKAGE',
     pkg: { amount: '', billing: 'MONTHLY', planLabel: '', description: '' },
     table: null,
     perOutlet: false,
     subject: '',
+    specificRequest: '',
+    proposalType: 'PEST',
+    pkgEdited: false,
+    billingEdited: false,
     validDays: '30',
     contractMonths: '12',
     oneTimeService: false,
@@ -263,6 +273,11 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
     table: priceTableFromContent(content.priceTable),
     perOutlet: !!content.perOutlet,
     subject: content.subject || '',
+    specificRequest: content.specificRequest || '',
+    proposalType: content.proposalType === 'GENERAL' ? 'GENERAL' : 'PEST',
+    // A saved quotation keeps its own package amount and billing.
+    pkgEdited: true,
+    billingEdited: true,
     validDays: String(content.validDays || 30),
     contractMonths: String(content.contractMonths || 12),
     oneTimeService: !!content.oneTimeService,
@@ -290,6 +305,10 @@ function startFromDraft(d: QuoteDraft, master: QuoteMaster): Start {
     table: d.table,
     perOutlet: d.perOutlet,
     subject: d.subjectEdited ? d.subject : '',
+    specificRequest: d.specificRequest ?? '',
+    proposalType: d.proposalType === 'GENERAL' ? 'GENERAL' : 'PEST',
+    pkgEdited: d.pkgEdited ?? true,
+    billingEdited: d.billingEdited ?? true,
     validDays: d.validDays,
     contractMonths: d.contractMonths,
     oneTimeService: d.oneTimeService,
@@ -324,7 +343,6 @@ function Builder({
   draft,
   from,
   customerLead,
-  email,
   theme,
 }: {
   leadId: string;
@@ -341,8 +359,6 @@ function Builder({
   from: { id: string; editing: boolean } | null;
   /** The lead is already a customer: saving does not move it back to "Quotation sent". */
   customerLead: boolean;
-  /** The proposal email for the Email button once it is saved. */
-  email: ProposalEmail;
   theme: CrmTheme;
 }) {
   const navigation = useNavigation<Nav>();
@@ -360,6 +376,13 @@ function Builder({
   const [subject, setSubject] = useState(start.subject);
   // A saved quotation keeps its own subject; a new one is written from the services picked.
   const [subjectEdited, setSubjectEdited] = useState(!!start.subject);
+  const [specificRequest, setSpecificRequest] = useState(start.specificRequest);
+  const [proposalType, setProposalType] = useState<quote.ProposalType>(start.proposalType);
+  const [pkgEdited, setPkgEdited] = useState(start.pkgEdited);
+  const [billingEdited, setBillingEdited] = useState(start.billingEdited);
+  // A sales executive may give at most the discount the sales manager set (rupees; null = no limit). The server checks the same.
+  const { persona } = useMe();
+  const maxDiscount = persona === 'sales' ? master.maxDiscount : null;
   const [validDays, setValidDays] = useState(start.validDays);
   const [contractMonths, setContractMonths] = useState(start.contractMonths);
   // One-time / fixed number of services: the PDF prints this text as the contract period, not the months.
@@ -376,13 +399,36 @@ function Builder({
   const [rowEdit, setRowEdit] = useState<{ serviceId: string; index: number | null; row: TreatmentRow } | null>(null);
   const [busy, setBusy] = useState<'' | 'preview' | 'send'>('');
   const [problem, setProblem] = useState<string | null>(null);
+  // Where each numbered section sits, so a problem scrolls to its section (not left for them to find).
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const sectionY = useRef<Record<number, number>>({});
+  const onSectionY = useCallback((no: number, y: number) => {
+    sectionY.current[no] = y;
+  }, []);
+  /** Shows a problem and scrolls to the section it is about. */
+  const showProblem = (message: string | undefined) => {
+    setProblem(message || null);
+    if (!message) return;
+    const m = message.toLowerCase();
+    const no = m.includes('customer name')
+      ? 1
+      : m.includes('price table') || m.includes('package amount') || m.includes('total must be')
+      ? 4
+      : m.includes('discount')
+      ? 6
+      : m.includes('subject')
+      ? 5
+      : 2; // a service, its plan, price or treatment rows
+    const y = sectionY.current[no];
+    if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  };
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [askSend, setAskSend] = useState<quote.QuotationContent | null>(null); // "Save and send?" open
   const [sent, setSent] = useState<{ id: string; number: string; name: string; fileName: string } | null>(null); // just saved
 
   // ---- keep the unfinished quotation on the phone (a moment after each change), so a call or the
   // app closing loses nothing. An untouched form is not kept; saving the quotation clears it.
-  const snapshot = JSON.stringify({ customer, order, picks, mode, pkg, table, perOutlet, subject, subjectEdited, validDays, contractMonths, oneTimeService, contractPeriodText, revised, quotationDate, discount, checked: [...checked], extra });
+  const snapshot = JSON.stringify({ customer, order, picks, mode, pkg, table, perOutlet, subject, subjectEdited, specificRequest, proposalType, pkgEdited, billingEdited, validDays, contractMonths, oneTimeService, contractPeriodText, revised, quotationDate, discount, checked: [...checked], extra });
   const firstSnapshot = useRef(snapshot);
   const savedQuote = useRef(false);
   useEffect(() => {
@@ -403,11 +449,20 @@ function Builder({
   // ---- totals (the same rules as the server). A price table makes it one package price: its total.
   const tableTotal = priceTableTotal(table);
   const priceMode = table ? 'PACKAGE' : mode;
-  const pkgAmount = table ? tableTotal : Number(pkg.amount) || 0;
+  // The picked services' prices added up (each on its plan), and how they are billed (the one billing
+  // they share, else monthly) - the package price until it is typed in (as on the web).
+  const servicesTotal = order.reduce((sum, id) => sum + (Number(picks[id]?.price) || 0), 0);
+  const servicesBilling: Billing = (() => {
+    const kinds = new Set(order.map((id) => planById.get(picks[id]?.planId)?.billing || 'MONTHLY'));
+    return kinds.size === 1 ? ([...kinds][0] as Billing) : 'MONTHLY';
+  })();
+  const pkgAmountText = pkgEdited ? pkg.amount : servicesTotal > 0 ? String(Math.round(servicesTotal * 100) / 100) : '';
+  const pkgBilling: Billing = billingEdited ? pkg.billing : servicesBilling;
+  const pkgAmount = table ? tableTotal : Number(pkgAmountText) || 0;
   const totals = useMemo(() => {
     if (priceMode === 'PACKAGE') {
       const a = pkgAmount;
-      return { MONTHLY: pkg.billing === 'MONTHLY' ? a : 0, YEARLY: pkg.billing === 'YEARLY' ? a : 0, ONE_TIME: pkg.billing === 'ONE_TIME' ? a : 0 };
+      return { MONTHLY: pkgBilling === 'MONTHLY' ? a : 0, YEARLY: pkgBilling === 'YEARLY' ? a : 0, ONE_TIME: pkgBilling === 'ONE_TIME' ? a : 0 };
     }
     const t = { MONTHLY: 0, YEARLY: 0, ONE_TIME: 0 };
     for (const id of order) {
@@ -416,11 +471,12 @@ function Builder({
       t[plan?.billing ?? 'MONTHLY'] += Number(p.price) || 0;
     }
     return t;
-  }, [priceMode, pkgAmount, pkg.billing, order, picks, planById]);
+  }, [priceMode, pkgAmount, pkgBilling, order, picks, planById]);
   const perText = (b: Billing) => `${PER[b]}${perOutlet ? ' + per outlet' : ''}`;
   const mainBilling: Billing = totals.MONTHLY > 0 ? 'MONTHLY' : totals.YEARLY > 0 ? 'YEARLY' : 'ONE_TIME';
   const mainTotal = totals[mainBilling];
   const discountValue = Number(discount) || 0;
+  const overLimit = maxDiscount !== null && discountValue > maxDiscount;
   const finalTotal = Math.max(0, mainTotal - discountValue);
   const otherTotals = (['YEARLY', 'ONE_TIME'] as Billing[]).filter((b) => b !== mainBilling && totals[b] > 0);
 
@@ -502,8 +558,9 @@ function Builder({
     if (table) {
       if (!table.rows[0].some((c) => c.trim())) return { problem: 'Price table: fill in the headings (first row).' };
       if (!(tableTotal > 0)) return { problem: 'Price table: type the amounts in the last column.' };
-    } else if (mode === 'PACKAGE' && !(Number(pkg.amount) > 0)) return { problem: 'Enter the package amount.' };
+    } else if (mode === 'PACKAGE' && !(Number(pkgAmountText) > 0)) return { problem: 'Enter the package amount.' };
     if (mainTotal <= 0) return { problem: 'The total must be more than zero.' };
+    if (overLimit) return { problem: `The most you can give as a discount is ${formatINR(maxDiscount ?? 0)} (set by the sales manager).` };
     if (discountValue > 0 && discountValue >= mainTotal) return { problem: `The discount must be less than the total (${formatINR(mainTotal)} ${PER[mainBilling]}).` };
     if (shownSubject.trim().length < 5) return { problem: 'Enter the subject.' };
     const picked = (kind: 'VALUE_ADDED' | 'TERMS') => master.clauses.filter((c) => c.kind === kind && (c.is_default || checked.has(c.id))).map((c) => c.text);
@@ -511,6 +568,8 @@ function Builder({
       content: {
         customer: { name: customer.name.trim(), address: customer.address.trim(), attention: '', phone: customer.phone.trim() },
         subject: shownSubject.trim(),
+        specificRequest: specificRequest.trim(),
+        proposalType,
         revised,
         quotationDate,
         validDays: Number(validDays) || 30,
@@ -520,7 +579,7 @@ function Builder({
         services,
         pricing:
           priceMode === 'PACKAGE'
-            ? { mode: 'PACKAGE', amount: pkgAmount, billing: pkg.billing, planLabel: pkg.planLabel.trim(), description: pkg.description.trim() }
+            ? { mode: 'PACKAGE', amount: pkgAmount, billing: pkgBilling, planLabel: pkg.planLabel.trim(), description: pkg.description.trim() }
             : { mode: 'PER_SERVICE' },
         priceTable: table ? priceTableForSave(table) : null,
         perOutlet,
@@ -532,7 +591,7 @@ function Builder({
 
   async function onPreview() {
     const { content, problem: p } = build();
-    if (!content) return setProblem(p || null);
+    if (!content) return showProblem(p);
     setProblem(null);
     setBusy('preview');
     try {
@@ -547,7 +606,7 @@ function Builder({
 
   function onSend() {
     const { content, problem: p } = build();
-    if (!content) return setProblem(p || null);
+    if (!content) return showProblem(p);
     setProblem(null);
     setAskSend(content);
   }
@@ -573,7 +632,7 @@ function Builder({
     <LeadScreen edges={['top', 'bottom']}>
       <LeadTopBar title={title} subtitle={leadName} onBack={() => navigation.goBack()} icon="close" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {/* Opened from a saved quotation: what saving does, and services it had that the master no longer has */}
           {!!from && (
             <View style={[styles.tableNote, styles.fromNote]}>
@@ -598,7 +657,7 @@ function Builder({
             </View>
           )}
           {/* 1. Customer */}
-          <Section no={1} title="Customer" action={{ label: editCustomer ? 'Done' : 'Edit', onPress: () => setEditCustomer((v) => !v) }}>
+          <Section onLayoutY={onSectionY} no={1} title="Customer" action={{ label: editCustomer ? 'Done' : 'Edit', onPress: () => setEditCustomer((v) => !v) }}>
             {editCustomer ? (
               <>
                 <CrmTextField label="Customer / company name" value={customer.name} onChangeText={(v) => setCustomer({ ...customer, name: v })} maxLength={150} />
@@ -615,7 +674,7 @@ function Builder({
           </Section>
 
           {/* 2. Services */}
-          <Section no={2} title="Services">
+          <Section onLayoutY={onSectionY} no={2} title="Services">
             {/* A two-column grid of equal tiles, each with a tick circle */}
             <View style={styles.tiles}>
               {master.services.map((s) => {
@@ -741,13 +800,26 @@ function Builder({
             })}
           </Section>
 
-          {/* 3. Price table (optional) */}
-          <Section no={3} title="Price table">
-            <PriceTableEditor table={table} onChange={setTable} />
+          {/* 3. Specific request (optional) - printed on the quotation above the services. */}
+          <Section onLayoutY={onSectionY} no={3} title="Specific request">
+            <CrmTextField
+              label="Specific request (optional)"
+              value={specificRequest}
+              onChangeText={setSpecificRequest}
+              placeholder="e.g. Treatment only on Sundays; odourless chemicals in the kitchen"
+              multiline
+              maxLength={1000}
+            />
           </Section>
 
           {/* 4. Price */}
-          <Section no={4} title="Price">
+          <Section onLayoutY={onSectionY} no={4} title="Price">
+            {/* Only an older quotation still has a price table: it can be changed or removed here. */}
+            {!!table && (
+              <View style={{ marginBottom: spacing.md }}>
+                <PriceTableEditor table={table} onChange={setTable} />
+              </View>
+            )}
             {table ? (
               <View style={styles.tableNote}>
                 <Text style={styles.tableNoteText}>
@@ -768,7 +840,24 @@ function Builder({
             {priceMode === 'PACKAGE' && (
               <View style={{ marginTop: spacing.md }}>
                 {!table && (
-                  <CrmTextField label="Package amount" value={pkg.amount} onChangeText={(v) => setPkg({ ...pkg, amount: digits(v) })} prefix="₹" keyboardType="decimal-pad" placeholder="e.g. 158000" />
+                  <>
+                    <CrmTextField
+                      label="Package amount"
+                      value={pkgAmountText}
+                      onChangeText={(v) => {
+                        setPkgEdited(true);
+                        setPkg({ ...pkg, amount: digits(v) });
+                      }}
+                      prefix="₹"
+                      keyboardType="decimal-pad"
+                      placeholder="e.g. 158000"
+                    />
+                    {pkgEdited && servicesTotal > 0 && Number(pkg.amount) !== servicesTotal && (
+                      <Pressable onPress={() => setPkgEdited(false)} hitSlop={6} accessibilityRole="button" style={{ marginTop: -spacing.xs, marginBottom: spacing.sm }}>
+                        <Text style={styles.link}>{`Use the services total (${formatINR(servicesTotal)})`}</Text>
+                      </Pressable>
+                    )}
+                  </>
                 )}
                 <SegmentedControl
                   options={[
@@ -776,8 +865,11 @@ function Builder({
                     { value: 'YEARLY', label: 'Per year' },
                     { value: 'ONE_TIME', label: 'One-time' },
                   ]}
-                  value={pkg.billing}
-                  onChange={(v) => setPkg({ ...pkg, billing: v as Billing })}
+                  value={pkgBilling}
+                  onChange={(v) => {
+                    setBillingEdited(true);
+                    setPkg({ ...pkg, billing: v as Billing });
+                  }}
                 />
                 <View style={{ height: spacing.md }} />
                 <CrmTextField label="Plan shown on the quotation (optional)" value={pkg.planLabel} onChangeText={(v) => setPkg({ ...pkg, planLabel: v })} placeholder="e.g. Daily, on-site team" maxLength={80} />
@@ -786,7 +878,14 @@ function Builder({
           </Section>
 
           {/* 5. Details */}
-          <Section no={5} title="Proposal details">
+          <Section onLayoutY={onSectionY} no={5} title="Proposal details">
+            <Text style={styles.fieldLabel}>Proposal title</Text>
+            <SegmentedControl
+              options={quote.PROPOSAL_TYPES.map((o) => ({ value: o.key, label: o.key === 'PEST' ? 'Pest Control' : 'General Services' }))}
+              value={proposalType}
+              onChange={(v) => setProposalType(v as quote.ProposalType)}
+            />
+            <View style={{ height: spacing.md }} />
             <CrmTextField
               label="Subject"
               value={shownSubject}
@@ -798,7 +897,7 @@ function Builder({
               maxLength={300}
             />
             <PickField
-              label="Quotation date (printed on the PDF)"
+              label="Quotation date"
               value={fmtDateShort(quotationDate)}
               placeholder="Pick a date"
               icon={<CalendarIcon size={18} color={theme.textMuted} />}
@@ -826,13 +925,13 @@ function Builder({
                 />
               </View>
             </FieldRow>
-            <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>One-time / fixed service (no contract months)</Text>
+            <View style={[styles.switchRow, styles.switchFirst]}>
+              <Text style={styles.switchLabel}>One-time / fixed service</Text>
               <Switch value={oneTimeService} onValueChange={setOneTimeService} trackColor={{ true: theme.primary, false: theme.border }} thumbColor="#fff" />
             </View>
             {oneTimeService && (
               <CrmTextField
-                label="Contract period text (printed on the PDF)"
+                label="Contract period"
                 value={contractPeriodText}
                 onChangeText={setContractPeriodText}
                 maxLength={30}
@@ -846,14 +945,15 @@ function Builder({
           </Section>
 
           {/* 6. Discount */}
-          <Section no={6} title="Discount">
+          <Section onLayoutY={onSectionY} no={6} title="Discount">
             <CrmTextField
-              label={mainTotal > 0 ? `Special discount (off the ${MAIN_WORD[mainBilling]} total)` : 'Special discount'}
+              label="Special discount"
               value={discount}
               onChangeText={(v) => setDiscount(digits(v))}
               prefix="₹"
               keyboardType="decimal-pad"
-              placeholder="e.g. 500"
+              placeholder={maxDiscount !== null ? `Up to ${maxDiscount}` : 'e.g. 500'}
+              error={overLimit ? `You can give at most ${formatINR(maxDiscount ?? 0)} (set by the sales manager).` : null}
             />
             {mainTotal > 0 && (
               <View style={styles.summary}>
@@ -892,7 +992,7 @@ function Builder({
           </Section>
 
           {/* 7. Terms */}
-          <Section no={7} title="Terms">
+          <Section onLayoutY={onSectionY} no={7} title="Terms">
             {(['VALUE_ADDED', 'TERMS'] as const).map((kind) => (
               <View key={kind} style={{ marginBottom: spacing.md }}>
                 <Text style={styles.groupLabel}>{kind === 'VALUE_ADDED' ? 'Value added services' : 'Terms & conditions'}</Text>
@@ -996,11 +1096,14 @@ function Builder({
         />
       )}
 
+      {/* The branded loader while the PDF is drawn or the quotation is saved. */}
+      <BrandLoaderOverlay visible={busy === 'preview' || busy === 'send'} message={busy === 'send' ? 'Saving the quotation' : 'Making the preview'} />
+
       {sent && (
         <QuotationPdfDialog
           saved
           name={sent.name}
-          email={email}
+          sendEmail={() => quote.sendQuotationEmail(leadId, sent.id)}
           getFile={() => quote.savedQuotationPdf(leadId, sent.id, sent.fileName)}
           onOpened={() => navigation.goBack()}
           onClose={() => navigation.goBack()}
@@ -1022,10 +1125,10 @@ function Builder({
 }
 
 /** A numbered section card. */
-function Section({ no, title, hint, action, children }: { no: number; title: string; hint?: string; action?: { label: string; onPress: () => void }; children: React.ReactNode }) {
+function Section({ no, title, hint, action, children, onLayoutY }: { no: number; title: string; hint?: string; action?: { label: string; onPress: () => void }; children: React.ReactNode; onLayoutY?: (no: number, y: number) => void }) {
   const { styles } = useCrmStyles(factory);
   return (
-    <View style={styles.section}>
+    <View style={styles.section} onLayout={onLayoutY ? (e) => onLayoutY(no, e.nativeEvent.layout.y) : undefined}>
       <View style={styles.sectionHead}>
         <View style={styles.sectionNo}>
           <Text style={styles.sectionNoText}>{no}</Text>
@@ -1250,8 +1353,10 @@ const factory = (t: CrmTheme) => ({
   rowIconDelete: { backgroundColor: t.dangerBg },
   addRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingVertical: spacing.sm, justifyContent: 'center' as const },
 
-  switchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
-  switchLabel: { ...typography.body, color: t.textPrimary },
+  switchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: spacing.md, minHeight: 52, borderTopWidth: 1, borderTopColor: t.border },
+  switchFirst: { marginTop: spacing.sm },
+  switchLabel: { ...typography.body, color: t.textPrimary, flex: 1 },
+  fieldLabel: { ...typography.captionMedium, color: t.textSecondary, marginBottom: spacing.xs },
 
   summary: { borderWidth: 1, borderColor: t.border, borderRadius: radii.lg, padding: spacing.md, gap: spacing.sm, backgroundColor: t.surfaceAlt },
   sumLine: { flexDirection: 'row' as const, justifyContent: 'space-between' as const, alignItems: 'center' as const },

@@ -314,7 +314,7 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
     setError("");
     try {
       await saveSchedule(schedule?.id, bodyOf(f));
-      onSaved(renew ? `Scheduled again from ${formatDay(f.start_date)}${f.end_date ? ` to ${formatDay(f.end_date)}` : ""}.` : schedule ? "Schedule saved." : `${f.targets.length > 1 ? `${f.targets.length} schedules` : "Schedule"} added. Calls due today are on the Dashboard.`);
+      onSaved(renew ? `Scheduled again from ${formatDay(f.start_date)}${f.end_date ? ` to ${formatDay(f.end_date)}` : ""}.` : schedule ? "Schedule saved." : `${f.targets.length > 1 ? `${f.targets.length} schedules` : "Schedule"} added. Calls due today are on the Home page.`);
     } catch (err) {
       setError(err.message);
       setSaving(false);
@@ -754,7 +754,7 @@ export default function ScheduleMaster() {
     setError("");
     try {
       setSchedules((await deleteSchedule(removing.id)).schedules);
-      setNotice("Schedule deleted. Its calls stay on the Dashboard.");
+      setNotice("Schedule deleted. Its calls stay on the Home page.");
     } catch (err) {
       setError(err.message);
     }
@@ -765,7 +765,7 @@ export default function ScheduleMaster() {
     <>
       <PageHead
         title="Call schedule"
-        sub="Only the customers and sites set here get feedback calls. Each call shows on the Dashboard on its due date."
+        sub="Only the customers and sites set here get feedback calls. Each call shows on the Home page on its due date."
       />
       <Toast notice={notice ? { text: notice } : null} onClose={clearNotice} />
       <ErrorBox error={error} />

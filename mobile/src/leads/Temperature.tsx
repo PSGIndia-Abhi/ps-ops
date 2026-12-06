@@ -9,7 +9,9 @@ import type { LeadTemperature, PipelineLead } from './types';
 
 // Hot / Warm / Cold - how interested the customer is (separate from the stage). Set by the people
 // who own leads: a sales executive on their own leads; the sales manager, MD, PA and admin on any.
-// Optional; every change lands in the lead's history.
+// Then, while the lead is not converted, it cools by itself (the server works it out), counted from
+// the day it was marked: Hot days 0-4, Warm days 4-10, Cold after 10 days. Marking again restarts
+// the count. Every change lands in the lead's history. Also here: the "Send quotation" tag.
 
 export const TEMPERATURES: LeadTemperature[] = ['HOT', 'WARM', 'COLD'];
 export const TEMPERATURE_LABEL: Record<LeadTemperature, string> = { HOT: 'Hot', WARM: 'Warm', COLD: 'Cold' };
@@ -17,6 +19,30 @@ export const TEMPERATURE_LABEL: Record<LeadTemperature, string> = { HOT: 'Hot', 
 const SETTER_ROLES = ['Sales Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 const HEAD_ROLES = ['sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 const CLOSED = ['CONVERTED', 'WON', 'NOT_GENUINE', 'LOST', 'CANCELLED'];
+
+/** A Hot lead with no quotation yet - it shows the "Send quotation" tag (as on the web). */
+export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'>): boolean {
+  return lead.temperature === 'HOT' && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
+}
+
+/** "12 Dec" from 'YYYY-MM-DD'. */
+const day = (ymd: string) => fmtDateShort(ymd.slice(0, 10));
+
+/** The line under the cards: when it was marked, and when it cools next. */
+export function temperatureStatus(lead: PipelineLead): string {
+  const current = lead.temperature;
+  if (!current) return '';
+  const picked = lead.temperaturePicked;
+  const on = lead.temperatureAt ? day(lead.temperatureAt) : '';
+  const by = lead.temperatureBy ? ` by ${lead.temperatureBy}` : '';
+  const first =
+    picked && picked !== current
+      ? `Marked ${TEMPERATURE_LABEL[picked]}${by}${on ? ` on ${on}` : ''} - now ${TEMPERATURE_LABEL[current]}`
+      : `${TEMPERATURE_LABEL[current]} since ${on || '-'}${by}`;
+  const next = lead.temperatureChangesOn ? `Turns ${current === 'HOT' ? 'Warm' : 'Cold'} on ${day(lead.temperatureChangesOn)} if not converted` : '';
+  return next ? `${first}
+${next}` : first;
+}
 
 /** True when this person may set it on this lead. */
 export function canSetTemperature(lead: PipelineLead, role: string | undefined | null, myId: string): boolean {
@@ -26,6 +52,8 @@ export function canSetTemperature(lead: PipelineLead, role: string | undefined |
 }
 
 // What each one means - shown in the "?" popup.
+/** How long each lasts while the lead is not converted (counted from the day it was marked). */
+const DAYS: Record<LeadTemperature, string> = { HOT: 'Days 0-4, then Warm', WARM: 'Days 4-10, then Cold', COLD: 'After 10 days' };
 const MEANING: Record<LeadTemperature, { title: string; text: string; next: string }> = {
   HOT: { title: 'Ready to take the service', text: 'Wants to start soon, asked for the quotation or the price is agreed.', next: 'Call again tomorrow' },
   WARM: { title: 'Interested, not yet ready', text: 'Likes the service but is comparing prices or asked to call back later.', next: 'Call again in 3–7 days' },
@@ -110,10 +138,6 @@ const factory = (t: CrmTheme) => ({
   tick: { marginLeft: -2 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
   dim: { opacity: 0.55 },
-  foot: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, marginTop: spacing.xs, minHeight: 18 },
-  setBy: { ...typography.caption, color: t.textMuted },
-  saved: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4 },
-  savedText: { ...typography.captionMedium, color: t.successText },
 
   // chip on lead cards
   chip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radii.pill },
@@ -127,6 +151,14 @@ const factory = (t: CrmTheme) => ({
   sheetTitle: { ...typography.subtitle, color: '#FFFFFF', marginTop: 2 },
   sheetSub: { ...typography.caption, color: 'rgba(255,255,255,0.85)', marginTop: 4 },
   sheetBody: { padding: spacing.lg, gap: spacing.md },
+  thisLead: { borderRadius: radii.lg, padding: spacing.md, backgroundColor: t.primarySoftBg },
+  thisLeadKicker: { ...typography.caption, fontSize: 11, fontWeight: '700' as const, letterSpacing: 0.8, color: t.primary },
+  thisLeadText: { ...typography.caption, color: t.textPrimary, marginTop: 2, lineHeight: 19 },
+  // the centred confirmation after marking
+  doneShade: { flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: 'rgba(15,23,42,0.35)' },
+  doneCard: { alignItems: 'center' as const, gap: spacing.sm, paddingVertical: spacing.lg, paddingHorizontal: spacing.xl, borderRadius: radii.xl, backgroundColor: t.surface, minWidth: 200, ...t.raisedShadow },
+  doneBadge: { width: 56, height: 56, borderRadius: 28, alignItems: 'center' as const, justifyContent: 'center' as const },
+  doneText: { ...typography.subtitle, color: t.textPrimary },
   item: { flexDirection: 'row' as const, gap: spacing.md, alignItems: 'flex-start' as const },
   itemIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center' as const, justifyContent: 'center' as const },
   itemText: { flex: 1 },
@@ -162,8 +194,20 @@ export function TemperatureChip({ value }: { value?: LeadTemperature | null }) {
   );
 }
 
+/** "Send quotation" tag for a Hot lead with no quotation yet. Nothing otherwise. */
+export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> }) {
+  const { styles, theme } = useCrmStyles(factory);
+  if (!needsQuotation(lead)) return null;
+  const c = colorsOf(theme, 'HOT');
+  return (
+    <View style={[styles.chip, { backgroundColor: c.bg }]} accessibilityLabel="Hot lead with no quotation yet - send the quotation">
+      <Text style={[styles.chipText, { color: c.fg }]}>SEND QUOTATION</Text>
+    </View>
+  );
+}
+
 /** "?" popup: what Hot, Warm and Cold mean. */
-function TemperatureHelp({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+function TemperatureHelp({ visible, onClose, status }: { visible: boolean; onClose: () => void; status: string }) {
   const { styles, theme } = useCrmStyles(factory);
   const rise = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -183,9 +227,16 @@ function TemperatureHelp({ visible, onClose }: { visible: boolean; onClose: () =
             <View style={styles.sheetTop}>
               <Text style={styles.sheetKicker}>CUSTOMER INTEREST</Text>
               <Text style={styles.sheetTitle}>Hot, Warm or Cold?</Text>
-              <Text style={styles.sheetSub}>Mark how ready the customer is to take the service after you talk to them.</Text>
+              <Text style={styles.sheetSub}>Mark how ready the customer is. It cools by itself until the lead is converted.</Text>
             </View>
             <View style={styles.sheetBody}>
+              {/* This lead: when it was marked and when it cools next. */}
+              {!!status && (
+                <View style={styles.thisLead}>
+                  <Text style={styles.thisLeadKicker}>THIS LEAD</Text>
+                  <Text style={styles.thisLeadText}>{status}</Text>
+                </View>
+              )}
               {TEMPERATURES.map((k) => {
                 const c = colorsOf(theme, k);
                 const Icon = ICON[k];
@@ -199,14 +250,14 @@ function TemperatureHelp({ visible, onClose }: { visible: boolean; onClose: () =
                       <Text style={[styles.itemTitle, { color: c.fg }]}>{MEANING[k].title}</Text>
                       <Text style={styles.itemDesc}>{MEANING[k].text}</Text>
                       <View style={styles.itemNext}>
-                        <Text style={styles.itemNextText}>{MEANING[k].next}</Text>
+                        <Text style={styles.itemNextText}>{DAYS[k]}</Text>
                       </View>
                     </View>
                   </View>
                 );
               })}
             </View>
-            <Text style={styles.sheetNote}>Optional - change it any time. Tap the selected one again to clear it.</Text>
+            <Text style={styles.sheetNote}>Marking it again starts the days again.</Text>
             <Pressable onPress={onClose} accessibilityRole="button" style={({ pressed }) => [styles.gotIt, pressed && styles.pressed]}>
               <Text style={styles.gotItText}>Got it</Text>
             </Pressable>
@@ -235,21 +286,23 @@ export function TemperaturePicker({
   const { styles, theme } = useCrmStyles(factory);
   const [saving, setSaving] = useState<LeadTemperature | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [done, setDone] = useState<LeadTemperature | null>(null);
   const saved = useRef(new Animated.Value(0)).current;
   const current = lead.temperature ?? null;
   if (!canSet && !current) return null;
 
   const pick = async (k: LeadTemperature) => {
     setSaving(k);
-    const ok = await onPick(current === k ? null : k);
+    const ok = await onPick(k); // the same one again restarts its days
     setSaving(null);
     if (ok) {
-      saved.setValue(1);
-      Animated.timing(saved, { toValue: 0, duration: 600, delay: 1600, useNativeDriver: true }).start();
+      // A short confirmation in the middle of the screen, then it closes by itself.
+      setDone(k);
+      saved.setValue(0);
+      Animated.spring(saved, { toValue: 1, useNativeDriver: true, friction: 7, tension: 90 }).start();
+      setTimeout(() => setDone(null), 1300);
     }
   };
-
-  const setBy = current && lead.temperatureBy ? `Set by ${lead.temperatureBy}${lead.temperatureAt ? ` · ${fmtDateShort(lead.temperatureAt.slice(0, 10))}` : ''}` : canSet ? 'Not marked yet' : '';
   const shown = TEMPERATURES.filter((k) => canSet || k === current);
 
   return (
@@ -273,7 +326,7 @@ export function TemperaturePicker({
               disabled={!canSet || saving !== null}
               accessibilityRole="radio"
               accessibilityState={{ checked: on, disabled: !canSet }}
-              accessibilityLabel={on && canSet ? `${TEMPERATURE_LABEL[k]}, selected. Tap again to clear` : TEMPERATURE_LABEL[k]}
+              accessibilityLabel={on && canSet ? `${TEMPERATURE_LABEL[k]}, selected. Tap again to restart its days` : TEMPERATURE_LABEL[k]}
               style={({ pressed }) => [styles.card, on && [styles.cardOn, { backgroundColor: c.solid }], pressed && styles.pressed, saving !== null && saving !== k && styles.dim]}
             >
               <View style={[styles.iconBox, on ? styles.iconBoxOn : { backgroundColor: c.bg }]}>
@@ -289,14 +342,19 @@ export function TemperaturePicker({
           );
         })}
       </View>
-      <View style={styles.foot}>
-        <Text style={styles.setBy}>{setBy}</Text>
-        <Animated.View style={[styles.saved, { opacity: saved }]} pointerEvents="none">
-          <CheckCircleIcon size={13} color={theme.successText} />
-          <Text style={styles.savedText}>Saved</Text>
-        </Animated.View>
-      </View>
-      <TemperatureHelp visible={helpOpen} onClose={() => setHelpOpen(false)} />
+      <TemperatureHelp visible={helpOpen} onClose={() => setHelpOpen(false)} status={current ? temperatureStatus(lead) : ''} />
+      <Modal visible={!!done} transparent animationType="fade" onRequestClose={() => setDone(null)} statusBarTranslucent>
+        <Pressable style={styles.doneShade} onPress={() => setDone(null)} accessibilityLabel="Close">
+          {!!done && (
+            <Animated.View style={[styles.doneCard, { opacity: saved, transform: [{ scale: saved.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }] }]}>
+              <View style={[styles.doneBadge, { backgroundColor: colorsOf(theme, done).solid }]}>
+                <CheckCircleIcon size={28} color="#FFFFFF" />
+              </View>
+              <Text style={styles.doneText}>{`Marked ${TEMPERATURE_LABEL[done]}`}</Text>
+            </Animated.View>
+          )}
+        </Pressable>
+      </Modal>
     </View>
   );
 }

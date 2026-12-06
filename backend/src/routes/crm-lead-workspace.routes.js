@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   hasPerm, resolveVisibleUserIds, salesOwnLeadFilter, LEAD_ASSIGNEE_ROLES, loadQuoteServices, quoteServiceNames,
-  leadTemperatures, temperatureFields,
+  leadTemperatures, temperatureFields, leadPincodes,
 } = require("../utils/crmLeadManagement");
 
 function sendError(res, err, fallback) {
@@ -82,7 +82,10 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       params
     );
     const leadIds = leadRows.map((l) => l.id);
-    const temps = await leadTemperatures(pool, leadIds); // Hot / Warm / Cold
+    const [temps, pincodes] = await Promise.all([
+      leadTemperatures(pool, leadIds), // Hot / Warm / Cold
+      leadPincodes(pool, leadIds),
+    ]);
 
     let meetings = [];
     let history = [];
@@ -131,6 +134,7 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       alternate_phone: l.alternate_phone || "",
       email: l.customer_email || "",
       location: l.location || "",
+      pincode: pincodes.get(l.id) || "",
       lead_source: l.lead_source || null,
       amount: Number(l.amount),
       notes: l.notes || "",
