@@ -312,7 +312,7 @@ router.get("/service-coordinator", auth, async (req, res) => {
       starts,
       stops,
     };
-    if (req.query.format === "xlsx") return sendCoordinatorExcel(res, payload, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendCoordinatorExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Service coordinator report error:", err);

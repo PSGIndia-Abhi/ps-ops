@@ -1,33 +1,50 @@
 // Shared pieces for the report pages (Service Coordinator, Feedback, …).
 import { useEffect, useRef, useState } from "react";
-import { FiCheck, FiChevronDown, FiDownload, FiFilter, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiDownload, FiFileText, FiFilter, FiGrid, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { downloadReport, monthLabel } from "./reportUtils";
 
 /**
- * Excel download for a month's report; shows its own error under the button.
- * sheet: download only that tab's sheet ("Download SOS"); none = the full report with every sheet.
+ * The report download: a caption ("Full report" / the tab's name) and an Excel and a PDF button.
+ * onDownload(format) - "xlsx" or "pdf" - returns a promise; its error shows under the buttons.
  */
-export function ExportButton({ path, month, name, userId = null, sheet = null }) {
-  const [busy, setBusy] = useState(false);
+export function DownloadButtons({ label = "Full report", onDownload, disabled = false }) {
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  async function run() {
-    setBusy(true);
+  async function run(format) {
+    setBusy(format);
     setError("");
     try {
-      await downloadReport(path, month, `${name} - ${monthLabel(month)}${sheet ? ` - ${sheet}` : ""}.xlsx`, userId, sheet);
+      await onDownload(format);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Could not download the report");
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
   return (
     <span className="rp-export">
-      <button type="button" className="rp-export-btn" onClick={run} disabled={busy}>
-        <FiDownload aria-hidden="true" /> {busy ? "Preparing…" : sheet ? `Download ${sheet}` : "Download full report"}
-      </button>
+      <span className="rp-dl" role="group" aria-label={`Download ${label}`}>
+        <span className="rp-dl-label"><FiDownload aria-hidden="true" /> {label}</span>
+        <button type="button" className="rp-dl-btn xlsx" onClick={() => run("xlsx")} disabled={disabled || Boolean(busy)} title={`Download ${label} as Excel`}>
+          <FiGrid aria-hidden="true" /> {busy === "xlsx" ? "Preparing…" : "Excel"}
+        </button>
+        <button type="button" className="rp-dl-btn pdf" onClick={() => run("pdf")} disabled={disabled || Boolean(busy)} title={`Download ${label} as PDF`}>
+          <FiFileText aria-hidden="true" /> {busy === "pdf" ? "Preparing…" : "PDF"}
+        </button>
+      </span>
       {error && <small role="alert">{error}</small>}
     </span>
+  );
+}
+
+/**
+ * Excel / PDF download for a month's report.
+ * sheet: download only that tab's sheet; none = the full report with every sheet.
+ */
+export function ExportButton({ path, month, name, userId = null, sheet = null }) {
+  return (
+    <DownloadButtons label={sheet || "Full report"}
+      onDownload={(format) => downloadReport(path, month, `${name} - ${monthLabel(month)}${sheet ? ` - ${sheet}` : ""}.${format}`, userId, sheet, format)} />
   );
 }
 

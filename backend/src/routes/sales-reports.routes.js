@@ -277,7 +277,7 @@ router.get("/sales", auth, async (req, res) => {
       conversions: wonList.map((w) => ({ ...w, value: round2(w.value), lead_name: clean(w.lead_name) })),
       lost: lostList.map((x) => ({ ...x, lead_name: clean(x.lead_name) })),
     };
-    if (req.query.format === "xlsx") return sendSalesExcel(res, payload, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendSalesExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Sales report error:", err);

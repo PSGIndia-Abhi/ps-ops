@@ -513,7 +513,7 @@ router.get("/supervisors", auth, async (req, res) => {
   try {
     if (!allowed(req, res)) return;
     const data = await loadReport(req);
-    if (req.query.format === "xlsx") return sendExcel(res, data);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendExcel(res, data);
     res.json(data);
   } catch (err) {
     console.error("Supervisor report error:", err);

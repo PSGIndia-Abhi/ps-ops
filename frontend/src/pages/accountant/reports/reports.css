@@ -131,3 +131,13 @@
 .ac-cr-search .ac-input { padding-left: 34px; }
 @media (max-width: 900px) { .ac-cr-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ac-cr-back svg { width: 20px; height: 20px; stroke-width: 2.5; flex-shrink: 0; }
+
+/* Header styled like the other Team reports (rh-head / rp-head from ReportsHub.css) */
+.ac-cr-head { margin-bottom: 16px; }
+.ac-cr-actions { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.ac-cr-targets { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: linear-gradient(135deg, #1d4ed8, #2563eb); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; box-shadow: 0 8px 18px -10px rgba(37, 99, 235, .8); }
+.ac-cr-targets:hover { filter: brightness(1.07); }
+@media (max-width: 640px) {
+  .ac-cr-actions { flex-direction: column; align-items: stretch; }
+  .ac-cr-targets { justify-content: center; }
+}

@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { FiAlertTriangle, FiArrowLeft, FiBarChart2, FiDownload, FiTarget } from "react-icons/fi";
+import { FiAlertTriangle, FiArrowLeft, FiTarget } from "react-icons/fi";
 import DateInput from "../../../components/accountant/DateInput";
 import { DataError, EmptyRow, Skeleton } from "../ui";
 import { money } from "../format";
 import { showDate, todayYmd, useAccountantData } from "../data";
 import { BUSINESSES, useBusiness } from "../business";
 import {
-  PRESETS, addMonths, buildCollectionReport, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
+  PRESETS, addMonths, buildCollectionReport, downloadReportPdf, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
   monthEndFor, monthEndTrend, monthEndWindow,
   longDate, modeLabel, monthOf, presetRange, short,
 } from "./reportData";
+import { DownloadButtons } from "../../reports/reportParts";
+import "../../reports/ReportsHub.css";
 import "./reports.css";
 
 // Rows each list shows on the report; "View all" opens the full page.
@@ -130,24 +132,23 @@ export default function CollectionReport({ admin = false }) {
 
   return (
     <div className="ac-page ac-cr">
-      <div className="ac-head">
+      <div className="rh-head rp-head ac-cr-head">
         <div>
           {admin && (
-            <button type="button" className="ac-link ac-cr-back" onClick={() => navigate("/admin/reports")}>
+            <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
               <FiArrowLeft aria-hidden="true" /> All reports
             </button>
           )}
-          <h2 className="ac-title ac-title-icon"><FiBarChart2 /> Collection Report</h2>
-          <p className="ac-sub">
+          <h2>Collection Report</h2>
+          <p className="rh-sub">
             {businessLabel} · {executiveLabel} · {validRange ? `${longDate(from)} – ${longDate(to)}` : "choose the dates"}
           </p>
         </div>
-        <div className="ac-actions">
-          <button type="button" className="ac-btn" disabled={!r || busy} onClick={() => downloadReportXlsx(r, { businessLabel, executiveLabel })}>
-            <FiDownload /> Export Excel
-          </button>
-          <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate(targetsPath)}>
-            <FiTarget /> Set Targets
+        <div className="ac-cr-actions">
+          <DownloadButtons disabled={!r || busy}
+            onDownload={(format) => (format === "pdf" ? downloadReportPdf(r, { businessLabel, executiveLabel }) : downloadReportXlsx(r, { businessLabel, executiveLabel }))} />
+          <button type="button" className="ac-cr-targets" onClick={() => navigate(targetsPath)}>
+            <FiTarget aria-hidden="true" /> Set Targets
           </button>
         </div>
       </div>

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  FiAlertCircle, FiAlertTriangle, FiArrowLeft, FiAward, FiStar, FiThumbsUp, FiCalendar, FiCheckCircle, FiClock, FiDownload, FiPieChart, FiRepeat, FiSearch,
+  FiAlertCircle, FiAlertTriangle, FiArrowLeft, FiAward, FiStar, FiThumbsUp, FiCalendar, FiCheckCircle, FiClock, FiPieChart, FiRepeat, FiSearch,
   FiShuffle, FiTool, FiUsers, FiX, FiXCircle,
 } from "react-icons/fi";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
-import { BarList, Card, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { BarList, Card, DownloadButtons, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { downloadFile } from "./reportUtils";
 import "./ReportsHub.css";
 
 /**
@@ -50,25 +51,6 @@ const OUTCOME = [
 ];
 const SHOWN = 8;
 
-async function downloadExcel(path, fallbackName) {
-  const res = await apiFetch(path);
-  if (!res?.ok) {
-    const data = await safeJson(res);
-    throw new Error(data?.error || "Could not download the file");
-  }
-  const blob = await res.blob();
-  const cd = res.headers.get("Content-Disposition") || "";
-  const name = decodeURIComponent((cd.match(/filename="?([^";]+)"?/) || [])[1] || fallbackName);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 // mine: the technician's own report (Technician panel > My report): their detail only, from /technicians/me.
 export default function TechnicianReports({ mine = false }) {
   const navigate = useNavigate();
@@ -90,7 +72,6 @@ export default function TechnicianReports({ mine = false }) {
   const NO_F = { branch: "", activity: "", status: "", customer: "", type: "" };
   const [f, setF] = useState(NO_F);
   const setFilter = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const [downloading, setDownloading] = useState(false);
 
   const loadList = useCallback(async () => {
     setList(null);
@@ -169,16 +150,10 @@ export default function TechnicianReports({ mine = false }) {
     ? [["dashboard", "Dashboard"], ["visits", "Visits", detail ? count(visits.length, allVisits.length) : undefined], ["changes", "Changes", detail ? count(changes.length, allChanges.length) : undefined]]
     : [["dashboard", "Dashboard"], ["technicians", "Technicians", list ? count(techRows.length, techs.length) : undefined]];
 
-  async function excel() {
-    setDownloading(true);
-    try {
-      await downloadExcel(selected ? `/api/reports/technicians/${selected}/excel?${qs}` : `/api/reports/technicians/excel?${qs}`, "Technician report.xlsx");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const download = (format) => {
+    const base = selected ? `/api/reports/technicians/${selected}/excel` : "/api/reports/technicians/excel";
+    return downloadFile(`${base}?${qs}&format=${format}`, `Technician report.${format}`);
+  };
 
   const loading = selected ? !detail : list === null;
   const periodLabel = `${showDate(period.from)} – ${showDate(period.to)}`;
@@ -195,11 +170,7 @@ export default function TechnicianReports({ mine = false }) {
             {periodLabel} · {name ? `${name}'s visits, reschedules and reassignments${detail?.technician?.branch ? ` · ${detail.technician.branch}` : ""}` : "All technicians: visits done, missed and pending, reschedules and reassignments"}
           </p>
         </div>
-        <span className="rp-export">
-          <button type="button" className="rp-export-btn" onClick={excel} disabled={downloading}>
-            <FiDownload aria-hidden="true" /> {downloading ? "Preparing…" : name ? `Download ${name}'s report` : "Download full report"}
-          </button>
-        </span>
+        <DownloadButtons label={name && !mine ? `${name}'s report` : "Full report"} onDownload={download} />
       </div>
 
       <div className="rp-toolbar">

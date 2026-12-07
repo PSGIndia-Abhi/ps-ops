@@ -266,7 +266,7 @@ router.get("/feedback", auth, async (req, res) => {
       departments,
       tickets_avg_days_to_close: avg(closedDays),
     };
-    if (req.query.format === "xlsx") return sendFeedbackExcel(res, payload, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendFeedbackExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Feedback report error:", err);

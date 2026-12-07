@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClock, FiDownload, FiDroplet, FiEdit3, FiFileText, FiHome, FiInbox, FiLayers, FiPieChart, FiSearch, FiTool, FiX } from "react-icons/fi";
+import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClock, FiDroplet, FiEdit3, FiFileText, FiHome, FiInbox, FiLayers, FiPieChart, FiSearch, FiTool, FiX } from "react-icons/fi";
 import { Cell, Pie, PieChart, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
-import { BarList, Card, FilterSelect, Pill, StatTile, Table } from "./reportParts";
-import { showDate } from "./reportUtils";
+import { BarList, Card, DownloadButtons, FilterSelect, Pill, StatTile, Table } from "./reportParts";
+import { downloadFile, showDate } from "./reportUtils";
 import "./ReportsHub.css";
 
 // Reports > Brigade (/admin/reports/brigade), admin only. For a period (from - to) and a property:
@@ -36,7 +36,6 @@ export default function BrigadeReport({ inPanel = false }) {
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const [busyInvoice, setBusyInvoice] = useState("");
-  const [downloading, setDownloading] = useState(false);
 
   const query = `?from=${from}&to=${to}${company ? `&company_id=${encodeURIComponent(company)}` : ""}`;
 
@@ -61,28 +60,8 @@ export default function BrigadeReport({ inPanel = false }) {
     return () => { live = false; };
   }, [query]);
 
-  async function download() {
-    setDownloading(true);
-    try {
-      const res = await apiFetch(`/api/reports/brigade${query}&format=xlsx${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`);
-      if (!res?.ok) throw new Error((await safeJson(res))?.error || "Could not download the report");
-      const blob = await res.blob();
-      const cd = res.headers.get("Content-Disposition") || "";
-      const name = decodeURIComponent((cd.match(/filename="?([^";]+)"?/) || [])[1] || `Brigade report${sheet ? ` - ${sheet}` : ""}.xlsx`);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const download = (format) =>
+    downloadFile(`/api/reports/brigade${query}&format=${format}${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`, `Brigade report${sheet ? ` - ${sheet}` : ""}.${format}`);
 
   // Ticks an invoice's copy as received (or not); the list and the tile update straight away.
   async function setCopy(inv, received) {
@@ -180,11 +159,7 @@ export default function BrigadeReport({ inPanel = false }) {
             {showDate(from)} – {showDate(to)} · {data?.property || "All properties"} · requests by request date, completed by completion date
           </p>
         </div>
-        <span className="rp-export">
-          <button type="button" className="rp-export-btn" onClick={download} disabled={downloading || !data}>
-            <FiDownload aria-hidden="true" /> {downloading ? "Preparing…" : sheet ? `Download ${sheet}` : "Download full report"}
-          </button>
-        </span>
+        <DownloadButtons label={sheet || "Full report"} onDownload={download} disabled={!data} />
       </div>
 
       <div className="rp-toolbar">

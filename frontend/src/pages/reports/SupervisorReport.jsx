@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClipboard, FiDownload, FiMessageSquare, FiRefreshCw, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClipboard, FiMessageSquare, FiRefreshCw, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
-import { PersonPicker, Pill, Table } from "./reportParts";
-import { showDate, showDateTime } from "./reportUtils";
+import { DownloadButtons, PersonPicker, Pill, Table } from "./reportParts";
+import { downloadFile, showDate, showDateTime } from "./reportUtils";
 import SupervisorDashboard from "./SupervisorDashboard";
 import SupervisorPerformance from "./SupervisorPerformance";
 import { AuditPdfButtons } from "./svParts";
@@ -91,7 +91,6 @@ export default function SupervisorReport() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
-  const [downloading, setDownloading] = useState(false);
 
   const query = `?from=${from}&to=${to}${person ? `&user_id=${encodeURIComponent(person)}` : ""}`;
 
@@ -109,28 +108,7 @@ export default function SupervisorReport() {
     return () => { live = false; };
   }, [query]);
 
-  async function download() {
-    setDownloading(true);
-    try {
-      const res = await apiFetch(`/api/reports/supervisors${query}&format=xlsx`);
-      if (!res?.ok) throw new Error((await safeJson(res))?.error || "Could not download the report");
-      const blob = await res.blob();
-      const cd = res.headers.get("Content-Disposition") || "";
-      const name = decodeURIComponent((cd.match(/filename="?([^";]+)"?/) || [])[1] || "Supervisor report.xlsx");
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const download = (format) => downloadFile(`/api/reports/supervisors${query}&format=${format}`, `Supervisor report.${format}`);
 
   const q = search.trim().toLowerCase();
   const match = (...vals) => !q || vals.some((v) => String(v || "").toLowerCase().includes(q));
@@ -163,9 +141,7 @@ export default function SupervisorReport() {
             {showDate(from)} – {showDate(to)} · {data?.person ? "this supervisor's team, approvals, audits, complaints and follow-ups" : "every supervisor: team performance, approvals, audits, complaints and follow-ups"}
           </p>
         </div>
-        <button type="button" className="rh-back" onClick={download} disabled={downloading || !data}>
-          <FiDownload aria-hidden="true" /> {downloading ? "Preparing…" : "Excel"}
-        </button>
+        <DownloadButtons onDownload={download} disabled={!data} />
       </div>
 
       <div className="rp-toolbar">

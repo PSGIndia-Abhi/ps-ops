@@ -270,7 +270,7 @@ function AccountsDashboard({ data, single, onOpenTab }) {
             <em>{pct(s.not_sent, s.generated)}%</em>
           </button>
         </div>
-        <p className="ac-note">Bill handovers to a person, couriers and VMS portal uploads are not recorded in Billing yet, so they are not counted here.</p>
+        <p className="acr-note">Bill handovers to a person, couriers and VMS portal uploads are not recorded in Billing yet, so they are not counted here.</p>
       </Card>
 
       <Card title="Bills generated per day" sub="By invoice date" icon={FiTrendingUp} tone="blue">

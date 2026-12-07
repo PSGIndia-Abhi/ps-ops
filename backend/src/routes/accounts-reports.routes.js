@@ -262,7 +262,7 @@ router.get("/accounts-executive", auth, async (req, res) => {
       deliveries: deliveryList,
       profiles: profileList,
     };
-    if (req.query.format === "xlsx") return sendAccountsExcel(res, payload, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendAccountsExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Accounts executive report error:", err);

@@ -22,10 +22,10 @@ export const showDateTime = (d) => {
 /** "?month=2026-11[&user_id=226]" for a report request. */
 const reportQuery = (month, userId) => `?month=${month}${userId ? `&user_id=${encodeURIComponent(userId)}` : ""}`;
 
-/** Downloads a month's report as Excel (?format=xlsx), named as the server names it.
- *  sheet: one tab's sheet only (e.g. "SOS"); empty = the full report with every sheet. */
-export async function downloadReport(path, month, fallbackName, userId = null, sheet = null) {
-  const res = await apiFetch(`${path}${reportQuery(month, userId)}&format=xlsx${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`);
+/** Fetches a file and saves it under the name the server gives (Content-Disposition), else fallbackName.
+ *  init: fetch options, e.g. a POST with a JSON body. */
+export async function downloadFile(path, fallbackName, init) {
+  const res = await apiFetch(path, init);
   if (!res?.ok) {
     const body = await safeJson(res);
     throw new Error(body?.error || "Could not download the report");
@@ -41,6 +41,22 @@ export async function downloadReport(path, month, fallbackName, userId = null, s
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Downloads a month's report as Excel or PDF (?format=xlsx|pdf), named as the server names it.
+ *  sheet: one tab's sheet only (e.g. "SOS"); empty = the full report with every sheet. */
+export function downloadReport(path, month, fallbackName, userId = null, sheet = null, format = "xlsx") {
+  return downloadFile(`${path}${reportQuery(month, userId)}&format=${format}${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`, fallbackName);
+}
+
+/** The tables of a report built in the page (e.g. the Collection Report) as a PDF, laid out by the server.
+ *  sheets: [{ name, columns: [{ header, width }], rows: [[cell, ...]] }] */
+export function downloadTablesPdf(filename, sheets) {
+  return downloadFile("/api/reports/pdf", filename, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, sheets }),
+  });
 }
 
 /** Loads a report for a month (and optionally one person): { data, loading, error, startLoading() }. */

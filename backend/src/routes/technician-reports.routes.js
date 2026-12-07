@@ -10,6 +10,7 @@
 
 const express = require("express");
 const ExcelJS = require("exceljs");
+const { sendReportPdf } = require("../utils/reportPdf");
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 
@@ -293,6 +294,14 @@ router.get("/technicians/excel", auth, async (req, res) => {
     if (a.self) return res.status(403).json({ error: "You can open only your own report" });
     const period = periodOf(req);
     const list = await technicianList(period, a.branchId);
+    if (req.query.format === "pdf") {
+      return sendReportPdf(res, `Technician report ${period.from} to ${period.to}.pdf`, [{
+        name: "Technicians",
+        columns: [["Technician", "name", 24], ["Branch", "branch", 16], ["Jobs", "jobs", 8], ["Visits", "visits", 8], ["Done", "done", 8], ["Missed", "missed", 8],
+          ["Pending", "pending", 8], ["Rescheduled", "rescheduled", 11], ["Reassigned", "reassigned", 11]].map(([header, key, width]) => ({ header, key, width })),
+        rows: list,
+      }]);
+    }
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("Technicians", { views: [{ showGridLines: false }] });
     styleSheet(ws, "Technician report", `${showDate(period.from)} – ${showDate(period.to)}`, [
@@ -333,6 +342,22 @@ router.get("/technicians/:id/excel", auth, async (req, res) => {
     const d = await technicianDetail(id, periodOf(req), a.branchId);
     if (!d) return res.status(404).json({ error: "Technician not found" });
     const sub = `${d.technician.name} · ${showDate(d.period.from)} – ${showDate(d.period.to)}`;
+    if (req.query.format === "pdf") {
+      const col = (header, key, width) => ({ header, key, width });
+      const sheets = [
+        { name: "Summary", columns: [col("Measure", "m", 30), col("Count", "n", 12)],
+          rows: [["Jobs", "jobs"], ["Visits", "visits"], ["Done", "done"], ["Missed", "missed"], ["Pending", "pending"], ["Rescheduled", "rescheduled"], ["Reassigned", "reassigned"]]
+            .map(([m, k]) => ({ m, n: d.summary[k] })) },
+        { name: "Visits", columns: [col("Date", "date", 12), col("Job", "job", 12), col("Service", "service", 24), col("Customer", "customer", 26), col("Visit", "visit", 7), col("Status", "status", 14), col("Completed at", "done", 17)],
+          rows: d.visits.map((r) => ({ date: showDate(r.scheduled_date), job: r.job_code || "", service: r.job_title || "", customer: r.customer, visit: `#${r.visit_number || 1}`, status: STATUS_WORD[r.status] || r.status, done: showDateTime(r.completed_at) })) },
+        { name: "Reschedules & reassigns", columns: [col("When", "when", 16), col("Type", "type", 11), col("Job", "job", 11), col("Customer", "customer", 22), col("Change", "change", 22), col("Reason", "reason", 24), col("By", "by", 14)],
+          rows: d.changes.map((r) => ({ when: showDateTime(r.at), type: r.type, job: r.job_code || "", customer: r.customer, change: r.change, reason: r.reason || "No reason given", by: r.by })) },
+      ];
+      if (d.rescheduled_by_customer.length) {
+        sheets.splice(1, 0, { name: "Rescheduled by customer", columns: [col("Customer", "customer", 40), col("Times", "count", 10)], rows: d.rescheduled_by_customer });
+      }
+      return sendReportPdf(res, `${d.technician.name} report ${d.period.from} to ${d.period.to}.pdf`.replace(/[^\w .-]/g, "_"), sheets);
+    }
     const wb = new ExcelJS.Workbook();
 
     const s = wb.addWorksheet("Summary", { views: [{ showGridLines: false }] });
