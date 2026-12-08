@@ -60,6 +60,7 @@ import ContactsPage from "./pages/contactsPage";
 import TemporaryWorkerHome from "./pages/TemporaryWorkerHome";
 import TrackingHistory from "./pages/TrackingHistory";
 import AdminAnalysis from "./pages/AdminAnalysis";
+import CompanyDashboard from "./pages/companyDashboard/CompanyDashboard";
 import AnalysisDataPage from "./pages/AnalysisDataPage";
 import UpcomingCalendarPage from "./pages/UpcomingCalendarPage";
 import AdminUserManagement from "./pages/AdminUserManagement";
@@ -181,6 +182,19 @@ const router = createBrowserRouter([
   {
     path: "/signup",
     element: <Signup />,
+  },
+
+  // -------------------------
+  // COMPANY OVERVIEW DASHBOARD — admin only, full screen (outside AdminLayout
+  // so it can fill a monitor or TV). The API checks the admin role too.
+  // -------------------------
+  {
+    path: "/company-dashboard",
+    element: (
+      <ProtectedRoute allowedRoles={["admin"]}>
+        <CompanyDashboard />
+      </ProtectedRoute>
+    ),
   },
 
   // -------------------------

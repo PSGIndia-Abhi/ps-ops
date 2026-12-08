@@ -115,6 +115,7 @@ app.use("/api/attachments", attachmentsRouter);
 app.use("/api/auth", authroutes);
 app.use("/api/teams", teamRoutes);
 app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/company-dashboard", require("./src/routes/company-dashboard.routes"));
 app.use(express.json());
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/visits", visitRoutes);
