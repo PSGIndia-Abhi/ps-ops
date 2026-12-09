@@ -3,7 +3,8 @@
 //
 // One endpoint per dashboard section so each section loads on its own:
 //   GET /api/company-dashboard/:section?period=today|week|month|quarter
-// sections: finance, operations, sales, customer, people, brigade, clients, missed
+// sections: finance, operations, sales, customer, people, brigade, clients, missed,
+//           brigade-work (Brigade tab; also takes &property=<company id>)
 //
 // Every query here is a plain SELECT — this file never writes. Results are
 // cached in memory for 5 minutes per (section, period) so a dashboard left
@@ -751,6 +752,260 @@ async function brigade(r) {
   };
 }
 
+// ---------------------------------------------------------------- AUDITS
+// The Audits tab: the same headline numbers as before, plus three lists —
+// audits in the period, customers (audits + open issues by risk), and the
+// open issues themselves, worst risk first. Risk = override, else computed.
+async function audits(r) {
+  const days = lastDays(14);
+  const RISK = "UPPER(COALESCE(NULLIF(TRIM(f.risk_level),''),'NOT RATED'))";
+  const [counts, findings, daily, risk, list, customers, issues] = await Promise.all([
+    one(`SELECT SUM(status IN ('SUBMITTED','AMENDING')) done, SUM(status='IN_PROGRESS') in_progress
+           FROM audits WHERE audit_date BETWEEN ? AND ?`, [r.from, r.to]),
+    one(`SELECT SUM(status='OPEN') open_n, SUM(status='OPEN' AND action_due_date < CURDATE()) overdue FROM audit_findings`),
+    many(`SELECT DATE_FORMAT(audit_date,'%Y-%m-%d') d, COUNT(*) n FROM audits
+           WHERE status <> 'CANCELLED' AND audit_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]),
+    many(`SELECT COALESCE(NULLIF(TRIM(risk_level),''),'Not rated') lvl, COUNT(*) n FROM audit_findings
+           WHERE status = 'OPEN' GROUP BY lvl ORDER BY n DESC LIMIT 5`),
+    many(`SELECT a.audit_number no, DATE_FORMAT(a.audit_date,'%Y-%m-%d') d, COALESCE(c.display_name, c.name) customer,
+                 s.name site, u.name auditor, a.audit_type type, a.status,
+                 COALESCE(NULLIF(a.overall_risk_override,''), a.overall_risk) risk,
+                 SUM(${RISK} = 'CRITICAL') c_n, SUM(${RISK} = 'HIGH') h_n, SUM(${RISK} = 'MEDIUM') m_n, SUM(${RISK} = 'LOW') l_n,
+                 COUNT(f.id) issues, SUM(f.status = 'OPEN') open_n
+            FROM audits a
+            LEFT JOIN companies c ON c.id = a.company_id
+            LEFT JOIN sites s ON s.id = a.site_id
+            LEFT JOIN users u ON u.id = a.auditor_user_id
+            LEFT JOIN audit_findings f ON f.audit_id = a.id
+           WHERE a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?
+           GROUP BY a.id, a.audit_number, a.audit_date, c.display_name, c.name, s.name, u.name, a.audit_type, a.status, a.overall_risk_override, a.overall_risk
+           ORDER BY a.audit_date DESC, a.audit_number DESC LIMIT 300`, [r.from, r.to]),
+    many(`SELECT COALESCE(c.display_name, c.name) customer,
+                 COUNT(DISTINCT CASE WHEN a.audit_date BETWEEN ? AND ? THEN a.id END) audits_n,
+                 DATE_FORMAT(MAX(a.audit_date),'%Y-%m-%d') last_d,
+                 COUNT(DISTINCT CASE WHEN f.status='OPEN' AND ${RISK}='CRITICAL' THEN f.id END) c_n,
+                 COUNT(DISTINCT CASE WHEN f.status='OPEN' AND ${RISK}='HIGH' THEN f.id END) h_n,
+                 COUNT(DISTINCT CASE WHEN f.status='OPEN' THEN f.id END) open_n,
+                 COUNT(DISTINCT CASE WHEN f.status='OPEN' AND f.action_due_date < CURDATE() THEN f.id END) overdue
+            FROM audits a
+            LEFT JOIN companies c ON c.id = a.company_id
+            LEFT JOIN audit_findings f ON f.audit_id = a.id
+           WHERE a.status <> 'CANCELLED'
+           GROUP BY a.company_id, c.display_name, c.name
+          HAVING audits_n > 0 OR open_n > 0
+           ORDER BY c_n DESC, h_n DESC, overdue DESC, open_n DESC LIMIT 300`, [r.from, r.to]),
+    many(`SELECT ${RISK} lvl, f.title, a.audit_number no, COALESCE(c.display_name, c.name) customer, s.name site,
+                 DATE_FORMAT(f.action_due_date,'%Y-%m-%d') due, DATEDIFF(CURDATE(), f.action_due_date) late,
+                 f.customer_action_text action
+            FROM audit_findings f
+            JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
+            LEFT JOIN companies c ON c.id = a.company_id
+            LEFT JOIN sites s ON s.id = a.site_id
+           WHERE f.status = 'OPEN'
+           ORDER BY FIELD(${RISK}, 'CRITICAL','HIGH','MEDIUM','LOW') = 0, FIELD(${RISK}, 'CRITICAL','HIGH','MEDIUM','LOW'),
+                    f.action_due_date IS NULL, f.action_due_date
+           LIMIT 500`),
+  ]);
+  const dm = new Map(daily.map((x) => [x.d, num(x.n)]));
+  return {
+    audits: { done: num(counts.done), inProgress: num(counts.in_progress) },
+    findings: { open: num(findings.open_n), overdue: num(findings.overdue) },
+    auditDaily: days.map((d) => ({ d, n: dm.get(d) || 0 })),
+    risk: risk.map((x) => ({ level: x.lvl, n: num(x.n) })),
+    list: list.map((x) => ({
+      no: x.no, d: x.d, customer: x.customer || "—", site: x.site || "—", auditor: x.auditor || "—", type: x.type,
+      status: x.status, risk: x.risk || null,
+      c: num(x.c_n), h: num(x.h_n), m: num(x.m_n), l: num(x.l_n), issues: num(x.issues), open: num(x.open_n),
+    })),
+    customers: customers.map((x) => ({
+      customer: x.customer || "—", audits: num(x.audits_n), last: x.last_d, critical: num(x.c_n), high: num(x.h_n),
+      open: num(x.open_n), overdue: num(x.overdue),
+    })),
+    issues: issues.map((x) => ({
+      level: x.lvl, title: x.title, no: x.no, customer: x.customer || "—", site: x.site || "—",
+      due: x.due, late: x.late == null ? null : num(x.late), action: x.action || "",
+    })),
+  };
+}
+
+// ---------------------------------------------------------------- BRIGADE WORK
+// The Brigade tab: projects (properties), POs, billing and bookings -> jobs,
+// optionally for one property (opts.property = company id).
+//   projects   all time: a project is completed when every active flat has
+//              services and none is still open, and no flat request is pending
+//   jobs       Brigade services (not canceled) dated in the period (service date,
+//              else created date); a service's value is its PO line amount, else
+//              its booked price (excl. GST)
+//   POs        Brigade POs dated in the period; "revised" = a second PO copy was
+//              uploaded, or the PO was edited a day or more after it was created
+//   billed     Brigade invoices issued in the period (incl. GST)
+function servicePrice(row) {
+  if (row.line_amount !== null && row.line_amount !== undefined) return num(row.line_amount);
+  let prices = row.prices;
+  if (typeof prices === "string") { try { prices = JSON.parse(prices); } catch { prices = {}; } }
+  return num(prices?.[row.sub_service]);
+}
+
+async function brigadeWork(r, opts = {}) {
+  const prop = typeof opts.property === "string" && opts.property ? opts.property : null;
+  const bdWhere = prop ? " AND bd.company_id = ?" : "";
+  const bdParam = prop ? [prop] : [];
+
+  const properties = await many(
+    `SELECT c.id, TRIM(c.name) name FROM companies c JOIN group_name g ON g.id = c.group_id
+      WHERE g.name = 'Brigade Group' AND c.is_active = 1 ORDER BY c.name`);
+  const shownProps = prop ? properties.filter((p) => String(p.id) === prop) : properties;
+  const propIds = shownProps.map((p) => p.id);
+
+  const noTable = (err) => (err.code === "ER_NO_SUCH_TABLE" ? [] : Promise.reject(err));
+  const [flats, flatJobs, pendingReq, jobs, billed] = await Promise.all([
+    propIds.length ? many(`SELECT company_id, flat_number FROM brigade_flats WHERE is_active = 1 AND company_id IN (?)`, [propIds]).catch(noTable) : [],
+    many(`SELECT bd.company_id, bd.flat_number, COUNT(*) n, SUM(j.status <> 'COMPLETED') open_n
+            FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
+           WHERE j.status <> 'CANCELED'${bdWhere}
+           GROUP BY bd.company_id, bd.flat_number`, bdParam),
+    many(`SELECT company_id, COUNT(*) n FROM brigade_flat_requests WHERE status = 'PENDING'${prop ? " AND company_id = ?" : ""}
+           GROUP BY company_id`, bdParam).catch(noTable),
+    many(`SELECT j.id, j.code, j.status, j.sub_service, j.booking_id,
+                 DATE_FORMAT(COALESCE(j.start_date, j.created_at), '%Y-%m-%d') d,
+                 bd.company_id, TRIM(co.name) property, bd.flat_number, bd.prices, l.amount line_amount,
+                 COALESCE(p.po_number, NULLIF(TRIM(bd.client_po_number), '')) po_number,
+                 EXISTS (SELECT 1 FROM billing_invoice_lines il
+                           JOIN billing_invoices bi ON bi.id = il.invoice_id AND bi.source = 'BRIGADE' AND bi.status = 'ISSUED'
+                          WHERE il.job_id = j.id) invoiced
+            FROM jobs j
+            JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
+            LEFT JOIN companies co ON co.id = bd.company_id
+            LEFT JOIN brigade_po_lines l ON l.job_id = j.id
+            LEFT JOIN customer_pos p ON p.id = l.po_id
+           WHERE j.status <> 'CANCELED' AND DATE(COALESCE(j.start_date, j.created_at)) BETWEEN ? AND ?${bdWhere}`,
+      [r.from, r.to, ...bdParam]),
+    one(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
+          WHERE source = 'BRIGADE' AND status = 'ISSUED' AND invoice_date BETWEEN ? AND ?${prop ? " AND company_id = ?" : ""}`,
+      [r.from, r.to, ...bdParam]),
+  ]);
+
+  // POs, with the work put on each one (all time) and the properties it covers.
+  const poSql = (withFiles) => `
+    SELECT p.id, p.po_number, DATE_FORMAT(COALESCE(p.po_date, p.created_at), '%Y-%m-%d') po_date, p.po_amount, p.status,
+           ${withFiles ? "(SELECT COUNT(*) FROM customer_po_files f WHERE f.po_id = p.id)" : "0"} files,
+           (p.updated_at IS NOT NULL AND p.updated_at > p.created_at + INTERVAL 1 DAY) edited,
+           COALESCE(w.v, 0) work_value, COALESCE(w.n, 0) services, w.props
+      FROM customer_pos p
+      LEFT JOIN (SELECT l.po_id, SUM(l.amount) v, COUNT(*) n, GROUP_CONCAT(DISTINCT TRIM(co.name) ORDER BY co.name SEPARATOR ', ') props
+                   FROM brigade_po_lines l
+                   JOIN jobs j ON j.id = l.job_id
+                   JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
+                   LEFT JOIN companies co ON co.id = bd.company_id
+                  WHERE 1 = 1${bdWhere}
+                  GROUP BY l.po_id) w ON w.po_id = p.id
+     WHERE p.source = 'BRIGADE' AND DATE(COALESCE(p.po_date, p.created_at)) BETWEEN ? AND ?${prop ? " AND w.po_id IS NOT NULL" : ""}
+     ORDER BY COALESCE(p.po_date, p.created_at) DESC`;
+  const poParams = [...bdParam, r.from, r.to];
+  const pos = await many(poSql(true), poParams).catch((err) => (err.code === "ER_NO_SUCH_TABLE" ? many(poSql(false), poParams) : Promise.reject(err)));
+
+  // Jobs per month (last 6 months): booked vs completed, same property filter.
+  const months = lastMonths(6);
+  const monthRows = await many(
+    `SELECT DATE_FORMAT(COALESCE(j.start_date, j.created_at), '%Y-%m') k, COUNT(*) n, SUM(j.status = 'COMPLETED') done
+       FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
+      WHERE j.status <> 'CANCELED' AND COALESCE(j.start_date, j.created_at) >= ?${bdWhere}
+      GROUP BY k`, [`${months[0].key}-01`, ...bdParam]);
+  const mm = new Map(monthRows.map((x) => [x.k, x]));
+
+  // ---- projects ----
+  const flatsBy = new Map();
+  for (const f of flats) {
+    const k = String(f.company_id);
+    if (!flatsBy.has(k)) flatsBy.set(k, new Set());
+    flatsBy.get(k).add(String(f.flat_number));
+  }
+  const workBy = new Map(); // company -> Map(flat -> { n, open })
+  for (const x of flatJobs) {
+    const k = String(x.company_id);
+    if (!workBy.has(k)) workBy.set(k, new Map());
+    workBy.get(k).set(String(x.flat_number), { n: num(x.n), open: num(x.open_n) });
+  }
+  const pendBy = new Map(pendingReq.map((x) => [String(x.company_id), num(x.n)]));
+  const projectRows = shownProps.map((p) => {
+    const k = String(p.id);
+    const fl = flatsBy.get(k) || new Set();
+    const work = workBy.get(k) || new Map();
+    let jobsN = 0;
+    let openN = 0;
+    for (const w of work.values()) { jobsN += w.n; openN += w.open; }
+    let flatsDone = 0;
+    for (const f of fl) { const w = work.get(f); if (w && w.n && !w.open) flatsDone += 1; }
+    const pending = pendBy.get(k) || 0;
+    const allFlatsDone = fl.size ? flatsDone === fl.size : jobsN > 0;
+    const state = !jobsN ? "Not started" : allFlatsDone && !openN && !pending ? "Completed" : "In progress";
+    return { id: p.id, name: p.name, flats: fl.size, flatsDone, jobs: jobsN, open: openN, pendingFlats: pending, state };
+  }).sort((a, b) => ({ "In progress": 0, Completed: 1, "Not started": 2 })[a.state] - ({ "In progress": 0, Completed: 1, "Not started": 2 })[b.state] || String(a.name).localeCompare(String(b.name)));
+
+  // ---- jobs in the period ----
+  const bookings = new Set();
+  let completed = 0;
+  let inProgress = 0;
+  let workValue = 0;
+  let noPoN = 0;
+  let noPoV = 0;
+  let unbilledN = 0;
+  let unbilledV = 0;
+  const pendingJobs = [];
+  const noPoJobs = [];
+  const today = Date.now();
+  for (const j of jobs) {
+    bookings.add(j.booking_id);
+    const v = servicePrice(j);
+    workValue += v;
+    const row = { code: j.code, property: j.property || "—", flat: j.flat_number, service: j.sub_service, status: j.status, d: j.d, value: v, po: j.po_number || null };
+    if (j.status === "COMPLETED") {
+      completed += 1;
+      // Done, on a PO, not on an issued invoice yet: ready to bill.
+      if (j.po_number && !num(j.invoiced)) { unbilledN += 1; unbilledV += v; }
+    } else {
+      if (j.status === "IN_PROGRESS" || j.status === "PAUSED") inProgress += 1;
+      pendingJobs.push({ ...row, days: j.d ? Math.max(0, Math.floor((today - new Date(`${j.d}T00:00:00`).getTime()) / 86400000)) : 0 });
+    }
+    if (!j.po_number) { noPoN += 1; noPoV += v; noPoJobs.push(row); }
+  }
+  pendingJobs.sort((a, b) => b.days - a.days);
+  noPoJobs.sort((a, b) => b.value - a.value);
+
+  const poRows = pos.map((p) => ({
+    po: p.po_number, date: p.po_date, amount: p.po_amount == null ? null : num(p.po_amount), status: p.status,
+    work: num(p.work_value), services: num(p.services), properties: p.props || "",
+    revised: num(p.files) > 1 || num(p.edited) > 0,
+  }));
+  const poValue = poRows.reduce((s, p) => s + (p.amount || 0), 0);
+  const poWork = poRows.reduce((s, p) => s + p.work, 0);
+  const limited = poRows.filter((p) => p.amount != null);
+
+  return {
+    properties: properties.map((p) => ({ id: p.id, name: p.name })),
+    property: prop,
+    projects: {
+      total: projectRows.length,
+      completed: projectRows.filter((p) => p.state === "Completed").length,
+      inProgress: projectRows.filter((p) => p.state === "In progress").length,
+      notStarted: projectRows.filter((p) => p.state === "Not started").length,
+      rows: projectRows,
+    },
+    pos: {
+      n: poRows.length, value: poValue, revised: poRows.filter((p) => p.revised).length,
+      work: poWork,
+      balance: limited.reduce((s, p) => s + (p.amount - p.work), 0),
+      rows: poRows.slice(0, 200),
+    },
+    withoutPo: { n: noPoN, v: noPoV, rows: noPoJobs.slice(0, 200) },
+    billed: { n: num(billed.n), v: num(billed.v) },
+    unbilled: { n: unbilledN, v: unbilledV },
+    monthly: months.map((m) => ({ label: m.label, booked: num(mm.get(m.key)?.n), completed: num(mm.get(m.key)?.done) })),
+    bookings: bookings.size,
+    jobs: { total: jobs.length, completed, pending: jobs.length - completed, inProgress, value: workValue, pendingRows: pendingJobs.slice(0, 200) },
+  };
+}
+
 // ---------------------------------------------------------------- CLIENTS
 async function clients(r) {
   const [counts, sites, top, byType, inactiveDue, inactiveList, newList] = await Promise.all([
@@ -1085,7 +1340,7 @@ async function missed() {
   };
 }
 
-const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, clients, missed };
+const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, clients, missed };
 const PERIODS = ["today", "week", "month", "quarter"];
 
 router.get("/:section", auth, adminOnly, async (req, res) => {
@@ -1102,12 +1357,15 @@ router.get("/:section", auth, adminOnly, async (req, res) => {
     range = periodRange(period);
     key = `${req.params.section}:${period}`;
   }
+  // Optional property filter (a company id); only the Brigade tab sends it.
+  const property = typeof req.query.property === "string" ? req.query.property.trim().slice(0, 40) : "";
+  if (property) key += `:p:${property}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS && req.query.fresh !== "1") {
     return res.json({ ...hit.data, updatedAt: hit.at });
   }
   try {
-    const data = { ...(await fn(range)), range };
+    const data = { ...(await fn(range, { property })), range };
     const at = Date.now();
     cache.set(key, { at, data });
     // Custom ranges add new keys; drop stale entries so the cache stays small.

@@ -1,21 +1,25 @@
 // Company Overview Dashboard — admin only.
 // One screen, no scrolling: header with the health score, red ticker, a row of
 // headline tiles, the Problem board (what · customer · who · since when) and
-// eight area cards. A card opens that area's full panel in an overlay.
+// the Company pulse beside it. Each area's numbers are on its tab (the tab
+// shows a count when something there is red or amber).
 // Each section loads from its own endpoint (/api/company-dashboard/:section),
 // so a slow or failing section never blocks the rest. Refreshes every 5 min.
 // Small screens (below about 1100×640) fall back to a scrolling page.
+// Tabs under the header: Overview is this one-screen page; the other tabs show
+// one area's full panels on a scrolling page (Brigade adds projects, POs and
+// jobs with a property filter, from /api/company-dashboard/brigade-work).
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   FiActivity, FiAlertTriangle, FiArrowLeft, FiBookOpen, FiBriefcase, FiChevronLeft, FiChevronRight, FiClipboard, FiCreditCard, FiGrid,
-  FiMaximize, FiMoon, FiRefreshCw, FiShield, FiSmile, FiSun, FiTool, FiTrendingUp, FiUsers,
+  FiLayers, FiMaximize, FiMoon, FiRefreshCw, FiShield, FiSmile, FiSun, FiTool, FiTrendingUp, FiUsers,
 } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
 import "./companyDashboard.css";
 
-const SECTIONS = ["missed", "finance", "collection", "accounts", "operations", "sales", "customer", "people", "brigade", "clients"];
+const SECTIONS = ["missed", "finance", "collection", "accounts", "operations", "sales", "customer", "people", "brigade", "audits", "clients"];
 const PERIODS = [
   { key: "today", label: "Today" },
   { key: "week", label: "Week" },
@@ -226,13 +230,14 @@ const META = {
   missed: { title: "Problem board", icon: FiAlertTriangle, acc: "var(--red)" },
   collection: { title: "Collection Team", icon: FiCreditCard, acc: "var(--teal)" },
   accounts: { title: "Accounts Team", icon: FiBookOpen, acc: "var(--blue)" },
+  brigadeWork: { title: "Brigade projects, POs and jobs", icon: FiLayers, acc: "var(--sky)" },
   operations: { title: "Operations", icon: FiTool, acc: "var(--blue)" },
   sales: { title: "Sales and growth", icon: FiTrendingUp, acc: "var(--violet)" },
-  customer: { title: "Customer", icon: FiSmile, acc: "var(--amber)" },
+  customer: { title: "Complaints & Feedback", icon: FiSmile, acc: "var(--amber)" },
   people: { title: "People and technicians", icon: FiUsers, acc: "var(--green)" },
   brigade: { title: "Brigade", icon: FiShield, acc: "var(--sky)" },
   audits: { title: "Audits", icon: FiClipboard, acc: "var(--rose)" },
-  clients: { title: "Clients", icon: FiBriefcase, acc: "var(--neutral)" },
+  clients: { title: "Customers", icon: FiBriefcase, acc: "var(--neutral)" },
 };
 
 const Ico = ({ id, size = 16 }) => {
@@ -977,6 +982,169 @@ function brigadeBody(b) {
   };
 }
 
+// Brigade tab: projects (properties), POs, billing and bookings → jobs.
+// Loads its own section so the property filter does not reload the page.
+const BW_ROWS = 15;
+const PROJECT_COLORS = { Completed: C.g, "In progress": C.b, "Not started": C.n };
+const JOB_STATUS = { CREATED: "Created", NOT_STARTED: "Not started", IN_PROGRESS: "In progress", PAUSED: "Paused", COMPLETED: "Completed" };
+function BwTable({ cols, rows, render, empty }) {
+  const [all, setAll] = useState(false);
+  if (!rows.length) return <Empty text={empty} />;
+  const shown = all ? rows : rows.slice(0, BW_ROWS);
+  const grid = { gridTemplateColumns: cols.map((c) => c.w || "minmax(0, 1fr)").join(" ") };
+  return (
+    <div className="cod-bw-table">
+      <div className="cod-bw-row head" style={grid}>{cols.map((c) => <span key={c.l}>{c.l}</span>)}</div>
+      {shown.map((r, i) => <div key={i} className="cod-bw-row" style={grid}>{render(r)}</div>)}
+      {rows.length > BW_ROWS && <button type="button" className="cod-names-more" onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show all ${n0(rows.length)}`}</button>}
+    </div>
+  );
+}
+
+function BrigadeWork({ query, refreshKey }) {
+  const [property, setProperty] = useState("");
+  const [state, setState] = useState(null);
+  const [list, setList] = useState("projects");
+  const seq = useRef(0);
+  const lastFresh = useRef(refreshKey);
+  useEffect(() => {
+    const my = ++seq.current;
+    // Skip the server cache only when Refresh was pressed.
+    const fresh = refreshKey !== lastFresh.current;
+    lastFresh.current = refreshKey;
+    setState((s) => (s?.data ? { ...s, loading: true } : null));
+    (async () => {
+      try {
+        const res = await apiFetch(`/api/company-dashboard/brigade-work?${query}${property ? `&property=${encodeURIComponent(property)}` : ""}${fresh ? "&fresh=1" : ""}`);
+        const data = await safeJson(res);
+        if (!res?.ok || !data) throw new Error("failed");
+        if (my === seq.current) setState({ data });
+      } catch {
+        if (my === seq.current) setState({ error: true });
+      }
+    })();
+  }, [query, property, refreshKey]);
+
+  const d = state?.data;
+  const Box = ({ id, label, value, sub, color }) => (
+    <button type="button" className={`cod-box cod-boxbtn ${list === id ? "on" : ""}`} onClick={() => setList(id)} aria-pressed={list === id}>
+      {label}<b style={color ? { color } : undefined}>{value}</b>{sub && <span className="cod-box-sub">{sub}</span>}
+    </button>
+  );
+  const Stat = ({ label, value, sub, color }) => (
+    <div className="cod-box">{label}<b style={color ? { color } : undefined}>{value}</b>{sub && <span className="cod-box-sub">{sub}</span>}</div>
+  );
+
+  let body;
+  if (state?.error) body = <div className="cod-error">This section could not load. Press refresh to try again.</div>;
+  else if (!d) body = <div className="cod-skel" style={{ height: 260 }} />;
+  else {
+    const p = d.projects;
+    const lists = {
+      projects: { title: `Projects (properties) · ${n0(p.total)}`, el: <BwTable empty="No Brigade properties."
+        cols={[{ l: "Property", w: "minmax(0, 2fr)" }, { l: "Status" }, { l: "Flats done" }, { l: "Jobs" }, { l: "Open jobs" }, { l: "Flats waiting" }]}
+        rows={p.rows} render={(r) => <>
+          <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.name}</span>
+          <span style={{ color: PROJECT_COLORS[r.state], fontWeight: 600 }}>{r.state}</span>
+          <span className="cod-num">{r.flats ? `${n0(r.flatsDone)} / ${n0(r.flats)}` : "—"}</span>
+          <span className="cod-num">{n0(r.jobs)}</span>
+          <span className="cod-num" style={{ color: r.open ? C.a : "var(--muted)" }}>{n0(r.open)}</span>
+          <span className="cod-num" style={{ color: r.pendingFlats ? C.a : "var(--muted)" }}>{n0(r.pendingFlats)}</span>
+        </>} /> },
+      pos: { title: `POs dated in this period · ${n0(d.pos.n)}`, el: <BwTable empty="No Brigade POs in this period."
+        cols={[{ l: "PO number", w: "minmax(0, 1.4fr)" }, { l: "Date" }, { l: "Properties", w: "minmax(0, 1.6fr)" }, { l: "PO value" }, { l: "Work on PO" }, { l: "Balance" }, { l: "Revised", w: "70px" }]}
+        rows={d.pos.rows} render={(r) => <>
+          <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.po}</span>
+          <span>{dmy(r.date)}</span>
+          <span className="cod-ellip" title={r.properties}>{r.properties || "— no work yet"}</span>
+          <span className="cod-num">{r.amount == null ? "No limit" : money(r.amount)}</span>
+          <span className="cod-num">{money(r.work)} <small className="cod-muted">· {n0(r.services)}</small></span>
+          <span className="cod-num" style={{ color: r.amount == null ? "var(--muted)" : r.amount - r.work < 0 ? C.r : "var(--ink)" }}>{r.amount == null ? "—" : money(r.amount - r.work)}</span>
+          <span style={{ color: r.revised ? C.a : "var(--muted)" }}>{r.revised ? "Yes" : "—"}</span>
+        </>} /> },
+      nopo: { title: `Jobs without a PO · ${n0(d.withoutPo.n)}`, el: <BwTable empty="Every job in this period has a PO."
+        cols={[{ l: "Job" }, { l: "Property", w: "minmax(0, 1.6fr)" }, { l: "Flat" }, { l: "Service", w: "minmax(0, 1.4fr)" }, { l: "Date" }, { l: "Status" }, { l: "Value" }]}
+        rows={d.withoutPo.rows} render={(r) => <>
+          <span className="cod-ellip">{r.code}</span><span className="cod-ellip">{r.property}</span><span>{r.flat}</span>
+          <span className="cod-ellip">{r.service}</span><span>{dmy(r.d)}</span><span>{JOB_STATUS[r.status] || r.status}</span>
+          <span className="cod-num">{money(r.value)}</span>
+        </>} /> },
+      pending: { title: `Pending jobs (not completed) · ${n0(d.jobs.pending)}`, el: <BwTable empty="No pending jobs in this period."
+        cols={[{ l: "Job" }, { l: "Property", w: "minmax(0, 1.6fr)" }, { l: "Flat" }, { l: "Service", w: "minmax(0, 1.4fr)" }, { l: "Status" }, { l: "Since" }, { l: "PO" }]}
+        rows={d.jobs.pendingRows} render={(r) => <>
+          <span className="cod-ellip">{r.code}</span><span className="cod-ellip">{r.property}</span><span>{r.flat}</span>
+          <span className="cod-ellip">{r.service}</span><span>{JOB_STATUS[r.status] || r.status}</span>
+          <span className="cod-num" style={{ color: r.days > 7 ? C.r : r.days > 2 ? C.a : "var(--ink)" }}>{r.days ? `${n0(r.days)} d` : "today"}</span>
+          <span className="cod-ellip" style={{ color: r.po ? "var(--ink)" : C.r }}>{r.po || "No PO"}</span>
+        </>} /> },
+    };
+    const cur = lists[list] || lists.projects;
+    body = <>
+      <div className="cod-bw-groups">
+        <div><div className="cod-sub">Projects (all time)</div>
+          <div className="cod-mini four">
+            <Box id="projects" label="Total projects" value={n0(p.total)} sub="Brigade properties" />
+            <Box id="projects" label="Completed" value={n0(p.completed)} color={C.g} sub="every flat done" />
+            <Box id="projects" label="In progress" value={n0(p.inProgress)} color={C.b} />
+            <Box id="projects" label="Not started" value={n0(p.notStarted)} />
+          </div></div>
+        <div><div className="cod-sub">Purchase orders (this period)</div>
+          <div className="cod-mini four">
+            <Box id="pos" label="POs came" value={n0(d.pos.n)} />
+            <Box id="pos" label="PO value" value={money(d.pos.value)} sub="incl. GST" />
+            <Box id="pos" label="Revised POs" value={n0(d.pos.revised)} color={d.pos.revised ? C.a : undefined} sub="new copy or edited" />
+            <Box id="nopo" label="Jobs without PO" value={n0(d.withoutPo.n)} color={d.withoutPo.n ? C.r : C.g} sub={money(d.withoutPo.v)} />
+          </div></div>
+        <div><div className="cod-sub">Bookings → jobs (this period)</div>
+          <div className="cod-mini four">
+            <Stat label="Bookings" value={n0(d.bookings)} />
+            <Box id="pending" label="Jobs" value={n0(d.jobs.total)} sub={`${money(d.jobs.value)} of work`} />
+            <Stat label="Completed" value={n0(d.jobs.completed)} color={C.g} sub={d.jobs.total ? `${Math.round((d.jobs.completed / d.jobs.total) * 100)}%` : "—"} />
+            <Box id="pending" label="Pending" value={n0(d.jobs.pending)} color={d.jobs.pending ? C.a : C.g} sub={`${n0(d.jobs.inProgress)} in progress`} />
+          </div></div>
+        <div><div className="cod-sub">Billed and work value</div>
+          <div className="cod-mini four">
+            <Stat label="Billed" value={money(d.billed.v)} sub={`${n0(d.billed.n)} invoice${d.billed.n === 1 ? "" : "s"} issued`} />
+            <Box id="pos" label="Work value on PO" value={money(d.pos.work)} sub="services on these POs" />
+            <Box id="pos" label="PO balance left" value={money(d.pos.balance)} color={d.pos.balance < 0 ? C.r : undefined} sub="PO value − work" />
+            {d.unbilled && <Stat label="Work done, not billed yet" value={money(d.unbilled.v)} color={d.unbilled.n ? C.a : undefined}
+              sub={`${n0(d.unbilled.n)} completed job${d.unbilled.n === 1 ? "" : "s"} on a PO`} />}
+          </div></div>
+      </div>
+      {d.monthly && <>
+        <div className="cod-sub">Jobs per month · 6 months <span className="cod-muted" style={{ fontWeight: 400 }}>· booked vs completed</span></div>
+        <PairBars data={d.monthly} a="booked" b="completed" colorA={C.b} colorB={C.g} height={130} emptyText="No Brigade jobs in the last 6 months." />
+      </>}
+      <div className="cod-sub-row" style={{ marginTop: 18 }}>
+        <div className="cod-sub" style={{ margin: 0 }}>{cur.title}</div>
+        <div className="cod-mini-seg" role="group" aria-label="List">
+          {[["projects", "Projects"], ["pos", "POs"], ["nopo", "Without PO"], ["pending", "Pending jobs"]].map(([k, l]) => (
+            <button key={k} type="button" className={list === k ? "on" : ""} aria-pressed={list === k} onClick={() => setList(k)}>{l}</button>
+          ))}
+        </div>
+      </div>
+      {cur.el}
+    </>;
+  }
+
+  return (
+    <section className="cod-panel cod-in-up" style={{ ...delay(0.1), "--acc": META.brigadeWork.acc }}>
+      <div className="cod-panel-head">
+        <h2><Ico id="brigadeWork" />{META.brigadeWork.title}</h2>
+        <label className="cod-date cod-prop">
+          <span>Property</span>
+          <select value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property filter" disabled={!d && !state?.error}>
+            <option value="">All properties</option>
+            {(d?.properties || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+          {state?.loading && <FiRefreshCw className="cod-spin" size={13} aria-hidden="true" />}
+        </label>
+      </div>
+      {body}
+    </section>
+  );
+}
+
 // Audits: site audits done and the issues they found.
 function auditsBody(b) {
   const riskColor = { CRITICAL: C.r, HIGH: C.r, MEDIUM: C.a, LOW: C.g };
@@ -992,10 +1160,104 @@ function auditsBody(b) {
       </div>
       <div className="cod-sub">Site audits · 14 days</div>
       <SingleBars data={b.auditDaily.map((d, i) => ({ label: i === b.auditDaily.length - 1 ? "Today" : dayLabel(d.d), title: d.d.split("-").reverse().join("/"), v: d.n }))} color={C.s} height={110} emptyText="No site audits in the last 14 days." />
-      {b.risk && <><div className="cod-sub">Open audit issues by risk</div>
-        {risk.length ? <HBars data={risk.map((x) => ({ label: titleCase(x.level), v: x.n, color: riskColor[String(x.level).toUpperCase()] || C.n }))} labelWidth={90} /> : <Empty text="No open audit issues." />}</>}
+      {b.list ? <AuditLists b={b} risk={risk} riskColor={riskColor} />
+        : b.risk && <><div className="cod-sub">Open audit issues by risk</div>
+          {risk.length ? <HBars data={risk.map((x) => ({ label: titleCase(x.level), v: x.n, color: riskColor[String(x.level).toUpperCase()] || C.n }))} labelWidth={90} /> : <Empty text="No open audit issues." />}</>}
     </>,
   };
+}
+
+// The Audits tab lists: which audits were done, per customer, and the open
+// issues worst risk first. Clicking a risk bar opens the issues at that level.
+const AUDIT_STATUS = { SUBMITTED: "Done", AMENDING: "Done (amending)", IN_PROGRESS: "In progress" };
+const RISK_LEVELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+function AuditLists({ b, risk, riskColor }) {
+  const [view, setView] = useState("issues");
+  const [status, setStatus] = useState("all");
+  const [level, setLevel] = useState("TOP"); // TOP = Critical + High
+  const rc = (lvl) => riskColor[String(lvl || "").toUpperCase()] || C.n;
+  const Risk = ({ lvl }) => (lvl ? <span style={{ color: rc(lvl), fontWeight: 600 }}>{titleCase(lvl)}</span> : <span className="cod-muted">—</span>);
+  const Num = ({ v, color }) => <span className="cod-num" style={{ color: v ? color : "var(--muted)" }}>{n0(v)}</span>;
+  const pickLevel = (lvl) => { setLevel(lvl); setView("issues"); };
+
+  const audits = b.list.filter((a) => status === "all" || (status === "done" ? a.status !== "IN_PROGRESS" : a.status === "IN_PROGRESS"));
+  const issues = b.issues.filter((x) => (level === "TOP" ? x.level === "CRITICAL" || x.level === "HIGH" : level === "ALL" || x.level === level));
+  const topN = b.issues.filter((x) => x.level === "CRITICAL" || x.level === "HIGH").length;
+
+  return <>
+    <div className="cod-sub">Open audit issues by risk <span className="cod-muted" style={{ fontWeight: 400 }}>· click a level to list those issues</span></div>
+    {risk.length ? (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {(() => {
+          const max = Math.max(1, ...risk.map((x) => x.n));
+          return risk.map((x, i) => {
+            const lvl = String(x.level).toUpperCase();
+            return (
+              <button key={x.level} type="button" className={`cod-riskbtn ${view === "issues" && level === lvl ? "on" : ""}`} onClick={() => pickLevel(lvl)} aria-label={`${titleCase(x.level)}: ${x.n} open issues. Show them`}>
+                <span className="cod-ellip" style={{ width: 90 }}>{titleCase(x.level)}</span>
+                <div className="cod-track" style={{ height: 10 }}><div className="cod-gx" style={{ width: `${Math.max(3, (x.n / max) * 100)}%`, background: rc(lvl), ...delay(0.4 + i * 0.07) }} /></div>
+                <b style={{ minWidth: 44, textAlign: "right" }}>{n0(x.n)}</b>
+              </button>
+            );
+          });
+        })()}
+      </div>
+    ) : <Empty text="No open audit issues." />}
+
+    <div className="cod-sub-row" style={{ marginTop: 20 }}>
+      <div className="cod-mini-seg" role="group" aria-label="List">
+        {[["issues", `Critical & High issues · ${n0(topN)}`], ["audits", `Audits · ${n0(b.list.length)}`], ["customers", `Customers · ${n0(b.customers.length)}`]].map(([k, l]) => (
+          <button key={k} type="button" className={view === k ? "on" : ""} aria-pressed={view === k} onClick={() => { setView(k); if (k === "issues") setLevel("TOP"); }}>{l}</button>
+        ))}
+      </div>
+      {view === "audits" && (
+        <div className="cod-mini-seg" role="group" aria-label="Audit status">
+          {[["all", "All"], ["done", "Done"], ["progress", "In progress"]].map(([k, l]) => (
+            <button key={k} type="button" className={status === k ? "on" : ""} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>
+          ))}
+        </div>
+      )}
+      {view === "issues" && (
+        <div className="cod-mini-seg" role="group" aria-label="Risk level">
+          {[["TOP", "Critical + High"], ...RISK_LEVELS.map((x) => [x, titleCase(x)]), ["ALL", "All"]].map(([k, l]) => (
+            <button key={k} type="button" className={level === k ? "on" : ""} aria-pressed={level === k} onClick={() => setLevel(k)}>{l}</button>
+          ))}
+        </div>
+      )}
+    </div>
+
+    {view === "audits" && <BwTable empty="No audits in this period. Pick Quarter or a wider date range."
+      cols={[{ l: "Audit no" }, { l: "Date", w: "90px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Site", w: "minmax(0, 1.4fr)" }, { l: "Auditor" }, { l: "Status" }, { l: "Risk", w: "80px" },
+        { l: "Crit", w: "44px" }, { l: "High", w: "44px" }, { l: "Med", w: "44px" }, { l: "Low", w: "44px" }, { l: "Open", w: "50px" }]}
+      rows={audits} render={(a) => <>
+        <span className="cod-ellip" style={{ fontWeight: 500 }}>{a.no}</span><span>{dmy(a.d)}</span>
+        <span className="cod-ellip" title={a.customer}>{a.customer}</span><span className="cod-ellip" title={a.site}>{a.site}</span>
+        <span className="cod-ellip">{a.auditor}</span>
+        <span style={{ color: a.status === "IN_PROGRESS" ? C.b : C.g, fontWeight: 600 }}>{AUDIT_STATUS[a.status] || titleCase(a.status)}</span>
+        <Risk lvl={a.risk} />
+        <Num v={a.c} color={C.r} /><Num v={a.h} color={C.r} /><Num v={a.m} color={C.a} /><Num v={a.l} color={C.g} /><Num v={a.open} color={C.a} />
+      </>} />}
+
+    {view === "customers" && <BwTable empty="No customers with audits in this period or open issues."
+      cols={[{ l: "Customer", w: "minmax(0, 2fr)" }, { l: "Audits (period)" }, { l: "Last audit" }, { l: "Open critical" }, { l: "Open high" }, { l: "All open" }, { l: "Overdue" }]}
+      rows={b.customers} render={(c) => <>
+        <span className="cod-ellip" style={{ fontWeight: 500 }} title={c.customer}>{c.customer}</span>
+        <Num v={c.audits} color="var(--ink)" /><span>{dmy(c.last)}</span>
+        <Num v={c.critical} color={C.r} /><Num v={c.high} color={C.r} /><Num v={c.open} color={C.a} /><Num v={c.overdue} color={C.r} />
+      </>} />}
+
+    {view === "issues" && <BwTable empty="No open issues at this level."
+      cols={[{ l: "Risk", w: "80px" }, { l: "Issue", w: "minmax(0, 2fr)" }, { l: "Customer / site", w: "minmax(0, 1.6fr)" }, { l: "Audit no" }, { l: "Due", w: "90px" }, { l: "Overdue", w: "76px" }, { l: "Customer action", w: "minmax(0, 1.8fr)" }]}
+      rows={issues} render={(x) => <>
+        <Risk lvl={x.level} />
+        <span className="cod-ellip" title={x.title} style={{ fontWeight: 500 }}>{x.title}</span>
+        <span className="cod-ellip" title={`${x.customer} · ${x.site}`}>{x.customer} <span className="cod-muted">· {x.site}</span></span>
+        <span className="cod-ellip">{x.no}</span>
+        <span>{x.due ? dmy(x.due) : "—"}</span>
+        <span className="cod-num" style={{ color: x.late > 0 ? C.r : "var(--muted)" }}>{x.late > 0 ? `${n0(x.late)} d` : "—"}</span>
+        <span className="cod-ellip" title={x.action}>{x.action || "—"}</span>
+      </>} />}
+  </>;
 }
 
 // Clients: the inactive and the new customers are listed by name, in view.
@@ -1230,13 +1492,12 @@ function useMedia(query) {
   return match;
 }
 
-const CARD_IDS = ["collection", "accounts", "operations", "sales", "customer", "people", "brigade", "audits", "clients"];
-// Audits has no endpoint of its own: it reads the Brigade section's data.
-const DATA_OF = { audits: "brigade" };
-const CARD_LINES = 3; // key numbers per area card (9 cards in a 3 × 3 grid)
+// Which section feeds each area (every area now has its own endpoint).
+const DATA_OF = {};
 const has = (n, t) => (n ? t : "g");
 
-// The 3–4 numbers a manager needs from each area, with a colour each.
+// The 3–4 numbers a manager needs from each area, with a colour each (used
+// for the count on each tab).
 function cardLines(id, d) {
   switch (id) {
     case "collection": {
@@ -1310,36 +1571,6 @@ function cardLines(id, d) {
   }
 }
 
-// One area: its key numbers; clicking opens the full panel in an overlay.
-function AreaCard({ id, state, i, onOpen }) {
-  const m = META[id];
-  let lines = null;
-  if (state?.data) {
-    try { lines = cardLines(id, state.data).slice(0, CARD_LINES); } catch { lines = null; }
-  }
-  const worst = lines ? (lines.some((x) => x.t === "r") ? "r" : lines.some((x) => x.t === "a") ? "a" : "g") : "n";
-  return (
-    <button type="button" className={`cod-card cod-3d cod-in-right ${worst === "r" ? "red" : ""}`} style={{ ...delay(0.35 + i * 0.05), "--acc": m.acc, "--sc": C[worst] }}
-      onClick={() => onOpen(id)} aria-label={`${m.title}: open details`}>
-      <div className="cod-card-head">
-        <span className="cod-card-title"><Ico id={id} size={14} />{m.title}</span>
-        <span className="cod-card-go"><i className={`cod-dot ${worst === "r" ? "cod-pulse" : ""}`} style={{ background: C[worst] }} />›</span>
-      </div>
-      {state?.error ? <div className="cod-muted" style={{ fontSize: 12 }}>Could not load. Retrying at the next refresh.</div>
-        : !lines ? <div className="cod-skel" style={{ height: 60 }} />
-          : <div className="cod-card-lines">
-            {lines.map((x) => (
-              <div key={x.l} className="cod-card-line">
-                <span>{x.l}</span>
-                <b className="cod-num" style={{ color: x.t === "g" || x.t === "n" ? "var(--ink)" : C[x.t] }}>{x.v}</b>
-              </div>
-            ))}
-          </div>}
-
-    </button>
-  );
-}
-
 // The full panel of one area over the page. Esc or ✕ closes it.
 // Pop-ups can stack (an area panel, then a list from it): Esc closes only the
 // top one. `host` renders it straight into the dashboard root, so a panel's
@@ -1371,6 +1602,23 @@ function Overlay({ onClose, children, host = null, className = "", label }) {
 
 const BODIES = { collection: collectionBody, accounts: accountsBody, operations: operationsBody, sales: salesBody, customer: customerBody, people: peopleBody, brigade: brigadeBody, audits: auditsBody, clients: clientsBody };
 
+// Tabs across the top. Overview is the one-screen page; every other tab shows
+// that area's full panels on a scrolling page. "brigadeWork" is the Brigade
+// projects / PO / jobs block, which loads on its own with a property filter.
+const TABS = [
+  { id: "overview", label: "Overview", icon: "overview" },
+  { id: "accounts", label: "Accounts", icon: "accounts", panels: ["accounts"] },
+  { id: "collection", label: "Collection Team", icon: "collection", panels: ["collection"] },
+  { id: "brigade", label: "Brigade", icon: "brigade", panels: ["brigadeWork"] },
+  { id: "audits", label: "Audits", icon: "audits", panels: ["audits"] },
+  { id: "operations", label: "Operations", icon: "operations", panels: ["operations"] },
+  { id: "sales", label: "Sales Growth", icon: "sales", panels: ["sales"] },
+  { id: "customer", label: "Complaints & Feedback", icon: "customer", panels: ["customer"] },
+  { id: "people", label: "People", icon: "people", panels: ["people"] },
+  { id: "clients", label: "Customers", icon: "clients", panels: ["clients"] },
+];
+const TAB_KEY = "cod-tab";
+
 // ======================================================================
 export default function CompanyDashboard() {
   const navigate = useNavigate();
@@ -1381,7 +1629,18 @@ export default function CompanyDashboard() {
   const [tip, setTip] = useState(null);
   const [overlay, setOverlay] = useState(null);
   const closeOverlay = useCallback(() => setOverlay(null), []);
-  const one = useMedia(ONE_SCREEN_MQ);
+  const [tab, setTab] = useState(() => {
+    const t = localStorage.getItem(TAB_KEY);
+    return TABS.some((x) => x.id === t) ? t : "overview";
+  });
+  const pickTab = (t) => {
+    setTab(t);
+    localStorage.setItem(TAB_KEY, t);
+    window.scrollTo?.(0, 0);
+  };
+  const [freshKey, setFreshKey] = useState(0);
+  // One screen without scrolling only on the Overview tab.
+  const one = useMedia(ONE_SCREEN_MQ) && tab === "overview";
 
   // One shared tooltip for every chart bar: hover anything with data-tip.
   const onTipOver = (e) => {
@@ -1460,7 +1719,7 @@ export default function CompanyDashboard() {
     setPeriod("custom");
     replay();
   };
-  const refreshNow = () => { replay(); load(query, true); };
+  const refreshNow = () => { replay(); setFreshKey(Date.now()); load(query, true); };
 
   useEffect(() => {
     load(query);
@@ -1560,14 +1819,14 @@ export default function CompanyDashboard() {
   );
 
   const pulseBlock = (
-    <section className="cod-panel cod-in-right" style={{ ...delay(0.35), gap: 18, "--acc": META.overview.acc }}>
+    <section className="cod-panel cod-pulse cod-in-right" style={{ ...delay(0.35), gap: 18, "--acc": META.overview.acc }}>
       <div className="cod-panel-head" style={{ marginBottom: 0 }}><h2 style={{ fontSize: 19 }}><Ico id="overview" />Company pulse</h2></div>
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 28 }}>
-        <Ring pct={health} size={170} stroke={2.6} color={C[band(health, 80, 60)]} label={`Health score ${health ?? "not available"} out of 100`}>
+      <div className="cod-pulse-top">
+        <Ring pct={health} size={150} stroke={2.6} color={C[band(health, 80, 60)]} label={`Health score ${health ?? "not available"} out of 100`}>
           <span className="cod-num" style={{ fontSize: 44, lineHeight: 1 }}><Count value={health} /></span>
           <span className="cod-muted" style={{ fontSize: 12, marginTop: 4 }}>out of 100</span>
         </Ring>
-        <div style={{ flex: 1, minWidth: 230, display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="cod-pulse-bars">
           {areas.map((a, i) => (
             <div key={a.name} data-tip={`${a.name}: ${a.hint}`}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
@@ -1591,6 +1850,22 @@ export default function CompanyDashboard() {
   );
 
   const panel = (id, d, from) => <Panel key={id} id={id} state={sections[DATA_OF[id] || id]} render={BODIES[id]} d={d} from={from} />;
+
+  // The count on each tab: the area's first red number (else amber), the
+  // same numbers the area cards used to show; hover lists all of them.
+  const tabBadge = (tabId) => {
+    let lines = [];
+    try {
+      if (tabId !== "overview") {
+        const data = sections[DATA_OF[tabId] || tabId]?.data;
+        if (data) lines = cardLines(tabId, data);
+      }
+    } catch { lines = []; }
+    const bad = lines.filter((x) => x.t === "r" || x.t === "a");
+    if (!bad.length) return null;
+    const top = bad.find((x) => x.t === "r") || bad[0];
+    return { t: top.t, text: String(top.v).split(" · ")[0], tip: bad.map((x) => `${x.l}: ${x.v}`).join(" · ") };
+  };
 
   return (
     <div className={`cod ${theme === "dark" ? "dark" : ""} ${one ? "one" : ""}`} onMouseOver={onTipOver} onMouseLeave={() => setTip(null)}>
@@ -1621,7 +1896,7 @@ export default function CompanyDashboard() {
                   onChange={(e) => changeDate("to", e.target.value)} aria-label="To date" />
               </label>
             </div>
-            <button type="button" className="cod-health" onClick={() => setOverlay("pulse")}
+            <button type="button" className="cod-health" onClick={() => (tab === "overview" ? null : setOverlay("pulse"))}
               style={{ "--hc": C[band(health, 80, 60)] }} title="Company pulse: health of each area"
               aria-label={`Health score ${health ?? "not available"} out of 100. Open company pulse`}>
               <i className="cod-dot" style={{ background: C[band(health, 80, 60)] }} />
@@ -1637,18 +1912,37 @@ export default function CompanyDashboard() {
           </div>
         </header>
 
-        <Fragment key={intro}>
-          {tickerBlock}
-          {tilesBlock(TILE_ORDER)}
-          <div className="cod-main">
-            {boardBlock}
-            <div className="cod-cards" aria-label="Areas">
-              {CARD_IDS.map((id, i) => <AreaCard key={id} id={id} i={i} state={sections[DATA_OF[id] || id]} onOpen={setOverlay} />)}
-            </div>
-          </div>
-        </Fragment>
+        <nav className="cod-tabs cod-in-down" role="tablist" aria-label="Dashboard areas">
+          {TABS.map((t) => {
+            const b = tabBadge(t.id);
+            return (
+              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""}
+                style={{ "--acc": META[t.icon].acc }} onClick={() => pickTab(t.id)} title={b?.tip || undefined}>
+                <Ico id={t.icon} size={13} />{t.label}
+                {b && <span className={`cod-tab-badge ${b.t}`} aria-label={b.tip}>{b.text}</span>}
+              </button>
+            );
+          })}
+        </nav>
 
-        {!one && <div className="cod-foot">Company Overview · live from all modules · cached up to 5 minutes · admin only · click an area card for its full details</div>}
+        {tab === "overview" ? (
+          <Fragment key={intro}>
+            {tickerBlock}
+            {tilesBlock(TILE_ORDER)}
+            <div className="cod-main">
+              {boardBlock}
+              {pulseBlock}
+            </div>
+          </Fragment>
+        ) : (
+          <div className="cod-tabview" key={`${tab}-${intro}`} role="tabpanel">
+            {(TABS.find((t) => t.id === tab)?.panels || []).map((id, i) => (id === "brigadeWork"
+              ? <BrigadeWork key={id} query={query} refreshKey={freshKey} />
+              : panel(id, 0.1 + i * 0.1, "up")))}
+          </div>
+        )}
+
+        {!one && <div className="cod-foot">Company Overview · live from all modules · cached up to 5 minutes · admin only · {tab === "overview" ? "click an area card for its full details" : "pick a tab above"}</div>}
       </div>
       {overlay && (
         <Overlay onClose={closeOverlay}>
