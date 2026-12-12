@@ -142,6 +142,9 @@ const factory = (t: CrmTheme) => ({
   // chip on lead cards
   chip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radii.pill },
   chipText: { ...typography.captionMedium, fontSize: 11 },
+  sendQuote: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, paddingVertical: 3 },
+  sendQuoteDot: { width: 7, height: 7, borderRadius: 4 },
+  sendQuoteText: { fontWeight: '800' as const, letterSpacing: 0.4 },
 
   // "?" popup
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center' as const, padding: spacing.lg },
@@ -197,12 +200,27 @@ export function TemperatureChip({ value }: { value?: LeadTemperature | null }) {
 /** "Send quotation" tag for a Hot lead with no quotation yet. Nothing otherwise. */
 export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> }) {
   const { styles, theme } = useCrmStyles(factory);
-  if (!needsQuotation(lead)) return null;
+  const show = needsQuotation(lead);
+  // A slow blink (no box), so it catches the eye on the list without shouting.
+  const blink = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!show) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(blink, { toValue: 0.25, duration: 650, useNativeDriver: true }),
+        Animated.timing(blink, { toValue: 1, duration: 650, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [show, blink]);
+  if (!show) return null;
   const c = colorsOf(theme, 'HOT');
   return (
-    <View style={[styles.chip, { backgroundColor: c.bg }]} accessibilityLabel="Hot lead with no quotation yet - send the quotation">
-      <Text style={[styles.chipText, { color: c.fg }]}>SEND QUOTATION</Text>
-    </View>
+    <Animated.View style={[styles.sendQuote, { opacity: blink }]} accessibilityLabel="Hot lead with no quotation yet - send the quotation">
+      <View style={[styles.sendQuoteDot, { backgroundColor: c.fg }]} />
+      <Text style={[styles.chipText, styles.sendQuoteText, { color: c.fg }]}>SEND QUOTATION</Text>
+    </Animated.View>
   );
 }
 

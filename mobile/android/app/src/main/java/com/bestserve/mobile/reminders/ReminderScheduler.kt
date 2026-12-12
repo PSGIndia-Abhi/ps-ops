@@ -53,6 +53,8 @@ object ReminderScheduler {
   const val CHANNEL_UPDATES = "bestserve_updates"
   /** BestServe red (app icon) - tints the status-bar mark and the app name in the notification. */
   private const val BRAND_COLOR = 0xFFB71C2B.toInt()
+  /** Task Management's colour (the PS Group mark). */
+  private const val TASK_COLOR = 0xFFEE1C4E.toInt()
   const val EXTRA_ID = "reminderId"
   const val EXTRA_ROUTE = "reminderRoute"
   const val SNOOZE_MS = 10 * 60 * 1000L
@@ -180,6 +182,28 @@ object ReminderScheduler {
     }
   }
 
+  /** A Task Management notification (a task's alarm or push) - it carries the PS Group mark, not BestServe's. */
+  private fun isTask(r: Reminder) = r.route.contains("\"app\":\"task\"")
+
+  /** The PS Group mark in colour on a white disc, for the right of a Task Management notification. */
+  private fun psLogo(ctx: Context): android.graphics.Bitmap? =
+    try {
+      val size = (ctx.resources.displayMetrics.density * 64).toInt()
+      val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+      val canvas = android.graphics.Canvas(bmp)
+      val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+      canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+      val mark = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ps_logo_color)
+      if (mark != null) {
+        val pad = (size * 0.16f).toInt()
+        mark.setBounds(pad, pad, size - pad, size - pad)
+        mark.draw(canvas)
+      }
+      bmp
+    } catch (e: Exception) {
+      null
+    }
+
   /** The full-colour app icon, shown on the right of the notification. */
   private fun appIcon(ctx: Context): android.graphics.Bitmap? =
     try {
@@ -222,9 +246,10 @@ object ReminderScheduler {
       update -> CHANNEL_UPDATES
       else -> CHANNEL_POPUP
     }
+    val task = isTask(r)
     val b = NotificationCompat.Builder(ctx, channel)
-      .setSmallIcon(R.drawable.ic_stat_bestserve)
-      .setLargeIcon(appIcon(ctx))
+      .setSmallIcon(if (task) R.drawable.ic_stat_ps else R.drawable.ic_stat_bestserve)
+      .setLargeIcon(if (task) psLogo(ctx) else appIcon(ctx))
       .setContentTitle(r.title)
       .setContentText(r.body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(r.body))
@@ -239,7 +264,7 @@ object ReminderScheduler {
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setContentIntent(open)
       .setAutoCancel(true)
-      .setColor(BRAND_COLOR)
+      .setColor(if (task) TASK_COLOR else BRAND_COLOR)
     if (alarm) {
       // Locked phone: Android opens this full-screen intent by itself - the alarm screen, never the app.
       b.setFullScreenIntent(alarmScreenIntent(ctx, r), true)
@@ -263,7 +288,7 @@ object ReminderScheduler {
       android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
         try {
           val quiet = NotificationCompat.Builder(ctx, CHANNEL_POPUP)
-            .setSmallIcon(R.drawable.ic_stat_bestserve)
+            .setSmallIcon(if (task) R.drawable.ic_stat_ps else R.drawable.ic_stat_bestserve)
             .setContentTitle(r.title)
             .setContentText(r.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(r.body))
@@ -271,7 +296,7 @@ object ReminderScheduler {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setColor(BRAND_COLOR)
+            .setColor(if (task) TASK_COLOR else BRAND_COLOR)
             .addAction(0, "Snooze 10 min", actionIntent(ctx, ReminderReceiver.ACTION_SNOOZE, r))
             .build()
           val nm = NotificationManagerCompat.from(ctx)

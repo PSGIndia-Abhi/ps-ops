@@ -13,6 +13,7 @@ import { useCrmStyles, type CrmTheme } from '../theme';
 import { CrmScreen } from '../ui/CrmScreen';
 import { toneColors, type Tone } from '../ui/StatusBadge';
 import { GlossyBadge } from '../../components/GlossyBadge';
+import { MyAvatar } from '../../components/ProfilePhoto';
 import { APP_VERSION } from '../../config/appVersion';
 import { ClipboardListIcon } from '../ui/crmIcons';
 import { useAppSwitch, type AppKind } from '../../navigation/AppSwitchContext';
@@ -231,9 +232,14 @@ export function CrmMoreScreen() {
         <View style={styles.heroBubbleB} />
         <View style={styles.heroRow}>
           <View style={styles.avatarRing}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initialsOf(name)}</Text>
-            </View>
+            <MyAvatar
+              size={54}
+              fallback={
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{initialsOf(name)}</Text>
+                </View>
+              }
+            />
           </View>
           <View style={styles.heroBody}>
             <Text style={styles.name} numberOfLines={1}>

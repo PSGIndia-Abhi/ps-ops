@@ -114,6 +114,18 @@ const darkTheme: CrmTheme = {
   raisedShadow: {},
 };
 
+/**
+ * A soft wash of a colour for icon tiles and chips: the light pastel `light` in light mode, the
+ * colour itself see-through in dark mode (a pastel would glare on a dark card).
+ */
+export function softTint(t: CrmTheme, hex: string, light: string, alpha = 0.18): string {
+  if (!t.isDark) return light;
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return light;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 /** Follows the device's light/dark setting. */
 export function useCrmTheme(): CrmTheme {
   return useColorScheme() === 'dark' ? darkTheme : lightTheme;

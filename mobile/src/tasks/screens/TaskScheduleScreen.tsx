@@ -2,13 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { CalendarIcon, PlusIcon, SunIcon } from '../../components/icons';
+import { CalendarIcon, ChevronLeftIcon, PlusIcon, SunIcon } from '../../components/icons';
+import { LeadWash } from '../../leads/ui';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import { addDays, byDue, fmtDate, fmtTime, isOverdue, parseDate, todayStr, WEEKDAYS } from '../format';
 import type { TaskStackParamList } from '../navigation';
 import { useTasks } from '../TasksContext';
+import { useBackToHome } from '../useBackToHome';
 import { PRIORITY_META, toneSolid } from '../theme';
 import type { WorkTask } from '../types';
 import { Avatar, TaskStatePill } from '../ui/parts';
@@ -29,10 +31,13 @@ const PERIODS = [
 
 const factory = (t: CrmTheme) => ({
   screen: { flex: 1, backgroundColor: t.background },
+  safe: { flex: 1 },
   flex: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   header: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginBottom: spacing.md },
   headerText: { flex: 1 },
+  backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center' as const, justifyContent: 'center' as const, alignSelf: 'flex-start' as const },
+  backPressed: { opacity: 0.7 },
   title: { ...typography.title, fontSize: 25, lineHeight: 31, fontWeight: '800' as const, color: t.textPrimary },
   dateRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.xs, marginTop: 2 },
   date: { ...typography.caption, fontSize: 13.5, color: t.textMuted },
@@ -119,6 +124,7 @@ const factory = (t: CrmTheme) => ({
 export function TaskScheduleScreen() {
   const navigation = useNavigation<NavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
+  const goHome = useBackToHome();
   const { tasks, viewer, refresh, refreshing } = useTasks();
   const today = todayStr();
   const [selected, setSelected] = useState(today);
@@ -168,13 +174,25 @@ export function TaskScheduleScreen() {
   ];
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
+    // A soft blue-to-rose wash behind the page (as on Tasks and the Leads screens).
+    <View style={styles.screen}>
+    <LeadWash />
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} />}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
+          <Pressable
+            onPress={goHome}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Home"
+            style={({ pressed }) => [styles.backBtn, pressed && styles.backPressed]}
+          >
+            <ChevronLeftIcon size={20} color={theme.textPrimary} />
+          </Pressable>
           <View style={styles.headerText}>
             <Text style={styles.title}>Task Schedule</Text>
             <View style={styles.dateRow}>
@@ -260,6 +278,7 @@ export function TaskScheduleScreen() {
 
       <DateSheet visible={calendarOpen} onClose={() => setCalendarOpen(false)} value={selected} onPick={setSelected} title="Jump to date" />
     </SafeAreaView>
+    </View>
   );
 }
 

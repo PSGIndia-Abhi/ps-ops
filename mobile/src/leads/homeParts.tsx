@@ -5,6 +5,7 @@ import { BrandMark } from '../components/BrandMark';
 import { GlossyBadge } from '../components/GlossyBadge';
 import { BellIcon, CalendarIcon, ChevronRightIcon, PinIcon, SparkleIcon, UsersIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
+import { MyAvatar } from '../components/ProfilePhoto';
 import type { Tone } from '../crm/ui/StatusBadge';
 import { initials } from '../tasks/format';
 import { TONE_GRADIENT } from '../tasks/theme';
@@ -32,6 +33,18 @@ const factory = (t: CrmTheme) => ({
     borderBottomRightRadius: 36,
     overflow: 'hidden' as const,
   },
+  bandWithContent: { paddingBottom: spacing.lg },
+  bandKids: { marginTop: spacing.lg },
+  // The light header: white wash, navy text, soft blue chips (in dark mode: a deep navy wash, light text).
+  bandLight: {},
+  hiLight: { color: t.textMuted },
+  nameLight: { color: t.isDark ? t.textPrimary : '#0F1B3D' },
+  roleChipLight: { backgroundColor: t.isDark ? 'rgba(96, 165, 250, 0.18)' : '#E0E9FF' },
+  roleTextLight: { color: t.isDark ? '#93C5FD' : '#1D4ED8' },
+  bellLight: { backgroundColor: t.isDark ? t.surface : '#FFFFFF', borderWidth: 1, borderColor: t.isDark ? t.border : '#E3E8F7' },
+  badgeLight: { borderColor: t.isDark ? t.surface : '#FFFFFF' },
+  meLight: { backgroundColor: '#2563EB' },
+  meTextLight: { color: '#FFFFFF' },
   ident: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
   logo: {
     width: 50,
@@ -157,7 +170,10 @@ const factory = (t: CrmTheme) => ({
 });
 
 /** The header's blue gradient with its soft decorative circles. */
-function BandBackground() {
+function BandBackground({ light = false }: { light?: boolean }) {
+  const { theme } = useCrmStyles(factory);
+  // The light header in dark mode: a deep navy wash instead of white.
+  const stops = light ? (theme.isDark ? ['#16213A', '#111A2E', '#0E1628'] : ['#FFFFFF', '#F3F6FF', '#E4EAFF']) : ['#5C8DF7', '#2563EB', '#1E3FBF'];
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const id = useRef(`leadBand${Math.round(Math.random() * 1e9)}`).current;
   const onLayout = (e: LayoutChangeEvent) => {
@@ -170,14 +186,15 @@ function BandBackground() {
         <Svg width={size.w} height={size.h}>
           <Defs>
             <LinearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor="#5C8DF7" />
-              <Stop offset="0.45" stopColor="#2563EB" />
-              <Stop offset="1" stopColor="#1E3FBF" />
+              <Stop offset="0" stopColor={stops[0]} />
+              <Stop offset="0.45" stopColor={stops[1]} />
+              <Stop offset="1" stopColor={stops[2]} />
             </LinearGradient>
           </Defs>
           <Rect x={0} y={0} width={size.w} height={size.h} fill={`url(#${id})`} />
-          <Circle cx={size.w * 0.92} cy={size.h * 0.05} r={size.w * 0.3} fill="#FFFFFF" fillOpacity={0.1} />
-          <Circle cx={-size.w * 0.05} cy={size.h * 0.72} r={size.w * 0.2} fill="#FFFFFF" fillOpacity={0.07} />
+          <Circle cx={size.w * 0.92} cy={size.h * 0.05} r={size.w * 0.3} fill={light ? '#6366F1' : '#FFFFFF'} fillOpacity={light ? 0.07 : 0.1} />
+          <Circle cx={-size.w * 0.05} cy={size.h * 0.72} r={size.w * 0.2} fill={light ? '#3B82F6' : '#FFFFFF'} fillOpacity={light ? 0.06 : 0.07} />
+          {light && <Circle cx={size.w * 0.62} cy={size.h * 1.02} r={size.w * 0.16} fill="#A855F7" fillOpacity={0.05} />}
         </Svg>
       )}
     </View>
@@ -197,9 +214,19 @@ export function HomeBand({
   onBell,
   onProfile,
   onLogo,
+  greeting = 'Welcome back',
+  light = false,
+  children,
 }: {
   name: string;
   role: string;
+  /** The small line above the name; null hides it. */
+  greeting?: string | null;
+  /** A white header with dark text (the sales executive's Home) instead of the blue one. */
+  light?: boolean;
+  /** Content inside the band under the name (the sales executive's month card); the band then
+   *  ends below it instead of leaving room for overlapping tiles. */
+  children?: React.ReactNode;
   alerts: number;
   topInset: number;
   onBell: () => void;
@@ -209,42 +236,43 @@ export function HomeBand({
 }) {
   const { styles, theme } = useCrmStyles(factory);
   return (
-    <View style={[styles.band, { paddingTop: topInset + spacing.md }]}>
-      <BandBackground />
+    <View style={[styles.band, { paddingTop: topInset + spacing.md }, !!children && styles.bandWithContent, light && styles.bandLight]}>
+      <BandBackground light={light} />
       <View style={styles.ident}>
         {/* The logo is only a picture; the avatar opens Switch app / Profile. */}
         <View style={styles.logo}>
           <BrandMark size={38} />
         </View>
         <View style={styles.flex1}>
-          <Text style={styles.hi}>Welcome back</Text>
-          <Text style={styles.name} numberOfLines={1}>
+          {greeting !== null && <Text style={[styles.hi, light && styles.hiLight]}>{greeting}</Text>}
+          <Text style={[styles.name, light && styles.nameLight]} numberOfLines={1}>
             {name || 'there'}
           </Text>
-          <View style={styles.roleChip}>
-            <Text style={styles.roleText}>{role.toUpperCase()}</Text>
+          <View style={[styles.roleChip, light && styles.roleChipLight]}>
+            <Text style={[styles.roleText, light && styles.roleTextLight]}>{role.toUpperCase()}</Text>
           </View>
         </View>
         <Pressable
           onPress={onBell}
-          style={({ pressed }) => [styles.bell, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.bell, light && styles.bellLight, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel={alerts ? `Notifications, ${alerts} unread` : 'Notifications'}
         >
-          <BellIcon size={20} color="#FFFFFF" />
+          <BellIcon size={20} color={light ? theme.primary : '#FFFFFF'} />
           {alerts > 0 && (
-            <View style={styles.badge}>
+            <View style={[styles.badge, light && styles.badgeLight]}>
               <Text style={styles.badgeText}>{alerts > 9 ? '9+' : alerts}</Text>
             </View>
           )}
         </Pressable>
         <Pressable
           onPress={onProfile}
-          style={({ pressed }) => [styles.me, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.me, light && styles.meLight, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel={onLogo ? 'Switch app' : 'Profile'}
         >
-          <Text style={styles.meText}>{initials(name)}</Text>
+          {/* The profile photo when there is one (set in Profile, in either app), else the initials */}
+          <MyAvatar size={44} fallback={<Text style={[styles.meText, light && styles.meTextLight]}>{initials(name)}</Text>} />
           {/* People with more than one app: the ⇄ says the avatar switches apps. */}
           {!!onLogo && (
             <View style={styles.switchBadge}>
@@ -253,6 +281,7 @@ export function HomeBand({
           )}
         </Pressable>
       </View>
+      {!!children && <View style={styles.bandKids}>{children}</View>}
     </View>
   );
 }

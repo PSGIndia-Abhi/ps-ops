@@ -27,7 +27,8 @@ export interface FieldDialogProps {
   /** An icon component (size, color) - drawn white on the glossy badge. */
   icon: React.ComponentType<{ size?: number; color?: string }>;
   title: string;
-  message: string;
+  /** Optional: a dialog may be just the title and its buttons. */
+  message?: string;
   actions: DialogAction[];
   /** Back button / tap outside. Left out = the dialog can only be closed with a button. */
   onClose?: () => void;
@@ -106,7 +107,7 @@ export function FieldDialog({ visible, tone = 'primary', icon: Icon, title, mess
               <GlossyBadge color={color} size={60} icon={<Icon size={28} color={WHITE} />} />
             </View>
             <Text style={styles.title}>{title}</Text>
-            <Text style={styles.message}>{message}</Text>
+            {!!message && <Text style={styles.message}>{message}</Text>}
 
             <View style={styles.actions}>
               {actions.map((a) => {
