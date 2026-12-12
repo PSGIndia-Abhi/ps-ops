@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import "./SupervisorTeamMonitor.css";
+import BrandLoader from "../components/BrandLoader";
 
 function formatDateTime(value) {
   if (!value) return "-";
@@ -36,7 +37,7 @@ export default function SupervisorTeamMonitor() {
   }, []);
 
   if (loading) {
-    return <div className="monitor-page">Loading team monitor...</div>;
+    return <div className="monitor-page"><BrandLoader variant="page" label="Loading team monitor" /></div>;
   }
 
   if (error) {

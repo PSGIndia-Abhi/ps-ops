@@ -3,9 +3,14 @@ import { FiChevronRight } from "react-icons/fi";
 import { REPORTS } from "./reportsCatalog";
 import "./ReportsHub.css";
 
+// The admin assistant sees only these two reports (own branch); admin sees every card.
+const ASSISTANT_REPORTS = ["technicians", "supervisors"];
+
 // Reports hub (/admin/reports): one card per role. Click a card to open that role's report.
 export default function ReportsHub() {
   const navigate = useNavigate();
+  const isAssistant = localStorage.getItem("role") === "admin_assistant";
+  const reports = isAssistant ? REPORTS.filter((r) => ASSISTANT_REPORTS.includes(r.key)) : REPORTS;
   return (
     <div className="rh-page">
       <div className="rh-head">
@@ -15,7 +20,7 @@ export default function ReportsHub() {
       </div>
 
       <div className="rh-grid">
-        {REPORTS.map((r) => {
+        {reports.map((r) => {
           const Icon = r.icon;
           return (
             <button key={r.key} type="button" className={`rh-card ${r.tone}`} onClick={() => navigate(`/admin/reports/${r.key}`)}>

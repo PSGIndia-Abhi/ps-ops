@@ -28,6 +28,7 @@ import { apiFetch, safeJson } from "../api";
 import StatusAlertModal from "../components/StatusAlertModal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import "./AdminUserHierarchy.css";
+import BrandLoader from "../components/BrandLoader";
 
 const AVATAR_COLORS = ["#2563eb", "#0d9488", "#7c3aed", "#d97706", "#dc2626", "#059669", "#db2777", "#4f46e5"];
 
@@ -1156,7 +1157,7 @@ export default function AdminUserHierarchy() {
 
           <div className="uh-tree">
             {loading ? (
-              <div className="uh-empty">Loading...</div>
+              <BrandLoader variant="compact" />
             ) : (
               <>
                 {visibleUnits.map((u) => renderUnit(u, 0))}
@@ -1219,7 +1220,7 @@ export default function AdminUserHierarchy() {
           </div>
 
           {!selectedId && <div className="uh-empty">Select a person on the left to see who they report to.</div>}
-          {selectedId && detailLoading && !detail && <div className="uh-empty">Loading...</div>}
+          {selectedId && detailLoading && !detail && <BrandLoader variant="compact" />}
           {detailError && (
             <div className="uh-error">
               <span>{detailError}</span>
@@ -1290,7 +1291,7 @@ export default function AdminUserHierarchy() {
             </div>
 
             {!drawerReady ? (
-              <div className="uh-empty">Loading...</div>
+              <BrandLoader variant="compact" />
             ) : createdAccount ? (
               <>
                 <div className="uh-drawer-body uh-created">

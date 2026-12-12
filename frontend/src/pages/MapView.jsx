@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import Map from "../components/maps/Map";
+import BrandLoader from "../components/BrandLoader";
 
 export default function MapView() {
   const navigate = useNavigate();
@@ -56,7 +57,7 @@ export default function MapView() {
     }));
 
   if (loading) {
-    return <div>Loading...</div>;
+    return <BrandLoader variant="page" label="Loading map" />;
   }
 
   return (

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../api";
 import { formatDateTime } from "../utils/date";
 import "./AdminBranches.css";
+import BrandLoader from "../components/BrandLoader";
 
 const ROLE_OPTIONS = [
   "admin",
@@ -291,7 +292,7 @@ export default function AdminBranches() {
         </div>
 
         {loading ? (
-          <div className="branches-loading">Loading branches...</div>
+          <BrandLoader label="Loading branches" />
         ) : (
           <div className="branches-table">
             <div className="branches-row branches-row-header">

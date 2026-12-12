@@ -4,6 +4,7 @@ import { FiAlertCircle, FiDownload, FiFileText, FiInfo, FiUploadCloud, FiX } fro
 import { apiFetch, safeJson } from "../../api";
 import { downloadFile, recallImportId, rememberImportId } from "./download";
 import "./accountant.css";
+import BrandLoader from "../../components/BrandLoader";
 
 const MAX_MB = 5;
 
@@ -167,7 +168,7 @@ The invoices already imported from it will stay.`;
 
       <div className="ac-card">
         <h3 className="ac-card-title">Recent Uploads</h3>
-        {history === null && <p className="ac-sub">Loading…</p>}
+        {history === null && <BrandLoader variant="compact" label="Loading uploads" />}
         {history?.length === 0 && <p className="ac-sub">No uploads yet</p>}
         {history?.length > 0 && (
           <ul className="ac-recent-list">

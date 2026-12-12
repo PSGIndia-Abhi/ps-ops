@@ -9,6 +9,7 @@ import { money } from "../../pages/accountant/format";
 import { byDue, daysOverdue, showDate } from "../../pages/accountant/data";
 import { fetchCustomerContact, fetchFollowUpComments, fetchFollowUpHistory, showDue } from "../../pages/accountant/followups";
 import "../../pages/accountant/accountant.css";
+import BrandLoader from "../../components/BrandLoader";
 
 const MODE_LABEL = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", NEFT: "NEFT", CHEQUE: "Cheque", CARD: "Card", OTHER: "Other" };
 
@@ -243,7 +244,7 @@ export default function CustomerReminderPanel({ customer, invoices, payments, fo
           <section>
             <h4 className="ac-drawer-title">Activity History</h4>
             {history == null ? (
-              <p className="ac-sub">Loading…</p>
+              <BrandLoader variant="compact" label="Loading history" />
             ) : timeline.length ? (
               <ol className="ac-fu-timeline">
                 {timeline.slice(0, 40).map((t) => (

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FiCalendar, FiEdit3, FiSearch, FiUser, FiUsers, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../api";
 import "./ReassignRescheduleDialog.css";
+import BrandLoader from "../components/BrandLoader";
 
 /**
  * Job page "Reassign / Reschedule": one dialog for the job's visit - new date & time, supervisor and
@@ -200,7 +201,7 @@ export default function ReassignRescheduleDialog({ job, visit, initialDate, init
           </label>
           <div className="rr-techs">
             {loading ? (
-              <p className="rr-note">Loading…</p>
+              <BrandLoader variant="compact" label="Loading technicians" />
             ) : shownTechs.length === 0 ? (
               <p className="rr-note">No technicians found.</p>
             ) : (

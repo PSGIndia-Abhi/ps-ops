@@ -9,6 +9,7 @@ import SupervisorPerformance from "./SupervisorPerformance";
 import { AuditPdfButtons } from "./svParts";
 import "./ReportsHub.css";
 import "./SupervisorReport.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Supervisor (/admin/reports/supervisors): for a period and one supervisor (or all) -
 //   Overview (one row per supervisor), Approvals (waiting now / approved with time taken), Site audits,
@@ -197,7 +198,7 @@ export default function SupervisorReport() {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data ? (
         <>
           {/* List tabs: a small summary strip for that tab (Dashboard and Performance have their own views). */}

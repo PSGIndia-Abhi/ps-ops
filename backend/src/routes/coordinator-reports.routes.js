@@ -18,7 +18,8 @@ const { todayIst, monthRange } = require("../services/billing/common");
 const { sendReportWorkbook, fmtDate, label } = require("../utils/reportExcel");
 
 const router = express.Router();
-const ALLOWED = ["admin", "admin_assistant"];
+// Admin only (the admin assistant sees just the Technician and Supervisor reports).
+const ALLOWED = ["admin"];
 
 const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const FREQ = { 1: "Monthly", 3: "Quarterly", 4: "Every 4 months", 6: "Half-yearly", 12: "Yearly" };
@@ -32,7 +33,7 @@ async function access(req, res) {
   const perms = req.user?.permissions || [];
   const coordinator = role === "Service Coordinator" || perms.includes("MANAGE_SERVICE_PLANS");
   if (!ALLOWED.includes(role) && !coordinator) {
-    res.status(403).json({ error: "This report is for admin, admin assistant and service coordinators" });
+    res.status(403).json({ error: "This report is for admin and service coordinators" });
     return null;
   }
   if (role === "admin") return { companyIds: null };

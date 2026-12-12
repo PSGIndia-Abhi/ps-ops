@@ -9,6 +9,7 @@ import {
   FiCalendar,
   FiCheckSquare,
   FiChevronDown,
+  FiChevronRight,
   FiClock,
   FiFileText,
   FiGrid,
@@ -22,6 +23,7 @@ import {
   FiPhoneCall,
   FiPlusCircle,
   FiSearch,
+  FiSettings,
   FiTag,
   FiEdit3,
   FiThumbsDown,
@@ -130,12 +132,20 @@ function navFor(persona, counts) {
         { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar /> },
         { to: `${LEADS_HOME}/team-visits`, label: "Team Visits", icon: <FiMapPin /> },
         { to: `${LEADS_HOME}/field-tracking`, label: "Field Tracking", icon: <FiNavigation /> },
-        { to: `${LEADS_HOME}/sources`, label: "Lead Sources", icon: <FiTag /> },
-        { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
-        { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
-        { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "Team Report", icon: <FiTrendingUp /> },
-        { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
+        // Set-up pages in one collapsible "Master" group, so the menu stays short.
+        {
+          to: "master",
+          label: "Master",
+          icon: <FiSettings />,
+          children: [
+            { to: `${LEADS_HOME}/sources`, label: "Lead Sources", icon: <FiTag /> },
+            { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
+            { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
+            { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
+            { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
+          ],
+        },
       ];
   }
 }
@@ -325,6 +335,26 @@ export default function LeadsLayout() {
     ...(LEAD_ROLES.includes(role) || LEAD_MANAGER_ROLES.includes(role) ? [{ to: TASKPRO_HOME, label: "Task Management", icon: <FiCheckSquare /> }] : []),
   ];
 
+  // "Master" group: open while one of its pages is showing (and opens by itself on arriving at one).
+  // A desktop sidebar folded to icons can't show a sub-menu, so there its pages are listed as icons.
+  const inGroup = (item) => item.children?.some((c) => location.pathname.startsWith(c.to));
+  const groupActive = nav.some(inGroup);
+  const [groupOpen, setGroupOpen] = useState(groupActive);
+  const [wasInGroup, setWasInGroup] = useState(groupActive);
+  if (groupActive !== wasInGroup) {
+    setWasInGroup(groupActive);
+    if (groupActive) setGroupOpen(true);
+  }
+  const iconsOnly = collapsed && !window.matchMedia("(max-width: 860px)").matches;
+  const shownNav = iconsOnly ? nav.flatMap((item) => item.children || [item]) : nav;
+  const renderLink = (item, i, sub = false) => (
+    <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `lm-nav-item${sub ? " lm-nav-subitem" : ""}${isActive ? " active" : ""}`} style={{ "--i": i }} onClick={() => setNavOpen(false)} data-tip={item.label}>
+      <span className="lm-nav-icon">{item.icon}</span>
+      <span className="lm-nav-label">{item.label}</span>
+      {item.count > 0 && <span className="lm-nav-count">{item.count}</span>}
+    </NavLink>
+  );
+
   return (
     <ViewerContext.Provider value={viewer}>
       <ToastProvider>
@@ -354,13 +384,27 @@ export default function LeadsLayout() {
 
             {/* `key` restarts the menu's entrance when the dashboard being viewed changes. */}
             <nav className="lm-nav" key={`${persona}-${residential}`} aria-label="Lead management">
-              {nav.map((item, i) => (
-                <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `lm-nav-item${isActive ? " active" : ""}`} style={{ "--i": i }} onClick={() => setNavOpen(false)} data-tip={item.label}>
-                  <span className="lm-nav-icon">{item.icon}</span>
-                  <span className="lm-nav-label">{item.label}</span>
-                  {item.count > 0 && <span className="lm-nav-count">{item.count}</span>}
-                </NavLink>
-              ))}
+              {shownNav.map((item, i) =>
+                item.children ? (
+                  <div key={item.to} className="lm-nav-parent-wrap">
+                    <button
+                      type="button"
+                      className={`lm-nav-item lm-nav-parent${inGroup(item) ? " has-active" : ""}`}
+                      style={{ "--i": i }}
+                      onClick={() => setGroupOpen((open) => !open)}
+                      aria-expanded={groupOpen}
+                      data-tip={item.label}
+                    >
+                      <span className="lm-nav-icon">{item.icon}</span>
+                      <span className="lm-nav-label">{item.label}</span>
+                      <FiChevronRight className={`lm-nav-chev${groupOpen ? " open" : ""}`} aria-hidden="true" />
+                    </button>
+                    {groupOpen && <div className="lm-nav-subs">{item.children.map((c, j) => renderLink(c, j, true))}</div>}
+                  </div>
+                ) : (
+                  renderLink(item, i)
+                )
+              )}
             </nav>
 
             <div className="lm-side-foot">

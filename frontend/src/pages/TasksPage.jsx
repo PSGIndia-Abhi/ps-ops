@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch, safeJson } from "../api";
 import "./TasksPage.css";
+import BrandLoader from "../components/BrandLoader";
+import { SkeletonCards } from "../components/Skeleton";
 
 function formatDate(value) {
   if (!value) return "-";
@@ -152,7 +154,7 @@ export default function TasksPage() {
     }
   }
 
-  if (loading) return <div className="tasks-page">Loading tasks...</div>;
+  if (loading) return <div className="tasks-page"><SkeletonCards count={5} label="Loading tasks" /></div>;
   if (error) return <div className="tasks-page">Error: {error}</div>;
 
   return (
@@ -316,7 +318,7 @@ export default function TasksPage() {
             {detailError ? (
               <div className="tasks-form-error">{detailError}</div>
             ) : !selectedTask.title ? (
-              <div>Loading...</div>
+              <BrandLoader variant="compact" label="Loading task" />
             ) : (
               <>
                 <h3>{selectedTask.title}</h3>

@@ -4731,6 +4731,18 @@
 .bms-card-acts button { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid #e5e9f0; border-radius: 8px; background: #fff; color: #475569; font-size: 16px; cursor: pointer; transition: background .15s, color .15s; }
 .bms-card-acts button:hover { background: #f1f5f9; color: #0f2747; }
 .bms-card-acts button.danger:hover { background: #fdeaea; color: #b91c1c; border-color: #f5c9c9; }
+/* Contacts: Active on/off switch at the foot of each card; inactive cards muted */
+.bms-card.inactive { background: #fafbfc; }
+.bms-card.inactive .bms-avatar { background: #94a3b8; }
+.bms-card.inactive .bms-card-name strong, .bms-card.inactive .bms-card-lines a { color: #94a3b8; }
+.bms-card-acts button:disabled { opacity: .35; cursor: not-allowed; }
+.bms-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 10px 2px 0; border: 0; border-top: 1px solid #f1f4f8; background: none; font: inherit; font-size: 13.5px; font-weight: 600; color: #64748b; cursor: pointer; }
+.bms-toggle.on { color: #15803d; }
+.bms-toggle:disabled { opacity: .6; cursor: progress; }
+.bms-toggle-track { position: relative; flex: none; width: 40px; height: 22px; border-radius: 11px; background: #cbd5e1; transition: background .2s; }
+.bms-toggle-knob { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, .25); transition: transform .2s; }
+.bms-toggle.on .bms-toggle-track { background: #16a34a; }
+.bms-toggle.on .bms-toggle-knob { transform: translateX(18px); }
 .bms-card-lines { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid #f1f4f8; }
 .bms-card-lines a, .bms-card-lines span { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; color: #334155; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bms-card-lines a:hover { color: #1d4ed8; }

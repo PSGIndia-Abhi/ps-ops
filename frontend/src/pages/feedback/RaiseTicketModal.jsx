@@ -4,6 +4,7 @@ import { deepCleaningServices, pestServices } from "../../components/CreateBooki
 import { ACTIONS, OPERATIONS, PRIORITIES, PRIORITY, RAISE_ACTIONS, departmentHint, endOfDay, formatDay, getCallInvoices, getIssueTypes, getPeople, rupees } from "./feedbackApi";
 import { useFeedbackAccess } from "./feedbackContext";
 import { ErrorBox, Modal } from "./ui";
+import BrandLoader from "../../components/BrandLoader";
 
 const deptIcon = (d) => (d.kind === OPERATIONS ? FiTool : d.with_invoices ? FiFileText : FiBriefcase);
 // Each department card gets its own colour (in list order).
@@ -407,7 +408,7 @@ export default function RaiseTicketModal({ callId, title, visits, suggested, def
               <div className="fb-field">
                 <span>Related invoices (optional)</span>
                 {!invoices ? (
-                  <span className="fb-field-hint">Loading invoices…</span>
+                  <span className="fb-field-hint"><BrandLoader variant="inline" label="Loading invoices" /></span>
                 ) : !invoices.length ? (
                   <span className="fb-field-hint">No invoices found for this customer.</span>
                 ) : (

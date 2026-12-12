@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FiFileText, FiImage, FiLock, FiPaperclip, FiSend, FiX } from "react-icons/fi";
 import { ACCEPT, attachmentUrl } from "./helpdeskApi";
 import { clock, useFilePicker } from "./helpdeskHooks";
+import BrandLoader from "../components/BrandLoader";
 
 // ---------------------------------------------------------------------------
 // Formatting
@@ -308,8 +309,7 @@ export function Composer({ onSend, team = false, disabled = false, placeholder =
 export function Spinner({ label = "Loading…" }) {
   return (
     <div className="hd-center">
-      <span className="hd-spinner hd-spinner--dark" />
-      <span>{label}</span>
+      <BrandLoader variant="compact" label={String(label).replace(/(…|\.\.\.)$/, "")} />
     </div>
   );
 }

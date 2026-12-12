@@ -3,6 +3,7 @@ import { FiClock } from "react-icons/fi";
 import { getJson } from "./data";
 import { money } from "./format";
 import { actionLabel, fieldLabel, moduleBadge, moduleLabel, showValue, showWhen } from "./auditLabels";
+import BrandLoader from "../../components/BrandLoader";
 
 // "Change History" card on Invoice Details: every recorded change to this one invoice,
 // newest first (edits, payments, TDS changes, cancellation, how it was created).
@@ -51,7 +52,7 @@ export default function ChangeHistory({ invoiceId }) {
     <div className="ac-card">
       <h3 className="ac-card-title"><FiClock className="ac-title-icon" />Change History</h3>
       {state.loading ? (
-        <p className="ac-sub">Loading…</p>
+        <BrandLoader label="Loading history" />
       ) : state.error ? (
         <p className="ac-sub">{state.error}</p>
       ) : !state.entries.length ? (

@@ -8,6 +8,7 @@ import { NO_GROUP, customerGroups, fetchPayment, showDate, sortGroups, todayYmd,
 import { exportCsv } from "./exportCsv";
 import DateInput from "../../components/accountant/DateInput";
 import MultiSelect from "../../components/accountant/MultiSelect";
+import BrandLoader from "../../components/BrandLoader";
 
 const MODES = [
   ["CASH", "Cash"],
@@ -199,7 +200,7 @@ export default function PaymentList() {
                         <td colSpan={10}>
                           <div className="ac-expand-box">
                             <h4>Allocated to invoices</h4>
-                            {!detail && <p className="ac-sub">Loading…</p>}
+                            {!detail && <BrandLoader variant="compact" label="Loading details" />}
                             {detail?.error && <p className="ac-sub" style={{ color: "#b91c1c" }}>{detail.error}</p>}
                             {detail?.allocations && (detail.allocations.length ? (
                               <table className="ac-table">

@@ -13,6 +13,7 @@ import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptio
 import Pagination from "../components/Pagination";
 import { getTotalPages, paginate } from "../utils/pagination";
 import "./AdminDashboard.css";
+import { SkeletonCards } from "../components/Skeleton";
 
 // Jobs shown per page on the dashboard list.
 const JOBS_PER_PAGE = 30;
@@ -92,9 +93,27 @@ export default function AdminDashboard() {
     technicianId: "",
     companyId: "",
   };
-  const [filters, setFiltersState] = useState(defaultFilters);
-  const [search, setSearchState] = useState("");
-  const [page, setPage] = useState(1);
+  // Filters, search and page are kept for this browser tab (sessionStorage), so opening a job and
+  // coming back shows the same list. Only the Reset button clears them. The key carries the role
+  // and a piece of the login token, so a new login starts with a clean list.
+  const viewKey = `jobsView:${localStorage.getItem("role") || ""}:${String(localStorage.getItem("token") || "").slice(-12)}`;
+  const [savedView] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(viewKey)) || {};
+    } catch {
+      return {};
+    }
+  });
+  const [filters, setFiltersState] = useState(() => ({ ...defaultFilters, ...(savedView.filters || {}) }));
+  const [search, setSearchState] = useState(() => (typeof savedView.search === "string" ? savedView.search : ""));
+  const [page, setPage] = useState(() => Number(savedView.page) || 1);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(viewKey, JSON.stringify({ filters, search, page }));
+    } catch {
+      /* storage full or blocked: the list just won't be remembered */
+    }
+  }, [viewKey, filters, search, page]);
   // Any filter change starts again from page 1.
   const setFilters = (next) => {
     setFiltersState(next);
@@ -485,7 +504,7 @@ export default function AdminDashboard() {
 
         {/* LIST */}
         {loading && !jobs.length ? (
-          <div className="dash-state">Loading jobs…</div>
+          <SkeletonCards count={4} label="Loading jobs" />
         ) : error ? (
           <div className="dash-state dash-state-error">
             Could not load jobs. <button type="button" onClick={fetchJobs}>Try again</button>

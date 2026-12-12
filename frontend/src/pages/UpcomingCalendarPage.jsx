@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiFetch, safeJson } from "../api";
 import "./AnalysisDataPage.css";
+import BrandLoader from "../components/BrandLoader";
 
 const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -110,7 +111,7 @@ export default function UpcomingCalendarPage() {
       {error ? (
         <div className="adp-state adp-state-error">{error}</div>
       ) : loading ? (
-        <div className="adp-state">Loading…</div>
+        <BrandLoader label="Loading calendar" />
       ) : (
         <div className="cal-grid">
           {WEEKDAY_LABELS.map((w) => (

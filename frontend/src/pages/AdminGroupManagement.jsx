@@ -13,6 +13,7 @@ import {
 import Pagination from "../components/Pagination";
 import { paginate } from "../utils/pagination";
 import "./AdminGroupManagement.css";
+import BrandLoader from "../components/BrandLoader";
 
 const SUB_TABS = [
   { key: "groups", label: "Groups" },
@@ -558,7 +559,7 @@ export default function AdminGroupManagement() {
             </div>
 
             {loading ? (
-              <div className="group-mgmt-loading">Loading groups...</div>
+              <BrandLoader variant="compact" label="Loading groups" />
             ) : filteredGroups.length === 0 ? (
               <div className="group-mgmt-empty">No groups match your search.</div>
             ) : (
@@ -629,7 +630,7 @@ export default function AdminGroupManagement() {
             </div>
 
             {companiesLoading ? (
-              <div className="group-mgmt-loading">Loading companies...</div>
+              <BrandLoader variant="compact" label="Loading companies" />
             ) : filteredCompanies.length === 0 ? (
               <div className="group-mgmt-empty">No companies match your search.</div>
             ) : (
@@ -708,7 +709,7 @@ export default function AdminGroupManagement() {
             </div>
 
             {sitesLoading ? (
-              <div className="group-mgmt-loading">Loading sites...</div>
+              <BrandLoader variant="compact" label="Loading sites" />
             ) : filteredSites.length === 0 ? (
               <div className="group-mgmt-empty">No sites match your search.</div>
             ) : (
@@ -939,7 +940,7 @@ export default function AdminGroupManagement() {
             {viewError && <div className="group-mgmt-error">{viewError}</div>}
 
             {viewLoading ? (
-              <div className="group-mgmt-loading">Loading site details...</div>
+              <BrandLoader variant="compact" label="Loading site details" />
             ) : (
               !viewError && (
                 <div className="group-mgmt-view-grid">

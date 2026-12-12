@@ -6,6 +6,31 @@ import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
 import AuditsNav from "../pages/audits/AuditsNav";
+import {
+  HiOutlineBriefcase,
+  HiOutlineBuildingOffice2,
+  HiOutlineBuildingStorefront,
+  HiOutlineCalendarDays,
+  HiOutlineChatBubbleLeftRight,
+  HiOutlineClipboardDocumentCheck,
+  HiOutlineClock,
+  HiOutlineCog6Tooth,
+  HiOutlineDocumentChartBar,
+  HiOutlineFunnel,
+  HiOutlineIdentification,
+  HiOutlineInboxArrowDown,
+  HiOutlineMap,
+  HiOutlineRectangleGroup,
+  HiOutlineShieldCheck,
+  HiOutlineSquare3Stack3D,
+  HiOutlineSquares2X2,
+  HiOutlineTicket,
+  HiOutlineUser,
+  HiOutlineUserCircle,
+  HiOutlineUserGroup,
+  HiOutlineUsers,
+  HiOutlineWrenchScrewdriver,
+} from "react-icons/hi2";
 import useServiceRequestCount from "../pages/serviceRequests/useServiceRequestCount";
 import {
   getPendingGroupManagementCounts,
@@ -21,7 +46,8 @@ const ASSISTANT_PATHS = [
   /^\/admin\/jobs\//,
   /^\/admin\/bookings(\/|$)/,
   /^\/admin\/service-requests(\/|$)/,
-  /^\/admin\/reports(\/|$)/,
+  /^\/admin\/reports\/?$/,
+  /^\/admin\/reports\/(technicians|supervisors)(\/|$)/, // only these two reports for the assistant
   /^\/admin\/companies(\/|$)/,
   /^\/admin\/contacts(\/|$)/,
   /^\/admin\/sites\/[^/]+\/contacts/,
@@ -124,6 +150,29 @@ export default function AdminLayout() {
   const inUsersGroup = ["/admin/user-management", "/admin/user-hierarchy", "/admin/departments"].some(isActive);
   const [usersOpen, setUsersOpen] = useState(inUsersGroup);
 
+  /* ---------------- "MASTER" SIDEBAR GROUP ---------------- */
+  // Set-up pages (companies, contacts, branches, team, users, groups, map, tickets) live under
+  // one collapsible "Master" item so the sidebar stays short. Opens by itself on any of its pages.
+  const inMasterGroup = [
+    "/admin/companies",
+    "/admin/contacts",
+    "/admin/sites/",
+    "/admin/branches",
+    "/admin/team",
+    "/admin/user-management",
+    "/admin/user-hierarchy",
+    "/admin/departments",
+    "/admin/user-activity",
+    "/admin/group-management",
+    "/admin/map",
+    "/admin/tickets",
+  ].some(isActive);
+  const [masterOpen, setMasterOpen] = useState(inMasterGroup);
+  const [wasInMaster, setWasInMaster] = useState(inMasterGroup);
+  if (inMasterGroup !== wasInMaster) {
+    setWasInMaster(inMasterGroup);
+    if (inMasterGroup) setMasterOpen(true);
+  }
 
 
   if (isAssistant && !ASSISTANT_PATHS.some((re) => re.test(location.pathname))) {
@@ -165,28 +214,30 @@ export default function AdminLayout() {
         {/* DESKTOP SIDEBAR */}
         {!isMobile && (
           <aside className="sidebar">
-            <nav className="nav">
-              <button
-                className={`nav-btn ${location.pathname === "/admin" ? "active" : ""}`}
-                onClick={() => navigate("/admin")}
-              >
-                Dashboard
-              </button>
-
+            <nav className="nav nav-iconed">
+              {/* Dashboard = the analysis overview (not shown to the admin assistant). */}
               {!isAssistant && (
                 <button
                   className={`nav-btn ${isActive("/admin/analysis") ? "active" : ""}`}
                   onClick={() => navigate("/admin/analysis")}
                 >
-                  Analysis
+                  <span className="nav-ico"><HiOutlineSquares2X2 aria-hidden="true" /></span>Dashboard
                 </button>
               )}
+
+              {/* Jobs = the jobs board at /admin (and a job's own page). */}
+              <button
+                className={`nav-btn ${location.pathname === "/admin" || isActive("/admin/jobs") ? "active" : ""}`}
+                onClick={() => navigate("/admin")}
+              >
+                <span className="nav-ico"><HiOutlineWrenchScrewdriver aria-hidden="true" /></span>Jobs
+              </button>
 
               <button
                 className={`nav-btn ${isActive("/admin/bookings") ? "active" : ""}`}
                 onClick={() => navigate("/admin/bookings")}
               >
-                Bookings
+                <span className="nav-ico"><HiOutlineCalendarDays aria-hidden="true" /></span>Bookings
               </button>
 
               {/* Admin and Admin Assistant (the assistant sees its own branch's requests only). */}
@@ -194,7 +245,7 @@ export default function AdminLayout() {
                 className={`nav-btn ${isActive("/admin/service-requests") ? "active" : ""}`}
                 onClick={() => navigate("/admin/service-requests")}
               >
-                Service Requests
+                <span className="nav-ico"><HiOutlineInboxArrowDown aria-hidden="true" /></span>Service Requests
                 {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
               </button>
 
@@ -204,127 +255,142 @@ export default function AdminLayout() {
                   className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}  
                   onClick={() => navigate("/admin/reports")}  
                 >  
-                  Reports  
+                  <span className="nav-ico"><HiOutlineDocumentChartBar aria-hidden="true" /></span>Reports  
                 </button>
               )}
-
-              <button
-                className={`nav-btn ${isActive("/admin/companies") ? "active" : ""}`}
-                onClick={() => navigate("/admin/companies")}
-              >
-                Companies
-              </button>
 
               {!isAssistant && (
                 <button
                   className={`nav-btn ${isActive("/admin/client-accounts") ? "active" : ""}`}
                   onClick={() => navigate("/admin/client-accounts")}
                 >
-                  Client Accounts
+                  <span className="nav-ico"><HiOutlineUserCircle aria-hidden="true" /></span>Client Accounts
                 </button>
               )}
 
               <button
-                className={`nav-btn ${isActive("/admin/contacts") ? "active" : ""}`}
-                onClick={() => navigate("/admin/contacts")}
+                className={`nav-btn ${inMasterGroup ? "parent-active" : ""}`}
+                onClick={() => setMasterOpen((open) => !open)}
+                aria-expanded={masterOpen}
               >
-                Contacts
+                <span className="nav-ico"><HiOutlineCog6Tooth aria-hidden="true" /></span>Master
+                {!masterOpen && groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
+                <span className="nav-chevron">{masterOpen ? "▾" : "▸"}</span>
               </button>
 
-              {role?.trim() === "admin" && (
-                <button
-                  className={`nav-btn ${isActive("/admin/branches") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/branches")}
-                >
-                  Branches
-                </button>)}
-
-              {!isAssistant && (
-                <button
-                  className={`nav-btn ${isActive("/admin/team") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/team")}
-                >
-                  Team Management
-                </button>
-              )}
-
-              {!isAssistant && (
-                <button
-                  className={`nav-btn ${inUsersGroup ? "parent-active" : ""}`}
-                  onClick={() => setUsersOpen((open) => !open)}
-                  aria-expanded={usersOpen}
-                >
-                  Users
-                  <span className="nav-chevron">{usersOpen ? "▾" : "▸"}</span>
-                </button>
-              )}
-
-              {usersOpen && !isAssistant && (
+              {masterOpen && (
                 <div className="nav-sub">
                   <button
-                    className={`nav-btn nav-sub-btn ${isActive("/admin/user-management") ? "active" : ""}`}
-                    onClick={() => navigate("/admin/user-management")}
+                    className={`nav-btn nav-sub-btn ${isActive("/admin/companies") ? "active" : ""}`}
+                    onClick={() => navigate("/admin/companies")}
                   >
-                    User Management
+                    <span className="nav-ico"><HiOutlineBuildingOffice2 aria-hidden="true" /></span>Companies
+                  </button>
+
+                  <button
+                    className={`nav-btn nav-sub-btn ${isActive("/admin/contacts") ? "active" : ""}`}
+                    onClick={() => navigate("/admin/contacts")}
+                  >
+                    <span className="nav-ico"><HiOutlineIdentification aria-hidden="true" /></span>Contacts
                   </button>
 
                   {isAdmin && (
-                    <>
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/branches") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/branches")}
+                    >
+                      <span className="nav-ico"><HiOutlineBuildingStorefront aria-hidden="true" /></span>Branches
+                    </button>
+                  )}
+
+                  {!isAssistant && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/team") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/team")}
+                    >
+                      <span className="nav-ico"><HiOutlineUserGroup aria-hidden="true" /></span>Team Management
+                    </button>
+                  )}
+
+                  {!isAssistant && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${inUsersGroup ? "parent-active" : ""}`}
+                      onClick={() => setUsersOpen((open) => !open)}
+                      aria-expanded={usersOpen}
+                    >
+                      <span className="nav-ico"><HiOutlineUsers aria-hidden="true" /></span>Users
+                      <span className="nav-chevron">{usersOpen ? "▾" : "▸"}</span>
+                    </button>
+                  )}
+
+                  {usersOpen && !isAssistant && (
+                    <div className="nav-sub">
                       <button
-                        className={`nav-btn nav-sub-btn ${isActive("/admin/user-hierarchy") ? "active" : ""}`}
-                        onClick={() => navigate("/admin/user-hierarchy")}
+                        className={`nav-btn nav-sub-btn ${isActive("/admin/user-management") ? "active" : ""}`}
+                        onClick={() => navigate("/admin/user-management")}
                       >
-                        User Hierarchy
+                        <span className="nav-ico"><HiOutlineUser aria-hidden="true" /></span>User Management
                       </button>
 
-                      <button
-                        className={`nav-btn nav-sub-btn ${isActive("/admin/departments") ? "active" : ""}`}
-                        onClick={() => navigate("/admin/departments")}
-                      >
-                        Departments
-                      </button>
-                    </>
+                      {isAdmin && (
+                        <>
+                          <button
+                            className={`nav-btn nav-sub-btn ${isActive("/admin/user-hierarchy") ? "active" : ""}`}
+                            onClick={() => navigate("/admin/user-hierarchy")}
+                          >
+                            <span className="nav-ico"><HiOutlineSquare3Stack3D aria-hidden="true" /></span>User Hierarchy
+                          </button>
+
+                          <button
+                            className={`nav-btn nav-sub-btn ${isActive("/admin/departments") ? "active" : ""}`}
+                            onClick={() => navigate("/admin/departments")}
+                          >
+                            <span className="nav-ico"><HiOutlineBriefcase aria-hidden="true" /></span>Departments
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Logins and daily app usage of every user - admin only (the API refuses other roles). */}
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/user-activity") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/user-activity")}
+                    >
+                      <span className="nav-ico"><HiOutlineClock aria-hidden="true" /></span>User Activity
+                    </button>
+                  )}
+
+                  <button
+                    className={`nav-btn nav-sub-btn ${isActive("/admin/group-management") ? "active" : ""}`}
+                    onClick={() => navigate("/admin/group-management")}
+                  >
+                    <span className="nav-ico"><HiOutlineRectangleGroup aria-hidden="true" /></span>Group Management
+                    {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
+                  </button>
+
+                  {!isAssistant && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/map") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/map")}
+                    >
+                      <span className="nav-ico"><HiOutlineMap aria-hidden="true" /></span>Map
+                    </button>
+                  )}
+
+                  {!isAssistant && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/tickets") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/tickets")}
+                    >
+                      <span className="nav-ico"><HiOutlineTicket aria-hidden="true" /></span>Tickets
+                    </button>
                   )}
                 </div>
               )}
 
-              {/* Logins and daily app usage of every user - admin only (the API refuses other roles). */}
-              {isAdmin && (
-                <button
-                  className={`nav-btn ${isActive("/admin/user-activity") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/user-activity")}
-                >
-                  User Activity
-                </button>
-              )}
-
-              <button
-                className={`nav-btn ${isActive("/admin/group-management") ? "active" : ""}`}
-                onClick={() => navigate("/admin/group-management")}
-              >
-                Group Management
-                {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
-              </button>
-
-              {!isAssistant && (
-                <button
-                  className={`nav-btn ${isActive("/admin/map") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/map")}
-                >
-                  Map
-                </button>
-              )}
-
-              {!isAssistant && (
-                <button
-                  className={`nav-btn ${isActive("/admin/tickets") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/tickets")}
-                >
-                  Tickets
-                </button>
-              )}
-
-              {isAdmin && <AuditsNav base="/admin" />}
+              {isAdmin && <AuditsNav base="/admin" icon={<HiOutlineClipboardDocumentCheck aria-hidden="true" />} />}
 
               {/* Audit Log: who changed what in the Accountant Panel (admin only). */}
               {isAdmin && (
@@ -332,21 +398,21 @@ export default function AdminLayout() {
                   className={`nav-btn ${isActive("/admin/audit-log") ? "active" : ""}`}
                   onClick={() => navigate("/admin/audit-log")}
                 >
-                  Audit Log
+                  <span className="nav-ico"><HiOutlineShieldCheck aria-hidden="true" /></span>Audit Log
                 </button>
               )}
 
               {/* Lead Management is its own area (pages/leads); admin can look at every dashboard there. */}
               {role === "admin" && (
                 <button className="nav-btn" onClick={() => navigate("/leads")}>
-                  Lead Management
+                  <span className="nav-ico"><HiOutlineFunnel aria-hidden="true" /></span>Lead Management
                 </button>
               )}
 
               {/* Customer Feedback desk is its own area (pages/feedback). */}
               {role === "admin" && (
                 <button className="nav-btn" onClick={() => navigate("/feedback-desk")}>
-                  Customer Feedback
+                  <span className="nav-ico"><HiOutlineChatBubbleLeftRight aria-hidden="true" /></span>Customer Feedback
                 </button>
               )}
 
@@ -371,7 +437,7 @@ export default function AdminLayout() {
                 navigate("/admin/analysis");
               }}
             >
-              Analysis
+              Dashboard
             </button>
           )}
           <button

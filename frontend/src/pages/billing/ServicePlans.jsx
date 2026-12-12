@@ -6,6 +6,7 @@ import { dmy, monthLabel, nextMonthStart, thisMonth } from "./format";
 import { Field, Kpi, Msg } from "./ui";
 import useDebounced from "./useDebounced";
 import { RowsSkeleton } from "./Skeletons";
+import BrandLoader from "../../components/BrandLoader";
 
 // Service Plans (set by the Service Coordinator): for each customer, which services it gets and
 // how many each month (counted across all its outlets), and how many print copies. One invoice
@@ -110,7 +111,7 @@ function MonthEntry({ companyId, canEdit, reloadKey }) {
       </div>
       <p className="sp-help">Planned is the customer's fixed number from the plan above. Type how many were completed: less if some were missed, more if extra services were done. The Service Tracker and the invoice use it; an invoice cannot be issued until “completed” is entered.</p>
       {!rows ? (
-        <div className="ac-sub">{msg.error ? "" : "Loading…"}</div>
+        msg.error ? null : <BrandLoader variant="compact" label="Loading service plans" />
       ) : !rows.length ? (
         <div className="sp-help">No services in the plan yet. Add them above and save the plan first.</div>
       ) : (

@@ -404,6 +404,51 @@
   flex-shrink: 0;
 }
 
+/* Admin sidebar icons (only the nav marked .nav-iconed; other panels are unchanged).
+   Icon tile + label sit on the left; badge and chevron are pushed to the right. */
+.nav-iconed .nav-btn {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.nav-iconed .nav-btn .nav-badge,
+.nav-iconed .nav-btn .nav-chevron {
+  margin-left: auto;
+}
+.nav-iconed .nav-btn .nav-badge + .nav-chevron {
+  margin-left: 8px;
+}
+.nav-iconed .nav-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #eef2f8;
+  color: #3b5b8c;
+  font-size: 18px;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-iconed .nav-btn:hover .nav-ico {
+  background: #e2e9f5;
+  color: #1d3f75;
+}
+.nav-iconed .nav-btn.active .nav-ico {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.nav-iconed .nav-btn.parent-active .nav-ico {
+  background: #dfe8f7;
+  color: #1d4ed8;
+}
+.nav-iconed .nav-sub-btn .nav-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 16px;
+}
+
 /* MAIN CONTENT */
 .main-content {
   flex: 1;

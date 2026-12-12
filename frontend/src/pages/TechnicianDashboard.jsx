@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import JobCard from "../components/JobCard";
+import { SkeletonCards } from "../components/Skeleton";
 
 export default function TechnicianDashboard() {
   const [visits, setVisits] = useState([]);
@@ -97,7 +98,7 @@ const filteredVisits = useMemo(() => {
   return (
     <div className="tech-dashboard">
 
-      {loading && <div>Loading visits...</div>}
+      {loading && <SkeletonCards count={3} label="Loading visits" />}
 
       {!loading && visits.length === 0 && (
         <div className="empty-state">

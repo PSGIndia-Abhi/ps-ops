@@ -19,6 +19,7 @@ import Map from "../components/maps";
 import ReassignRescheduleDialog from "../components/ReassignRescheduleDialog";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { FiCheck, FiMap, FiPlay, FiSend } from "react-icons/fi";
+import { SkeletonDetail } from "../components/Skeleton";
 
 /* One visit per job for now. The multi-visit tools - "Edit Visit" on each visit card (Reschedule,
    Change Technicians, Cancel Visit) and "Schedule Visit" at the bottom - are switched off, not removed.
@@ -220,7 +221,7 @@ export default function JobPage() {
 
 
   // Early returns
-  if (loading) return <div>Loading…</div>;
+  if (loading) return <div className="job-page"><SkeletonDetail label="Loading job" /></div>;
   if (!job) return <div>Job not found</div>;
   const jobstatus = job.status;
   const displayStatus = job.display_status || jobstatus;

@@ -54,6 +54,7 @@ import { Alert, Badge, Button, Card, Empty, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
 import { ReminderPopup } from "./Reminders";
 import { SiteVisitsTab } from "./visits";
+import BrandLoader from "../../components/BrandLoader";
 
 const EVENT = {
   CREATED: { icon: <FiPlus />, tone: "info" },
@@ -235,7 +236,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
   );
 
   if (error) return <Empty title="Could not load quotations" text={error} icon={<FiFileText />} />;
-  if (!rows) return <Empty title="Loading quotations..." icon={<FiFileText />} />;
+  if (!rows) return <BrandLoader variant="compact" label="Loading quotations" />;
   if (rows.length === 0) {
     return <Empty title="No quotations yet" text={canAdd ? "Create the quotation from the services the customer wants." : "A quotation appears here once the sales team sends one."} icon={<FiFileText />} action={add} />;
   }

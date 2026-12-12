@@ -5,6 +5,7 @@ import UsersTab from "../components/admin/UsersTab";
 import TeamsTab from "../components/admin/TeamsTab";
 import RolesTab from "../components/admin/RolesTab";
 import useMe from "../hooks/useMe";
+import BrandLoader from "../components/BrandLoader";
 
 const branchEndpoints = ["/api/branches", "/branches"];
 
@@ -185,7 +186,7 @@ export default function AdminTeamManagement() {
 
 
   if (loading) {
-    return <div className="team-page">Loading team overview...</div>;
+    return <div className="team-page"><BrandLoader variant="page" label="Loading team overview" /></div>;
   }
 
   return (

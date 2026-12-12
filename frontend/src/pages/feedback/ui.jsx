@@ -5,6 +5,7 @@ import { FaBuilding } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { FiAlertTriangle, FiArrowLeft, FiArrowRight, FiCheck, FiCheckCircle, FiCircle, FiClock, FiEdit2, FiFlag, FiInbox, FiMail, FiMessageCircle, FiMessageSquare, FiMinus, FiMinusCircle, FiPhone, FiPhoneCall, FiRotateCcw, FiSend, FiSmartphone, FiTrash2, FiUser, FiUserCheck, FiUserPlus, FiX, FiXCircle } from "react-icons/fi";
 import { CALL_STATUS, PRIORITY, TICKET_STATUS, VISIT_STATUS } from "./feedbackApi";
+import BrandLoader from "../../components/BrandLoader";
 
 export function Chip({ tone = "muted", children, title }) {
   return (
@@ -129,7 +130,7 @@ export function Card({ title, aside, children, className = "", bodyClass = "" })
 }
 
 export function Loading({ text = "Loading…" }) {
-  return <div className="fb-state">{text}</div>;
+  return <BrandLoader label={String(text).replace(/(…|\.\.\.)$/, "")} />;
 }
 
 export function ErrorBox({ error, onRetry }) {

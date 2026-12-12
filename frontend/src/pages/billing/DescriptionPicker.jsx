@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useBilling } from "./billingApi";
+import BrandLoader from "../../components/BrandLoader";
 
 // "Description on invoice" for a contract: one text box with its own dropdown. Clicking the box (or ▼)
 // shows every saved wording (Masters > Invoice Descriptions), whatever is already in the box; typing
@@ -131,7 +132,7 @@ export default function DescriptionPicker({ value, onChange, disabled = false })
       </button>
       {open && (
         <ul className="dp-menu" id={listId} role="listbox" ref={listRef}>
-          {!list && <li className="dp-empty">Loading…</li>}
+          {!list && <li className="dp-empty"><BrandLoader variant="inline" label="Loading" /></li>}
           {list && !shown.length && <li className="dp-empty">{items.length ? "No saved wording matches. This new wording is saved with the contract." : "No saved descriptions yet. Type one; it is saved with the contract."}</li>}
           {shown.map((d, i) => (
             <li

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiClipboard, FiMail, FiPhone, FiUsers } from "react-icons/fi";
 import { apiFetch, safeJson } from "../api";
 import "./StaffHome.css";
+import BrandLoader from "../components/BrandLoader";
 
 function initials(name) {
   return String(name || "?")
@@ -37,7 +38,7 @@ export default function StaffHome() {
     };
   }, []);
 
-  if (loading) return <div className="staff-empty">Loading...</div>;
+  if (loading) return <BrandLoader variant="page" label="Loading" />;
   if (error) return <div className="staff-error">{error}</div>;
   if (!data) return null;
 

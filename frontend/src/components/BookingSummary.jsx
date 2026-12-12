@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../api";
 import "./BookingSummary.css";
 import { useNavigate } from "react-router-dom";
+import BrandLoader from "../components/BrandLoader";
 
 
 
@@ -164,7 +165,7 @@ export default function BookingSummary() {
     };
   }, [filteredBookings]);
 
-  if (loading) return <div className="card">Loading...</div>;
+  if (loading) return <div className="card"><BrandLoader variant="compact" label="Loading booking" /></div>;
 
   return (
     <div className="booking-card">

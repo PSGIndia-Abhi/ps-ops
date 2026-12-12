@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api";
 import { formatDate } from "../utils/date";
+import { SkeletonCards } from "../components/Skeleton";
 
 export default function ClientJobsPage() {
   const navigate = useNavigate();
@@ -72,7 +73,7 @@ export default function ClientJobsPage() {
         }}
       >
         {loading ? (
-          <div>Loading jobs...</div>
+          <SkeletonCards count={3} label="Loading jobs" />
         ) : error ? (
           <div style={{ color: "#b91c1c" }}>{error}</div>
         ) : jobs.length === 0 ? (

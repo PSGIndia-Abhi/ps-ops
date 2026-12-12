@@ -5,6 +5,7 @@ import StartAuditModal from "./StartAuditModal";
 import { StatusPill } from "./shared";
 import { fmtDate, useAuditBase } from "./format";
 import "./audits.css";
+import BrandLoader from "../../components/BrandLoader";
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Status" },
@@ -136,7 +137,7 @@ export default function AuditsList() {
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={7} className="au-empty">Loading audits…</td></tr>}
+              {loading && <tr><td colSpan={7}><BrandLoader variant="compact" label="Loading audits" /></td></tr>}
               {!loading && !data.items.length && !error && (
                 <tr><td colSpan={7} className="au-empty">No audits found. Click “+ New Audit” to start one.</td></tr>
               )}

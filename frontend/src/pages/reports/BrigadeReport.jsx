@@ -6,6 +6,7 @@ import { apiFetch, safeJson } from "../../api";
 import { BarList, Card, FilterSelect, Pill, StatTile, Table } from "./reportParts";
 import { showDate } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Brigade (/admin/reports/brigade), admin only. For a period (from - to) and a property:
 //   Total requests (with / without PO, by request date), Completed requests (flat by flat, by
@@ -217,7 +218,7 @@ export default function BrigadeReport({ inPanel = false }) {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data && tab === "dashboard" ? (
         <BrigadeDashboard data={data} onOpenTab={(t) => { setSearch(""); setTab(t); }} />
       ) : data ? (

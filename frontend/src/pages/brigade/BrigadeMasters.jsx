@@ -3,6 +3,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusAlertModal from "../../components/StatusAlertModal";
 import { brigadeRequest, formatInr } from "./brigadeShared";
 import "./brigade.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Brigade masters: price list per property (Property + BHK + service) and the
 // BHK types master. Flat numbers are typed in the booking form, so there is no
@@ -270,7 +271,7 @@ function BhkTypesMaster({ onChanged, onStatus }) {
       </form>
 
       {loading && !types.length ? (
-        <div className="bg-loading">Loading BHK types…</div>
+        <BrandLoader variant="compact" label="Loading BHK types" />
       ) : types.length === 0 ? (
         <div className="bg-empty-state">
           <strong>No BHK types yet</strong>

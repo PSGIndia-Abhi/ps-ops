@@ -4,6 +4,7 @@ import { billingPost, qs, useBilling } from "./billingApi";
 import { amountInWords, lineAmount, totalsFor } from "./calc";
 import { amount, dmy, monthLabel, rupees, thisMonth } from "./format";
 import { Msg, ServicesChip, BackButton } from "./ui";
+import BrandLoader from "../../components/BrandLoader";
 
 // Before generating: opened from the Bill Run when a selected contract has extra services the
 // Service Coordinator added on the SOS without a rate (they cannot price them). Laid out like the
@@ -96,7 +97,7 @@ export default function BeforeGenerate() {
         </div>
       )}
 
-      {loading && <div className="ac-card"><div className="ac-sub">Loading…</div></div>}
+      {loading && <div className="ac-card"><BrandLoader variant="compact" /></div>}
       {!loading && !error && !contracts.length && !result && (
         <div className="ac-card"><div className="ac-sub">No extra services need a rate. Go back to the Bill Run and generate.</div></div>
       )}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import { formatDate, formatDateTime } from "../utils/date";
+import BrandLoader from "../components/BrandLoader";
 
 export default function ClientTickets() {
   const [tickets, setTickets] = useState([]);
@@ -62,7 +63,7 @@ export default function ClientTickets() {
     }
   }
 
-  if (loading) return <div>Loading...</div>;
+  if (loading) return <BrandLoader variant="page" label="Loading tickets" />;
 
   const activeTicket =
     tickets.find((t) => t.id === activeTicketId) || tickets[0];

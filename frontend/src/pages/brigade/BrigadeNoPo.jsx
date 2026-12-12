@@ -4,6 +4,7 @@ import { brigadeRequest, formatDate, formatInr, gstOn, poFileProblem, round2, st
 import { SearchIcon } from "./PoSheet";
 import "./brigade.css";
 import BrigadePager from "./BrigadePager";
+import BrandLoader from "../../components/BrandLoader";
 
 const PAGE_SIZE = 25; // services a page
 
@@ -316,7 +317,7 @@ function AddToPoDialog({ services, onClose, onDone }) {
                 <input value={poSearch} placeholder="Search PO number, source or property" onChange={(e) => setPoSearch(e.target.value)} aria-label="Search POs" autoFocus />
               </div>
               <div className="bgn-po-list" role="listbox" aria-label="POs">
-                {pos === null && <div className="bg-loading">Loading POs…</div>}
+                {pos === null && <BrandLoader variant="compact" label="Loading POs" />}
                 {pos && !poList.length && <div className="bgb-sub bgb-pad">No PO matches. Use “New PO” if the PO is not in the system yet.</div>}
                 {poList.map((p) => {
                   const bal = p.totals?.balance;

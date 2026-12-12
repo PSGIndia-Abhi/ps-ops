@@ -22,6 +22,7 @@ import {
 } from "./leadsApi";
 import { PreviewOverlay } from "./QuotationBuilder";
 import { Badge, Button, Empty, Field, Modal, Note, SkeletonRows } from "./ui";
+import BrandLoader from "../../components/BrandLoader";
 
 const fmtDate = (iso) => (iso ? new Date(`${String(iso).slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "-");
 const ROW_KEYS = ["defense_area", "material_used", "treatment_area", "frequency"];
@@ -139,7 +140,7 @@ export function AgreementsTab({ lead, refreshKey }) {
 
   let body;
   if (error) body = <Empty title="Could not load agreements" text={error} icon={<FiFileText />} />;
-  else if (!data) body = <Empty title="Loading agreements..." icon={<FiFileText />} />;
+  else if (!data) body = <BrandLoader label="Loading agreements" />;
   else if (data.agreements.length === 0) {
     body = <Empty title="No agreements yet" text="Make the service agreement from the customer's details and quotation." icon={<FiFileText />} action={add} />;
   } else {
