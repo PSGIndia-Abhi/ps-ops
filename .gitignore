@@ -40,3 +40,8 @@ backend/src/secrets/
 # Android release builds - keep them outside git (share via GitHub Releases / Drive)
 *.apk
 *.aab
+
+# Android native/Gradle build caches (regenerated on every build - never commit)
+**/android/app/.cxx/
+**/android/.gradle/
+**/android/.kotlin/
