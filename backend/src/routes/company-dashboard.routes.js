@@ -752,6 +752,99 @@ async function brigade(r) {
   };
 }
 
+// ---------------------------------------------------------------- BILLING AT A GLANCE
+// The Accounts tab donuts and the customer-wise table (Billing module).
+//   generated   issued invoices dated in the period, by billing type
+//   submitted   those invoices by how they reached the customer (share log:
+//               email not failed, a logged print = hard copy, WhatsApp/link/other)
+//   drafts      draft invoices not issued yet (any date)
+//   bill date   customers with an active contract whose last month is still not
+//               billed: missed once the profile's bill-by day has passed (or
+//               when no bill-by day is set), else "due, not late yet"
+//   SOS         service sheets of past months: submitted vs still draft (missed)
+async function billingGlance(r) {
+  const [types, shares, drafts, billing, sos] = await Promise.all([
+    many(`SELECT company_id, billing_type t, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
+           WHERE status = 'ISSUED' AND invoice_date BETWEEN ? AND ? GROUP BY company_id, billing_type`, [r.from, r.to]),
+    many(`SELECT bi.company_id,
+                 MAX(s.channel = 'EMAIL' AND s.status <> 'FAILED') em,
+                 MAX(s.channel = 'PRINT') pr,
+                 MAX(s.channel IN ('WHATSAPP','LINK','OTHER') AND s.status <> 'FAILED') oth
+            FROM billing_invoices bi
+            LEFT JOIN billing_invoice_shares s ON s.billing_invoice_id = bi.id AND s.revoked_at IS NULL
+           WHERE bi.status = 'ISSUED' AND bi.invoice_date BETWEEN ? AND ?
+           GROUP BY bi.id, bi.company_id`, [r.from, r.to]),
+    many(`SELECT company_id, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE status = 'DRAFT' GROUP BY company_id`),
+    many(`SELECT bc.company_id, DATE_FORMAT(MIN(bc.next_period_start),'%Y-%m-%d') d, MAX(bp.bill_by_day) by_day
+            FROM billing_contracts bc LEFT JOIN billing_profiles bp ON bp.company_id = bc.company_id
+           WHERE bc.status = 'ACTIVE' GROUP BY bc.company_id`),
+    many(`SELECT company_id, SUM(status = 'DRAFT') missed, SUM(status = 'SUBMITTED') ok,
+                 DATE_FORMAT(MIN(CASE WHEN status = 'DRAFT' THEN month END),'%Y-%m') oldest
+            FROM billing_sos WHERE month < DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY company_id`),
+  ]);
+
+  const rows = new Map();
+  const row = (id) => {
+    const k = String(id);
+    if (!rows.has(k)) rows.set(k, { id: k, AMC: 0, TERMITE: 0, ONE_TIME: 0, CHEMICAL: 0, invoices: 0, value: 0, drafts: 0, draftValue: 0, notSent: 0, billState: null, billSince: null, sosMissed: 0, sosSince: null });
+    return rows.get(k);
+  };
+
+  const byType = { AMC: { n: 0, v: 0 }, TERMITE: { n: 0, v: 0 }, ONE_TIME: { n: 0, v: 0 }, CHEMICAL: { n: 0, v: 0 } };
+  for (const x of types) {
+    const t = byType[x.t] ? x.t : "ONE_TIME";
+    byType[t].n += num(x.n); byType[t].v += num(x.v);
+    const o = row(x.company_id);
+    o[t] += num(x.n); o.invoices += num(x.n); o.value += num(x.v);
+  }
+
+  const delivery = { both: 0, email: 0, print: 0, other: 0, none: 0 };
+  for (const s of shares) {
+    const em = num(s.em) > 0; const pr = num(s.pr) > 0; const oth = num(s.oth) > 0;
+    const k = em && pr ? "both" : em ? "email" : pr ? "print" : oth ? "other" : "none";
+    delivery[k] += 1;
+    if (k === "none") row(s.company_id).notSent += 1;
+  }
+
+  const draftTotal = { n: 0, v: 0 };
+  for (const x of drafts) {
+    draftTotal.n += num(x.n); draftTotal.v += num(x.v);
+    const o = row(x.company_id); o.drafts = num(x.n); o.draftValue = num(x.v);
+  }
+
+  // bill date: a contract whose next period starts before this month has last month unbilled
+  const today = new Date();
+  const monthStart = ymd(new Date(today.getFullYear(), today.getMonth(), 1));
+  const billDate = { ok: 0, due: 0, missed: 0 };
+  for (const b of billing) {
+    if (!b.d || b.d >= monthStart) { billDate.ok += 1; continue; }
+    const byDay = b.by_day == null ? null : num(b.by_day);
+    const late = byDay == null || today.getDate() > byDay;
+    const o = row(b.company_id);
+    o.billState = late ? "missed" : "due";
+    o.billSince = b.d;
+    billDate[late ? "missed" : "due"] += 1;
+  }
+
+  const sosTotal = { ok: 0, missed: 0 };
+  for (const s of sos) {
+    sosTotal.ok += num(s.ok); sosTotal.missed += num(s.missed);
+    if (num(s.missed)) { const o = row(s.company_id); o.sosMissed = num(s.missed); o.sosSince = s.oldest; }
+  }
+
+  // customer names, for the rows we have
+  const ids = [...rows.keys()];
+  const names = ids.length ? await many(`SELECT id, COALESCE(NULLIF(TRIM(display_name),''), TRIM(name)) name FROM companies WHERE id IN (?)`, [ids]) : [];
+  const nm = new Map(names.map((x) => [String(x.id), x.name]));
+  const customers = [...rows.values()]
+    .map((o) => ({ ...o, name: nm.get(o.id) || o.id }))
+    .filter((o) => o.invoices || o.drafts || o.notSent || o.billState || o.sosMissed)
+    .sort((a, b) => (b.billState === "missed") - (a.billState === "missed") || b.sosMissed - a.sosMissed
+      || b.notSent - a.notSent || b.drafts - a.drafts || b.value - a.value);
+
+  return { byType, delivery, drafts: draftTotal, issued: shares.length, billDate, sos: sosTotal, customers: customers.slice(0, 400) };
+}
+
 // ---------------------------------------------------------------- AUDITS
 // The Audits tab: the same headline numbers as before, plus three lists —
 // audits in the period, customers (audits + open issues by risk), and the
@@ -1340,7 +1433,7 @@ async function missed() {
   };
 }
 
-const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, clients, missed };
+const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, "billing-glance": billingGlance, clients, missed };
 const PERIODS = ["today", "week", "month", "quarter"];
 
 router.get("/:section", auth, adminOnly, async (req, res) => {

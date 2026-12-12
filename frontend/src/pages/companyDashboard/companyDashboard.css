@@ -797,3 +797,34 @@ button.cod-tax-stat:not(:disabled) { cursor: pointer; }
   .cod-tabs .cod-ico { width: 20px; height: 20px; }
   .cod-tab-badge { height: 18px; font-size: 10.5px; padding: 0 5px; }
 }
+
+/* ---------- Accounts tab: donuts (billing at a glance) ----------
+   Categorical slice colours, validated (dataviz validator) on #ffffff light
+   and #0e1526 dark: fixed order AMC, Termite, One-time, Chemical. */
+.cod { --cat1: #2563eb; --cat2: #b45309; --cat3: #7c3aed; --cat4: #0d9488; }
+.cod.dark { --cat1: #3b82f6; --cat2: #d97706; --cat3: #8b5cf6; --cat4: #0d9488; }
+.cod-donuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.cod-donut { background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+.cod-donut-title { font-size: 12.5px; font-weight: 600; color: var(--ink-2); margin-bottom: 10px; }
+.cod-donut-body { display: flex; align-items: center; gap: 16px; }
+.cod-donut-ring { position: relative; width: 132px; height: 132px; flex: none; }
+.cod-donut-ring svg { width: 100%; height: 100%; overflow: visible; }
+.cod-donut-arc { transition: opacity .15s, stroke-width .15s; animation: cod-donut-in .7s cubic-bezier(.2,.8,.2,1) both; }
+.cod-donut-arc.pick { cursor: pointer; }
+.cod-donut-arc:hover { stroke-width: 20px; }
+.cod-donut-arc.dim { opacity: .25; }
+@keyframes cod-donut-in { from { opacity: 0; } to { opacity: 1; } }
+.cod-donut-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; padding: 0 22px; }
+.cod-donut-mid b { font: 700 24px "Space Grotesk", sans-serif; color: var(--ink); line-height: 1.05; }
+.cod-donut-mid span { font-size: 10.5px; color: var(--muted); line-height: 1.25; margin-top: 2px; }
+.cod-donut-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.cod-donut-key { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; width: 100%; border: 0; background: transparent; color: var(--ink-2); font: 500 12.5px Inter, sans-serif; text-align: left; padding: 4px 6px; border-radius: 7px; }
+.cod-donut-key i { width: 10px; height: 10px; border-radius: 3px; }
+.cod-donut-key b { color: var(--ink); font-size: 13px; }
+.cod-donut-key small { grid-column: 2 / 4; font-size: 11px; color: var(--muted); margin-top: -1px; }
+.cod-donut-key.pick { cursor: pointer; }
+.cod-donut-key.pick:hover { background: var(--hover); }
+.cod-donut-key.pick:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+.cod-donut-key.on { background: var(--hover); box-shadow: inset 2px 0 0 var(--ink-2); }
+.cod-donut-key.zero { opacity: .55; }
+@media (max-width: 420px) { .cod-donut-body { flex-direction: column; align-items: stretch; } .cod-donut-ring { margin: 0 auto; } }

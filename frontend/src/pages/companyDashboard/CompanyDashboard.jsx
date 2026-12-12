@@ -14,7 +14,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   FiActivity, FiAlertTriangle, FiArrowLeft, FiBookOpen, FiBriefcase, FiChevronLeft, FiChevronRight, FiClipboard, FiCreditCard, FiGrid,
-  FiLayers, FiMaximize, FiMoon, FiRefreshCw, FiShield, FiSmile, FiSun, FiTool, FiTrendingUp, FiUsers,
+  FiLayers, FiMaximize, FiPieChart, FiMoon, FiRefreshCw, FiShield, FiSmile, FiSun, FiTool, FiTrendingUp, FiUsers,
 } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
 import "./companyDashboard.css";
@@ -231,6 +231,7 @@ const META = {
   collection: { title: "Collection Team", icon: FiCreditCard, acc: "var(--teal)" },
   accounts: { title: "Accounts Team", icon: FiBookOpen, acc: "var(--blue)" },
   brigadeWork: { title: "Brigade projects, POs and jobs", icon: FiLayers, acc: "var(--sky)" },
+  billingGlance: { title: "Billing at a glance", icon: FiPieChart, acc: "var(--blue)" },
   operations: { title: "Operations", icon: FiTool, acc: "var(--blue)" },
   sales: { title: "Sales and growth", icon: FiTrendingUp, acc: "var(--violet)" },
   customer: { title: "Complaints & Feedback", icon: FiSmile, acc: "var(--amber)" },
@@ -982,6 +983,175 @@ function brigadeBody(b) {
   };
 }
 
+// ---------- donut ----------
+// A ring of parts of one whole: 2px surface gaps between slices, the total in
+// the centre, a legend beside it (label + value in text ink, the swatch carries
+// the colour). Hover any slice for its tooltip; slices with `pick` are
+// clickable and so are their legend rows (keyboard too).
+const DONUT_R = 58;
+const DONUT_W = 16;
+function Donut({ title, parts, center, centerLabel, picked, onPick, empty = "Nothing yet." }) {
+  const total = parts.reduce((s, p) => s + (p.n || 0), 0);
+  const C2 = 2 * Math.PI * DONUT_R;
+  const shown = parts.filter((p) => p.n > 0);
+  const gap = shown.length > 1 ? 2.5 : 0;
+  const arcs = shown.reduce((out, p) => {
+    const start = out.length ? out[out.length - 1].start + out[out.length - 1].span : 0;
+    const span = (p.n / total) * C2;
+    return [...out, { ...p, start, span, len: Math.max(0.5, span - gap) }];
+  }, []);
+  const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+  const tip = (p) => `${p.label}: ${n0(p.n)}${p.v != null ? ` · ${money(p.v)}` : ""} · ${pct(p.n)}%`;
+  return (
+    <div className="cod-donut">
+      <div className="cod-donut-title">{title}</div>
+      <div className="cod-donut-body">
+        <div className="cod-donut-ring">
+          <svg viewBox="0 0 150 150" role="img" aria-label={`${title}: ${shown.map(tip).join("; ") || empty}`}>
+            <circle cx="75" cy="75" r={DONUT_R} fill="none" stroke="var(--track)" strokeWidth={DONUT_W} />
+            {arcs.map((a, i) => (
+              <circle key={a.key} cx="75" cy="75" r={DONUT_R} fill="none" stroke={a.color} strokeWidth={DONUT_W}
+                strokeDasharray={`${a.len} ${C2 - a.len}`} strokeDashoffset={-a.start} transform="rotate(-90 75 75)"
+                className={`cod-donut-arc ${a.pick ? "pick" : ""} ${picked && picked !== a.pick ? "dim" : ""}`}
+                style={delay(0.3 + i * 0.08)} data-tip={tip(a)} onClick={a.pick ? () => onPick(a.pick) : undefined} />
+            ))}
+          </svg>
+          <div className="cod-donut-mid">
+            <b className="cod-num">{total ? center : "0"}</b>
+            <span>{total ? centerLabel : empty}</span>
+          </div>
+        </div>
+        <ul className="cod-donut-legend">
+          {parts.map((p) => {
+            const Tag = p.pick ? "button" : "div";
+            return (
+              <li key={p.key}>
+                <Tag {...(p.pick ? { type: "button", onClick: () => onPick(p.pick), "aria-pressed": picked === p.pick } : {})}
+                  className={`cod-donut-key ${p.pick ? "pick" : ""} ${picked === p.pick && p.pick ? "on" : ""} ${!p.n ? "zero" : ""}`} data-tip={tip(p)}>
+                  <i style={{ background: p.color }} />
+                  <span className="cod-ellip">{p.label}</span>
+                  <b className="cod-num">{n0(p.n)}</b>
+                  {p.v != null && <small>{money(p.v)}</small>}
+                </Tag>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+// Accounts tab: billing at a glance — four donuts and the customer-wise table.
+// Clicking a slice (or its legend row) filters the table to those customers.
+const TYPE_LABEL = { AMC: "AMC", TERMITE: "Termite", ONE_TIME: "One-time", CHEMICAL: "Chemical" };
+const BG_FILTERS = {
+  AMC: { label: "AMC invoices", test: (o) => o.AMC > 0 },
+  TERMITE: { label: "Termite invoices", test: (o) => o.TERMITE > 0 },
+  ONE_TIME: { label: "One-time invoices", test: (o) => o.ONE_TIME > 0 },
+  CHEMICAL: { label: "Chemical invoices", test: (o) => o.CHEMICAL > 0 },
+  notSent: { label: "Issued, not submitted", test: (o) => o.notSent > 0 },
+  drafts: { label: "Drafts not issued", test: (o) => o.drafts > 0 },
+  billMissed: { label: "Bill date missed", test: (o) => o.billState === "missed" },
+  billDue: { label: "Due, bill-by day not passed", test: (o) => o.billState === "due" },
+  sosMissed: { label: "Missed SOS", test: (o) => o.sosMissed > 0 },
+};
+const ymText = (ym) => (ym ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}` : "");
+
+function BillingGlance({ query, refreshKey }) {
+  const [state, setState] = useState(null);
+  const [filter, setFilter] = useState(null);
+  const seq = useRef(0);
+  const lastFresh = useRef(refreshKey);
+  useEffect(() => {
+    const my = ++seq.current;
+    const fresh = refreshKey !== lastFresh.current;
+    lastFresh.current = refreshKey;
+    (async () => {
+      try {
+        const res = await apiFetch(`/api/company-dashboard/billing-glance?${query}${fresh ? "&fresh=1" : ""}`);
+        const data = await safeJson(res);
+        if (!res?.ok || !data) throw new Error("failed");
+        if (my === seq.current) setState({ data });
+      } catch {
+        if (my === seq.current) setState({ error: true });
+      }
+    })();
+  }, [query, refreshKey]);
+  const pick = (k) => setFilter((f) => (f === k ? null : k));
+
+  const d = state?.data;
+  let body;
+  if (state?.error) body = <div className="cod-error">This section could not load. Press refresh to try again.</div>;
+  else if (!d) body = <div className="cod-skel" style={{ height: 300 }} />;
+  else {
+    const t = d.byType;
+    const typeTotal = Object.values(t).reduce((s, x) => s + x.n, 0);
+    const dl = d.delivery;
+    const submitted = d.issued - dl.none;
+    const rows = filter ? d.customers.filter(BG_FILTERS[filter].test) : d.customers;
+    body = <>
+      <div className="cod-donuts">
+        <Donut title="Invoices generated · this period" center={n0(typeTotal)} centerLabel="invoices" picked={filter} onPick={pick} empty="No invoices"
+          parts={["AMC", "TERMITE", "ONE_TIME", "CHEMICAL"].map((k, i) => ({ key: k, label: TYPE_LABEL[k], n: t[k].n, v: t[k].v, color: `var(--cat${i + 1})`, pick: k }))} />
+        <Donut title="Submitted to customer · this period" center={`${d.issued ? Math.round((submitted / d.issued) * 100) : 0}%`} centerLabel={`${n0(submitted)} of ${n0(d.issued)} sent`} picked={filter} onPick={pick} empty="Nothing issued"
+          parts={[
+            { key: "both", label: "Email + hard copy", n: dl.both, color: C.g },
+            { key: "email", label: "Email only", n: dl.email, color: "var(--cat1)" },
+            { key: "print", label: "Hard copy only", n: dl.print, color: "var(--cat3)" },
+            { key: "other", label: "WhatsApp / link", n: dl.other, color: C.n },
+            { key: "none", label: "Not submitted", n: dl.none, color: C.r, pick: "notSent" },
+          ]} />
+        <Donut title="Invoices · issued vs draft" center={n0(d.drafts.n)} centerLabel="drafts not issued" picked={filter} onPick={pick} empty="No invoices"
+          parts={[
+            { key: "issued", label: "Issued this period", n: d.issued, color: C.g },
+            { key: "draft", label: "Draft, not issued", n: d.drafts.n, v: d.drafts.v, color: C.a, pick: "drafts" },
+          ]} />
+        <Donut title="Bill date · customers on contract" center={n0(d.billDate.missed)} centerLabel="missed bill date" picked={filter} onPick={pick} empty="No active contracts"
+          parts={[
+            { key: "ok", label: "Billed up to date", n: d.billDate.ok, color: C.g },
+            { key: "due", label: "Due, bill-by day ahead", n: d.billDate.due, color: C.a, pick: "billDue" },
+            { key: "missed", label: "Bill date missed", n: d.billDate.missed, color: C.r, pick: "billMissed" },
+          ]} />
+        <Donut title="Service sheets (SOS) · past months" center={n0(d.sos.missed)} centerLabel="missed SOS" picked={filter} onPick={pick} empty="No service sheets"
+          parts={[
+            { key: "ok", label: "Submitted", n: d.sos.ok, color: C.g },
+            { key: "missed", label: "Missed (still draft)", n: d.sos.missed, color: C.r, pick: "sosMissed" },
+          ]} />
+      </div>
+
+      <div className="cod-sub-row" style={{ marginTop: 18 }}>
+        <div className="cod-sub" style={{ margin: 0 }}>Customer-wise · {n0(rows.length)}{filter ? ` · ${BG_FILTERS[filter].label}` : ""}</div>
+        {filter && <button type="button" className="cod-names-more" onClick={() => setFilter(null)}>✕ Clear filter</button>}
+      </div>
+      <BwTable empty={filter ? "No customers for this filter." : "No billing activity yet."}
+        cols={[{ l: "Customer", w: "minmax(0, 2.2fr)" }, { l: "AMC", w: "54px" }, { l: "Termite", w: "64px" }, { l: "One-time", w: "70px" }, { l: "Chem", w: "54px" },
+          { l: "Invoiced" }, { l: "Drafts", w: "64px" }, { l: "Not sent", w: "70px" }, { l: "Bill date" }, { l: "SOS missed" }]}
+        rows={rows} render={(o) => <>
+          <span className="cod-ellip" style={{ fontWeight: 500 }} title={o.name}>{o.name}</span>
+          {["AMC", "TERMITE", "ONE_TIME", "CHEMICAL"].map((k) => <span key={k} className="cod-num" style={{ color: o[k] ? "var(--ink)" : "var(--muted)" }}>{n0(o[k])}</span>)}
+          <span className="cod-num">{o.invoices ? `${n0(o.invoices)} · ${money(o.value)}` : "—"}</span>
+          <span className="cod-num" style={{ color: o.drafts ? C.a : "var(--muted)" }} title={o.drafts ? money(o.draftValue) : undefined}>{n0(o.drafts)}</span>
+          <span className="cod-num" style={{ color: o.notSent ? C.r : "var(--muted)" }}>{n0(o.notSent)}</span>
+          <span style={{ color: o.billState === "missed" ? C.r : o.billState === "due" ? C.a : "var(--muted)", fontWeight: o.billState ? 600 : 400 }}>
+            {o.billState === "missed" ? `✕ Missed · since ${dmy(o.billSince)}` : o.billState === "due" ? "! Due" : "—"}
+          </span>
+          <span style={{ color: o.sosMissed ? C.r : "var(--muted)", fontWeight: o.sosMissed ? 600 : 400 }}>{o.sosMissed ? `✕ ${n0(o.sosMissed)} · from ${ymText(o.sosSince)}` : "—"}</span>
+        </>} />
+    </>;
+  }
+
+  return (
+    <section className="cod-panel cod-in-up" style={{ ...delay(0.1), "--acc": META.billingGlance.acc }}>
+      <div className="cod-panel-head">
+        <h2><Ico id="billingGlance" />{META.billingGlance.title}</h2>
+        <span className="cod-panel-note">click a coloured slice to list those customers</span>
+      </div>
+      {body}
+    </section>
+  );
+}
+
 // Brigade tab: projects (properties), POs, billing and bookings → jobs.
 // Loads its own section so the property filter does not reload the page.
 const BW_ROWS = 15;
@@ -1607,7 +1777,7 @@ const BODIES = { collection: collectionBody, accounts: accountsBody, operations:
 // projects / PO / jobs block, which loads on its own with a property filter.
 const TABS = [
   { id: "overview", label: "Overview", icon: "overview" },
-  { id: "accounts", label: "Accounts", icon: "accounts", panels: ["accounts"] },
+  { id: "accounts", label: "Accounts", icon: "accounts", panels: ["billingGlance", "accounts"] },
   { id: "collection", label: "Collection Team", icon: "collection", panels: ["collection"] },
   { id: "brigade", label: "Brigade", icon: "brigade", panels: ["brigadeWork"] },
   { id: "audits", label: "Audits", icon: "audits", panels: ["audits"] },
@@ -1938,7 +2108,8 @@ export default function CompanyDashboard() {
           <div className="cod-tabview" key={`${tab}-${intro}`} role="tabpanel">
             {(TABS.find((t) => t.id === tab)?.panels || []).map((id, i) => (id === "brigadeWork"
               ? <BrigadeWork key={id} query={query} refreshKey={freshKey} />
-              : panel(id, 0.1 + i * 0.1, "up")))}
+              : id === "billingGlance" ? <BillingGlance key={id} query={query} refreshKey={freshKey} />
+                : panel(id, 0.1 + i * 0.1, "up")))}
           </div>
         )}
 
