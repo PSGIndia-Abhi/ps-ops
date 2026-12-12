@@ -173,6 +173,13 @@ export default function AdminLayout() {
                 Dashboard
               </button>
 
+              {/* Company Overview: full-screen, admin only */}
+              {isAdmin && (
+                <button className="nav-btn" onClick={() => navigate("/company-dashboard")}>
+                  Overview
+                </button>
+              )}
+
               {!isAssistant && (
                 <button
                   className={`nav-btn ${isActive("/admin/analysis") ? "active" : ""}`}
@@ -364,6 +371,16 @@ export default function AdminLayout() {
 
       {isMobile && mobilePanel === "menu" && (
         <div className="mobile-panel mobile-panel-menu">
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/company-dashboard");
+              }}
+            >
+              Overview
+            </button>
+          )}
           {!isAssistant && (
             <button
               onClick={() => {
