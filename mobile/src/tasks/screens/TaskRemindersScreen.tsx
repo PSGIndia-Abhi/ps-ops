@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BellIcon, CalendarIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmScreen } from '../../crm/ui/CrmScreen';
+import { CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { StatusBadge } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
@@ -18,6 +18,7 @@ import { ScreenHeader } from '../ui/parts';
 import { EditIcon, TrashIcon } from '../ui/taskIcons';
 
 const factory = (t: CrmTheme) => ({
+  skelList: { gap: spacing.sm },
   screen: { flex: 1, backgroundColor: t.background },
   intro: { ...typography.caption, color: t.textMuted, marginBottom: spacing.md },
   group: { ...typography.overline, color: t.textMuted, marginTop: spacing.sm, marginBottom: spacing.xs },
@@ -62,7 +63,7 @@ const ringsAt = (t: WorkTask) => (t.reminder_id && t.reminder_at ? new Date(t.re
 export function TaskRemindersScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
-  const { viewer, tasks, refreshing, refresh, patch, showToast } = useTasks();
+  const { viewer, tasks, refreshing, refresh, patch, showToast, ready } = useTasks();
   const [busy, setBusy] = useState<string | null>(null);
   // Re-check every minute so a reminder leaves the list once its time passes.
   const [now, setNow] = useState(() => Date.now());
@@ -132,7 +133,13 @@ export function TaskRemindersScreen() {
         <ScreenHeader title="My reminders" onBack={() => navigation.goBack()} />
       </SafeAreaView>
       <CrmScreen edges={['bottom']} refreshing={refreshing} onRefresh={refresh}>
-        {count > 0 ? (
+        {!ready ? (
+          <View style={styles.skelList}>
+            {[0, 1, 2].map((i) => (
+              <CrmSkeleton key={i} height={88} radius={radii.lg} />
+            ))}
+          </View>
+        ) : count > 0 ? (
           <Text style={styles.intro}>Your task reminders ring once, at their time. Tap one to open its task.</Text>
         ) : (
           <View style={styles.empty}>

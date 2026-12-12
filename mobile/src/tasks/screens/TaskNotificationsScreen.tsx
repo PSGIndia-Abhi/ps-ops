@@ -6,7 +6,7 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import { BellIcon, CalendarIcon, ChevronLeftIcon, PauseIcon, PlayIcon } from '../../components/icons';
 import { LeadWash } from '../../leads/ui';
 import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import { timeAgo } from '../format';
 import type { TaskStackParamList } from '../navigation';
@@ -41,6 +41,7 @@ export const factory = (t: CrmTheme) => ({
   markAllText: { ...typography.captionMedium, fontWeight: '700' as const, color: t.primary },
   disabled: { opacity: 0.4 },
   content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl },
+  skelList: { gap: spacing.sm, marginTop: spacing.sm },
   // The red "Needs attention" card - used by Payment Reminders' notifications (shares this factory)
   attn: { borderRadius: 22, padding: spacing.md, overflow: 'hidden' as const, marginTop: spacing.xs },
   attnTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
@@ -147,7 +148,7 @@ const isToday = (iso: string) => new Date(iso).toDateString() === new Date().toD
 export function TaskNotificationsScreen() {
   const navigation = useNavigation<NavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
-  const { notifications, unreadCount, openNotification, markAllNotificationsRead, refresh, refreshing } = useTasks();
+  const { notifications, unreadCount, openNotification, markAllNotificationsRead, refresh, refreshing, ready } = useTasks();
   const [filter, setFilter] = useState<Filter>('all');
 
   // At most MAX_SHOWN cards, in display order: today's notifications, tasks
@@ -236,7 +237,13 @@ export function TaskNotificationsScreen() {
           })}
         </View>
 
-        {nothing ? (
+        {!ready ? (
+          <View style={styles.skelList}>
+            {[0, 1, 2, 3, 4].map((i) => (
+              <CrmSkeleton key={i} height={72} radius={radii.lg} />
+            ))}
+          </View>
+        ) : nothing ? (
           <View style={styles.empty}>
             <CrmEmptyState
               title={filter === 'unread' ? 'All caught up' : 'Nothing here'}

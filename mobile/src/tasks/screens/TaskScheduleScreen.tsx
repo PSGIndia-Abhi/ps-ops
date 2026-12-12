@@ -5,7 +5,7 @@ import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { CalendarIcon, ChevronLeftIcon, PlusIcon, SunIcon } from '../../components/icons';
 import { LeadWash } from '../../leads/ui';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import { addDays, byDue, fmtDate, fmtTime, isOverdue, parseDate, todayStr, WEEKDAYS } from '../format';
 import type { TaskStackParamList } from '../navigation';
@@ -30,6 +30,7 @@ const PERIODS = [
 ] as const;
 
 const factory = (t: CrmTheme) => ({
+  skelList: { gap: spacing.sm, marginTop: spacing.md },
   screen: { flex: 1, backgroundColor: t.background },
   safe: { flex: 1 },
   flex: { flex: 1 },
@@ -125,7 +126,7 @@ export function TaskScheduleScreen() {
   const navigation = useNavigation<NavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
   const goHome = useBackToHome();
-  const { tasks, viewer, refresh, refreshing } = useTasks();
+  const { tasks, viewer, refresh, refreshing, ready } = useTasks();
   const today = todayStr();
   const [selected, setSelected] = useState(today);
   const [filter, setFilter] = useState<Filter>('all');
@@ -253,7 +254,15 @@ export function TaskScheduleScreen() {
           </Pressable>
         )}
 
-        {groups.length === 0 && (
+        {!ready && (
+          <View style={styles.skelList}>
+            {[0, 1, 2].map((i) => (
+              <CrmSkeleton key={i} height={84} radius={radii.lg} />
+            ))}
+          </View>
+        )}
+
+        {ready && groups.length === 0 && (
           <View style={styles.empty}>
             <CrmEmptyState
               title="Nothing scheduled"

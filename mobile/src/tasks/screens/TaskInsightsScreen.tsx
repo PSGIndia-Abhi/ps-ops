@@ -6,6 +6,7 @@ import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { LeadWash } from '../../leads/ui';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
+import { CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { radii, spacing } from '../../theme';
 import { addDays, fmtDateShort, isActive, isOverdue, parseDate, toDateStr, todayStr, WEEKDAYS } from '../format';
 import type { TaskStackParamList } from '../navigation';
@@ -50,6 +51,8 @@ const factory = (t: CrmTheme) => ({
   safe: { flex: 1 },
   flex1: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+  skel: { gap: spacing.md },
+  skelRow: { flexDirection: 'row' as const, gap: spacing.md },
   top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
   back: { width: 40, height: 40, borderRadius: 20, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center' as const, justifyContent: 'center' as const },
   title: { flex: 1, fontSize: 24, lineHeight: 30, fontWeight: '800' as const, color: t.textPrimary },
@@ -130,7 +133,7 @@ function tintOf(hex: string, amount: number): string {
 export function TaskInsightsScreen({ onBack }: { onBack?: () => void } = {}) {
   const navigation = useNavigation<NavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
-  const { tasks, viewer, refreshing, refresh } = useTasks();
+  const { tasks, viewer, refreshing, refresh, ready } = useTasks();
   const hasTeam = viewer.team.length > 0;
   const [scope, setScope] = useState<'my' | 'team'>('my');
   const [range, setRange] = useState<DateRange>(() => PRESETS[3].make());
@@ -250,110 +253,129 @@ export function TaskInsightsScreen({ onBack }: { onBack?: () => void } = {}) {
 
         {hasTeam && <ScopeSwitch value={scope} onChange={setScope} style={styles.scope} />}
 
-        {/* Completed in the period, how many on time, and compared with the period before */}
-        <View style={styles.hero}>
-          <View style={styles.ringWrap}>
-            <Ring percent={data.onTimePct} />
-            <View style={styles.ringCenter}>
-              <Text style={styles.ringValue}>{data.completed ? `${data.onTimePct}%` : '-'}</Text>
-              <Text style={styles.ringLabel}>on time</Text>
+        {!ready ? (
+          // Shaped like the page: hero, the four tiles, the chart.
+          <View style={styles.skel}>
+            <CrmSkeleton height={150} radius={22} />
+            <View style={styles.skelRow}>
+              <CrmSkeleton height={92} radius={18} style={styles.flex1} />
+              <CrmSkeleton height={92} radius={18} style={styles.flex1} />
             </View>
-          </View>
-          <View style={styles.flex1}>
-            <Text style={styles.heroKicker}>{(scope === 'team' ? 'TEAM · ' : '') + range.label.toUpperCase()}</Text>
-            <Text style={styles.heroBig}>
-              {data.completed} <Text style={styles.heroWord}>completed</Text>
-            </Text>
-            <View style={[styles.trend, { backgroundColor: data.delta === 0 ? 'rgba(255,255,255,0.12)' : up ? 'rgba(52,211,153,0.18)' : 'rgba(248,113,113,0.18)' }]}>
-              <Text style={[styles.trendText, { color: data.delta === 0 ? '#C7D6F5' : up ? '#6EE7B7' : '#FCA5A5' }]}>
-                {data.delta === 0 ? `Same as ${prevWord}` : `${up ? '▲' : '▼'} ${Math.abs(data.delta)} ${up ? 'more' : 'fewer'} than ${prevWord}`}
-              </Text>
+            <View style={styles.skelRow}>
+              <CrmSkeleton height={92} radius={18} style={styles.flex1} />
+              <CrmSkeleton height={92} radius={18} style={styles.flex1} />
             </View>
+            <CrmSkeleton height={190} radius={22} />
           </View>
-        </View>
-
-        <Text style={styles.label}>{range.label.toUpperCase()}</Text>
-        <View style={styles.tiles}>
-          {tile(CheckIcon, data.completed, 'Completed', '#059669')}
-          {tile(PlusIcon, data.created, 'Created', '#2563EB')}
-          {tile(ClockIcon, data.avg, 'Avg. to finish', '#0891B2')}
-          {tile(TrophyIcon, data.completed ? `${data.onTimePct}%` : '-', 'On time', '#D97706')}
-        </View>
-
-        <Text style={styles.label}>RIGHT NOW</Text>
-        <View style={styles.tiles}>
-          {tile(ClipboardIcon, data.open, 'Open tasks', '#4F46E5', () => openList(scope === 'team' ? 'team' : 'my'))}
-          {tile(PlayIcon, data.inProgress, 'In progress', '#7C3AED', () => openList('progress'))}
-          {tile(AlertTriangleIcon, data.overdue, 'Overdue', '#DC2626', () => openList('overdue'))}
-          {tile(FlagIcon, data.high, 'High priority', '#EA580C', () => openList('high'))}
-        </View>
-
-        <Text style={styles.label}>WHEN THEY WERE FINISHED</Text>
-        <View style={styles.card}>
-          <View style={styles.cardHead}>
-            <Text style={styles.cardTitle}>Completed {data.bars.length > 14 || daysBetween(range.from, range.to) >= 14 ? 'by week' : 'by day'}</Text>
-            <Text style={styles.cardHint}>{dates}</Text>
-          </View>
-          <View style={styles.bars}>
-            {data.bars.map((b) => {
-              const h = b.value ? Math.max(10, (b.value / maxBar) * 90) : 4;
-              return (
-                <View key={b.key} style={styles.bar}>
-                  <Text style={styles.barNum}>{b.value || ''}</Text>
-                  <View style={[styles.barCol, { height: h, backgroundColor: b.value ? (b.current ? theme.primary : '#93B4F5') : theme.surfaceAlt }]} />
-                  <Text style={[styles.barDay, b.current && styles.barDayOn]}>{b.label}</Text>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-
-        {hasTeam && (
+        ) : (
           <>
-            <Text style={styles.label}>TEAM WORKLOAD</Text>
-            <View style={styles.card}>
-              {workload.length === 0 && <Text style={styles.empty}>Nobody on your team has open tasks.</Text>}
-              {workload.map(({ member, active, overdue, done }, i) => (
-                <Pressable
-                  key={member.id}
-                  style={({ pressed }) => [styles.person, i > 0 && styles.personLine, pressed && styles.pressed]}
-                  onPress={() => navigation.navigate('TaskTabs', { screen: 'Tasks', params: { mode: 'all', q: member.name } })}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${member.name}: ${active} open, ${overdue} overdue, ${done} completed ${range.label}`}
-                >
-                  <Avatar name={member.name} id={member.id} size={34} />
-                  <View style={styles.flex1}>
-                    <View style={styles.personHead}>
-                      <Text style={styles.personName} numberOfLines={1}>
-                        {member.name}
-                      </Text>
-                      <View style={styles.pills}>
-                        <View style={styles.pill}>
-                          <View style={[styles.pillDot, { backgroundColor: theme.primary }]} />
-                          <Text style={[styles.pillText, { color: theme.textSecondary }]}>{active} open</Text>
-                        </View>
-                        {overdue > 0 && (
-                          <View style={styles.pill}>
-                            <View style={[styles.pillDot, { backgroundColor: theme.danger }]} />
-                            <Text style={[styles.pillText, { color: theme.dangerText }]}>{overdue} late</Text>
-                          </View>
-                        )}
-                        {done > 0 && (
-                          <View style={styles.pill}>
-                            <View style={[styles.pillDot, { backgroundColor: theme.success }]} />
-                            <Text style={[styles.pillText, { color: theme.successText }]}>{done} done</Text>
-                          </View>
-                        )}
-                      </View>
-                    </View>
-                    <View style={styles.track}>
-                      <View style={{ width: `${(Math.max(0, active - overdue) / maxLoad) * 100}%`, backgroundColor: theme.primary }} />
-                      {overdue > 0 && <View style={{ width: `${(overdue / maxLoad) * 100}%`, backgroundColor: theme.danger }} />}
-                    </View>
-                  </View>
-                </Pressable>
-              ))}
+
+            {/* Completed in the period, how many on time, and compared with the period before */}
+            <View style={styles.hero}>
+              <View style={styles.ringWrap}>
+                <Ring percent={data.onTimePct} />
+                <View style={styles.ringCenter}>
+                  <Text style={styles.ringValue}>{data.completed ? `${data.onTimePct}%` : '-'}</Text>
+                  <Text style={styles.ringLabel}>on time</Text>
+                </View>
+              </View>
+              <View style={styles.flex1}>
+                <Text style={styles.heroKicker}>{(scope === 'team' ? 'TEAM · ' : '') + range.label.toUpperCase()}</Text>
+                <Text style={styles.heroBig}>
+                  {data.completed} <Text style={styles.heroWord}>completed</Text>
+                </Text>
+                <View style={[styles.trend, { backgroundColor: data.delta === 0 ? 'rgba(255,255,255,0.12)' : up ? 'rgba(52,211,153,0.18)' : 'rgba(248,113,113,0.18)' }]}>
+                  <Text style={[styles.trendText, { color: data.delta === 0 ? '#C7D6F5' : up ? '#6EE7B7' : '#FCA5A5' }]}>
+                    {data.delta === 0 ? `Same as ${prevWord}` : `${up ? '▲' : '▼'} ${Math.abs(data.delta)} ${up ? 'more' : 'fewer'} than ${prevWord}`}
+                  </Text>
+                </View>
+              </View>
             </View>
+
+            <Text style={styles.label}>{range.label.toUpperCase()}</Text>
+            <View style={styles.tiles}>
+              {tile(CheckIcon, data.completed, 'Completed', '#059669')}
+              {tile(PlusIcon, data.created, 'Created', '#2563EB')}
+              {tile(ClockIcon, data.avg, 'Avg. to finish', '#0891B2')}
+              {tile(TrophyIcon, data.completed ? `${data.onTimePct}%` : '-', 'On time', '#D97706')}
+            </View>
+
+            <Text style={styles.label}>RIGHT NOW</Text>
+            <View style={styles.tiles}>
+              {tile(ClipboardIcon, data.open, 'Open tasks', '#4F46E5', () => openList(scope === 'team' ? 'team' : 'my'))}
+              {tile(PlayIcon, data.inProgress, 'In progress', '#7C3AED', () => openList('progress'))}
+              {tile(AlertTriangleIcon, data.overdue, 'Overdue', '#DC2626', () => openList('overdue'))}
+              {tile(FlagIcon, data.high, 'High priority', '#EA580C', () => openList('high'))}
+            </View>
+
+            <Text style={styles.label}>WHEN THEY WERE FINISHED</Text>
+            <View style={styles.card}>
+              <View style={styles.cardHead}>
+                <Text style={styles.cardTitle}>Completed {data.bars.length > 14 || daysBetween(range.from, range.to) >= 14 ? 'by week' : 'by day'}</Text>
+                <Text style={styles.cardHint}>{dates}</Text>
+              </View>
+              <View style={styles.bars}>
+                {data.bars.map((b) => {
+                  const h = b.value ? Math.max(10, (b.value / maxBar) * 90) : 4;
+                  return (
+                    <View key={b.key} style={styles.bar}>
+                      <Text style={styles.barNum}>{b.value || ''}</Text>
+                      <View style={[styles.barCol, { height: h, backgroundColor: b.value ? (b.current ? theme.primary : '#93B4F5') : theme.surfaceAlt }]} />
+                      <Text style={[styles.barDay, b.current && styles.barDayOn]}>{b.label}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+
+            {hasTeam && (
+              <>
+                <Text style={styles.label}>TEAM WORKLOAD</Text>
+                <View style={styles.card}>
+                  {workload.length === 0 && <Text style={styles.empty}>Nobody on your team has open tasks.</Text>}
+                  {workload.map(({ member, active, overdue, done }, i) => (
+                    <Pressable
+                      key={member.id}
+                      style={({ pressed }) => [styles.person, i > 0 && styles.personLine, pressed && styles.pressed]}
+                      onPress={() => navigation.navigate('TaskTabs', { screen: 'Tasks', params: { mode: 'all', q: member.name } })}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${member.name}: ${active} open, ${overdue} overdue, ${done} completed ${range.label}`}
+                    >
+                      <Avatar name={member.name} id={member.id} size={34} />
+                      <View style={styles.flex1}>
+                        <View style={styles.personHead}>
+                          <Text style={styles.personName} numberOfLines={1}>
+                            {member.name}
+                          </Text>
+                          <View style={styles.pills}>
+                            <View style={styles.pill}>
+                              <View style={[styles.pillDot, { backgroundColor: theme.primary }]} />
+                              <Text style={[styles.pillText, { color: theme.textSecondary }]}>{active} open</Text>
+                            </View>
+                            {overdue > 0 && (
+                              <View style={styles.pill}>
+                                <View style={[styles.pillDot, { backgroundColor: theme.danger }]} />
+                                <Text style={[styles.pillText, { color: theme.dangerText }]}>{overdue} late</Text>
+                              </View>
+                            )}
+                            {done > 0 && (
+                              <View style={styles.pill}>
+                                <View style={[styles.pillDot, { backgroundColor: theme.success }]} />
+                                <Text style={[styles.pillText, { color: theme.successText }]}>{done} done</Text>
+                              </View>
+                            )}
+                          </View>
+                        </View>
+                        <View style={styles.track}>
+                          <View style={{ width: `${(Math.max(0, active - overdue) / maxLoad) * 100}%`, backgroundColor: theme.primary }} />
+                          {overdue > 0 && <View style={{ width: `${(overdue / maxLoad) * 100}%`, backgroundColor: theme.danger }} />}
+                        </View>
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
           </>
         )}
       </ScrollView>
