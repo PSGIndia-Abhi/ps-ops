@@ -699,9 +699,13 @@ export function Meetings() {
         .sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt)),
     [meetings, viewer, salesPerson],
   );
+  // Every meeting is in exactly one tab, so the tabs add up to the dashboard's Meetings number:
+  // not done yet - today / upcoming / missed (its day has passed); done - completed.
+  const open = mine.filter((m) => m.status !== "COMPLETED");
   const groups = {
-    today: mine.filter((m) => isToday(m.scheduledAt)),
-    upcoming: mine.filter((m) => !isToday(m.scheduledAt) && !isPast(m.scheduledAt)),
+    today: open.filter((m) => isToday(m.scheduledAt)),
+    upcoming: open.filter((m) => !isToday(m.scheduledAt) && !isPast(m.scheduledAt)),
+    missed: open.filter((m) => !isToday(m.scheduledAt) && isPast(m.scheduledAt)).reverse(),
     done: mine.filter((m) => m.status === "COMPLETED").reverse(),
   };
   const everyone = viewer.persona !== "sales";
@@ -731,6 +735,7 @@ export function Meetings() {
           tabs={[
             { key: "today", label: "Today", count: groups.today.length },
             { key: "upcoming", label: "Upcoming", count: groups.upcoming.length },
+            { key: "missed", label: "Missed", count: groups.missed.length },
             { key: "done", label: "Completed", count: groups.done.length },
           ]}
           value={tab}

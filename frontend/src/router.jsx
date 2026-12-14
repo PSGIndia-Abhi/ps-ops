@@ -228,8 +228,8 @@ const router = createBrowserRouter([
       { path: "reports/accounts-executives", element: <AccountsReport /> },
       // Brigade: admin only (the server checks too).
       { path: "reports/brigade", element: <ProtectedRoute allowedRoles={["admin"]}><BrigadeReport /></ProtectedRoute> },
-      // Supervisor: admin (the server also allows the Managing Director).
-      { path: "reports/supervisors", element: <ProtectedRoute allowedRoles={["admin"]}><SupervisorReport /></ProtectedRoute> },
+      // Supervisor: admin, and admin assistant (own branch; the server also allows the Managing Director).
+      { path: "reports/supervisors", element: <ProtectedRoute allowedRoles={["admin", "admin_assistant"]}><SupervisorReport /></ProtectedRoute> },
       // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
       { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
       { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },

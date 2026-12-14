@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../api";
 import "./ProfilePage.css";
+import BrandLoader from "../components/BrandLoader";
 
 function formatRole(role) {
   if (!role) return "User";
@@ -141,7 +142,7 @@ export default function ProfilePage() {
   }
 
   if (loading) {
-    return <div className="profile-page">Loading profile...</div>;
+    return <div className="profile-page"><BrandLoader variant="page" label="Loading profile" /></div>;
   }
 
   return (

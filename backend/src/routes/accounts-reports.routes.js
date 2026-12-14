@@ -18,7 +18,8 @@ const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExcel");
 
 const router = express.Router();
-const ALLOWED = ["admin", "admin_assistant"];
+// Admin only (the admin assistant sees just the Technician and Supervisor reports).
+const ALLOWED = ["admin"];
 const EXEC_ROLE = "Accounts Executive";
 const MINE_ROLES = ["Accounts Executive"]; // see their own report in Billing > My report
 const CHANNELS = ["EMAIL", "WHATSAPP", "PRINT", "LINK", "OTHER"];
@@ -45,7 +46,7 @@ async function access(req, res) {
     return { branchId: null, mine: { id: Number(req.user.id), name: String(me?.name || "Me").trim() } };
   }
   if (!ALLOWED.includes(role)) {
-    res.status(403).json({ error: "Reports are for admin and admin assistant" });
+    res.status(403).json({ error: "This report is for admin" });
     return null;
   }
   if (role === "admin") return { branchId: null };

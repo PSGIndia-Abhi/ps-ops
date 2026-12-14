@@ -15,6 +15,7 @@ import {
   fetchFollowUpComments, fetchFollowUpHistory, fetchReminderSchedule, MAX_ATTACHMENT_MB, repeatEnd, repeatText, openFollowUpAttachment, uploadFollowUpAttachment,
   gmailComposeLink, reopenFollowUp, showDue, startFollowUp, whatsappLink,
 } from "./followups";
+import BrandLoader from "../../components/BrandLoader";
 
 const TABS = [
   { key: "payment", label: "Payment Info" },
@@ -394,7 +395,7 @@ export default function FollowUpDetails() {
                 </li>
               ))}
             </ol>
-          ) : <p className="ac-sub">{raw ? "No history yet." : "Loading…"}</p>
+          ) : raw ? <p className="ac-sub">No history yet.</p> : <BrandLoader variant="compact" label="Loading history" />
         )}
 
         {tab === "comments" && task && (

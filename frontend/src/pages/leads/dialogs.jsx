@@ -33,6 +33,7 @@ import { Button, Field, Modal, Note, StageBadge } from "./ui";
 import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
 import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
+import BrandLoader from "../../components/BrandLoader";
 
 /** The reasons offered when a lead is closed: the server's list, or ours if it could not be read. */
 const reasonChoices = (kind) => {
@@ -171,7 +172,7 @@ function IndustryServiceFields({ values, setValues }) {
         {loadError ? (
           <Note tone="warn">{loadError}</Note>
         ) : !services ? (
-          <span className="lm-hint">Loading services...</span>
+          <span className="lm-hint"><BrandLoader variant="inline" label="Loading services" /></span>
         ) : (
           <div className="lm-svc-grid">
             {services.map((s) => (
@@ -1169,7 +1170,7 @@ export function AssignLeadModal({ lead, onClose }) {
           {currentName ? `Now with ${currentName}. ` : "Not assigned to anyone yet. "}Only the person you choose (and the managers) will see this lead.
         </p>
         {!people ? (
-          <p className="lm-hint">Loading the team...</p>
+          <BrandLoader variant="compact" label="Loading the team" />
         ) : (
           <>
             <div className="lm-assign-group">{option(myId, current === myId ? "Myself (now)" : "Myself", "Keep this lead with you")}</div>

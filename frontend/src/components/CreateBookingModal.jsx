@@ -5,6 +5,7 @@ import AssignWorkOrderModal from "./AssignWorkOrderModal";
 import StatusAlertModal from "./StatusAlertModal";
 // Shared two-panel booking form styles (bgm-* / bg-*), also used by the Brigade booking form.
 import "../pages/brigade/brigade.css";
+import BrandLoader from "../components/BrandLoader";
 
 // The services a booking can include (also offered when booking a re-visit from a feedback ticket).
 export const pestServices = [
@@ -693,7 +694,7 @@ export default function CreateBookingModal({
                 {siteId ? (
                   <div className="bgm-search-results" role="listbox" style={{ position: "static", boxShadow: "none", maxHeight: 260 }}>
                     {loadingContacts ? (
-                      <div className="bgm-search-empty">Loading contacts…</div>
+                      <div className="bgm-search-empty"><BrandLoader variant="inline" label="Loading contacts" /></div>
                     ) : filteredContacts.length === 0 ? (
                       <div className="bgm-search-empty">No contacts saved for this customer</div>
                     ) : (
@@ -737,7 +738,7 @@ export default function CreateBookingModal({
                   {showContactResults && (
                     <div className="bgm-search-results" role="listbox">
                       {loadingContacts ? (
-                        <div className="bgm-search-empty">Loading contacts…</div>
+                        <div className="bgm-search-empty"><BrandLoader variant="inline" label="Loading contacts" /></div>
                       ) : filteredContacts.length === 0 ? (
                         <div className="bgm-search-empty">No contacts found</div>
                       ) : (

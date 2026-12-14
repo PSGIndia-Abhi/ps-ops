@@ -1,4 +1,5 @@
-// Reports > Supervisor (admin and Managing Director).
+// Reports > Supervisor (admin and Managing Director: every supervisor; admin assistant: the
+// supervisors of their own branch, like the Technician report).
 //
 // GET /api/reports/supervisors?from=YYYY-MM-DD&to=YYYY-MM-DD[&user_id=<supervisor>][&format=xlsx]
 //   For each supervisor (or the one picked), for the period:
@@ -23,7 +24,7 @@ const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExcel");
 
 const router = express.Router();
-const ALLOWED = ["admin", "Managing Director"];
+const ALLOWED = ["admin", "Managing Director", "admin_assistant"];
 const CLOSED_TICKET = ["RESOLVED", "CLOSED"];
 
 const isYmd = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -81,16 +82,23 @@ function periodOf(req) {
   return from <= to ? { from, to } : { from: to, to: from };
 }
 
-function allowed(req, res) {
+// Returns { branchId } (null = every branch) or null after answering 403.
+async function allowed(req, res) {
   const role = req.user?.role_name || req.user?.role;
   if (!ALLOWED.includes(role)) {
-    res.status(403).json({ error: "The Supervisor report is for admin and the Managing Director" });
-    return false;
+    res.status(403).json({ error: "The Supervisor report is for admin, admin assistant and the Managing Director" });
+    return null;
   }
-  return true;
+  if (role !== "admin_assistant") return { branchId: null };
+  const [[me]] = await pool.query("SELECT branch_id FROM users WHERE id = ?", [req.user.id]);
+  if (!me?.branch_id) {
+    res.status(403).json({ error: "Branch not assigned" });
+    return null;
+  }
+  return { branchId: me.branch_id };
 }
 
-async function loadReport(req) {
+async function loadReport(req, branchId = null) {
   const { from, to } = periodOf(req);
   const today = istToday();
 
@@ -100,7 +108,9 @@ async function loadReport(req) {
        LEFT JOIN roles r ON r.id = u.role_id
        LEFT JOIN branches b ON b.id = u.branch_id
       WHERE LOWER(COALESCE(r.name, u.role, '')) = 'supervisor' AND COALESCE(u.is_active, 1) = 1
-      ORDER BY u.name`
+        ${branchId ? "AND u.branch_id = ?" : ""}
+      ORDER BY u.name`,
+    branchId ? [branchId] : []
   );
   const pick = Number(req.query.user_id) || null;
   const sups = pick ? people.filter((p) => Number(p.id) === pick) : people;
@@ -511,8 +521,9 @@ function sendExcel(res, d) {
 
 router.get("/supervisors", auth, async (req, res) => {
   try {
-    if (!allowed(req, res)) return;
-    const data = await loadReport(req);
+    const scope = await allowed(req, res);
+    if (!scope) return;
+    const data = await loadReport(req, scope.branchId);
     if (req.query.format === "xlsx") return sendExcel(res, data);
     res.json(data);
   } catch (err) {

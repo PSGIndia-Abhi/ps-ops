@@ -15,7 +15,10 @@ const PERMISSIONS = require("../access/permissions");
 const { createBooking } = require("../controllers/bookings.controller");
 const { notifyJobAssignmentChange } = require("../services/notifications.service");
 const buildScopeFilter = require("../utils/buildScopeFilter");
-const { isBrigadeExecutive, getBrigadeGroupId, BRIGADE_GROUP_NAME, brigadeJobOnly } = require("../services/brigade.service");
+const { isBrigadeExecutive, getBrigadeGroupId, BRIGADE_GROUP_NAME, brigadeJobOnly, isBrigadeGroupJob } = require("../services/brigade.service");
+
+// The Admin Assistant's data scope is branch_admin (req.user.role); its real role is in role_name.
+const isAdminAssistant = (user) => user?.role_name === "admin_assistant";
 
 
 const isValidJobId = (jobId) => {
@@ -128,6 +131,11 @@ const canAccessJob = async (executor, user, jobId) => {
       [jobId, BRIGADE_GROUP_NAME]
     );
     return !!job;
+  }
+
+  // Admin Assistant: no Brigade Group jobs (same rule as the jobs list); otherwise branch_admin rules below.
+  if (isAdminAssistant(user) && (await isBrigadeGroupJob(executor, jobId))) {
+    return false;
   }
 
   const branchId = user.role === "admin"
@@ -347,6 +355,16 @@ router.get(
         if (scope.condition) {
           conditions.push(scope.condition);
           params.push(...scope.params);
+        }
+
+        // Admin Assistant: every job of their branch except Brigade Group jobs (those are the
+        // Brigade Executive's). req.user.role is "branch_admin" for them; role_name is the real role.
+        if (isAdminAssistant(req.user)) {
+          const brigadeGroupId = await getBrigadeGroupId(pool);
+          if (brigadeGroupId) {
+            conditions.push("(co.group_id IS NULL OR co.group_id <> ?)");
+            params.push(brigadeGroupId);
+          }
         }
       }
       conditions.push("COALESCE(j.is_archived, 0) = 0");

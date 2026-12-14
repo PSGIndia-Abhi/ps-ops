@@ -4,6 +4,7 @@ import RequesterPopover from "./RequesterPopover";
 import { apiFetch } from "../api";
 import { compareDateValues, formatDate, formatDateTime, formatTime, parseDateValue } from "../utils/date";
 import { roleBasePath } from "../auth/roleBasePath";
+import BrandLoader from "../components/BrandLoader";
 
 function getValueOrFallback(value, fallback = "Not Available") {
   if (typeof value === "string") {
@@ -225,7 +226,7 @@ export default function JobDetails({ job, onDelete }) {
               label="Technician"
               value={
                 teamLoading
-                  ? "Loading..."
+                  ? <BrandLoader variant="inline" label="Loading" />
                   : teamNames.length > 0
                     ? teamNames.join(", ")
                     : "Not Available"
@@ -267,7 +268,7 @@ export default function JobDetails({ job, onDelete }) {
             </div>
 
             {visitLoading && (
-              <div className="job-details-muted">Loading visit...</div>
+              <BrandLoader variant="inline" label="Loading visit" />
             )}
 
             {!visitLoading && !featuredVisit && (
@@ -298,7 +299,7 @@ export default function JobDetails({ job, onDelete }) {
             </div>
 
             {loading && (
-              <div className="job-details-muted">Loading update...</div>
+              <BrandLoader variant="inline" label="Loading update" />
             )}
 
             {!loading && !latestUpdate && (

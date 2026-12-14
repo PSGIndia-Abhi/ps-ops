@@ -5,6 +5,7 @@ import { ExportButton, FilterBar, FilterSelect, People, PersonPicker, Pill, Stat
 import ServiceCoordinatorDashboard from "./ServiceCoordinatorDashboard";
 import { monthLabel, showDate, thisMonth, useMonthReport } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Service Coordinator (/admin/reports/service-coordinators), and a coordinator's own
 // report (Billing > My report, mine): the server limits it to their branch's customers.
@@ -130,7 +131,7 @@ export default function ServiceCoordinatorReport({ mine = false }) {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data && tab === "dashboard" ? (
         <ServiceCoordinatorDashboard data={data} onOpenTab={(t) => { setSearch(""); setTab(t); }} />
       ) : data && tab === "sos" ? (
