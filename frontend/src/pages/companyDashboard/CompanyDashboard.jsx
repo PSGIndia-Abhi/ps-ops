@@ -232,9 +232,11 @@ const META = {
   accounts: { title: "Accounts Team", icon: FiBookOpen, acc: "var(--blue)" },
   brigadeWork: { title: "Brigade projects, POs and jobs", icon: FiLayers, acc: "var(--sky)" },
   billingGlance: { title: "Billing at a glance", icon: FiPieChart, acc: "var(--blue)" },
+  salesGlance: { title: "Sales at a glance", icon: FiPieChart, acc: "var(--violet)" },
+  complaintsGlance: { title: "Complaints & tickets at a glance", icon: FiPieChart, acc: "var(--amber)" },
   operations: { title: "Operations", icon: FiTool, acc: "var(--blue)" },
   sales: { title: "Sales and growth", icon: FiTrendingUp, acc: "var(--violet)" },
-  customer: { title: "Complaints & Feedback", icon: FiSmile, acc: "var(--amber)" },
+  customer: { title: "Satisfaction and customers at risk", icon: FiSmile, acc: "var(--amber)" },
   people: { title: "People and technicians", icon: FiUsers, acc: "var(--green)" },
   brigade: { title: "Brigade", icon: FiShield, acc: "var(--sky)" },
   audits: { title: "Audits", icon: FiClipboard, acc: "var(--rose)" },
@@ -1059,30 +1061,14 @@ const BG_FILTERS = {
 const ymText = (ym) => (ym ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}` : "");
 
 function BillingGlance({ query, refreshKey }) {
-  const [state, setState] = useState(null);
+  const [segment, setSegment] = useState("all");
+  const state = useSection("billing-glance", segment === "all" ? query : `${query}&segment=${segment}`, refreshKey);
   const [filter, setFilter] = useState(null);
-  const seq = useRef(0);
-  const lastFresh = useRef(refreshKey);
-  useEffect(() => {
-    const my = ++seq.current;
-    const fresh = refreshKey !== lastFresh.current;
-    lastFresh.current = refreshKey;
-    (async () => {
-      try {
-        const res = await apiFetch(`/api/company-dashboard/billing-glance?${query}${fresh ? "&fresh=1" : ""}`);
-        const data = await safeJson(res);
-        if (!res?.ok || !data) throw new Error("failed");
-        if (my === seq.current) setState({ data });
-      } catch {
-        if (my === seq.current) setState({ error: true });
-      }
-    })();
-  }, [query, refreshKey]);
   const pick = (k) => setFilter((f) => (f === k ? null : k));
 
   const d = state?.data;
   let body;
-  if (state?.error) body = <div className="cod-error">This section could not load. Press refresh to try again.</div>;
+  if (state?.error) body = <LoadError state={state} />;
   else if (!d) body = <div className="cod-skel" style={{ height: 300 }} />;
   else {
     const t = d.byType;
@@ -1145,7 +1131,569 @@ function BillingGlance({ query, refreshKey }) {
     <section className="cod-panel cod-in-up" style={{ ...delay(0.1), "--acc": META.billingGlance.acc }}>
       <div className="cod-panel-head">
         <h2><Ico id="billingGlance" />{META.billingGlance.title}</h2>
-        <span className="cod-panel-note">click a coloured slice to list those customers</span>
+        <SegSwitch value={segment} onChange={setSegment} />
+      </div>
+      {body}
+    </section>
+  );
+}
+
+// The All / Commercial / Residential switch on the Sales and Accounts blocks.
+const SEGMENTS = [["all", "All"], ["commercial", "Commercial"], ["residential", "Residential"]];
+function SegSwitch({ value, onChange }) {
+  return (
+    <div className="cod-seg cod-segswitch" role="group" aria-label="Customer type">
+      {SEGMENTS.map(([k, l]) => (
+        <button key={k} type="button" className={value === k ? "on" : ""} aria-pressed={value === k} onClick={() => onChange(k)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+// Loads one dashboard section on its own (tab blocks); skips the server cache
+// only when Refresh was pressed. A failed load (e.g. the backend restarting)
+// retries after 4 s, 15 s, then every 30 s (or on Try again), and the block reloads every 5 minutes like the
+// rest of the page; data already shown stays while a reload runs or fails.
+function useSection(name, query, refreshKey) {
+  const [state, setState] = useState(null);
+  const [tries, setTries] = useState(0);
+  const seq = useRef(0);
+  const lastFresh = useRef(refreshKey);
+  useEffect(() => {
+    let timer = null;
+    let alive = true;
+    const run = async (fresh, attempt) => {
+      const my = ++seq.current;
+      try {
+        const res = await apiFetch(`/api/company-dashboard/${name}?${query}${fresh ? "&fresh=1" : ""}`);
+        const data = await safeJson(res);
+        if (!res?.ok || !data) throw new Error("failed");
+        if (alive && my === seq.current) setState({ data });
+      } catch {
+        if (!alive || my !== seq.current) return;
+        // Retry after 4 s and 15 s, then keep trying every 30 s while it is down.
+        if (attempt >= 2) setState((s) => (s?.data ? s : { error: true }));
+        timer = setTimeout(() => run(fresh, attempt + 1), attempt === 0 ? 4000 : attempt === 1 ? 15000 : 30000);
+      }
+    };
+    const fresh = refreshKey !== lastFresh.current;
+    lastFresh.current = refreshKey;
+    run(fresh, 0);
+    const every = setInterval(() => run(false, 0), REFRESH_MS);
+    return () => { alive = false; clearTimeout(timer); clearInterval(every); };
+  }, [name, query, refreshKey, tries]);
+  return state && { ...state, retry: () => { setState(null); setTries((n) => n + 1); } };
+}
+
+// The "could not load" line of a tab block, with a Try again button.
+function LoadError({ state, text = "This section could not load. It keeps trying every 30 seconds." }) {
+  return (
+    <div className="cod-error" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+      <span>{text}</span>
+      {state?.retry && <button type="button" className="cod-names-more" onClick={state.retry}>↻ Try again</button>}
+    </div>
+  );
+}
+
+// Sales Growth tab: sales at a glance — KPI boxes, five donuts, the funnel and
+// 6-month chart, and the list area at the bottom. Clicking a box or a donut
+// slice switches the list area to the rows behind it (no pop-up):
+//   "people"   salesperson-wise table (the default; "behind" filters it)
+//   "revised"  existing customers revised
+//   "kind:key" the leads behind a box / slice (section `sales-list`)
+const TARGET_TONE = { reached: C.g, "on pace": C.a, behind: C.r };
+// A number box; with onClick it is a button that shows when it is the active pick.
+function KpiBox({ label, value, sub, color, on = false, onClick }) {
+  const inner = <>{label}<b style={color ? { color } : undefined}>{value}</b>{sub && <span className="cod-box-sub">{sub}</span>}</>;
+  return onClick
+    ? <button type="button" className={`cod-box cod-boxbtn ${on ? "on" : ""}`} onClick={onClick} aria-pressed={on}>{inner}</button>
+    : <div className="cod-box">{inner}</div>;
+}
+
+// The lead funnel New → Contacted → Quotation sent → Won, with step conversion.
+function SalesFunnel({ s }) {
+  const top = Math.max(1, s.funnel[0].v);
+  const colors = [C.b, C.s, C.t, C.g];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {s.funnel.map((f, i) => (
+        <div key={f.name} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="cod-ink2" style={{ width: 104, fontSize: 12.5 }}>{f.name}</span>
+          <div style={{ flex: 1, display: "flex", justifyContent: "center" }}>
+            <div className="cod-funnel-bar cod-gc" style={{ width: `${Math.max(8, (f.v / top) * 100)}%`, background: colors[i], ...delay(0.5 + i * 0.12) }}><Count value={f.v} /></div>
+          </div>
+          <span className="cod-muted" style={{ width: 40, textAlign: "right", fontSize: 12 }}>{i && s.funnel[i - 1].v ? `${Math.round((f.v / s.funnel[i - 1].v) * 100)}%` : ""}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// "gpc,rodent_control" → "GPC, Rodent control"
+const prettyService = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean)
+  .map((x) => (x.length <= 3 ? x.toUpperCase() : (x.charAt(0).toUpperCase() + x.slice(1)).replace(/_/g, " "))).join(", ");
+const prettyStage = (s) => titleCase(String(s || "").replace(/_/g, " "));
+const TEMP_TONE = { HOT: C.r, WARM: C.a, COLD: "var(--cat1)" };
+
+// What each pick lists: its title and any columns beyond the common ones.
+const LIST_META = {
+  newLeads: { title: () => "New leads" },
+  newCustomers: { title: () => "New customers", extra: [{ l: "Converted", w: "92px", r: (x) => dmy(x.converted) }, { l: "Won", r: (x) => (x.wonValue != null ? money(x.wonValue) : "—"), num: true }] },
+  source: { title: (k, label) => `Leads from ${label || k}` },
+  temp: { title: (k) => `Open leads · ${k === "NONE" ? "not rated" : titleCase(k)}` },
+  quotes: {
+    title: (k) => (k === "pending" ? "Open leads with no quotation yet" : k === "draft" ? "Quotation created, not sent" : "Quotation sent, waiting reply"),
+    extra: [{ l: "Quotation", r: (x) => x.quoteNo || "—" }, { l: "Sent", w: "92px", r: (x) => (x.sent ? dmy(x.sent) : "—") }],
+  },
+  agreements: { title: (k) => (k === "signed" ? "Agreements signed" : "Agreements sent, not signed"), extra: [{ l: "Agreement", r: (x) => x.agreementNo || "—" }] },
+  visits: {
+    title: (k) => `Visits & meetings · ${k}`,
+    extra: [{ l: "Visit", w: "128px", r: (x) => (x.visitAt ? `${dmy(x.visitAt.slice(0, 10))} ${x.visitAt.slice(11)}` : "—") }, { l: "Type", r: (x) => prettyStage(x.visitType) }],
+  },
+};
+
+function SalesLeadList({ query, refreshKey, kind, pickKey, label, onClose }) {
+  const state = useSection("sales-list", `${query}&kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(pickKey)}`, refreshKey);
+  const [q, setQ] = useState("");
+  const meta = LIST_META[kind] || { title: () => "Leads" };
+  const rows = state?.data?.rows || [];
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? rows.filter((x) => [x.customer, x.service, x.plan, x.source, x.salesperson, x.no, x.phone].some((v) => String(v || "").toLowerCase().includes(needle))) : rows;
+  const total = shown.reduce((s, x) => s + (x.amount || 0), 0);
+  const extra = meta.extra || [];
+  const cols = [
+    { l: "Customer", w: "minmax(0, 1.8fr)" }, { l: "Service", w: "minmax(0, 1.5fr)" }, { l: "Plan", w: "minmax(0, .8fr)" },
+    { l: "Source", w: "minmax(0, 1fr)" }, { l: "Salesperson", w: "minmax(0, 1fr)" }, { l: "Stage", w: "minmax(0, .9fr)" },
+    ...extra.map((c) => ({ l: c.l, w: c.w || "minmax(0, .9fr)" })),
+    { l: "Created", w: "92px" }, { l: "Amount", w: "minmax(0, .8fr)" },
+  ];
+  return (
+    <div className="cod-sales-list">
+      <div className="cod-sub-row">
+        <div className="cod-sub" style={{ margin: 0 }}>
+          {meta.title(pickKey, label)} · {state?.data ? n0(shown.length) : "…"}{state?.data && total > 0 ? ` · ${money(total)}` : ""}
+          {rows.length >= 500 && <span className="cod-muted" style={{ fontWeight: 400 }}> · first 500</span>}
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <input className="cod-list-search" type="search" placeholder="Search customer, service, salesperson…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this list" />
+          <button type="button" className="cod-names-more" onClick={onClose}>✕ Back to salespeople</button>
+        </div>
+      </div>
+      {state?.error ? <div className="cod-error">This list could not load. It will retry shortly.</div>
+        : !state?.data ? <div className="cod-skel" style={{ height: 160 }} />
+          : <BwTable empty={needle ? "Nothing matches the search." : "Nothing in this list."} cols={cols} rows={shown} render={(x) => <>
+            <span className="cod-ellip" style={{ fontWeight: 500 }} title={[x.customer, x.no, x.phone].filter(Boolean).join(" · ")}>
+              {x.customer}{x.type === "commercial" ? "" : <span className="cod-muted"> · Res.</span>}
+            </span>
+            <span className="cod-ellip" title={prettyService(x.service)}>{prettyService(x.service) || "—"}</span>
+            <span className="cod-ellip">{prettyStage(x.plan) || "—"}</span>
+            <span className="cod-ellip">{titleCase(x.source)}</span>
+            <span className="cod-ellip" style={{ color: x.salesperson === "Not assigned" ? "var(--muted)" : undefined }}>{x.salesperson}</span>
+            <span className="cod-ellip">
+              {x.temp && TEMP_TONE[x.temp] && <i className="cod-dot" style={{ background: TEMP_TONE[x.temp], marginRight: 6 }} title={titleCase(x.temp)} />}
+              {prettyStage(x.stage) || "—"}
+            </span>
+            {extra.map((c) => <span key={c.l} className={`cod-ellip ${c.num ? "cod-num" : ""}`}>{c.r(x)}</span>)}
+            <span>{dmy(x.created)}</span>
+            <span className="cod-num">{x.amount != null ? money(x.amount) : "—"}</span>
+          </>} />}
+    </div>
+  );
+}
+
+function SalesGlance({ query, refreshKey }) {
+  const [segment, setSegment] = useState("all");
+  const q = segment === "all" ? query : `${query}&segment=${segment}`;
+  const state = useSection("sales-glance", q, refreshKey);
+  // sel: null (salesperson-wise), "behind", "revised", or "kind:key" (a lead list)
+  const [sel, setSel] = useState(null);
+  const [selLabel, setSelLabel] = useState("");
+  const pick = (k, label = "") => { setSel((cur) => (cur === k ? null : k)); setSelLabel(label); };
+  const d = state?.data;
+  let body;
+  if (state?.error) body = <LoadError state={state} />;
+  else if (!d) body = <div className="cod-skel" style={{ height: 300 }} />;
+  else {
+    const t = d.temperature;
+    const open = t.HOT + t.WARM + t.COLD + t.NONE;
+    const isList = sel && sel.includes(":");
+    const [kind, pickKey] = isList ? [sel.slice(0, sel.indexOf(":")), sel.slice(sel.indexOf(":") + 1)] : [null, null];
+    const people = sel === "behind" ? d.salespeople.filter((p) => p.targetState === "behind") : d.salespeople;
+    const srcPick = (s) => `source:${s.other ? "__more" : s.name}`;
+    body = <>
+      <div className="cod-mini cod-kpi5">
+        <KpiBox label="New leads" value={n0(d.newLeads)} sub="this period · click to list" on={sel === "newLeads:"} onClick={() => pick("newLeads:")} />
+        <KpiBox label="New customers" value={n0(d.newCustomers)} color={d.newCustomers ? C.g : undefined} sub={`${money(d.wonValue)} won`} on={sel === "newCustomers:"} onClick={() => pick("newCustomers:")} />
+        <KpiBox label="Existing customers revised" value={n0(d.revised.length)} sub="new quotation for a customer" on={sel === "revised"} onClick={() => pick("revised")} />
+        <KpiBox label="Visits / meetings missed" value={n0(d.visits.missed)} color={d.visits.missed ? C.r : C.g} sub="this period" on={sel === "visits:missed"} onClick={() => pick("visits:missed")} />
+        <KpiBox label="Target not reached" value={n0(d.behind)} color={d.behind ? C.r : C.g} sub={`salespeople · ${ymText(d.month)}`} on={sel === "behind"} onClick={() => pick("behind")} />
+      </div>
+      <div className="cod-donuts" style={{ marginTop: 14 }}>
+        <Donut title="Lead source · this period" center={n0(d.newLeads)} centerLabel="new leads" picked={sel} empty="No leads"
+          onPick={(k) => pick(k, (d.sources.find((s) => srcPick(s) === k) || {}).name)}
+          parts={d.sources.map((s, i) => ({ key: s.name, label: s.name, n: s.n, color: s.other ? C.n : `var(--src${i + 1})`, pick: srcPick(s) }))} />
+        <Donut title="Open leads · not converted" center={n0(open)} centerLabel="open leads" picked={sel} onPick={pick} empty="No open leads"
+          parts={[
+            { key: "HOT", label: "Hot", n: t.HOT, color: C.r, pick: "temp:HOT" },
+            { key: "WARM", label: "Warm", n: t.WARM, color: C.a, pick: "temp:WARM" },
+            { key: "COLD", label: "Cold", n: t.COLD, color: "var(--cat1)", pick: "temp:COLD" },
+            { key: "NONE", label: "Not rated", n: t.NONE, color: C.n, pick: "temp:NONE" },
+          ]} />
+        <Donut title="Quotations · open leads" center={n0(d.quotes.pending)} centerLabel="no quotation yet" picked={sel} onPick={pick} empty="No open leads"
+          parts={[
+            { key: "sent", label: "Sent, waiting reply", n: d.quotes.sent, color: C.g, pick: "quotes:sent" },
+            { key: "draft", label: "Created, not sent", n: d.quotes.draft, color: C.a, pick: "quotes:draft" },
+            { key: "pending", label: "Pending (none yet)", n: d.quotes.pending, color: C.r, pick: "quotes:pending" },
+          ]} />
+        <Donut title="Agreements · open leads" center={n0(d.agreements.waiting)} centerLabel="waiting signature" picked={sel} onPick={pick} empty="No agreements"
+          parts={[
+            { key: "signed", label: "Signed", n: d.agreements.signed, color: C.g, pick: "agreements:signed" },
+            { key: "waiting", label: "Sent, not signed", n: d.agreements.waiting, color: C.a, pick: "agreements:waiting" },
+          ]} />
+        <Donut title="Visits & meetings · this period" center={n0(d.visits.missed)} centerLabel="missed" picked={sel} onPick={pick} empty="None scheduled"
+          parts={[
+            { key: "done", label: "Done", n: d.visits.done, color: C.g, pick: "visits:done" },
+            { key: "upcoming", label: "Upcoming", n: d.visits.upcoming, color: "var(--cat1)", pick: "visits:upcoming" },
+            { key: "missed", label: "Missed", n: d.visits.missed, color: C.r, pick: "visits:missed" },
+          ]} />
+      </div>
+
+      {d.funnel && (
+        <div className="cod-tab-grid" style={{ marginTop: 6 }}>
+          <div>
+            <div className="cod-sub">Lead funnel · this period</div>
+            <SalesFunnel s={d} />
+          </div>
+          <div>
+            <div className="cod-sub">Leads · 6 months</div>
+            <div className="cod-legend"><span><i style={{ background: C.b }} />Created</span><span><i style={{ background: C.g }} />Won</span></div>
+            <PairBars data={d.monthly} a="created" b="won" colorA={C.b} colorB={C.g} height={130} start={0.6} emptyText="No leads in the last 6 months." />
+          </div>
+        </div>
+      )}
+
+      <div className="cod-sub-row" style={{ marginTop: 18 }}>
+        <div className="cod-mini-seg" role="group" aria-label="List">
+          <button type="button" className={!sel || sel === "behind" ? "on" : ""} aria-pressed={!sel || sel === "behind"} onClick={() => setSel(null)}>Salesperson-wise · {n0(d.salespeople.length)}</button>
+          <button type="button" className={sel === "revised" ? "on" : ""} aria-pressed={sel === "revised"} onClick={() => setSel("revised")}>Existing customers revised · {n0(d.revised.length)}</button>
+          {isList && <button type="button" className="on" aria-pressed="true">{(LIST_META[kind] || { title: () => "Leads" }).title(pickKey, selLabel)}</button>}
+        </div>
+        {sel === "behind" && <span className="cod-muted" style={{ fontSize: 12.5 }}>Showing salespeople below target · <button type="button" className="cod-names-more" onClick={() => setSel(null)}>✕ Show all</button></span>}
+      </div>
+
+      {isList ? (
+        <SalesLeadList key={sel} query={q} refreshKey={refreshKey} kind={kind} pickKey={pickKey} label={selLabel} onClose={() => setSel(null)} />
+      ) : sel === "revised" ? (
+        <BwTable empty="No existing customer got a revised quotation in this period."
+          cols={[{ l: "Customer", w: "minmax(0, 2fr)" }, { l: "New quotation" }, { l: "Replaces" }, { l: "Amount" }, { l: "Revised by" }, { l: "Date", w: "90px" }]}
+          rows={d.revised} render={(x) => <>
+            <span className="cod-ellip" style={{ fontWeight: 500 }} title={x.customer}>{x.customer}</span>
+            <span className="cod-ellip">{x.no}</span>
+            <span className="cod-ellip cod-muted">{x.replaces || "—"}</span>
+            <span className="cod-num">{money(x.v)}</span>
+            <span className="cod-ellip">{x.by}</span>
+            <span>{dmy(x.d)}</span>
+          </>} />
+      ) : (
+        <BwTable empty={sel === "behind" ? "Every salesperson with a target is on track." : "No salesperson activity yet."}
+          cols={[{ l: "Salesperson", w: "minmax(0, 1.6fr)" }, { l: "Leads", w: "52px" }, { l: "Conv.", w: "56px" }, { l: "Hot", w: "48px" }, { l: "Warm", w: "52px" }, { l: "Cold", w: "48px" },
+            { l: "Quotes sent / pending" }, { l: "Agreements waiting", w: "minmax(0, .9fr)" }, { l: "Visits missed", w: "minmax(0, .8fr)" }, { l: "Won", w: "48px" },
+            { l: `Target ${ymText(d.month)}` }, { l: "Achieved" }]}
+          rows={people} render={(p) => <>
+            <span className="cod-ellip" style={{ fontWeight: 500, color: p.uid === "none" ? "var(--muted)" : undefined }}>{p.name}</span>
+            <span className="cod-num" style={{ color: p.leads ? "var(--ink)" : "var(--muted)" }}>{n0(p.leads)}</span>
+            <span className="cod-num" style={{ color: p.conv == null ? "var(--muted)" : p.conv >= 18 ? C.g : p.conv >= 10 ? C.a : C.r, fontWeight: 600 }}>{p.conv == null ? "—" : `${p.conv}%`}</span>
+            <span className="cod-num" style={{ color: p.hot ? C.r : "var(--muted)" }}>{n0(p.hot)}</span>
+            <span className="cod-num" style={{ color: p.warm ? C.a : "var(--muted)" }}>{n0(p.warm)}</span>
+            <span className="cod-num" style={{ color: p.cold ? "var(--ink)" : "var(--muted)" }}>{n0(p.cold)}</span>
+            <span className="cod-num">{n0(p.quoteSent)} <span className="cod-muted">/</span> <span style={{ color: p.quotePending ? C.r : "var(--muted)" }}>{n0(p.quotePending)}</span></span>
+            <span className="cod-num" style={{ color: p.agrWaiting ? C.a : "var(--muted)" }}>{n0(p.agrWaiting)}</span>
+            <span className="cod-num" style={{ color: p.visitsMissed ? C.r : "var(--muted)" }}>{n0(p.visitsMissed)}</span>
+            <span className="cod-num" style={{ color: p.won ? C.g : "var(--muted)" }}>{n0(p.won)}</span>
+            <span className="cod-num">{p.target == null ? <span className="cod-muted">not set</span> : money(p.target)}</span>
+            <span className="cod-num" style={{ color: TARGET_TONE[p.targetState] || "var(--ink)", fontWeight: p.targetState ? 600 : 400 }}>
+              {money(p.achieved)}{p.pct != null && ` · ${p.pct}%`}{p.targetState === "behind" ? " ✕" : p.targetState === "reached" ? " ✓" : ""}
+            </span>
+          </>} />
+      )}
+    </>;
+  }
+  return (
+    <section className="cod-panel cod-in-up" style={{ ...delay(0.1), "--acc": META.salesGlance.acc }}>
+      <div className="cod-panel-head">
+        <h2><Ico id="salesGlance" />{META.salesGlance.title}</h2>
+        <SegSwitch value={segment} onChange={(s) => { setSegment(s); }} />
+      </div>
+      {body}
+    </section>
+  );
+}
+
+// Complaints & Feedback tab: one block for three kinds of tickets (switch at
+// the top right). Boxes, donut slices and department rows filter the list at
+// the bottom of the block (no pop-up). Rows come from `complaints-glance`:
+// raised this period, solved this period, or still open from any date.
+const CMP_SOURCES = [
+  ["complaints", "Client app complaints"],
+  ["feedback", "Feedback issues"],
+  ["staff", "Staff tickets"],
+];
+const CMP_WORD = { complaints: "complaints", feedback: "feedback issues", staff: "tickets" };
+const CMP_LATE_DAYS = 2;
+const PRIORITY_ORDER = ["Urgent", "Very High", "High", "Medium", "Normal", "Low"];
+const priRank = (p) => (PRIORITY_ORDER.includes(p) ? PRIORITY_ORDER.indexOf(p) : PRIORITY_ORDER.length);
+const PRIORITY_TONE ={ Urgent: C.r, "Very High": C.r, High: "var(--cat2)", Medium: "var(--cat1)", Normal: "var(--cat1)", Low: C.n };
+const daysText = (v) => (v == null ? "—" : `${v < 10 ? v.toFixed(1) : Math.round(v)} d`);
+const cmpFilters = {
+  raised: { label: "Raised this period", test: (x) => x.createdIn },
+  solved: { label: "Solved this period", test: (x) => x.solvedIn },
+  pending: { label: "Pending now", test: (x) => x.open },
+  late: { label: `Pending over ${CMP_LATE_DAYS} days`, test: (x) => x.open && x.days > CMP_LATE_DAYS },
+};
+const cmpTest = (sel) => {
+  if (!sel) return () => true;
+  if (cmpFilters[sel]) return cmpFilters[sel].test;
+  const [k, ...rest] = sel.split(":");
+  const v = rest.join(":");
+  if (k === "svc") return (x) => x.service === v;
+  if (k === "svcmore") return (x) => !v.split("|").includes(x.service);
+  if (k === "dept") return (x) => x.depts.some((d) => d.name === v);
+  if (k === "pri") return (x) => x.priority === v;
+  return () => true;
+};
+const cmpLabel = (sel) => (cmpFilters[sel] ? cmpFilters[sel].label
+  : sel.startsWith("svcmore:") ? "Other services"
+    : sel.startsWith("svc:") ? `Service · ${sel.slice(4)}`
+      : sel.startsWith("dept:") ? `Department · ${sel.slice(5)}`
+        : sel.startsWith("pri:") ? `Priority · ${sel.slice(4)}` : "");
+
+// The three boxes at the top of the block open these lists (sel "x:<name>").
+const CMP_EXTRA_TITLE = {
+  requests: "Client app service requests · waiting, or raised / handled this period",
+  risk: "Customers at risk · why and since when",
+  calls: "Feedback calls · this period",
+};
+const REQ_STATUS = { NEW: "Waiting", ASSIGNED: "Booked (job created)", REJECTED: "Declined", CANCELLED: "Withdrawn by client" };
+const REQ_TONE = { NEW: C.a, ASSIGNED: C.g, REJECTED: C.r, CANCELLED: C.n };
+const RISK_TONE = { feedback: C.a, service: C.b, payment: C.r };
+const CALL_RESULT = {
+  GOOD: ["✓ Good", C.g], ISSUE: ["✕ Issue raised", C.r], NO_RESPONSE: ["No response", C.n],
+  TO_CALL: ["Call not done", C.a], NOT_ANSWERED: ["Not answered", C.a], WRONG_NUMBER: ["Wrong number", C.r],
+  FORM_SENT: ["Form sent, waiting", C.a], FORM_RECEIVED: ["Form received", C.b],
+};
+// "2026-11-28 16:08" → "28 Nov, 16:08" (year shown when not this year)
+const dmyTime = (s) => (s ? `${dmy(s.slice(0, 10))}, ${s.slice(11, 16)}` : "—");
+
+// Per department: tickets raised, solved, pending, average days to solve and
+// the longest still open. A feedback ticket counts once for each department
+// part, with that part's own days.
+function cmpDepartments(rows) {
+  const m = new Map();
+  rows.forEach((x) => x.depts.forEach((d) => {
+    if (!m.has(d.name)) m.set(d.name, { name: d.name, raised: 0, solved: 0, pending: 0, daySum: 0, longest: 0 });
+    const o = m.get(d.name);
+    if (x.createdIn) o.raised += 1;
+    if (d.open) { o.pending += 1; o.longest = Math.max(o.longest, d.days); } else { o.solved += 1; o.daySum += d.days; }
+  }));
+  return [...m.values()].map((o) => ({ ...o, avg: o.solved ? o.daySum / o.solved : null }))
+    .sort((a, b) => b.pending - a.pending || b.raised - a.raised || a.name.localeCompare(b.name));
+}
+
+function ComplaintsGlance({ query, refreshKey, cus }) {
+  const state = useSection("complaints-glance", query, refreshKey);
+  const [source, setSource] = useState("complaints");
+  const [sel, setSel] = useState(null);
+  const [q, setQ] = useState("");
+  const pick = (k) => setSel((cur) => (cur === k ? null : k));
+  const d = state?.data;
+  let body;
+  if (state?.error) body = <LoadError state={state} />;
+  else if (!d) body = <div className="cod-skel" style={{ height: 300 }} />;
+  else {
+    const rows = d[source] || [];
+    const word = CMP_WORD[source];
+    const raised = rows.filter((x) => x.createdIn).length;
+    const solvedRows = rows.filter((x) => x.solvedIn);
+    const pending = rows.filter((x) => x.open).length;
+    const late = rows.filter(cmpFilters.late.test).length;
+    const avg = solvedRows.length ? solvedRows.reduce((s, x) => s + x.days, 0) / solvedRows.length : null;
+
+    // Service (or, for staff tickets, where it was raised from): top 6, rest grouped.
+    const svcMap = new Map();
+    rows.forEach((x) => svcMap.set(x.service, (svcMap.get(x.service) || 0) + 1));
+    const svcAll = [...svcMap.entries()].sort((a, b) => b[1] - a[1]);
+    const svcTop = svcAll.slice(0, svcAll.length > 6 ? 5 : 6);
+    const svcRest = svcAll.slice(svcTop.length);
+    const svcParts = [
+      ...svcTop.map(([name, n], i) => ({ key: name, label: name, n, color: name === "Not known" ? C.n : `var(--src${i + 1})`, pick: `svc:${name}` })),
+      ...(svcRest.length ? [{ key: "__more", label: `${svcRest.length} more services`, n: svcRest.reduce((s, x) => s + x[1], 0), color: C.n, pick: `svcmore:${svcTop.map((x) => x[0]).join("|")}` }] : []),
+    ];
+    const depts = cmpDepartments(rows);
+    const priMap = new Map();
+    rows.forEach((x) => priMap.set(x.priority, (priMap.get(x.priority) || 0) + 1));
+    const priParts = [...priMap.entries()]
+      .sort((a, b) => priRank(a[0]) - priRank(b[0]))
+      .map(([name, n]) => ({ key: name, label: name, n, color: PRIORITY_TONE[name] || C.n, pick: `pri:${name}` }));
+
+    const needle = q.trim().toLowerCase();
+    const test = cmpTest(sel);
+    const list = rows.filter(test).filter((x) => !needle || [x.no, x.title, x.customer, x.site, x.service, x.raisedBy, ...x.depts.map((t) => t.name)]
+      .some((v) => String(v || "").toLowerCase().includes(needle)));
+    const c = d.calls;
+    const reqs = d.requests || [], risks = d.atRisk || [], callRows = d.callRows || [];
+    const reqWaiting = reqs.filter((x) => x.open).length;
+    const hit = (...vals) => !needle || vals.some((v) => String(v || "").toLowerCase().includes(needle));
+    const extra = sel && sel.startsWith("x:") ? sel.slice(2) : null;
+    const reqList = reqs.filter((x) => hit(x.customer, x.site, x.service, x.requestedBy, x.handledBy));
+    const riskList = risks.filter((x) => hit(x.customer, ...x.reasons.map((t) => t.label)));
+    const callList = callRows.filter((x) => hit(x.customer, x.site, x.collector, x.result));
+    const extraCount = extra === "requests" ? reqList.length : extra === "risk" ? riskList.length : callList.length;
+
+    body = <>
+      <div className="cod-mini three" style={{ marginBottom: 12 }}>
+        <KpiBox label="Customer satisfaction" value={pctText(cus?.satisfactionPct)} color={C[band(cus?.satisfactionPct, 80, 60)]}
+          sub={`${n0(callRows.length)} feedback calls this period · click to list`} on={sel === "x:calls"} onClick={() => pick("x:calls")} />
+        <KpiBox label="Client requests waiting" value={n0(reqWaiting)} color={reqWaiting ? C.a : C.g}
+          sub="service requests from the client app · click to list" on={sel === "x:requests"} onClick={() => pick("x:requests")} />
+        <KpiBox label="Customers at risk" value={n0(risks.length)} color={risks.length ? C.r : C.g}
+          sub="2+ of: open feedback issue, overdue service, unpaid 90+ days" on={sel === "x:risk"} onClick={() => pick("x:risk")} />
+      </div>
+      <div className="cod-mini cod-kpi5">
+        <KpiBox label={`${titleCase(word)} raised`} value={n0(raised)} sub="this period · click to list" on={sel === "raised"} onClick={() => pick("raised")} />
+        <KpiBox label="Solved" value={n0(solvedRows.length)} color={solvedRows.length ? C.g : undefined} sub="this period" on={sel === "solved"} onClick={() => pick("solved")} />
+        <KpiBox label="Pending now" value={n0(pending)} color={pending ? C.a : C.g} sub="still open, any date" on={sel === "pending"} onClick={() => pick("pending")} />
+        <KpiBox label={`Pending over ${CMP_LATE_DAYS} days`} value={n0(late)} color={late ? C.r : C.g} sub="oldest first in the list" on={sel === "late"} onClick={() => pick("late")} />
+        <KpiBox label="Avg. time to solve" value={avg == null ? "—" : daysText(avg)} sub={avg == null ? "nothing solved this period" : `${n0(solvedRows.length)} solved this period`} />
+      </div>
+
+      <div className="cod-donuts" style={{ marginTop: 14 }}>
+        <Donut title={`Solved vs pending · ${word}`} center={n0(pending)} centerLabel="pending now" picked={sel} onPick={pick} empty={`No ${word}`}
+          parts={[
+            { key: "solved", label: "Solved this period", n: solvedRows.length, color: C.g, pick: "solved" },
+            { key: "pending", label: `Pending, up to ${CMP_LATE_DAYS} days`, n: pending - late, color: C.a, pick: "pending" },
+            { key: "late", label: `Pending over ${CMP_LATE_DAYS} days`, n: late, color: C.r, pick: "late" },
+          ]} />
+        <Donut title={source === "staff" ? "Raised from" : `${titleCase(word)} by service`} center={n0(rows.length)} centerLabel={word} picked={sel} onPick={pick} empty={`No ${word}`} parts={svcParts} />
+        <Donut title={source === "staff" ? "Raised by department" : `${titleCase(word)} by department`} center={n0(depts.length)} centerLabel="departments" picked={sel} onPick={pick} empty={`No ${word}`}
+          parts={depts.slice(0, 6).map((o, i) => ({ key: o.name, label: o.name, n: o.solved + o.pending, color: `var(--src${i + 1})`, pick: `dept:${o.name}` }))} />
+        <Donut title="Priority" center={n0(rows.length)} centerLabel={word} picked={sel} onPick={pick} empty={`No ${word}`} parts={priParts} />
+        {source === "feedback" && (
+          <Donut title="Feedback calls · this period" center={n0(c.issue)} centerLabel="with an issue" empty="No feedback calls"
+            parts={[
+              { key: "good", label: "Good", n: c.good, color: C.g },
+              { key: "issue", label: "Issue raised", n: c.issue, color: C.r },
+              { key: "nr", label: "No response", n: c.noResponse, color: C.n },
+              { key: "nd", label: "Call not done yet", n: c.notDone, color: C.a },
+            ]} />
+        )}
+      </div>
+
+      <div className="cod-sub" style={{ marginTop: 6 }}>Department-wise · time taken</div>
+      <BwTable empty={`No ${word} yet.`}
+        cols={[{ l: "Department", w: "minmax(0, 1.8fr)" }, { l: "Raised (period)" }, { l: "Solved" }, { l: "Pending now" }, { l: "Avg. days to solve" }, { l: "Longest open" }]}
+        rows={depts} render={(o) => <>
+          <button type="button" className={`cod-linkbtn cod-ellip ${sel === `dept:${o.name}` ? "on" : ""}`} onClick={() => pick(`dept:${o.name}`)} title="Show this department's tickets below">{o.name}</button>
+          <span className="cod-num">{n0(o.raised)}</span>
+          <span className="cod-num" style={{ color: o.solved ? C.g : "var(--muted)" }}>{n0(o.solved)}</span>
+          <span className="cod-num" style={{ color: o.pending ? C.a : "var(--muted)" }}>{n0(o.pending)}</span>
+          <span className="cod-num">{daysText(o.avg)}</span>
+          <span className="cod-num" style={{ color: o.longest > CMP_LATE_DAYS ? C.r : "var(--muted)" }}>{o.pending ? daysText(o.longest) : "—"}</span>
+        </>} />
+
+      <div className="cod-sales-list">
+        <div className="cod-sub-row" style={{ marginTop: 18 }}>
+          <div className="cod-sub" style={{ margin: 0 }}>
+            {extra ? CMP_EXTRA_TITLE[extra] : sel ? cmpLabel(sel) : `All ${word}`} · {n0(extra ? extraCount : list.length)}
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <input className="cod-list-search" type="search" placeholder="Search customer, service, department…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this list" />
+            {sel && <button type="button" className="cod-names-more" onClick={() => setSel(null)}>✕ Show all {word}</button>}
+          </div>
+        </div>
+        {extra === "requests" ? (
+          <BwTable key={sel} empty={needle ? "Nothing matches the search." : "No client requests in this period."}
+            cols={[{ l: "Customer · site", w: "minmax(0, 1.6fr)" }, { l: "Service asked", w: "minmax(0, 1.8fr)" }, { l: "Raised by", w: "minmax(0, 1fr)" },
+              { l: "Raised on", w: "120px" }, { l: "Wanted on", w: "minmax(0, .9fr)" }, { l: "Status", w: "minmax(0, .9fr)" }, { l: "Handled on", w: "120px" },
+              { l: "Handled by", w: "minmax(0, 1fr)" }, { l: "Days", w: "60px" }]}
+            rows={reqList} render={(x) => <>
+              <span className="cod-ellip" style={{ fontWeight: 500 }} title={[x.customer, x.site].filter(Boolean).join(" · ")}>
+                {x.customer}{x.site && <span className="cod-muted"> · {x.site}</span>}
+              </span>
+              <span className="cod-ellip" title={x.service}>{x.service}</span>
+              <span className="cod-ellip">{x.requestedBy}</span>
+              <span>{dmyTime(x.created)}</span>
+              <span className="cod-ellip">{x.preferred ? dmy(x.preferred) : "Any day"}{x.slot ? <span className="cod-muted"> · {titleCase(x.slot)}</span> : ""}</span>
+              <span className="cod-ellip" style={{ color: REQ_TONE[x.status] || "var(--ink)", fontWeight: 600 }} title={x.note || undefined}>{REQ_STATUS[x.status] || titleCase(x.status)}</span>
+              <span className={x.handled ? "" : "cod-muted"}>{x.handled ? dmyTime(x.handled) : "—"}</span>
+              <span className="cod-ellip">{x.handledBy || <span className="cod-muted">—</span>}</span>
+              <span className="cod-num" style={{ color: x.open && x.days > CMP_LATE_DAYS ? C.r : undefined, fontWeight: x.open ? 600 : 400 }}>{daysText(x.days)}</span>
+            </>} />
+        ) : extra === "risk" ? (
+          <BwTable key={sel} empty={needle ? "Nothing matches the search." : "No customer is at risk."}
+            cols={[{ l: "Customer", w: "minmax(0, 1.4fr)" }, { l: "Why at risk · since when", w: "minmax(0, 3fr)" }, { l: "At risk since", w: "110px" }, { l: "Days", w: "60px" }]}
+            rows={riskList} render={(x) => <>
+              <span className="cod-ellip" style={{ fontWeight: 500 }}>{x.customer}</span>
+              <span className="cod-risk-why">
+                {x.reasons.map((t) => (
+                  <span key={t.kind} className="cod-risk-chip" style={{ "--tone": RISK_TONE[t.kind] }}>
+                    <b>{t.label}</b> · {n0(t.n)}{t.v != null ? ` · ${money(t.v)}` : ""} · since {dmy(t.since)}
+                  </span>
+                ))}
+              </span>
+              <span>{x.since ? dmy(x.since) : "—"}</span>
+              <span className="cod-num" style={{ color: C.r, fontWeight: 600 }}>{x.since ? `${n0(daysSince(x.since))} d` : "—"}</span>
+            </>} />
+        ) : extra === "calls" ? (
+          <BwTable key={sel} empty={needle ? "Nothing matches the search." : "No feedback calls this period."}
+            cols={[{ l: "Customer · site", w: "minmax(0, 1.8fr)" }, { l: "Called by", w: "minmax(0, 1fr)" }, { l: "Month", w: "90px" },
+              { l: "Due on", w: "100px" }, { l: "Done on", w: "120px" }, { l: "Result", w: "minmax(0, 1fr)" }]}
+            rows={callList} render={(x) => <>
+              <span className="cod-ellip" style={{ fontWeight: 500 }} title={[x.customer, x.site].filter(Boolean).join(" · ")}>
+                {x.customer}{x.site && <span className="cod-muted"> · {x.site}</span>}
+              </span>
+              <span className="cod-ellip">{x.collector}</span>
+              <span>{ymText(x.month)}</span>
+              <span>{dmy(x.due)}</span>
+              <span className={x.done ? "" : "cod-muted"}>{x.done ? dmyTime(x.done) : "—"}</span>
+              <span style={{ color: CALL_RESULT[x.result || x.status]?.[1] || "var(--muted)", fontWeight: 600 }}>{CALL_RESULT[x.result || x.status]?.[0] || titleCase(x.status)}</span>
+            </>} />
+        ) : <BwTable key={`${source}-${sel}`} empty={needle ? "Nothing matches the search." : `No ${word} in this list.`}
+          cols={[{ l: source === "complaints" ? "Complaint" : "Ticket", w: "minmax(0, 2fr)" }, { l: source === "staff" ? "Raised by" : "Customer · site", w: "minmax(0, 1.5fr)" },
+            { l: source === "staff" ? "From" : "Service", w: "minmax(0, 1.2fr)" }, { l: "Department", w: "minmax(0, 1.3fr)" }, { l: "Priority", w: "84px" },
+            { l: "Status", w: "minmax(0, .9fr)" }, { l: "Raised", w: "92px" }, { l: "Solved", w: "92px" }, { l: "Days", w: "64px" }]}
+          rows={sel === "late" || sel === "pending" ? [...list].sort((a, b) => b.days - a.days) : list}
+          render={(x) => <>
+            <span className="cod-ellip" style={{ fontWeight: 500 }} title={[x.no, x.title].filter(Boolean).join(" · ")}>
+              {x.no && <span className="cod-muted">{x.no} · </span>}{x.title}
+            </span>
+            <span className="cod-ellip" title={[x.customer, x.site].filter(Boolean).join(" · ")}>
+              {x.customer}{x.site && <span className="cod-muted"> · {x.site}</span>}
+            </span>
+            <span className="cod-ellip" style={{ color: x.service === "Not known" ? "var(--muted)" : undefined }}>{x.service}</span>
+            <span className="cod-ellip" title={x.depts.map((t) => `${t.name}: ${t.open ? "pending" : "done"} · ${daysText(t.days)}`).join("\n")}>
+              {x.depts.map((t, i) => <Fragment key={t.name}>{i ? ", " : ""}<span style={{ color: t.open ? undefined : C.g }}>{t.name}{x.depts.length > 1 && !t.open ? " ✓" : ""}</span></Fragment>)}
+            </span>
+            <span><i className="cod-dot" style={{ background: PRIORITY_TONE[x.priority] || C.n, marginRight: 6 }} />{x.priority}</span>
+            <span className="cod-ellip" style={{ color: x.open ? C.a : C.g, fontWeight: 600 }}>{x.open ? x.status : `✓ ${x.status}`}</span>
+            <span>{dmy(x.created.slice(0, 10))}</span>
+            <span className={x.solved ? "" : "cod-muted"}>{x.solved ? dmy(x.solved.slice(0, 10)) : "—"}</span>
+            <span className="cod-num" style={{ color: x.open && x.days > CMP_LATE_DAYS ? C.r : undefined, fontWeight: x.open ? 600 : 400 }}>{daysText(x.days)}</span>
+          </>} />}
+      </div>
+    </>;
+  }
+  return (
+    <section className="cod-panel cod-in-up" style={{ ...delay(0.1), "--acc": META.complaintsGlance.acc }}>
+      <div className="cod-panel-head">
+        <h2><Ico id="complaintsGlance" />{META.complaintsGlance.title}</h2>
+        <div className="cod-seg cod-segswitch" role="group" aria-label="Ticket type">
+          {CMP_SOURCES.map(([k, l]) => (
+            <button key={k} type="button" className={source === k ? "on" : ""} aria-pressed={source === k}
+              onClick={() => { setSource(k); setSel(null); setQ(""); }}>
+              {l}{d ? ` · ${n0((d[k] || []).filter((x) => x.open).length)}` : ""}
+            </button>
+          ))}
+        </div>
       </div>
       {body}
     </section>
@@ -1206,7 +1754,7 @@ function BrigadeWork({ query, refreshKey }) {
   );
 
   let body;
-  if (state?.error) body = <div className="cod-error">This section could not load. Press refresh to try again.</div>;
+  if (state?.error) body = <LoadError state={state} />;
   else if (!d) body = <div className="cod-skel" style={{ height: 260 }} />;
   else {
     const p = d.projects;
@@ -1782,8 +2330,8 @@ const TABS = [
   { id: "brigade", label: "Brigade", icon: "brigade", panels: ["brigadeWork"] },
   { id: "audits", label: "Audits", icon: "audits", panels: ["audits"] },
   { id: "operations", label: "Operations", icon: "operations", panels: ["operations"] },
-  { id: "sales", label: "Sales Growth", icon: "sales", panels: ["sales"] },
-  { id: "customer", label: "Complaints & Feedback", icon: "customer", panels: ["customer"] },
+  { id: "sales", label: "Sales Growth", icon: "sales", panels: ["salesGlance"] },
+  { id: "customer", label: "Complaints & Feedback", icon: "customer", panels: ["complaintsGlance"] },
   { id: "people", label: "People", icon: "people", panels: ["people"] },
   { id: "clients", label: "Customers", icon: "clients", panels: ["clients"] },
 ];
@@ -2109,6 +2657,8 @@ export default function CompanyDashboard() {
             {(TABS.find((t) => t.id === tab)?.panels || []).map((id, i) => (id === "brigadeWork"
               ? <BrigadeWork key={id} query={query} refreshKey={freshKey} />
               : id === "billingGlance" ? <BillingGlance key={id} query={query} refreshKey={freshKey} />
+              : id === "salesGlance" ? <SalesGlance key={id} query={query} refreshKey={freshKey} />
+              : id === "complaintsGlance" ? <ComplaintsGlance key={id} query={query} refreshKey={freshKey} cus={cus} />
                 : panel(id, 0.1 + i * 0.1, "up")))}
           </div>
         )}

@@ -525,6 +525,260 @@ async function sales(r) {
   };
 }
 
+// ---------------------------------------------------------------- SALES AT A GLANCE
+// The Sales Growth tab donuts, the salesperson table and the revised list.
+//   period      new leads, sources, new customers (conversions), revised
+//               quotations and visits/meetings are for the selected period
+//   today       open leads by temperature, quotation and agreement state
+//   targets     the current month: target vs orders won (lead amount of leads
+//               converted this month, by the assigned salesperson)
+//   revised     a quotation created for a lead already converted to a customer;
+//               "revised by" = who created it, "replaces" = the lead's previous one
+//   missed      a visit/meeting still Scheduled/Rescheduled, time passed, no check-in
+// Commercial / Residential switch: leads are 'commercial' or 'consumer'
+// (residential); returns a condition on the lead alias `l`, "1=1" for all.
+function leadSegment(seg) {
+  if (seg === "commercial") return "l.lead_type = 'commercial'";
+  if (seg === "residential") return "COALESCE(l.lead_type,'consumer') <> 'commercial'";
+  return "1 = 1";
+}
+
+async function salesGlance(r, opts = {}) {
+  const OPEN = `NOT ${WON} AND NOT ${LOST}`;
+  const LIVE_Q = "(q.status IS NULL OR q.status <> 'CANCELLED')";
+  const SEG = leadSegment(opts.segment);
+  const month = new Date();
+  const ym = `${month.getFullYear()}-${pad(month.getMonth() + 1)}`;
+  const months = lastMonths(6);
+  const mStart = `${months[0].key}-01`;
+  const [kpi, sources, openLeads, meetings, revised, targets, leadsBy, won, funnel, createdM, wonM] = await Promise.all([
+    one(`SELECT (SELECT COUNT(*) FROM crm_leads l WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ?) leads,
+                (SELECT COUNT(*) FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+                  WHERE ${SEG} AND DATE(c.converted_at) BETWEEN ? AND ?) customers,
+                (SELECT COALESCE(SUM(l.amount),0) FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+                  WHERE ${SEG} AND DATE(c.converted_at) BETWEEN ? AND ?) won_v`, [r.from, r.to, r.from, r.to, r.from, r.to]),
+    // sources are typed in mixed case ("website", "Website"): group ignoring case
+    many(`SELECT MAX(COALESCE(NULLIF(TRIM(l.lead_source),''),'Not set')) src, COUNT(*) n FROM crm_leads l
+           WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ?
+           GROUP BY LOWER(COALESCE(NULLIF(TRIM(l.lead_source),''),'Not set')) ORDER BY n DESC`, [r.from, r.to]),
+    // one row per open lead: owner, temperature, its live quotation / agreement state
+    many(`SELECT l.assigned_sales_employee_id uid, UPPER(COALESCE(l.lead_temperature,'')) temp,
+                 (SELECT MAX(q.sent_at IS NOT NULL) FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q}) q_sent,
+                 (SELECT COUNT(*) FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q}) q_n,
+                 (SELECT MAX(a.status = 'SIGNED') FROM crm_lead_agreements a WHERE a.lead_id = l.id AND a.status <> 'CANCELLED') a_signed,
+                 (SELECT COUNT(*) FROM crm_lead_agreements a WHERE a.lead_id = l.id AND a.status <> 'CANCELLED') a_n
+            FROM crm_leads l WHERE ${OPEN} AND ${SEG}`),
+    many(`SELECT m.sales_employee_id uid,
+                 SUM(m.status = 'COMPLETED' OR m.check_in_at IS NOT NULL) done,
+                 SUM(m.status IN ('SCHEDULED','RESCHEDULED') AND m.check_in_at IS NULL AND m.scheduled_at >= NOW()) upcoming,
+                 SUM(m.status IN ('SCHEDULED','RESCHEDULED') AND m.check_in_at IS NULL AND m.scheduled_at < NOW()) missed
+            FROM crm_lead_meetings m JOIN crm_leads l ON l.id = m.lead_id
+           WHERE m.status <> 'CANCELLED' AND ${SEG} AND DATE(m.scheduled_at) BETWEEN ? AND ?
+           GROUP BY m.sales_employee_id`, [r.from, r.to]),
+    many(`SELECT q.quotation_number no, q.total_amount v, DATE_FORMAT(q.created_at,'%Y-%m-%d') d, u.name by_user,
+                 COALESCE(NULLIF(TRIM(co.display_name),''), TRIM(co.name), NULLIF(TRIM(l.company_name),''), l.customer_name) customer,
+                 (SELECT q2.quotation_number FROM crm_lead_quotations q2 WHERE q2.lead_id = q.lead_id AND q2.created_at < q.created_at
+                   ORDER BY q2.created_at DESC LIMIT 1) replaces
+            FROM crm_lead_quotations q
+            JOIN crm_leads l ON l.id = q.lead_id
+            JOIN crm_lead_conversions c ON c.lead_id = q.lead_id AND c.converted_at < q.created_at
+            LEFT JOIN companies co ON co.id = c.company_id
+            LEFT JOIN users u ON u.id = q.created_by
+           WHERE ${SEG} AND DATE(q.created_at) BETWEEN ? AND ?
+           ORDER BY q.created_at DESC LIMIT 200`, [r.from, r.to]),
+    many(`SELECT user_id uid, target_amount v FROM crm_sales_targets WHERE month = ?`, [ym]),
+    many(`SELECT l.assigned_sales_employee_id uid, COUNT(*) n FROM crm_leads l
+           WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ? GROUP BY l.assigned_sales_employee_id`, [r.from, r.to]),
+    // won in the period follows the switch; the month's achieved value against
+    // the target is always all leads (a target is set per person, not per type)
+    many(`SELECT l.assigned_sales_employee_id uid,
+                 SUM(${SEG} AND DATE(c.converted_at) BETWEEN ? AND ?) won_n,
+                 COALESCE(SUM(CASE WHEN DATE_FORMAT(c.converted_at,'%Y-%m') = ? THEN l.amount END),0) month_v
+            FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+           WHERE DATE(c.converted_at) BETWEEN ? AND ? OR DATE_FORMAT(c.converted_at,'%Y-%m') = ?
+           GROUP BY l.assigned_sales_employee_id`, [r.from, r.to, ym, r.from, r.to, ym]),
+    one(`SELECT COUNT(*) total,
+                SUM(COALESCE(l.pipeline_stage,'NEW') <> 'NEW' OR COALESCE(l.lead_status,'new') <> 'new') progressed,
+                SUM(l.pipeline_stage IN ('QUOTATION_SENT','WON')
+                    OR EXISTS (SELECT 1 FROM crm_lead_quotations q WHERE q.lead_id = l.id AND q.status <> 'CANCELLED')) quoted,
+                SUM(${WON}) won
+           FROM crm_leads l WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ?`, [r.from, r.to]),
+    many(`SELECT DATE_FORMAT(l.created_at,'%Y-%m') k, COUNT(*) n FROM crm_leads l WHERE ${SEG} AND l.created_at >= ? GROUP BY k`, [mStart]),
+    many(`SELECT DATE_FORMAT(c.converted_at,'%Y-%m') k, COUNT(*) n FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+           WHERE ${SEG} AND c.converted_at >= ? GROUP BY k`, [mStart]),
+  ]);
+  const cmM = new Map(createdM.map((x) => [x.k, num(x.n)]));
+  const wmM = new Map(wonM.map((x) => [x.k, num(x.n)]));
+
+  const people = new Map();
+  const person = (uid) => {
+    const k = uid == null ? "none" : String(uid);
+    if (!people.has(k)) people.set(k, { uid: k, leads: 0, hot: 0, warm: 0, cold: 0, quoteSent: 0, quotePending: 0, agrWaiting: 0, agrSigned: 0, visitsDone: 0, visitsMissed: 0, won: 0, target: null, achieved: 0 });
+    return people.get(k);
+  };
+
+  const temp = { HOT: 0, WARM: 0, COLD: 0, NONE: 0 };
+  const quotes = { sent: 0, draft: 0, pending: 0 };
+  const agreements = { waiting: 0, signed: 0 };
+  for (const l of openLeads) {
+    const p = person(l.uid);
+    const t = ["HOT", "WARM", "COLD"].includes(l.temp) ? l.temp : "NONE";
+    temp[t] += 1;
+    if (t !== "NONE") p[t.toLowerCase()] += 1;
+    if (!num(l.q_n)) { quotes.pending += 1; p.quotePending += 1; } else if (num(l.q_sent)) { quotes.sent += 1; p.quoteSent += 1; } else quotes.draft += 1;
+    if (num(l.a_n)) { if (num(l.a_signed)) { agreements.signed += 1; p.agrSigned += 1; } else { agreements.waiting += 1; p.agrWaiting += 1; } }
+  }
+  const visits = { done: 0, upcoming: 0, missed: 0 };
+  for (const m of meetings) {
+    const p = person(m.uid);
+    visits.done += num(m.done); visits.upcoming += num(m.upcoming); visits.missed += num(m.missed);
+    p.visitsDone += num(m.done); p.visitsMissed += num(m.missed);
+  }
+  for (const t of targets) person(t.uid).target = num(t.v);
+  for (const x of leadsBy) person(x.uid).leads = num(x.n);
+  for (const w of won) { const p = person(w.uid); p.won += num(w.won_n); p.achieved += num(w.month_v); }
+
+  // names; a row only for real salespeople with something to show
+  const ids = [...people.keys()].filter((k) => k !== "none");
+  const names = ids.length ? await many(`SELECT id, name FROM users WHERE id IN (?)`, [ids]) : [];
+  const nm = new Map(names.map((x) => [String(x.id), x.name]));
+  const today = new Date();
+  const daysIn = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  const pace = today.getDate() / daysIn; // share of the month gone
+  const salespeople = [...people.values()]
+    .map((p) => {
+      const pct = p.target ? Math.round((p.achieved / p.target) * 100) : null;
+      // behind = below the share of the target the month so far calls for
+      const targetState = p.target == null ? null : p.achieved >= p.target ? "reached" : p.achieved >= p.target * pace ? "on pace" : "behind";
+      const conv = p.leads ? Math.round((p.won / p.leads) * 100) : null;
+      return { ...p, name: p.uid === "none" ? "Not assigned" : nm.get(p.uid) || `User ${p.uid}`, pct, targetState, conv };
+    })
+    .filter((p) => p.leads || p.hot || p.warm || p.cold || p.quoteSent || p.quotePending || p.agrWaiting || p.agrSigned || p.visitsDone || p.visitsMissed || p.won || p.target != null)
+    .sort((a, b) => (a.uid === "none") - (b.uid === "none") || (b.targetState === "behind") - (a.targetState === "behind")
+      || b.visitsMissed - a.visitsMissed || b.hot - a.hot || a.name.localeCompare(b.name));
+
+  // sources: top 6, the rest as "Other"
+  const label = (s) => String(s).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  const top = sources.slice(0, 6).map((s) => ({ name: label(s.src), n: num(s.n) }));
+  const rest = sources.slice(6);
+  const restN = rest.reduce((s, x) => s + num(x.n), 0);
+
+  return {
+    month: ym,
+    segment: opts.segment || "all",
+    newLeads: num(kpi.leads), newCustomers: num(kpi.customers), wonValue: num(kpi.won_v),
+    funnel: [
+      { name: "New", v: num(funnel.total) },
+      { name: "Contacted", v: num(funnel.progressed) },
+      { name: "Quotation sent", v: num(funnel.quoted) },
+      { name: "Won", v: num(funnel.won) },
+    ],
+    monthly: months.map((m) => ({ label: m.label, created: cmM.get(m.key) || 0, won: wmM.get(m.key) || 0 })),
+    sources: restN ? [...top, { name: `${rest.length} more source${rest.length === 1 ? "" : "s"}`, n: restN, other: true }] : top,
+    temperature: temp, quotes, agreements, visits,
+    revised: revised.map((x) => ({ customer: x.customer || "—", no: x.no, replaces: x.replaces || null, v: num(x.v), by: x.by_user || "—", d: x.d })),
+    salespeople,
+    behind: salespeople.filter((p) => p.targetState === "behind").length,
+  };
+}
+
+// ---------------------------------------------------------------- SALES LIST
+// The rows behind one box or donut slice of "Sales at a glance", shown in the
+// block's list area. opts.kind / opts.key pick the list; the same period and
+// Commercial / Residential switch as the block. At most 500 rows.
+//   newLeads            leads created in the period
+//   newCustomers        leads converted in the period
+//   source:<name>       leads of that source in the period ("__more" = all but the top 6)
+//   temp:<HOT|WARM|COLD|NONE>      open leads at that temperature
+//   quotes:<sent|draft|pending>    open leads by quotation state
+//   agreements:<signed|waiting>    open leads by agreement state
+//   visits:<done|upcoming|missed>  visits / meetings in the period
+async function salesList(r, opts = {}) {
+  const SEG = leadSegment(opts.segment);
+  const OPEN = `NOT ${WON} AND NOT ${LOST}`;
+  const LIVE_Q = "(q.status IS NULL OR q.status <> 'CANCELLED')";
+  const kind = String(opts.kind || "");
+  const key = String(opts.key || "");
+  const SRC = "COALESCE(NULLIF(TRIM(l.lead_source),''),'Not set')";
+  // every lead row carries the same columns; a list may add its own below
+  const LEAD_COLS = `l.id, l.lead_number no, COALESCE(NULLIF(TRIM(l.company_name),''), l.customer_name) customer, l.phone,
+      COALESCE(NULLIF(TRIM(l.services_requested),''), l.service_name) service, l.plan_type plan, ${SRC} source,
+      u.name salesperson, COALESCE(l.pipeline_stage, UPPER(l.lead_status)) stage, UPPER(COALESCE(l.lead_temperature,'')) temp,
+      l.lead_type type, DATE_FORMAT(l.created_at,'%Y-%m-%d') created,
+      COALESCE((SELECT q.total_amount FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q}
+                ORDER BY q.created_at DESC LIMIT 1), l.amount) amount`;
+  const FROM_L = "FROM crm_leads l LEFT JOIN users u ON u.id = l.assigned_sales_employee_id";
+  let rows = [];
+  if (kind === "newLeads") {
+    rows = await many(`SELECT ${LEAD_COLS} ${FROM_L} WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ? ORDER BY l.created_at DESC LIMIT 500`, [r.from, r.to]);
+  } else if (kind === "newCustomers") {
+    rows = await many(`SELECT ${LEAD_COLS}, DATE_FORMAT(c.converted_at,'%Y-%m-%d') converted, l.amount won_v
+        ${FROM_L} JOIN crm_lead_conversions c ON c.lead_id = l.id
+        WHERE ${SEG} AND DATE(c.converted_at) BETWEEN ? AND ? ORDER BY c.converted_at DESC LIMIT 500`, [r.from, r.to]);
+  } else if (kind === "source") {
+    if (key === "__more") {
+      const top = await many(`SELECT LOWER(${SRC}) s FROM crm_leads l WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ?
+          GROUP BY s ORDER BY COUNT(*) DESC LIMIT 6`, [r.from, r.to]);
+      const names = top.map((t) => t.s);
+      rows = await many(`SELECT ${LEAD_COLS} ${FROM_L} WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ?
+          ${names.length ? "AND LOWER(" + SRC + ") NOT IN (?)" : ""} ORDER BY l.created_at DESC LIMIT 500`, names.length ? [r.from, r.to, names] : [r.from, r.to]);
+    } else {
+      rows = await many(`SELECT ${LEAD_COLS} ${FROM_L} WHERE ${SEG} AND DATE(l.created_at) BETWEEN ? AND ? AND LOWER(${SRC}) = LOWER(?)
+          ORDER BY l.created_at DESC LIMIT 500`, [r.from, r.to, key]);
+    }
+  } else if (kind === "temp") {
+    const cond = ["HOT", "WARM", "COLD"].includes(key) ? "UPPER(COALESCE(l.lead_temperature,'')) = ?" : "UPPER(COALESCE(l.lead_temperature,'')) NOT IN ('HOT','WARM','COLD')";
+    rows = await many(`SELECT ${LEAD_COLS} ${FROM_L} WHERE ${OPEN} AND ${SEG} AND ${cond} ORDER BY l.created_at DESC LIMIT 500`,
+      ["HOT", "WARM", "COLD"].includes(key) ? [key] : []);
+  } else if (kind === "quotes") {
+    const HAS = `EXISTS (SELECT 1 FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q})`;
+    const SENT = `EXISTS (SELECT 1 FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q} AND q.sent_at IS NOT NULL)`;
+    const cond = key === "pending" ? `NOT ${HAS}` : key === "draft" ? `${HAS} AND NOT ${SENT}` : SENT;
+    rows = await many(`SELECT ${LEAD_COLS},
+          (SELECT q.quotation_number FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q} ORDER BY q.created_at DESC LIMIT 1) quote_no,
+          (SELECT DATE_FORMAT(MAX(q.sent_at),'%Y-%m-%d') FROM crm_lead_quotations q WHERE q.lead_id = l.id AND ${LIVE_Q}) sent
+        ${FROM_L} WHERE ${OPEN} AND ${SEG} AND ${cond}
+        ORDER BY ${key === "pending" ? "l.created_at ASC" : "l.created_at DESC"} LIMIT 500`);
+  } else if (kind === "agreements") {
+    const cond = key === "signed"
+      ? "EXISTS (SELECT 1 FROM crm_lead_agreements a WHERE a.lead_id = l.id AND a.status = 'SIGNED')"
+      : "EXISTS (SELECT 1 FROM crm_lead_agreements a WHERE a.lead_id = l.id AND a.status NOT IN ('SIGNED','CANCELLED')) AND NOT EXISTS (SELECT 1 FROM crm_lead_agreements a WHERE a.lead_id = l.id AND a.status = 'SIGNED')";
+    rows = await many(`SELECT ${LEAD_COLS},
+          (SELECT a.agreement_number FROM crm_lead_agreements a WHERE a.lead_id = l.id AND a.status <> 'CANCELLED' ORDER BY a.created_at DESC LIMIT 1) agreement_no
+        ${FROM_L} WHERE ${OPEN} AND ${SEG} AND ${cond} ORDER BY l.created_at DESC LIMIT 500`);
+  } else if (kind === "visits") {
+    const cond = key === "done" ? "(m.status = 'COMPLETED' OR m.check_in_at IS NOT NULL)"
+      : key === "upcoming" ? "m.status IN ('SCHEDULED','RESCHEDULED') AND m.check_in_at IS NULL AND m.scheduled_at >= NOW()"
+        : "m.status IN ('SCHEDULED','RESCHEDULED') AND m.check_in_at IS NULL AND m.scheduled_at < NOW()";
+    rows = await many(`SELECT ${LEAD_COLS.replace("u.name salesperson", "mu.name salesperson")},
+          DATE_FORMAT(m.scheduled_at,'%Y-%m-%d %H:%i') visit_at, m.meeting_type visit_type, m.status visit_status
+        FROM crm_lead_meetings m JOIN crm_leads l ON l.id = m.lead_id
+        LEFT JOIN users u ON u.id = l.assigned_sales_employee_id LEFT JOIN users mu ON mu.id = m.sales_employee_id
+        WHERE m.status <> 'CANCELLED' AND ${SEG} AND DATE(m.scheduled_at) BETWEEN ? AND ? AND ${cond}
+        ORDER BY m.scheduled_at DESC LIMIT 500`, [r.from, r.to]);
+  } else {
+    return { kind, key, rows: [], error: "Unknown list" };
+  }
+  // Newer leads keep the requested services as ids of the quotation service
+  // master (crm_quote_services); older ones as codes or a name. Show names.
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const svcIds = [...new Set(rows.flatMap((x) => String(x.service || "").split(",").map((s) => s.trim()).filter((s) => UUID.test(s))))];
+  const svcNames = svcIds.length ? new Map((await many(`SELECT id, name FROM crm_quote_services WHERE id IN (?)`, [svcIds])).map((s) => [s.id, s.name])) : new Map();
+  const serviceText = (s) => String(s || "").split(",").map((t) => t.trim()).filter(Boolean)
+    .map((t) => (UUID.test(t) ? svcNames.get(t) || "Service removed" : t)).join(", ");
+  return {
+    kind, key,
+    rows: rows.map((x) => ({
+      id: x.id, no: x.no || null, customer: x.customer || "—", phone: x.phone || null, service: serviceText(x.service), plan: x.plan || "",
+      source: x.source, salesperson: x.salesperson || "Not assigned", stage: x.stage || "", temp: x.temp || "", type: x.type || "",
+      created: x.created, amount: x.amount == null ? null : num(x.amount),
+      converted: x.converted || null, wonValue: x.won_v == null ? null : num(x.won_v),
+      quoteNo: x.quote_no || null, sent: x.sent || null, agreementNo: x.agreement_no || null,
+      visitAt: x.visit_at || null, visitType: x.visit_type || null, visitStatus: x.visit_status || null,
+    })),
+  };
+}
+
 // ---------------------------------------------------------------- CUSTOMER
 // Complaints = client job tickets (complaint desk) + feedback tickets still
 // waiting for action.
@@ -584,6 +838,208 @@ async function customer(r) {
     negative: negative.map((n) => ({ company: n.company || "Unknown customer", issue: n.issue_summary, status: n.status })),
     requestsWaiting: num(requests.n),
     atRisk: num(atRisk.n),
+  };
+}
+
+// ---------------------------------------------------------- COMPLAINTS GLANCE
+// Complaints & Feedback tab: three kinds of tickets, sent as rows so the page
+// can count, chart and list them the same way:
+//   complaints  client app complaints (job_tickets, raised from the client app)
+//   feedback    feedback issue tickets (feedback_tickets; each department part
+//               has its own done time)
+//   staff       tickets staff raise from inside the app (helpdesk_tickets),
+//               by the raiser's department
+// Rows = raised this period, solved this period, or still open (any date).
+// Days = hours from raised to solved (or to now while open) / 24. A client
+// complaint has no "solved at" column: the last update of a RESOLVED / CLOSED
+// complaint stands in for it.
+const STAFF_DEPT = [
+  [/brigade/, "Brigade Team"], [/feedback|quality/, "Feedback & Quality"], [/collection/, "Collection Team"],
+  [/account/, "Accounts Team"], [/tender/, "Tender Team"], [/sales|telecall|lead|commercial|marketing/, "Sales Team"],
+  [/tech|supervisor|operation|service/, "Operations Team"], [/admin|director|assistant/, "Admin"],
+];
+const roleDept = (role) => {
+  const r = String(role || "").toLowerCase();
+  const hit = STAFF_DEPT.find(([re]) => re.test(r));
+  return hit ? hit[1] : (r ? r.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()) : "Unknown");
+};
+const prettyCode = (s) => String(s || "").replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase());
+
+async function complaintsGlance(r) {
+  const days = (h) => Math.round((num(h) / 24) * 10) / 10;
+  const inRange = (d) => !!d && d.slice(0, 10) >= r.from && d.slice(0, 10) <= r.to;
+  const DT = "%Y-%m-%d %H:%i";
+  const [cmp, fb, fbParts, fbDepts, staff, fbCalls] = await Promise.all([
+    many(`SELECT t.id, t.subject, t.status, t.priority, t.category, c.name customer, s.name site, u.name raised_by,
+                 DATE_FORMAT(t.created_at, '${DT}') created,
+                 IF(t.status IN ('RESOLVED','CLOSED'), DATE_FORMAT(t.updated_at, '${DT}'), NULL) solved,
+                 TIMESTAMPDIFF(HOUR, t.created_at, IF(t.status IN ('RESOLVED','CLOSED'), t.updated_at, NOW())) hours,
+                 COALESCE(
+                   (SELECT GROUP_CONCAT(DISTINCT j.service_type) FROM job_ticket_links l JOIN jobs j ON j.id = l.job_id WHERE l.ticket_id = t.id),
+                   (SELECT j.service_type FROM jobs j WHERE j.company_id = t.site_id AND j.created_at <= t.created_at
+                     ORDER BY j.created_at DESC LIMIT 1)) service
+            FROM job_tickets t
+            LEFT JOIN sites s ON s.id = t.site_id
+            LEFT JOIN companies c ON c.id = s.company_id
+            LEFT JOIN users u ON u.id = t.created_by_user_id
+           WHERE DATE(t.created_at) BETWEEN ? AND ?
+              OR t.status NOT IN ('RESOLVED','CLOSED')
+              OR DATE(t.updated_at) BETWEEN ? AND ?
+           ORDER BY t.created_at DESC LIMIT 1000`, [r.from, r.to, r.from, r.to]),
+    many(`SELECT t.id, t.ticket_number no, t.issue_summary, t.status, t.priority, t.service_label service,
+                 c.name customer, s.name site, u.name raised_by,
+                 DATE_FORMAT(t.created_at, '${DT}') created, DATE_FORMAT(t.closed_at, '${DT}') solved,
+                 TIMESTAMPDIFF(HOUR, t.created_at, COALESCE(t.closed_at, NOW())) hours
+            FROM feedback_tickets t
+            LEFT JOIN companies c ON c.id = t.company_id
+            LEFT JOIN sites s ON s.id = t.site_id
+            LEFT JOIN users u ON u.id = t.raised_by
+           WHERE DATE(t.created_at) BETWEEN ? AND ?
+              OR t.status = 'ACTION_PENDING'
+              OR DATE(t.closed_at) BETWEEN ? AND ?
+           ORDER BY t.created_at DESC LIMIT 1000`, [r.from, r.to, r.from, r.to]),
+    many(`SELECT p.ticket_id, p.kind, p.status, DATE_FORMAT(p.done_at, '${DT}') done,
+                 TIMESTAMPDIFF(HOUR, t.created_at, COALESCE(p.done_at, NOW())) hours
+            FROM feedback_ticket_parts p JOIN feedback_tickets t ON t.id = p.ticket_id
+           WHERE DATE(t.created_at) BETWEEN ? AND ? OR t.status = 'ACTION_PENDING' OR DATE(t.closed_at) BETWEEN ? AND ?`,
+      [r.from, r.to, r.from, r.to]),
+    many(`SELECT d.kind, ou.name FROM feedback_departments d JOIN org_units ou ON ou.id = d.org_unit_id`),
+    many(`SELECT h.id, h.ticket_no no, h.subject, h.status, h.priority, h.raised_by_role, h.source, u.name raised_by,
+                 (SELECT ou.name FROM user_org_units m JOIN org_units ou ON ou.id = m.org_unit_id
+                   WHERE m.user_id = h.raised_by ORDER BY m.is_primary DESC LIMIT 1) dept,
+                 DATE_FORMAT(h.created_at, '${DT}') created,
+                 IF(h.status IN ('RESOLVED','CLOSED'), DATE_FORMAT(COALESCE(h.resolved_at, h.closed_at, h.updated_at), '${DT}'), NULL) solved,
+                 TIMESTAMPDIFF(HOUR, h.created_at, IF(h.status IN ('RESOLVED','CLOSED'), COALESCE(h.resolved_at, h.closed_at, h.updated_at), NOW())) hours
+            FROM helpdesk_tickets h LEFT JOIN users u ON u.id = h.raised_by
+           WHERE DATE(h.created_at) BETWEEN ? AND ?
+              OR h.status NOT IN ('RESOLVED','CLOSED')
+              OR DATE(COALESCE(h.resolved_at, h.closed_at, h.updated_at)) BETWEEN ? AND ?
+           ORDER BY h.created_at DESC LIMIT 1000`, [r.from, r.to, r.from, r.to]),
+    one(`SELECT SUM(result = 'GOOD') good, SUM(result = 'ISSUE') issue, SUM(result = 'NO_RESPONSE') noResponse,
+                SUM(status <> 'DONE') notDone, COUNT(*) total
+           FROM feedback_requests WHERE period_month BETWEEN DATE_FORMAT(?, '%Y-%m-01') AND ?`, [r.from, r.to]),
+  ]);
+
+  const base = (x, open) => ({
+    customer: x.customer || "—", site: x.site || "", raisedBy: x.raised_by || "—",
+    priority: prettyCode(x.priority) || "—", status: prettyCode(x.status),
+    created: x.created, solved: x.solved || null, open, days: days(x.hours),
+    createdIn: inRange(x.created), solvedIn: !open && inRange(x.solved),
+  });
+  const CAT = { SERVICE: "Service", ACCOUNTS: "Accounts" };
+
+  const complaints = cmp.map((x) => {
+    const open = !["RESOLVED", "CLOSED"].includes(x.status);
+    const row = base(x, open);
+    const cats = String(x.category || "").split(",").map((s) => s.trim()).filter(Boolean);
+    return {
+      ...row, id: x.id, no: null, title: x.subject, service: x.service ? prettyCode(x.service) : "Not known",
+      depts: (cats.length ? cats : ["NONE"]).map((k) => ({ name: CAT[k] || (k === "NONE" ? "Not set" : prettyCode(k)), open, days: row.days })),
+    };
+  });
+
+  const deptName = new Map(fbDepts.map((d) => [d.kind, d.name]));
+  const partsOf = new Map();
+  fbParts.forEach((p) => {
+    if (!partsOf.has(p.ticket_id)) partsOf.set(p.ticket_id, []);
+    partsOf.get(p.ticket_id).push({ name: deptName.get(p.kind) || prettyCode(p.kind), open: p.status !== "DONE", days: days(p.hours) });
+  });
+  const feedback = fb.map((x) => {
+    const open = x.status === "ACTION_PENDING";
+    const row = base(x, open);
+    return {
+      ...row, id: x.id, no: x.no, title: x.issue_summary || "Feedback issue", service: x.service || "Not known",
+      depts: partsOf.get(x.id) || [{ name: "Not set", open, days: row.days }],
+    };
+  });
+
+  const staffRows = staff.map((x) => {
+    const open = !["RESOLVED", "CLOSED"].includes(x.status);
+    const row = base(x, open);
+    const dept = x.dept || roleDept(x.raised_by_role);
+    return {
+      ...row, id: x.id, no: `#${x.no}`, title: x.subject, service: x.source === "APP" ? "Mobile app" : "Web app",
+      customer: x.raised_by || "—", depts: [{ name: dept, open, days: row.days }],
+    };
+  });
+
+  // The three boxes at the top open these lists:
+  //   requests  client app service requests: waiting now, or raised / handled this period
+  //   atRisk    customers with 2+ of: open feedback issue, overdue service, unpaid 90+ days
+  //   callRows  this period's feedback calls
+  const [reqRows, riskFb, riskSvc, riskPay, callRows] = await Promise.all([
+    many(`SELECT q.id, q.status, q.service_type, q.sub_services, DATE_FORMAT(q.preferred_date, '%Y-%m-%d') preferred, q.preferred_slot, q.staff_note,
+                 c.name customer, s.name site, rq.name requested_by, hu.name handled_by,
+                 DATE_FORMAT(q.created_at, '${DT}') created, DATE_FORMAT(q.handled_at, '${DT}') handled,
+                 TIMESTAMPDIFF(HOUR, q.created_at, COALESCE(q.handled_at, NOW())) hours
+            FROM client_service_requests q
+            LEFT JOIN companies c ON c.id = q.company_id
+            LEFT JOIN sites s ON s.id = q.site_id
+            LEFT JOIN users rq ON rq.id = q.requested_by
+            LEFT JOIN users hu ON hu.id = q.handled_by
+           WHERE q.status = 'NEW' OR DATE(q.created_at) BETWEEN ? AND ? OR DATE(q.handled_at) BETWEEN ? AND ?
+           ORDER BY q.status = 'NEW' DESC, q.created_at DESC LIMIT 500`, [r.from, r.to, r.from, r.to]),
+    many(`SELECT f.company_id cid, DATE_FORMAT(MIN(f.created_at), '%Y-%m-%d') since, COUNT(*) n
+            FROM feedback_tickets f WHERE f.status = 'ACTION_PENDING' GROUP BY f.company_id`),
+    many(`SELECT s.company_id cid, DATE_FORMAT(MIN(j.start_date), '%Y-%m-%d') since, COUNT(*) n
+            FROM jobs j JOIN sites s ON j.company_id = s.id
+           WHERE ${LIVE_JOB} AND j.status NOT IN ('COMPLETED','CANCELED') AND j.start_date < CURDATE()
+           GROUP BY s.company_id`),
+    many(`SELECT i.customer_id cid, DATE_FORMAT(MIN(i.due_date), '%Y-%m-%d') since, COUNT(*) n, SUM(i.pending_amount) v
+            FROM invoices i
+           WHERE i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0 AND DATEDIFF(CURDATE(), i.due_date) > 90
+           GROUP BY i.customer_id`),
+    many(`SELECT fr.id, fr.status, fr.result, c.name customer, s.name site, u.name collector,
+                 DATE_FORMAT(fr.period_month, '%Y-%m') month, DATE_FORMAT(fr.due_date, '%Y-%m-%d') due,
+                 DATE_FORMAT(fr.done_at, '${DT}') done
+            FROM feedback_requests fr
+            LEFT JOIN companies c ON c.id = fr.company_id
+            LEFT JOIN sites s ON s.id = fr.site_id
+            LEFT JOIN users u ON u.id = fr.collector_user_id
+           WHERE fr.period_month BETWEEN DATE_FORMAT(?, '%Y-%m-01') AND ?
+           ORDER BY fr.done_at IS NULL, fr.done_at DESC LIMIT 500`, [r.from, r.to]),
+  ]);
+
+  const subList = (v) => {
+    if (Array.isArray(v)) return v;
+    try { const a = JSON.parse(v); return Array.isArray(a) ? a : []; } catch { return []; }
+  };
+  const requests = reqRows.map((x) => ({
+    id: x.id, customer: x.customer || "—", site: x.site || "", requestedBy: x.requested_by || "—",
+    service: subList(x.sub_services).join(", ") || prettyCode(x.service_type),
+    preferred: x.preferred || null, slot: x.preferred_slot && x.preferred_slot !== "ANY" ? x.preferred_slot : null,
+    status: x.status, created: x.created, handled: x.handled || null, handledBy: x.handled_by || null, note: x.staff_note || "",
+    days: days(x.hours), open: x.status === "NEW",
+  }));
+
+  const risk = new Map();
+  const addRisk = (list, kind, label) => list.forEach((x) => {
+    if (!x.cid) return;
+    if (!risk.has(x.cid)) risk.set(x.cid, { cid: x.cid, reasons: [] });
+    risk.get(x.cid).reasons.push({ kind, label, n: num(x.n), since: x.since, v: x.v != null ? num(x.v) : null });
+  });
+  addRisk(riskFb, "feedback", "Open feedback issue");
+  addRisk(riskSvc, "service", "Overdue service");
+  addRisk(riskPay, "payment", "Unpaid 90+ days");
+  const riskList = [...risk.values()].filter((o) => o.reasons.length >= 2);
+  const riskNames = riskList.length
+    ? new Map((await many(`SELECT id, name FROM companies WHERE id IN (?)`, [riskList.map((o) => o.cid)])).map((c) => [c.id, c.name]))
+    : new Map();
+  const atRisk = riskList.map((o) => ({
+    ...o, customer: riskNames.get(o.cid) || "Unknown customer",
+    since: o.reasons.map((x) => x.since).filter(Boolean).sort()[0] || null,
+  })).sort((a, b) => b.reasons.length - a.reasons.length || String(a.since).localeCompare(String(b.since)));
+
+  return {
+    complaints, feedback, staff: staffRows, requests, atRisk,
+    callRows: callRows.map((x) => ({
+      id: x.id, customer: x.customer || "—", site: x.site || "", collector: x.collector || "—",
+      month: x.month, due: x.due, done: x.done || null, status: x.status, result: x.result || null,
+    })),
+    calls: {
+      good: num(fbCalls.good), issue: num(fbCalls.issue), noResponse: num(fbCalls.noResponse),
+      notDone: num(fbCalls.notDone), total: num(fbCalls.total),
+    },
   };
 }
 
@@ -762,25 +1218,34 @@ async function brigade(r) {
 //               billed: missed once the profile's bill-by day has passed (or
 //               when no bill-by day is set), else "due, not late yet"
 //   SOS         service sheets of past months: submitted vs still draft (missed)
-async function billingGlance(r) {
+async function billingGlance(r, opts = {}) {
+  // Commercial / Residential switch: invoices by their own category; contracts
+  // and SOS by the customer's type (Billing's rule: CORPORATE = commercial,
+  // INDIVIDUAL / RWA = residential).
+  const seg = opts.segment === "commercial" || opts.segment === "residential" ? opts.segment : null;
+  const INV = seg ? `bi.customer_category = '${seg === "commercial" ? "COMMERCIAL" : "RESIDENTIAL"}'` : "1 = 1";
+  const CUST = (col) => (seg
+    ? `EXISTS (SELECT 1 FROM companies cx WHERE cx.id = ${col} AND cx.type IN (${seg === "commercial" ? "'CORPORATE'" : "'INDIVIDUAL','RWA'"}))`
+    : "1 = 1");
   const [types, shares, drafts, billing, sos] = await Promise.all([
-    many(`SELECT company_id, billing_type t, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
-           WHERE status = 'ISSUED' AND invoice_date BETWEEN ? AND ? GROUP BY company_id, billing_type`, [r.from, r.to]),
+    many(`SELECT bi.company_id, bi.billing_type t, COUNT(*) n, COALESCE(SUM(bi.total),0) v FROM billing_invoices bi
+           WHERE bi.status = 'ISSUED' AND ${INV} AND bi.invoice_date BETWEEN ? AND ? GROUP BY bi.company_id, bi.billing_type`, [r.from, r.to]),
     many(`SELECT bi.company_id,
                  MAX(s.channel = 'EMAIL' AND s.status <> 'FAILED') em,
                  MAX(s.channel = 'PRINT') pr,
                  MAX(s.channel IN ('WHATSAPP','LINK','OTHER') AND s.status <> 'FAILED') oth
             FROM billing_invoices bi
             LEFT JOIN billing_invoice_shares s ON s.billing_invoice_id = bi.id AND s.revoked_at IS NULL
-           WHERE bi.status = 'ISSUED' AND bi.invoice_date BETWEEN ? AND ?
+           WHERE bi.status = 'ISSUED' AND ${INV} AND bi.invoice_date BETWEEN ? AND ?
            GROUP BY bi.id, bi.company_id`, [r.from, r.to]),
-    many(`SELECT company_id, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE status = 'DRAFT' GROUP BY company_id`),
+    many(`SELECT bi.company_id, COUNT(*) n, COALESCE(SUM(bi.total),0) v FROM billing_invoices bi
+           WHERE bi.status = 'DRAFT' AND ${INV} GROUP BY bi.company_id`),
     many(`SELECT bc.company_id, DATE_FORMAT(MIN(bc.next_period_start),'%Y-%m-%d') d, MAX(bp.bill_by_day) by_day
             FROM billing_contracts bc LEFT JOIN billing_profiles bp ON bp.company_id = bc.company_id
-           WHERE bc.status = 'ACTIVE' GROUP BY bc.company_id`),
-    many(`SELECT company_id, SUM(status = 'DRAFT') missed, SUM(status = 'SUBMITTED') ok,
-                 DATE_FORMAT(MIN(CASE WHEN status = 'DRAFT' THEN month END),'%Y-%m') oldest
-            FROM billing_sos WHERE month < DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY company_id`),
+           WHERE bc.status = 'ACTIVE' AND ${CUST("bc.company_id")} GROUP BY bc.company_id`),
+    many(`SELECT s.company_id, SUM(s.status = 'DRAFT') missed, SUM(s.status = 'SUBMITTED') ok,
+                 DATE_FORMAT(MIN(CASE WHEN s.status = 'DRAFT' THEN s.month END),'%Y-%m') oldest
+            FROM billing_sos s WHERE s.month < DATE_FORMAT(CURDATE(), '%Y-%m-01') AND ${CUST("s.company_id")} GROUP BY s.company_id`),
   ]);
 
   const rows = new Map();
@@ -1433,7 +1898,7 @@ async function missed() {
   };
 }
 
-const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, "billing-glance": billingGlance, clients, missed };
+const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, "billing-glance": billingGlance, "sales-glance": salesGlance, "sales-list": salesList, "complaints-glance": complaintsGlance, clients, missed };
 const PERIODS = ["today", "week", "month", "quarter"];
 
 router.get("/:section", auth, adminOnly, async (req, res) => {
@@ -1453,12 +1918,19 @@ router.get("/:section", auth, adminOnly, async (req, res) => {
   // Optional property filter (a company id); only the Brigade tab sends it.
   const property = typeof req.query.property === "string" ? req.query.property.trim().slice(0, 40) : "";
   if (property) key += `:p:${property}`;
+  // Optional Commercial / Residential switch (Sales and Accounts blocks).
+  const segment = ["commercial", "residential"].includes(req.query.segment) ? req.query.segment : "";
+  if (segment) key += `:s:${segment}`;
+  // Optional list pick (Sales list area): which list and which slice.
+  const kind = typeof req.query.kind === "string" ? req.query.kind.trim().slice(0, 30) : "";
+  const pickKey = typeof req.query.key === "string" ? req.query.key.trim().slice(0, 80) : "";
+  if (kind) key += `:k:${kind}:${pickKey}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS && req.query.fresh !== "1") {
     return res.json({ ...hit.data, updatedAt: hit.at });
   }
   try {
-    const data = { ...(await fn(range, { property })), range };
+    const data = { ...(await fn(range, { property, segment, kind, key: pickKey })), range };
     const at = Date.now();
     cache.set(key, { at, data });
     // Custom ranges add new keys; drop stale entries so the cache stays small.

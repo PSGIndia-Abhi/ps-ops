@@ -828,3 +828,48 @@ button.cod-tax-stat:not(:disabled) { cursor: pointer; }
 .cod-donut-key.on { background: var(--hover); box-shadow: inset 2px 0 0 var(--ink-2); }
 .cod-donut-key.zero { opacity: .55; }
 @media (max-width: 420px) { .cod-donut-body { flex-direction: column; align-items: stretch; } .cod-donut-ring { margin: 0 auto; } }
+
+/* Sales Growth tab: lead-source slices (top 6 + grey "Other"), validated on
+   the donut card surface in both modes; fixed order, never cycled. */
+.cod { --src1: #2563eb; --src2: #b45309; --src3: #0d9488; --src4: #7c3aed; --src5: #4d7c0f; --src6: #db2777; }
+.cod.dark { --src1: #3b82f6; --src2: #d97706; --src3: #0d9488; --src4: #8b5cf6; --src5: #65a30d; --src6: #db2777; }
+.cod-mini.cod-kpi5 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+
+/* Donut legends: show the full name (wrap to 2 lines) instead of "Existing Cli…" */
+.cod-donut-key { align-items: start; }
+.cod-donut-key i { margin-top: 3px; }
+.cod-donut-key .cod-ellip { white-space: normal; overflow: hidden; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.cod-donut-ring { width: 120px; height: 120px; }
+.cod-donut-body { gap: 14px; }
+
+/* All / Commercial / Residential switch in the Sales and Accounts block headers */
+.cod-segswitch { box-shadow: none; }
+.cod-segswitch button { padding: 6px 14px; min-height: 32px; font-size: 12.5px; }
+
+/* Sales list area: the rows behind a box / slice */
+.cod-sales-list { margin-top: 4px; }
+.cod-list-search { border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); font: 500 12.5px Inter, sans-serif; border-radius: 9px; padding: 6px 10px; min-width: 240px; outline: 0; }
+.cod-list-search:focus { border-color: var(--teal); }
+
+/* Sales list: bigger, clearer search box and back button */
+.cod-list-search { font-size: 14px; padding: 10px 14px 10px 36px; min-width: 340px; min-height: 42px; border-radius: 11px; border-width: 1.5px;
+  background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 12px center;
+  box-shadow: var(--shadow); }
+.cod-list-search::placeholder { color: var(--muted); opacity: 1; }
+.cod-sales-list .cod-names-more { font-size: 13.5px; padding: 9px 14px; border: 1.5px solid var(--teal); border-radius: 11px; min-height: 42px; background: color-mix(in srgb, var(--teal) 8%, var(--panel)); }
+.cod-sales-list .cod-names-more:hover { background: color-mix(in srgb, var(--teal) 16%, var(--panel)); }
+.cod-sales-list .cod-sub { font-size: 14px; }
+@media (max-width: 760px) { .cod-list-search { min-width: 0; width: 100%; } }
+
+/* Complaints & Feedback: department name in the table opens its list below */
+.cod-linkbtn { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--ink); text-align: left; cursor: pointer;
+  text-decoration: underline dotted color-mix(in srgb, var(--teal) 60%, transparent); text-underline-offset: 3px; }
+.cod-linkbtn:hover, .cod-linkbtn.on { color: var(--teal); }
+.cod-linkbtn:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; border-radius: 4px; }
+
+/* Customers at risk: one chip per reason, with its count and since-date */
+.cod-risk-why { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.cod-risk-chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; white-space: nowrap; color: var(--ink2, var(--ink));
+  background: color-mix(in srgb, var(--tone) 10%, var(--panel)); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); }
+.cod-risk-chip b { color: var(--tone); font-weight: 600; }
