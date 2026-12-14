@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { ChevronRightIcon, PinIcon } from '../components/icons';
+import { GlossyBadge } from '../components/GlossyBadge';
+import { ChevronRightIcon, PinIcon, TargetIcon } from '../components/icons';
 import { formatINR } from '../crm/format';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { } from '../crm/ui/CrmScreen';
@@ -202,10 +203,69 @@ export function TeamPulseCard({
   );
 }
 
-// ---------------------------------------------------------------------------- my card
+const myFactory = (t: CrmTheme) => ({
+  // A white card on the light Home header.
+  card: {
+    marginTop: spacing.lg,
+    borderRadius: 22,
+    padding: spacing.md,
+    paddingBottom: 12,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.isDark ? t.border : '#E6EBF8',
+    elevation: 6,
+    shadowColor: '#1E3A8A',
+    shadowOpacity: 0.1,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
+  kicker: { flex: 1 },
+  month: { ...typography.overline, fontSize: 10, letterSpacing: 0.8, color: t.textMuted },
+  heading: { fontSize: 16, lineHeight: 20, fontWeight: '800' as const, color: t.textPrimary },
+  open: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 1,
+    height: 30,
+    paddingLeft: 12,
+    paddingRight: 8,
+    borderRadius: radii.pill,
+    backgroundColor: t.primarySoftBg,
+  },
+  openText: { ...typography.caption, fontWeight: '800' as const, color: t.primary },
+  row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md, marginTop: 12 },
+  flex1: { flex: 1 },
+  amount: { fontSize: 28, lineHeight: 34, fontWeight: '900' as const, color: t.textPrimary },
+  bar: { height: 5, borderRadius: 3, backgroundColor: t.surfaceAlt, marginTop: 8, overflow: 'hidden' as const },
+  barFill: { height: 5, borderRadius: 3 },
+  pct: { fontSize: 14, fontWeight: '900' as const, color: t.textPrimary },
+  stats: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: 14 },
+  plainRow: { flexDirection: 'row' as const, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: t.border },
+  plainStat: { flex: 1, alignItems: 'center' as const },
+  plainDivider: { borderLeftWidth: 1, borderLeftColor: t.border },
+  plainValue: { fontSize: 18, lineHeight: 22, fontWeight: '800' as const, color: t.textPrimary },
+  plainLabel: { fontSize: 11.5, lineHeight: 15, fontWeight: '600' as const, color: t.textMuted, textTransform: 'capitalize' as const, marginTop: 1 },
+  stat: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, paddingVertical: 8, paddingHorizontal: 8, borderRadius: 14 },
+  statIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center' as const, justifyContent: 'center' as const },
+  statValue: { fontSize: 15, lineHeight: 18, fontWeight: '800' as const, color: t.textPrimary },
+  statLabel: { fontSize: 10.5, lineHeight: 13, fontWeight: '600' as const, color: t.textSecondary, textTransform: 'capitalize' as const },
+  pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
+  skeleton: { marginTop: spacing.lg, height: 196, borderRadius: 22, backgroundColor: t.surface, borderWidth: 1, borderColor: t.isDark ? t.border : '#E6EBF8' },
+});
+
+export interface PulseStat {
+  value: number;
+  label: string;
+  icon: React.ComponentType<{ size?: number; color?: string }>;
+  /** The icon's colour; its chip is a soft wash of it. */
+  tint: string;
+  onPress: () => void;
+}
 /**
- * The sales executive's Home card - the same design as the team card above, for their own month:
- * ring with % of their target, amount converted, and their counts (each opens that list).
+ * The sales executive's month, a white card inside the light Home header: a
+ * glossy target badge, the amount converted with the target and days left, the % ring, and white
+ * tiles for won / meetings / quotations (each opens that list). The card opens My performance.
  */
 export function MyPulseCard({
   month,
@@ -213,53 +273,110 @@ export function MyPulseCard({
   target,
   stats,
   onPress,
+  heading = 'My target',
+  plainStats = false,
 }: {
   month?: string;
   achieved: number;
   target: number;
-  stats: { value: number; label: string; onPress: () => void }[];
+  stats: PulseStat[];
   onPress: () => void;
+  /** "My target" on a sales executive's home, "Team target" on the heads of sales'. */
+  heading?: string;
+  /** Numbers as plain text in one divided row (no coloured tiles or icons). */
+  plainStats?: boolean;
 }) {
-  const { styles, theme } = useCrmStyles(factory);
+  const { styles, theme } = useCrmStyles(myFactory);
   const pct = target > 0 ? Math.round((achieved / target) * 100) : null;
-  const color = pct === null ? theme.border : pct >= 100 ? theme.success : pct >= 50 ? theme.primary : theme.warning;
+  const ring = pct !== null && pct >= 100 ? theme.success : theme.primary;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="My performance" style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${heading}, performance`} style={({ pressed }) => [styles.card, pressed && { opacity: 0.94 }]}>
       <View style={styles.top}>
-        <Text style={styles.month}>{monthLabel(month).toUpperCase()} · MY TARGET</Text>
+        <GlossyBadge
+          size={40}
+          color="#F59E0B"
+          icon={<TargetIcon size={21} color="#FFFFFF" />}
+        />
+        <View style={styles.kicker}>
+        <Text style={styles.month}>{monthLabel(month).toUpperCase()}</Text>
+          <Text style={styles.heading}>{heading}</Text>
+        </View>
         <View style={styles.open}>
           <Text style={styles.openText}>Performance</Text>
           <ChevronRightIcon size={13} color={theme.primary} />
         </View>
       </View>
       <View style={styles.row}>
-        <ProgressRing size={64} stroke={7} pct={pct ?? 0} color={color} track={theme.surfaceAlt}>
-          <Text style={styles.pct}>{pct === null ? '-' : `${pct}%`}</Text>
-        </ProgressRing>
         <View style={styles.flex1}>
-          <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+          <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
             {formatINR(achieved)}
-          </Text>
-          <Text style={styles.amountSub} numberOfLines={1}>
-            {target > 0 ? `of ${formatINR(target)} target` : 'converted · no target set'}
           </Text>
           {target > 0 && (
             <View style={styles.bar}>
-              <View style={[styles.barFill, { width: `${Math.min(100, pct ?? 0)}%`, backgroundColor: color }]} />
+              <View style={[styles.barFill, { width: `${Math.min(100, pct ?? 0)}%`, backgroundColor: ring }]} />
             </View>
           )}
         </View>
+      <ProgressRing
+          size={60}
+          stroke={6}
+          pct={pct ?? 0}
+          color={ring}
+          track={theme.surfaceAlt}
+        >
+          <Text style={styles.pct}>{pct === null ? '-' : `${pct}%`}</Text>
+        </ProgressRing>
       </View>
-      <View style={styles.foot}>
-        {stats.map((s) => (
-          <Pressable key={s.label} onPress={s.onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={`${s.value} ${s.label}`} style={({ pressed }) => [styles.stat, pressed && styles.pressed]}>
+
+      {plainStats ? (
+      <View style={styles.plainRow}>
+        {stats.map((s, i) => (
+          <Pressable key={s.label} onPress={s.onPress}
+              accessibilityRole="button"
+              accessibilityLabel={`${s.value} ${s.label}`}
+              style={({ pressed }) => [
+                styles.plainStat,
+                i > 0 && styles.plainDivider,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.plainValue}>{s.value}</Text>
+              <Text style={styles.plainLabel} numberOfLines={1}>
+                {s.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : (
+        <View style={styles.stats}>
+          {stats.map((s) => {
+            const Icon = s.icon;
+            return (
+              <Pressable
+                key={s.label}
+                onPress={s.onPress} accessibilityRole="button" accessibilityLabel={`${s.value} ${s.label}`} style={({ pressed }) => [styles.stat,
+                  { backgroundColor: wash(s.tint, 0.08) }, pressed && styles.pressed,]}
+              >
+                <View style={[styles.statIcon, { backgroundColor: s.tint }]}>
+                  <Icon size={16} color="#FFFFFF" />
+                </View>
+                <View style={styles.flex1}>
             <Text style={styles.statValue}>{s.value}</Text>
-            <Text style={styles.statLabel}>{s.label}</Text>
-          </Pressable>
-        ))}
-      </View>
+            <Text style={styles.statLabel} numberOfLines={1}>{s.label}</Text>
+          </View>
     </Pressable>
   );
+          })}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+/** The month card's place while it loads (a plain white block). */
+export function MyPulseSkeleton() {
+  const { styles } = useCrmStyles(myFactory);
+  return <View style={styles.skeleton} />;
 }
 
 export function TeamPulseSkeleton() {

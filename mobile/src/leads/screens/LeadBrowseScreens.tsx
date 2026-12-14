@@ -162,7 +162,8 @@ export function LeadListScreen() {
   const needQuoteCount = useMemo(() => (data ?? []).filter((l: PipelineLead) => needsQuotation(l)).length, [data]);
 
   return (
-    <LeadScreen edges={['top']}>
+    // Pushed (no tab bar under it): keep the list clear of the phone's own bottom bar too.
+    <LeadScreen edges={pushed ? ['top', 'bottom'] : ['top']}>
       {pushed ? <TopBar title="Commercial leads" onBack={() => navigation.goBack()} /> : <Text style={styles.title}>Leads</Text>}
       {/* Search, with the filters (whose leads, day added) behind the icon at its end. */}
       <View style={styles.searchRow}>

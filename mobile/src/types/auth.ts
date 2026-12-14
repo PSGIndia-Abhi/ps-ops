@@ -38,6 +38,9 @@ export interface CurrentUser {
   contact_id?: string | null;
   branch_id?: string | null;
   branch_name?: string | null;
+  /** Profile photo (GET /api/auth/me/avatar): whether there is one, and when it last changed. */
+  has_avatar?: boolean;
+  avatar_updated_at?: string | null;
   branch?: { id: string; name: string | null } | null;
   branch_admin?: {
     id: number | string;

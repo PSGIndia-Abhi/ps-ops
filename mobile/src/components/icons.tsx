@@ -675,3 +675,58 @@ export function BuildingIcon({ size = 20, color = '#6B7280' }: IconProps) {
     </Svg>
   );
 }
+
+/** A thumbprint: the press-and-hold pad on the sales Shift card. */
+export function FingerprintIcon({ size = 20, color = '#6B7280', strokeWidth = 1.8 }: IconProps & { strokeWidth?: number }) {
+  const p = { stroke: color, strokeWidth, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" {...p} />
+      <Path d="M14 13.12c0 2.38 0 6.38-1 8.88" {...p} />
+      <Path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" {...p} />
+      <Path d="M2 12a10 10 0 0 1 18-6" {...p} />
+      <Path d="M2 16h.01" {...p} />
+      <Path d="M21.8 16c.2-2 .131-5.354 0-6" {...p} />
+      <Path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" {...p} />
+      <Path d="M8.65 22c.21-.66.45-1.32.57-2" {...p} />
+      <Path d="M9 6.8a6 6 0 0 1 9 5.2v2" {...p} />
+    </Svg>
+  );
+}
+
+/** An alarm clock: reminders that ring. */
+export function AlarmClockIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  const p = { stroke: color, strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={13} r={7.5} {...p} />
+      <Path d="M12 9.5V13l2.5 1.8" {...p} />
+      <Path d="M5 3.5L2.5 6M19 3.5L21.5 6M6.8 19L5.5 21M17.2 19l1.3 2" {...p} />
+    </Svg>
+  );
+}
+
+/** A bullseye with an arrow in it: targets. */
+export function TargetIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  const p = { stroke: color, strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx={11} cy={13} r={8.5} {...p} />
+      <Circle cx={11} cy={13} r={4.8} {...p} />
+      <Circle cx={11} cy={13} r={1.4} fill={color} />
+      <Path d="M11 13l8.5-8.5" {...p} />
+      <Path d="M16.5 4.5h3v3" {...p} />
+    </Svg>
+  );
+}
+
+export function TrophyIcon({ size = 20, color = '#6B7280' }: IconProps) {
+  const p = { stroke: color, strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M7 4h10v5a5 5 0 0 1-10 0V4Z" {...p} />
+      <Path d="M7 6H4.5v1.5A3.5 3.5 0 0 0 8 11M17 6h2.5v1.5A3.5 3.5 0 0 1 16 11" {...p} />
+      <Path d="M12 14v3.5M8.5 20.5h7M9.5 20.5c0-1.7 1.1-3 2.5-3s2.5 1.3 2.5 3" {...p} />
+    </Svg>
+  );
+}

@@ -427,7 +427,8 @@ const leadRowFactory = (t: CrmTheme) => ({
   initials: { ...typography.captionMedium, fontSize: 13, fontWeight: '800' as const, color: '#fff' },
   head: { flex: 1, minWidth: 0 },
   company: { ...typography.bodyMedium, fontSize: 16, fontWeight: '700' as const, color: t.textPrimary },
-  sub: { ...typography.caption, color: t.textMuted, marginTop: 1 },
+  sub: { ...typography.caption, color: t.textMuted },
+  subRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: 10, marginTop: 1 },
   money: { alignItems: 'flex-end' as const },
   amount: { ...typography.subtitle, fontWeight: '800' as const, color: t.textPrimary },
   amountLabel: { ...typography.caption, fontSize: 11, color: t.textMuted },
@@ -478,19 +479,28 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
           <Text style={styles.company} numberOfLines={1}>
             {company}
           </Text>
-          {!!sub && (
-            <Text style={styles.sub} numberOfLines={1}>
-              {sub}
-            </Text>
-          )}
+          {/* The date, with the blinking "send quotation" beside it (Hot lead, no quotation yet) */}
+          <View style={styles.subRow}>
+            {!!sub && (
+              <Text style={styles.sub} numberOfLines={1}>
+                {sub}
+              </Text>
+            )}
+            <NeedsQuotationChip lead={lead} />
+          </View>
         </View>
-        {/* The approximate quote is no longer asked for; a converted lead shows what the deal closed at. */}
-        {isConvertedStage(lead.stage) && lead.amount > 0 && (
+        {/* A converted lead shows what the deal closed at; an open one its latest quotation's total. */}
+        {isConvertedStage(lead.stage) && lead.amount > 0 ? (
           <View style={styles.money}>
             <Text style={styles.amount}>{formatINR(lead.amount)}</Text>
             <Text style={styles.amountLabel}>Deal value</Text>
           </View>
-        )}
+        ) : !isConvertedStage(lead.stage) && !!lead.quotedAmount ? (
+          <View style={styles.money}>
+            <Text style={styles.amount}>{formatINR(lead.quotedAmount)}</Text>
+            <Text style={styles.amountLabel}>Quoted</Text>
+          </View>
+        ) : null}
       </View>
       <View style={styles.bottom}>
         {byName ? (
@@ -502,7 +512,6 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
           <View style={styles.by} />
         )}
         <View style={styles.badges}>
-          <NeedsQuotationChip lead={lead} />
           <TemperatureChip value={lead.temperature} />
           <StageBadge stage={lead.stage} />
         </View>

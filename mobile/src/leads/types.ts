@@ -50,6 +50,8 @@ export interface PipelineLead {
   createdAt: string;
   /** One-time or AMC (the lead list's tag): chosen at conversion, else the latest quotation's. */
   contractType?: 'ONE_TIME' | 'AMC' | null;
+  /** The latest quotation's total that still stands (lead list only; null when none). */
+  quotedAmount?: number | null;
   /** The customer's 6-digit pincode ('' when not given). */
   pincode?: string;
   /** Hot / Warm / Cold - how interested the customer is (null = not marked), and who set it last. */

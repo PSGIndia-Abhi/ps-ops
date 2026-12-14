@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, Easing, Modal, Pressable, Text, View } fro
 import Svg, { Path } from 'react-native-svg';
 import { GlossyBadge } from '../components/GlossyBadge';
 import { BrandLoaderOverlay } from '../components/BrandLoader';
-import { CheckCircleIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon, SendIcon } from '../components/icons';
+import { CheckCircleIcon, ChevronRightIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { radii, spacing, typography } from '../theme';
 import { openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME, type SentQuotationEmail } from './quotation';
@@ -13,11 +13,9 @@ import { errorMessage } from './ui';
 // pops in, a glossy coloured badge in a soft halo, a bold title, the client's name in a chip, and
 // the choices as colourful round buttons.
 
-/** "Save and send?" before a quotation is numbered and saved. (One-time or AMC is asked at Convert to customer.) */
+/** "Save quotation?" before a quotation is numbered and saved. (One-time or AMC is asked at Convert to customer.) */
 export function SendQuotationDialog({
   name,
-  replacing = false,
-  customer = false,
   onCancel,
   onSend,
 }: {
@@ -32,16 +30,9 @@ export function SendQuotationDialog({
   const { styles, theme } = useCrmStyles(factory);
   return (
     <Card onClose={onCancel}>
-      <Badge color={theme.primary} icon={<SendIcon size={24} color="#fff" />} />
-      <Text style={styles.title}>Save and send?</Text>
+      <Badge color={theme.primary} icon={<DocumentIcon size={24} color="#fff" />} />
+      <Text style={styles.title}>Save quotation?</Text>
       {!!name && <NameChip name={name} />}
-      <Text style={styles.message}>
-        {replacing
-          ? 'A new quotation is saved on the lead. The current one stays in the list, marked "Cancelled - replaced".'
-          : customer
-          ? 'The quotation is saved on the lead. It stays a customer.'
-          : 'The quotation is saved on the lead and the lead moves to "Quotation sent".'}
-      </Text>
       <View style={styles.row}>
         <Pressable onPress={onCancel} style={({ pressed }) => [styles.btn, styles.grow, styles.btnOutline, pressed && styles.pressed]} accessibilityRole="button">
           <Text style={styles.btnOutlineText}>Back</Text>
@@ -51,8 +42,8 @@ export function SendQuotationDialog({
           style={({ pressed }) => [styles.btn, styles.grow, styles.btnPrimary, pressed && styles.pressed]}
           accessibilityRole="button"
         >
-          <SendIcon size={16} color="#fff" />
-          <Text style={styles.btnPrimaryText}>Save &amp; send</Text>
+          <CheckCircleIcon size={16} color="#fff" />
+          <Text style={styles.btnPrimaryText}>Save</Text>
         </Pressable>
       </View>
     </Card>
@@ -227,33 +218,51 @@ export function QuotationPdfDialog({
         />
       </View>
 
-      {/* The same quotation as a Word file, to edit in Word / WPS. */}
-      {!!getWordFile && (
-        <View style={styles.pair}>
-          <Pressable onPress={() => word('wordShare')} disabled={!!busy} style={({ pressed }) => [styles.mini, pressed && styles.pressed]} accessibilityRole="button">
-            {busy === 'wordShare' ? <ActivityIndicator size="small" color={theme.accentText} /> : <DocumentIcon size={16} color={theme.accentText} />}
-            <Text style={styles.miniText}>Share Word</Text>
-          </Pressable>
-          <Pressable onPress={() => word('wordOpen')} disabled={!!busy} style={({ pressed }) => [styles.mini, pressed && styles.pressed]} accessibilityRole="button">
-            {busy === 'wordOpen' ? <ActivityIndicator size="small" color={theme.accentText} /> : <ExternalLinkIcon size={16} color={theme.accentText} />}
-            <Text style={styles.miniText}>Open Word</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {(!!onEdit || !!onDuplicate) && (
-        <View style={styles.pair}>
+      {/* More: the Word file (to edit in Word / WPS), Edit and Duplicate - one neat list */}
+      {(!!getWordFile || !!onEdit || !!onDuplicate) && (
+        <View style={styles.list}>
+          {!!getWordFile && (
+            <OptionRow
+              icon={<Text style={styles.wordGlyph}>W</Text>}
+              tile="#2B579A"
+              solid
+              title="Share as Word"
+              trailing={<ShareIcon size={16} color={theme.textMuted} />}
+              disabled={!!busy}
+              onPress={() => word('wordShare')}
+            />
+          )}
+          {!!getWordFile && (
+            <OptionRow
+              icon={<Text style={styles.wordGlyph}>W</Text>}
+              tile="#2B579A"
+              solid
+              title="Open in Word"
+              trailing={<ExternalLinkIcon size={16} color={theme.textMuted} />}
+              disabled={!!busy}
+              onPress={() => word('wordOpen')}
+              divider
+            />
+          )}
           {!!onEdit && (
-            <Pressable onPress={onEdit} disabled={!!busy} style={({ pressed }) => [styles.mini, pressed && styles.pressed]} accessibilityRole="button">
-              <EditIcon size={16} color={theme.accentText} />
-              <Text style={styles.miniText}>Edit</Text>
-            </Pressable>
+            <OptionRow
+              icon={<EditIcon size={15} color="#D97706" />}
+              tile="#FEF3C7"
+              title="Edit quotation"
+              disabled={!!busy}
+              onPress={onEdit}
+              divider={!!getWordFile}
+            />
           )}
           {!!onDuplicate && (
-            <Pressable onPress={onDuplicate} disabled={!!busy} style={({ pressed }) => [styles.mini, pressed && styles.pressed]} accessibilityRole="button">
-              <CopyIcon size={16} color={theme.accentText} />
-              <Text style={styles.miniText}>Duplicate</Text>
-            </Pressable>
+            <OptionRow
+              icon={<CopyIcon size={15} color="#7C3AED" />}
+              tile="#F1EBFF"
+              title="Duplicate"
+              disabled={!!busy}
+              onPress={onDuplicate}
+              divider={!!getWordFile || !!onEdit}
+            />
           )}
         </View>
       )}
@@ -267,6 +276,45 @@ export function QuotationPdfDialog({
         message={busy === 'email' ? 'Sending the email' : busy === 'wordShare' || busy === 'wordOpen' ? 'Making the Word file' : 'Preparing the PDF'}
       />
     </Card>
+  );
+}
+
+/** One row of the "more" list: a coloured icon tile, a title with a short line, and an arrow. */
+function OptionRow({
+  icon,
+  tile,
+  solid = false,
+  title,
+  trailing,
+  disabled,
+  onPress,
+  divider = false,
+}: {
+  icon: React.ReactNode;
+  tile: string;
+  /** The tile is the solid colour (white glyph) rather than a light wash. */
+  solid?: boolean;
+  title: string;
+  trailing?: React.ReactNode;
+  disabled: boolean;
+  onPress: () => void;
+  divider?: boolean;
+}) {
+  const { styles, theme } = useCrmStyles(factory);
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      style={({ pressed }) => [styles.option, divider && styles.optionDivider, pressed && styles.optionPressed]}
+    >
+      <View style={[styles.optionTile, { backgroundColor: solid || !theme.isDark ? tile : 'rgba(255,255,255,0.08)' }, solid && styles.optionTileSolid]}>{icon}</View>
+      <Text style={styles.optionTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {trailing ?? <ChevronRightIcon size={16} color={theme.textMuted} />}
+    </Pressable>
   );
 }
 
@@ -418,7 +466,6 @@ const factory = (t: CrmTheme) => ({
     maxWidth: '100%' as const,
   },
   chipText: { ...typography.captionMedium, color: t.primary, textAlign: 'center' as const, flexShrink: 1 },
-  message: { ...typography.caption, color: t.textMuted, textAlign: 'center' as const, marginTop: spacing.sm, paddingHorizontal: spacing.sm },
   result: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -450,20 +497,27 @@ const factory = (t: CrmTheme) => ({
   actions: { flexDirection: 'row' as const, justifyContent: 'space-around' as const, alignSelf: 'stretch' as const, marginTop: spacing.lg },
   action: { alignItems: 'center' as const, gap: spacing.xs, minWidth: 64 },
   actionText: { ...typography.captionMedium, color: t.textPrimary },
-  pair: { flexDirection: 'row' as const, gap: spacing.sm, alignSelf: 'stretch' as const, marginTop: spacing.lg },
-  mini: {
-    flex: 1,
-    flexDirection: 'row' as const,
+  done: {
+    alignSelf: 'stretch' as const,
+    minHeight: 44,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
-    gap: spacing.xs,
-    minHeight: 48,
+    marginTop: spacing.md,
     borderRadius: radii.lg,
-    backgroundColor: t.accentBg,
+    borderWidth: 1,
+    borderColor: t.border,
+    backgroundColor: t.surface,
   },
-  miniText: { ...typography.bodyMedium, color: t.accentText },
-  done: { alignSelf: 'stretch' as const, minHeight: 46, alignItems: 'center' as const, justifyContent: 'center' as const, marginTop: spacing.sm },
-  doneText: { ...typography.button, color: t.textSecondary },
+  doneText: { ...typography.button, color: t.textPrimary },
+  // The "more" list: rows in one bordered card
+  list: { alignSelf: 'stretch' as const, marginTop: spacing.md, borderRadius: radii.lg, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, overflow: 'hidden' as const },
+  option: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  optionDivider: { borderTopWidth: 1, borderTopColor: t.border },
+  optionPressed: { backgroundColor: t.surfaceAlt },
+  optionTile: { width: 30, height: 30, borderRadius: 8, alignItems: 'center' as const, justifyContent: 'center' as const },
+  optionTileSolid: { borderRadius: 8 },
+  optionTitle: { flex: 1, ...typography.bodyMedium, fontSize: 14, fontWeight: '700' as const, color: t.textPrimary },
+  wordGlyph: { fontSize: 14, fontWeight: '900' as const, color: '#FFFFFF', letterSpacing: -0.5 },
   btn: { minHeight: 50, borderRadius: radii.lg, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 8 },
   btnPrimary: { backgroundColor: t.primary },
   btnDisabled: { opacity: 0.45 },

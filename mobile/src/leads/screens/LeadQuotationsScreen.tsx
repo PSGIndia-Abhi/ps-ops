@@ -91,9 +91,11 @@ export function LeadQuotationsScreen() {
                       <Text style={styles.qTitle} numberOfLines={3}>
                         {q.fileName.replace(/_/g, '_​')}
                       </Text>
-                      <Text style={styles.qSub} numberOfLines={2}>
-                        {[q.number, q.sentAt ? formatLeadWhen(q.sentAt) : ''].filter(Boolean).join('  ·  ')}
-                      </Text>
+                      {!!q.sentAt && (
+                        <Text style={styles.qSub} numberOfLines={1}>
+                          {formatLeadWhen(q.sentAt)}
+                        </Text>
+                      )}
                       {!!q.emailedAt && (
                         <View style={styles.qEmailed}>
                           <EmailIcon size={13} color={theme.successText} />

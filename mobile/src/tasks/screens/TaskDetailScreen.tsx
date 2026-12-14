@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Image,
   Modal,
   PermissionsAndroid,
@@ -48,7 +47,7 @@ import {
 import { getToken } from '../../auth/tokenStorage';
 import { API_BASE_URL } from '../../config/env';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
 import { StatusBadge } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
@@ -124,6 +123,8 @@ const HISTORY_LABEL: Record<string, string> = {
 };
 
 const factory = (t: CrmTheme) => ({
+  skelPage: { padding: spacing.md, gap: spacing.md },
+  skelLines: { gap: spacing.sm, paddingVertical: spacing.xs },
   screen: { flex: 1, backgroundColor: t.background },
   flex: { flex: 1 },
   center: {
@@ -330,6 +331,18 @@ const factory = (t: CrmTheme) => ({
   },
 });
 
+/** Placeholder rows while a tab's list (updates, comments, files, history) is still loading. */
+function SectionSkeleton() {
+  const { styles } = useCrmStyles(factory);
+  return (
+    <View style={styles.skelLines}>
+      {[0, 1, 2].map((i) => (
+        <CrmSkeleton key={i} height={44} radius={radii.md} />
+      ))}
+    </View>
+  );
+}
+
 // A repeating task's history notes: "Done for 2026-10-15 - next due …", "Missed 2026-10-15 - …",
 // "Skipped …", and "Done late for 2026-10-15" (a missed day marked done afterwards).
 const OCCURRENCE = /^(Done late for|Done for|Missed|Skipped) (\d{4}-\d{2}-\d{2})(?: - next due \d{4}-\d{2}-\d{2})?(?::\s*([\s\S]*))?/;
@@ -488,8 +501,8 @@ export function TaskDetailScreen() {
     return (
       <SafeAreaView style={styles.screen} edges={['top']}>
         <ScreenHeader title="Task Details" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          {loadError ? (
+        {loadError ? (
+          <View style={styles.center}>
             <CrmEmptyState
               title="Task not found"
               subtitle={`${loadError}\nIt may have been removed, or you may not have access.`}
@@ -500,10 +513,16 @@ export function TaskDetailScreen() {
                 />
               }
             />
-          ) : (
-            <ActivityIndicator color={theme.primary} size="large" />
-          )}
-        </View>
+          </View>
+        ) : (
+          // Shaped like the page: summary card, tabs, then two section cards.
+          <View style={styles.skelPage}>
+            <CrmSkeleton height={168} radius={radii.lg} />
+            <CrmSkeleton height={44} radius={radii.pill} />
+            <CrmSkeleton height={110} radius={radii.lg} />
+            <CrmSkeleton height={110} radius={radii.lg} />
+          </View>
+        )}
       </SafeAreaView>
     );
   }
@@ -1034,7 +1053,7 @@ export function TaskDetailScreen() {
                 </View>
               );
             })}
-            {history === null && <ActivityIndicator color={theme.primary} />}
+            {history === null && <SectionSkeleton />}
           </Card>
         )}
 
@@ -1085,7 +1104,7 @@ export function TaskDetailScreen() {
                 <HistoryIcon size={16} color={theme.primary} />
                 <Text style={styles.cardTitle}>Comments</Text>
               </View>
-              {comments === null && <ActivityIndicator color={theme.primary} />}
+              {comments === null && <SectionSkeleton />}
               {comments?.length === 0 && (
                 <Text style={styles.muted}>No comments yet.</Text>
               )}
@@ -1117,7 +1136,7 @@ export function TaskDetailScreen() {
 
         {tab === 'files' && (
           <Card>
-            {files === null && <ActivityIndicator color={theme.primary} />}
+            {files === null && <SectionSkeleton />}
             {files?.length === 0 && (
               <Text style={styles.muted}>No files attached.</Text>
             )}
@@ -1177,7 +1196,7 @@ export function TaskDetailScreen() {
 
         {tab === 'history' && (
           <Card>
-            {history === null && <ActivityIndicator color={theme.primary} />}
+            {history === null && <SectionSkeleton />}
             {history?.map((h, i) => (
               <View key={h.id} style={styles.hRow}>
                 <View style={styles.hRail}>

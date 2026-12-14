@@ -32,7 +32,7 @@ import { BrandLoaderOverlay } from '../../components/BrandLoader';
 /**
  * Build a quotation from the quotation master - the phone version of the web's Create Quotation.
  * One page of numbered sections (customer, services, price, details, discount, terms) with the
- * total and the Preview / Save & send buttons pinned to the bottom. The server draws the PDF and
+ * total and the Preview / Save buttons pinned to the bottom. The server draws the PDF and
  * checks everything again.
  */
 
@@ -80,7 +80,7 @@ export function LeadQuoteBuilderScreen() {
   if ((loading && !data) || askDraft) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <LeadTopBar title={title} subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <LeadTopBar title={title} onBack={() => navigation.goBack()} icon="close" />
         <View style={styles.body}>
           <BuilderSkeleton />
         </View>
@@ -111,7 +111,7 @@ export function LeadQuoteBuilderScreen() {
   if (!data) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <LeadTopBar title={title} subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <LeadTopBar title={title} onBack={() => navigation.goBack()} icon="close" />
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={reload} />
         </View>
@@ -630,7 +630,7 @@ function Builder({
 
   return (
     <LeadScreen edges={['top', 'bottom']}>
-      <LeadTopBar title={title} subtitle={leadName} onBack={() => navigation.goBack()} icon="close" />
+      <LeadTopBar title={title} onBack={() => navigation.goBack()} icon="close" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView ref={scrollRef} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {/* Opened from a saved quotation: what saving does, and services it had that the master no longer has */}
@@ -1066,7 +1066,7 @@ function Builder({
           </View>
           <View style={styles.footerButtons}>
             <LeadButton label="Preview" variant="secondary" onPress={onPreview} loading={busy === 'preview'} disabled={!!busy} style={{ flex: 1 }} />
-            <LeadButton label="Save & send" onPress={onSend} loading={busy === 'send'} disabled={!!busy} style={{ flex: 1.4 }} />
+            <LeadButton label="Save" onPress={onSend} loading={busy === 'send'} disabled={!!busy} style={{ flex: 1.4 }} />
           </View>
         </View>
       </KeyboardAvoidingView>

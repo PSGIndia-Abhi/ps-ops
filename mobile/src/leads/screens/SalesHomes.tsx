@@ -13,6 +13,7 @@ import {
   ClockIcon,
   DocumentIcon,
   PinIcon,
+  TrophyIcon,
   UsersIcon,
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -28,13 +29,12 @@ import { countByGroup, type StageGroup } from '../stage';
 import type { LeadTask } from '../types';
 import { TeamVisitsTimeline } from '../TeamVisitsTimeline';
 import { ShiftCard } from './FieldDayScreens';
-import { LeadRow, LeadWash, useLoad, useMe } from '../ui';
+import { LeadWash, useLoad, useMe } from '../ui';
 import { targetPercent } from '../TargetCard';
-import { MyPulseCard, TeamPeopleRow, TeamPulseCard, TeamPulseSkeleton, type TeamPerson } from '../TeamHomeParts';
+import { MyPulseCard, MyPulseSkeleton, TeamPeopleRow, type TeamPerson } from '../TeamHomeParts';
 import { loadTeam } from './ReportScreens';
-import { LeadListSkeleton, TeamRowSkeleton } from '../skeletons';
+import { TeamRowSkeleton } from '../skeletons';
 
-const RECENT_LIMIT = 3;
 const WHITE = '#FFFFFF';
 
 const factory = (t: CrmTheme) => ({
@@ -43,9 +43,9 @@ const factory = (t: CrmTheme) => ({
   tiles: { flexDirection: 'row' as const, gap: spacing.sm, paddingHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
   body: { paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   section: { marginTop: spacing.lg },
+  sectionWide: { marginTop: spacing.xxl },
   shift: { marginBottom: spacing.xs },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
-  pulse: { marginHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
   firstSection: { marginTop: 0 },
 });
 
@@ -73,7 +73,7 @@ const followUpsOf = (tasks: LeadTask[]) =>
   tasks.filter((t) => t.taskType !== 'LEAD_MEETING').sort((a, b) => (a.dueTime ?? '99').localeCompare(b.dueTime ?? '99'));
 
 // ---------------------------------------------------------------------------
-// Sales executive: the field day (shift) first; visits are on My day
+// Sales executive: my month on top, then the thumb-scan shift; visits are on My day
 // ---------------------------------------------------------------------------
 
 export function SalesExecHome() {
@@ -92,7 +92,11 @@ export function SalesExecHome() {
     const mine = targets.find((t) => t.userId === myIdNum) ?? targets[0] ?? null;
     return { leads, tasks, unread, mine };
   }, [myIdNum]);
-  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your leads.');
+  const { data, error, refreshing, refresh, reload } = useLoad(loader, 'Could not load your leads.');
+  // The target card and the Shift card come in together: each waits for the other to load.
+  const [shiftLoaded, setShiftLoaded] = useState(false);
+  const onShiftLoaded = useCallback(() => setShiftLoaded(true), []);
+  const ready = (!!data || !!error) && shiftLoaded;
 
   const leads = useMemo(() => data?.leads ?? [], [data]);
   const counts = useMemo(() => countByGroup(leads), [leads]);
@@ -106,43 +110,32 @@ export function SalesExecHome() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} />}
       >
-        <HomeBand {...band} role="Sales" alerts={data?.unread ?? 0} />
-
-        {/* My month - the same card as the team card on the manager's Home; opens My performance */}
-        <View style={styles.pulse}>
-          {data ? (
+        {/* A light header with my month in it, so the blue Shift card below stands out; the card opens My performance. */}
+        <HomeBand {...band} role="Sales" alerts={data?.unread ?? 0} greeting={null} light>
+          {data && ready ? (
             <MyPulseCard
               month={data.mine?.month}
               achieved={data.mine?.achieved ?? 0}
               target={data.mine?.target ?? 0}
               onPress={() => navigation.navigate('LeadPerformance')}
               stats={[
-                { value: counts.won, label: 'won', onPress: () => openGroup('won') },
-                { value: counts.meeting, label: counts.meeting === 1 ? 'meeting' : 'meetings', onPress: () => openGroup('meeting') },
-                { value: counts.quoted, label: counts.quoted === 1 ? 'quotation' : 'quotations', onPress: () => openGroup('quoted') },
+                { value: counts.won, label: 'won', icon: TrophyIcon, tint: '#D97706', onPress: () => openGroup('won') },
+                { value: counts.meeting, label: counts.meeting === 1 ? 'meeting' : 'meetings', icon: CalendarIcon, tint: '#DB2777', onPress: () => openGroup('meeting') },
+                { value: counts.quoted, label: counts.quoted === 1 ? 'quote' : 'quotes', icon: DocumentIcon, tint: '#0891B2', onPress: () => openGroup('quoted') },
               ]}
             />
           ) : (
-            <TeamPulseSkeleton />
+            <MyPulseSkeleton />
           )}
-        </View>
+        </HomeBand>
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={reload} />
           <CrmErrorBanner message={actionError} />
 
-          {/* Field day: Start / End Shift, and the way into My Day (visits, unplanned visit). */}
+          {/* Field day: the thumb-scan Start / End Shift, and the way into My Day (visits, unplanned visit). */}
           <View style={styles.shift}>
-            <ShiftCard showMyDayLink />
-          </View>
-
-          <View style={styles.section}>
-            <SectionTitle title="Recent Leads" icon="leads" subtitle="Your newest leads" onViewAll={leads.length > 0 ? () => openGroup('all') : undefined} />
-            {loading && !data && <LeadListSkeleton count={3} />}
-            {!!data && leads.length === 0 && !error && <CrmEmptyState title="No leads yet" subtitle="Leads you add or are given will appear here." />}
-            {leads.slice(0, RECENT_LIMIT).map((lead) => (
-              <LeadRow key={lead.id} lead={lead} onPress={() => navigation.navigate('LeadDetail', { leadId: lead.id })} />
-            ))}
+            <ShiftCard showMyDayLink holdSkeleton={!ready} onLoaded={onShiftLoaded} />
           </View>
 
           <View style={styles.section}>
@@ -230,21 +223,27 @@ export function SalesManagerHome() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} progressViewOffset={40} />}
       >
-        <HomeBand {...band} role={role} alerts={data?.unread ?? 0} />
-
-        {/* The team's month - the same numbers as Team performance; opens it */}
-        <View style={styles.pulse}>
+        {/* As on the sales executive's home: a light header with the team's month in it (the same
+            numbers as Team performance; the card opens it). */}
+        <HomeBand {...band} role={role} alerts={data?.unread ?? 0} greeting={null} light>
           {data ? (
-            <TeamPulseCard
-              {...data.summary}
-              people={data.people.length}
+            <MyPulseCard
+              heading="Team target"
+              plainStats
+              month={data.summary.month}
+              achieved={data.summary.achieved}
+              target={data.summary.target}
               onPress={() => navigation.navigate('LeadPerformance', { team: data.members, name: 'All team' })}
-              onVisits={openVisits}
+              stats={[
+                { value: data.summary.converted, label: 'won', icon: TrophyIcon, tint: '#D97706', onPress: () => openGroup('won') },
+                { value: data.people.length, label: data.people.length === 1 ? 'person' : 'people', icon: UsersIcon, tint: '#4F46E5', onPress: () => navigation.navigate('LeadTeam') },
+                { value: data.summary.visitsToday, label: data.summary.visitsToday === 1 ? 'visit' : 'visits', icon: PinIcon, tint: '#DB2777', onPress: openVisits },
+              ]}
             />
           ) : (
-            <TeamPulseSkeleton />
+            <MyPulseSkeleton />
           )}
-        </View>
+        </HomeBand>
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={reload} />
@@ -252,7 +251,7 @@ export function SalesManagerHome() {
 
           {/* Each person's progress - opens their performance */}
           <View style={styles.firstSection}>
-            <SectionTitle title="My team" icon="leads" subtitle="This month, best first" onViewAll={() => navigation.navigate('LeadTeam')} />
+            <SectionTitle title="My team" icon="leads" onViewAll={() => navigation.navigate('LeadTeam')} />
             {loading && !data ? (
               <TeamRowSkeleton />
             ) : data && data.people.length > 0 ? (
@@ -263,13 +262,13 @@ export function SalesManagerHome() {
           </View>
 
           {/* Today's team visits at a glance */}
-          <View style={styles.section}>
-            <SectionTitle title="Team visits today" icon="visits" subtitle="Who is out on visits right now" />
+          <View style={styles.sectionWide}>
+            <SectionTitle title="Team visits today" icon="visits" />
             <TeamVisitsTimeline visits={data ? data.visits : null} onPress={openVisits} />
           </View>
 
           <View style={styles.section}>
-            <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
+            <SectionTitle title="Quick Actions" icon="actions" />
             <View style={styles.quickRow}>
               <QuickAction icon={<PinIcon size={19} color={WHITE} />} label="Team visits" tone="accent" onPress={openVisits} />
               <QuickAction icon={<DocumentIcon size={19} color={WHITE} />} label="Quoted" tone="info" count={counts.quoted} onPress={() => openGroup('quoted')} />

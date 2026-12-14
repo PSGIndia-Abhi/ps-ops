@@ -60,6 +60,9 @@ function stringData(obj = {}) {
  * right screen (entityType / entityId). Never throws.
  */
 async function sendPush(userIds, { title, body, data = {}, channelId }) {
+  // Task Management pushes carry the PS Group mark (res/drawable/ic_stat_ps) in its pink; the rest
+  // keep the BestServe mark. A phone without that drawable yet falls back to its default icon.
+  const isTask = data && (data.entityType === "work_task" || data.entityType === "task");
   return deliver(userIds, {
     notification: { title: title || "BestServe", body: body || "" },
     data: stringData(data),
@@ -71,8 +74,8 @@ async function sendPush(userIds, { title, body, data = {}, channelId }) {
         channelId: channelId || "bestserve_reminder_popup",
         // The BestServe puzzle mark in white (res/drawable/ic_stat_bestserve) - Android tints it with
         // `color`; a full-colour picture is not allowed in the status bar.
-        icon: "ic_stat_bestserve",
-        color: "#B71C2B",
+        icon: isTask ? "ic_stat_ps" : "ic_stat_bestserve",
+        color: isTask ? "#EE1C4E" : "#B71C2B",
         defaultSound: true,
       },
     },
