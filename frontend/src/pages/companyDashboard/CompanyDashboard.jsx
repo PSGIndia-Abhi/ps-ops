@@ -16,6 +16,7 @@ import {
   FiActivity, FiAlertTriangle, FiArrowLeft, FiBookOpen, FiBriefcase, FiChevronLeft, FiChevronRight, FiClipboard, FiCreditCard, FiGrid,
   FiLayers, FiMaximize, FiPieChart, FiMoon, FiRefreshCw, FiShield, FiSmile, FiSun, FiTool, FiTrendingUp, FiUsers,
 } from "react-icons/fi";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch, safeJson } from "../../api";
 import "./companyDashboard.css";
 
@@ -233,6 +234,7 @@ const META = {
   brigadeWork: { title: "Brigade projects, POs and jobs", icon: FiLayers, acc: "var(--sky)" },
   billingGlance: { title: "Billing at a glance", icon: FiPieChart, acc: "var(--blue)" },
   operations: { title: "Operations", icon: FiTool, acc: "var(--blue)" },
+  opsDetail: { title: "Operations team", icon: FiTool, acc: "var(--blue)" },
   sales: { title: "Sales and growth", icon: FiTrendingUp, acc: "var(--violet)" },
   customer: { title: "Complaints & Feedback", icon: FiSmile, acc: "var(--amber)" },
   people: { title: "People and technicians", icon: FiUsers, acc: "var(--green)" },
@@ -279,13 +281,13 @@ const STATUS_COLORS = { Paid: C.g, "Partly paid": C.a, Unpaid: C.r };
 
 // A split bar: each part's width follows its value.
 // onPick (optional): segments become clickable; `picked` is the open index.
-function SplitBar({ parts, height = 14, onPick, picked = null }) {
+function SplitBar({ parts, height = 14, onPick, picked = null, fmt = money }) {
   const total = parts.reduce((s, p) => s + p.v, 0);
   return (
     <div className={`cod-split ${onPick ? "pick" : ""}`} style={{ height }}>
       {total > 0 && parts.map((p, i) => p.v > 0 && (
         <div key={p.label} className={`cod-gx ${picked === i ? "on" : picked != null ? "dim" : ""}`}
-          data-tip={`${p.label}: ${money(p.v)}${onPick ? " · click for customers" : ""}`}
+          data-tip={`${p.label}: ${fmt(p.v)}${onPick ? " · click for customers" : ""}`}
           onClick={onPick ? () => onPick(i) : undefined}
           style={{ flex: p.v, background: p.color, ...delay(0.5 + i * 0.1) }} />
       ))}
@@ -723,42 +725,293 @@ function accountsBody(a) {
   };
 }
 
-function operationsBody(o) {
-  const max = Math.max(1, ...o.daily.map((d) => d.scheduled));
-  const doneTotal = o.daily.reduce((s, d) => s + d.completed, 0);
-  const schedTotal = o.daily.reduce((s, d) => s + d.scheduled, 0);
-  return {
-    main: <>
-      <div className="cod-legend"><span><i style={{ background: C.t }} />Done</span><span><i style={{ background: C.r }} />Not done</span><span className="cod-muted">· {doneTotal} of {schedTotal} done in 14 days</span></div>
-      <div className="cod-grow">
-        <div className="cod-vbars" style={{ minHeight: 150 }}>
-          {o.daily.map((d, i) => {
-            const notDone = Math.max(0, d.scheduled - d.completed);
-            const donePct = d.completed + notDone ? (d.completed / (d.completed + notDone)) * 100 : 0;
-            const faces = d.scheduled ? { "--face-top": notDone > 0 ? C.r : C.t, "--face-side": `linear-gradient(to top, ${C.t} 0 ${donePct}%, ${C.r} ${donePct}% 100%)` } : {};
+// Operations: services over the chosen dates (per day, week or month), by how they stand.
+const OPS_SERIES = [
+  { k: "on_time", label: "Done on time", color: C.g },
+  { k: "late", label: "Done late", color: C.t },
+  { k: "in_progress", label: "In progress", color: C.b },
+  { k: "upcoming", label: "Upcoming", color: C.n },
+  { k: "missed", label: "Missed", color: C.r },
+];
+const OPS_UNIT = { day: "per day", week: "per week", month: "per month" };
+const opsTick = (unit, today) => (b) => (unit === "month" ? MONTHS[Number(b.d.slice(5, 7)) - 1]
+  : unit === "week" ? dayMonth(b.from) : b.d === today ? "Today" : dayLabel(b.d));
+const opsWhen = (unit, b) => (unit === "month" ? `${MONTHS[Number(b.d.slice(5, 7)) - 1]} ${b.d.slice(0, 4)}`
+  : unit === "week" ? `${dayMonth(b.from)} – ${dayMonth(b.to)}` : `${dayMonth(b.d)} ${b.d.slice(0, 4)}`);
+
+function OpsTip({ active, payload, unit }) {
+  if (!active || !payload?.length) return null;
+  const b = payload[0].payload;
+  return (
+    <div className="cod-ops-tip">
+      <b>{opsWhen(unit, b)}</b>
+      {OPS_SERIES.map((s) => <span key={s.k}><i style={{ background: s.color }} />{s.label}<em>{n0(b[s.k])}</em></span>)}
+      <span className="tot">Services<em>{n0(b.total)}</em></span>
+    </div>
+  );
+}
+
+// Chart types for the Operations panel; the choice is kept in this browser.
+const OPS_CHARTS = [["bars3d", "3D Bars"], ["area", "3D Area"], ["lines", "Glow lines"], ["share", "3D Share %"], ["donut", "3D Donut"], ["radial", "Radial"], ["heat", "Heatmap"]];
+const OPS_CHART_KEY = "cod-ops-chart";
+const OPS_DEPTH = 9; // how far the 3D bars stand out (px)
+
+// A bar segment drawn as a block: front face, a lit top and a shaded right side.
+function Bar3D({ x, y, width, height, fill }) {
+  if (!height || height <= 0 || !width) return null;
+  const d = Math.min(OPS_DEPTH, width * 0.28);
+  const side = `${x + width},${y} ${x + width + d},${y - d} ${x + width + d},${y + height - d} ${x + width},${y + height}`;
+  const top = `${x},${y} ${x + d},${y - d} ${x + width + d},${y - d} ${x + width},${y}`;
+  return (
+    <g>
+      <polygon points={side} fill={fill} />
+      <polygon points={side} fill="#000" fillOpacity={0.28} />
+      <rect x={x} y={y} width={width} height={height} fill={fill} />
+      <rect x={x} y={y} width={width} height={height} fill="url(#ops-shine)" />
+      <polygon points={top} fill={fill} />
+      <polygon points={top} fill="#fff" fillOpacity={0.3} />
+    </g>
+  );
+}
+const OpsShine = () => (
+  <defs>
+    <linearGradient id="ops-shine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stopColor="#fff" stopOpacity={0.05} />
+      <stop offset="35%" stopColor="#fff" stopOpacity={0.28} />
+      <stop offset="100%" stopColor="#000" stopOpacity={0.12} />
+    </linearGradient>
+  </defs>
+);
+
+// Points of an annular sector on a tilted (elliptical) ring, from angle a0 to a1 (radians).
+function ringSector(cx, cy, R, r, tilt, a0, a1) {
+  const n = Math.max(2, Math.ceil(((a1 - a0) / (Math.PI * 2)) * 72));
+  const pts = [];
+  for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n; pts.push(`${cx + R * Math.cos(a)},${cy + R * tilt * Math.sin(a)}`); }
+  for (let i = n; i >= 0; i--) { const a = a0 + ((a1 - a0) * i) / n; pts.push(`${cx + r * Math.cos(a)},${cy + r * tilt * Math.sin(a)}`); }
+  return pts.join(" ");
+}
+
+// A donut tilted back with real thickness: the ring is drawn layer by layer, darker underneath.
+function Donut3D({ parts, total }) {
+  const [hover, setHover] = useState(null);
+  const W = 300, H = 250, cx = W / 2, cy = 96, R = 122, r = 70, tilt = 0.52, thick = 22;
+  // Each slice starts where the ones before it end (from 12 o'clock, clockwise).
+  const angle = (v) => -Math.PI / 2 + (v / total) * Math.PI * 2;
+  const slices = parts.map((p, i) => {
+    const before = parts.slice(0, i).reduce((s, x) => s + x.value, 0);
+    return { ...p, a0: angle(before), a1: angle(before + p.value) };
+  });
+  const gap = slices.length > 1 ? 0.025 : 0;
+  const shown = hover != null ? slices[hover] : null;
+  return (
+    <div className="cod-ops-donut3d">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" role="img" aria-label="Services by status">
+        <ellipse cx={cx} cy={cy + thick + 14} rx={R * 0.95} ry={R * tilt * 0.55} fill="#0f172a" opacity={0.1} />
+        {Array.from({ length: thick }, (_, i) => thick - i).map((dy) => (
+          <g key={dy}>
+            {slices.map((s) => <polygon key={s.name} points={ringSector(cx, cy + dy, R, r, tilt, s.a0 + gap, s.a1 - gap)} fill={s.color} />)}
+            {slices.map((s) => <polygon key={`d${s.name}`} points={ringSector(cx, cy + dy, R, r, tilt, s.a0 + gap, s.a1 - gap)} fill="#000" fillOpacity={0.2 + (dy / thick) * 0.18} />)}
+          </g>
+        ))}
+        {slices.map((s, i) => (
+          <g key={`t${s.name}`} className="cod-ops-slice" data-tip={`${s.name}: ${n0(s.value)} (${Math.round((s.value / total) * 100)}%)`}
+            onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}
+            style={{ transform: hover === i ? "translateY(-6px)" : "none" }}>
+            <polygon points={ringSector(cx, cy, R, r, tilt, s.a0 + gap, s.a1 - gap)} fill={s.color} />
+            <polygon points={ringSector(cx, cy, R, r, tilt, s.a0 + gap, s.a1 - gap)} fill="url(#ops-donut-gloss)" />
+          </g>
+        ))}
+        <defs>
+          <linearGradient id="ops-donut-gloss" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#fff" stopOpacity={0.35} />
+            <stop offset="60%" stopColor="#fff" stopOpacity={0.04} />
+            <stop offset="100%" stopColor="#000" stopOpacity={0.08} />
+          </linearGradient>
+        </defs>
+        <text x={cx} y={cy + 8} textAnchor="middle" className="cod-ops-d3-num">{n0(shown ? shown.value : total)}</text>
+        <text x={cx} y={cy + 25} textAnchor="middle" className="cod-ops-d3-cap">{shown ? shown.name : "services"}</text>
+      </svg>
+    </div>
+  );
+}
+
+// Concentric rings, one per status, each filled to its share of all services.
+function OpsRadial({ t }) {
+  const rows = OPS_SERIES.map((s) => ({ name: s.label, value: t[s.k], pct: t.total ? (t[s.k] / t.total) * 100 : 0, fill: s.color })).reverse();
+  return (
+    <div className="cod-ops-radial">
+      <div className="cod-ops-radial-chart">
+        <ResponsiveContainer width="100%" height="100%">
+          <RadialBarChart data={rows} innerRadius="28%" outerRadius="100%" startAngle={90} endAngle={-270} barSize={13}>
+            <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
+            <RadialBar dataKey="pct" background={{ fill: "var(--track)" }} cornerRadius={8} animationDuration={1100} style={{ filter: "drop-shadow(0 2px 3px rgba(15,23,42,.25))" }} />
+            <Tooltip formatter={(v, _n, p) => [`${n0(p.payload.value)} · ${Math.round(v)}%`, p.payload.name]} />
+          </RadialBarChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="cod-ops-radial-keys">
+        {rows.slice().reverse().map((x) => (
+          <div key={x.name}><i style={{ background: x.fill }} /><span>{x.name}</span><b>{n0(x.value)}</b><em>{Math.round(x.pct)}%</em></div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Rows = statuses, columns = days / weeks / months; a deeper tile means more services.
+function OpsHeat({ data, unit }) {
+  const max = Math.max(1, ...data.flatMap((b) => OPS_SERIES.map((s) => b[s.k])));
+  const cols = { gridTemplateColumns: `120px repeat(${data.length}, minmax(18px, 1fr))` };
+  return (
+    <div className="cod-ops-heat">
+      {OPS_SERIES.map((s) => (
+        <div key={s.k} className="cod-ops-heat-row" style={cols}>
+          <span className="cod-ops-heat-name"><i style={{ background: s.color }} />{s.label}</span>
+          {data.map((b, i) => {
+            const v = b[s.k];
             return (
-              <div key={d.d} data-tip={`${d.d.split("-").reverse().join("/")}: ${d.completed} done, ${notDone} not done`}>
-                {d.scheduled > 0 && <span className="cod-vbar-val">{d.scheduled}</span>}
-                <div className={`cod-vbar-stack cod-gy ${d.scheduled ? "cod-3dbar stack" : ""}`} style={{ height: d.scheduled ? `${Math.max(6, (d.scheduled / max) * 82)}%` : 3, background: d.scheduled ? "transparent" : "var(--track)", ...faces, ...delay(0.5 + i * 0.04) }}>
-                  {d.completed > 0 && <div style={{ flex: d.completed, background: C.t }} />}
-                  {notDone > 0 && <div style={{ flex: notDone, background: C.r, opacity: 0.85 }} />}
-                </div>
+              <div key={b.d} className="cod-ops-heat-cell" data-tip={`${opsWhen(unit, b)} · ${s.label}: ${n0(v)}`}
+                style={{ "--c": s.color, "--a": v ? 0.25 + (v / max) * 0.75 : 0, ...delay(0.2 + i * 0.015) }}>
+                {v > 0 && data.length <= 31 ? v : ""}
               </div>
             );
           })}
         </div>
-        <div className="cod-vlabels">{o.daily.map((d, i) => <span key={d.d}>{i === o.daily.length - 1 ? "Today" : dayLabel(d.d)}</span>)}</div>
+      ))}
+      <div className="cod-ops-heat-row axis" style={cols}>
+        <span />
+        {data.map((b, i) => <span key={b.d}>{data.length <= 16 || i % Math.ceil(data.length / 16) === 0 ? b.x : ""}</span>)}
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 18, marginTop: 18 }}>
-        <Ring pct={o.onTimePct} color={C[band(o.onTimePct, 95, 85)]} label="On-time completion">
-          <span className="cod-num" style={{ fontSize: 22 }}>{pctText(o.onTimePct)}</span>
-          <span className="cod-muted" style={{ fontSize: 10.5 }}>on time</span>
-        </Ring>
-        <div className="cod-muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-          {o.onTimePct == null ? "No services completed in this period yet." : `${pctText(o.onTimePct)} of the services completed in this period were done on the scheduled day.`}
+    </div>
+  );
+}
+
+function OpsTrend({ o }) {
+  const [kind, setKind] = useState(() => {
+    const saved = localStorage.getItem(OPS_CHART_KEY);
+    return OPS_CHARTS.some(([k]) => k === saved) ? saved : "bars3d";
+  });
+  const pick = (k) => { setKind(k); localStorage.setItem(OPS_CHART_KEY, k); };
+  const unit = o.trendUnit;
+  const t = o.trendTotals;
+  const data = o.trend.map((b) => ({ ...b, x: opsTick(unit, todayYmd())(b) }));
+  const few = data.length < 4;
+  const common = { data, margin: { top: 16, right: 16, left: -18, bottom: 0 } };
+  const axes = (percent = false) => <>
+    <CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 4" />
+    <XAxis dataKey="x" tickLine={false} axisLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} interval="preserveStartEnd" minTickGap={8} />
+    {percent
+      ? <YAxis domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} width={58}
+        tickFormatter={(v) => `${Math.round(v * 100)}%`} />
+      : <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} width={40} />}
+    <Tooltip content={<OpsTip unit={unit} />} cursor={{ fill: "var(--track)", fillOpacity: 0.45 }} />
+  </>;
+  const bars3d = (percent) => (
+    <BarChart {...common} stackOffset={percent ? "expand" : undefined} barCategoryGap={few ? "34%" : "24%"}>
+      <OpsShine />
+      {axes(percent)}
+      {OPS_SERIES.map((s) => <Bar key={s.k} dataKey={s.k} stackId="a" fill={s.color} maxBarSize={64} shape={<Bar3D />} animationDuration={800} />)}
+    </BarChart>
+  );
+
+  let chart;
+  let custom = false;
+  if (!t.total) { chart = <Empty text="No services dated in this period." />; custom = true; }
+  else if (kind === "donut") {
+    custom = true;
+    chart = <Donut3D total={t.total} parts={OPS_SERIES.map((s) => ({ name: s.label, value: t[s.k], color: s.color })).filter((p) => p.value > 0)} />;
+  } else if (kind === "radial") { custom = true; chart = <OpsRadial t={t} />; }
+  else if (kind === "heat") { custom = true; chart = <OpsHeat data={data} unit={unit} />; }
+  else if (kind === "share") chart = bars3d(true);
+  else if (kind === "bars3d" || few) chart = bars3d(false);
+  else if (kind === "lines") {
+    chart = (
+      <LineChart {...common}>
+        {axes()}
+        {/* A status with nothing in the period stays off the chart (its line would just glow along zero). */}
+        {OPS_SERIES.filter((s) => t[s.k] > 0).map((s) => <Line key={s.k} type={unit === "day" ? "linear" : "monotone"} dataKey={s.k} stroke={s.color} strokeWidth={2.6}
+          style={{ filter: `drop-shadow(0 3px 5px ${s.color})` }}
+          dot={data.length <= 31 ? { r: 3, strokeWidth: 2, stroke: "var(--panel)", fill: s.color } : false} activeDot={{ r: 5, strokeWidth: 2, stroke: "var(--panel)" }} animationDuration={900} />)}
+      </LineChart>
+    );
+  } else {
+    chart = (
+      <AreaChart {...common}>
+        <defs>
+          {OPS_SERIES.map((s) => (
+            <linearGradient key={s.k} id={`ops-${s.k}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={s.color} stopOpacity={0.95} />
+              <stop offset="100%" stopColor={s.color} stopOpacity={0.45} />
+            </linearGradient>
+          ))}
+        </defs>
+        {axes()}
+        {/* Each layer casts a shadow up and to the right, so the stack reads as raised bands. */}
+        {OPS_SERIES.map((s) => <Area key={s.k} type={unit === "day" ? "linear" : "monotone"} dataKey={s.k} stackId="a" stroke={s.color} strokeWidth={1.8}
+          fill={`url(#ops-${s.k})`} style={{ filter: "drop-shadow(5px -4px 3px rgba(15, 23, 42, .28))" }}
+          activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--panel)" }} isAnimationActive animationDuration={900} />)}
+      </AreaChart>
+    );
+  }
+
+  return <>
+    <div className="cod-ops2-top">
+      <div className="cod-ops2-legend">
+        {OPS_SERIES.map((s) => <span key={s.k}><i style={{ background: s.color }} />{s.label}<b>{n0(t[s.k])}</b></span>)}
+      </div>
+      <div className="cod-mini-seg cod-ops-kinds" role="group" aria-label="Chart type">
+        {OPS_CHARTS.map(([k, l]) => (
+          <button key={k} type="button" className={kind === k ? "on" : ""} aria-pressed={kind === k} onClick={() => pick(k)}>{l}</button>
+        ))}
+      </div>
+    </div>
+    {custom ? <div className="cod-ops-custom" key={kind}>{chart}</div>
+      : <div className="cod-ops-chart" key={kind}><ResponsiveContainer width="100%" height="100%">{chart}</ResponsiveContainer></div>}
+  </>;
+}
+
+function operationsBody(o) {
+  const t = o.trendTotals;
+  const done = t.on_time + t.late;
+  const due = t.total - t.upcoming; // services whose date has come
+  const donePct = due ? (done / due) * 100 : null;
+  const onTimePct = done ? (t.on_time / done) * 100 : null;
+  return {
+    note: `${n0(t.total)} services · ${OPS_UNIT[o.trendUnit]}`,
+    main: <div className="cod-ops2">
+      <div className="cod-ops2-chart">
+        <OpsTrend o={o} />
+      </div>
+      <div className="cod-ops2-side">
+        <div className="cod-ops2-rings">
+          <div>
+            <Ring pct={donePct} color={C[band(donePct, 95, 85)]} label="Services done" size={104}>
+              <span className="cod-num" style={{ fontSize: 22 }}>{pctText(donePct)}</span>
+              <span className="cod-muted" style={{ fontSize: 10.5 }}>done</span>
+            </Ring>
+            <small>{n0(done)} of {n0(due)} due</small>
+          </div>
+          <div>
+            <Ring pct={onTimePct} color={C[band(onTimePct, 95, 85)]} label="Done on time" size={104}>
+              <span className="cod-num" style={{ fontSize: 22 }}>{pctText(onTimePct)}</span>
+              <span className="cod-muted" style={{ fontSize: 10.5 }}>on time</span>
+            </Ring>
+            <small>{n0(t.on_time)} on the day</small>
+          </div>
+        </div>
+        <div className="cod-ops2-split">
+          <SplitBar parts={OPS_SERIES.map((s) => ({ label: s.label, v: t[s.k], color: s.color }))} height={12} fmt={n0} />
+          {OPS_SERIES.map((s) => (
+            <div key={s.k} className="cod-ops2-row">
+              <span><i style={{ background: s.color }} />{s.label}</span>
+              <b>{n0(t[s.k])}</b>
+              <em>{t.total ? `${Math.round((t[s.k] / t.total) * 100)}%` : "—"}</em>
+            </div>
+          ))}
         </div>
       </div>
-    </>,
+    </div>,
   };
 }
 
@@ -1154,19 +1407,43 @@ function BillingGlance({ query, refreshKey }) {
 
 // Brigade tab: projects (properties), POs, billing and bookings → jobs.
 // Loads its own section so the property filter does not reload the page.
-const BW_ROWS = 15;
+const BW_ROWS = 10;
 const PROJECT_COLORS = { Completed: C.g, "In progress": C.b, "Not started": C.n };
 const JOB_STATUS = { CREATED: "Created", NOT_STARTED: "Not started", IN_PROGRESS: "In progress", PAUSED: "Paused", COMPLETED: "Completed" };
+// A table that shows BW_ROWS rows a page with Prev / Next and page numbers. The card keeps one
+// height on every page (a short last page is padded), so a long list never stretches the panel.
 function BwTable({ cols, rows, render, empty }) {
-  const [all, setAll] = useState(false);
+  const [page, setPage] = useState(0);
+  const [seen, setSeen] = useState(rows);
+  if (seen !== rows) { setSeen(rows); setPage(0); } // new list or new dates: back to page 1
   if (!rows.length) return <Empty text={empty} />;
-  const shown = all ? rows : rows.slice(0, BW_ROWS);
+  const pages = Math.ceil(rows.length / BW_ROWS);
+  const p = Math.min(page, pages - 1);
+  const shown = rows.slice(p * BW_ROWS, (p + 1) * BW_ROWS);
   const grid = { gridTemplateColumns: cols.map((c) => c.w || "minmax(0, 1fr)").join(" ") };
+  // Page numbers: first, last, and the two either side of the current page; gaps shown as "…".
+  const nums = [...new Set([0, pages - 1, p - 2, p - 1, p, p + 1, p + 2])].filter((n) => n >= 0 && n < pages).sort((x, y) => x - y);
   return (
     <div className="cod-bw-table">
       <div className="cod-bw-row head" style={grid}>{cols.map((c) => <span key={c.l}>{c.l}</span>)}</div>
-      {shown.map((r, i) => <div key={i} className="cod-bw-row" style={grid}>{render(r)}</div>)}
-      {rows.length > BW_ROWS && <button type="button" className="cod-names-more" onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show all ${n0(rows.length)}`}</button>}
+      <div className={`cod-bw-body ${pages > 1 ? "paged" : ""}`} style={pages > 1 ? { "--bw-rows": BW_ROWS } : undefined}>
+        {shown.map((r, i) => <div key={p * BW_ROWS + i} className="cod-bw-row" style={grid}>{render(r)}</div>)}
+      </div>
+      {pages > 1 && (
+        <div className="cod-tpg">
+          <span className="cod-tpg-info">{n0(p * BW_ROWS + 1)}–{n0(p * BW_ROWS + shown.length)} of {n0(rows.length)}</span>
+          <div className="cod-tpg-btns">
+            <button type="button" onClick={() => setPage(p - 1)} disabled={p === 0} aria-label="Previous page"><FiChevronLeft aria-hidden="true" /> Prev</button>
+            {nums.map((n, i) => (
+              <Fragment key={n}>
+                {i > 0 && n - nums[i - 1] > 1 && <span className="cod-tpg-gap">…</span>}
+                <button type="button" className={n === p ? "on" : ""} aria-current={n === p ? "page" : undefined} onClick={() => setPage(n)}>{n + 1}</button>
+              </Fragment>
+            ))}
+            <button type="button" onClick={() => setPage(p + 1)} disabled={p === pages - 1} aria-label="Next page">Next <FiChevronRight aria-hidden="true" /></button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1309,6 +1586,241 @@ function BrigadeWork({ query, refreshKey }) {
           </select>
           {state?.loading && <FiRefreshCw className="cod-spin" size={13} aria-hidden="true" />}
         </label>
+      </div>
+      {body}
+    </section>
+  );
+}
+
+// Operations tab: the operations team's full picture for the period (/api/company-dashboard/ops-detail).
+// Every number opens its list underneath; the lists show the customer, service, date and the why.
+const VISIT_STATUS = { SCHEDULED: "Scheduled", MISSED: "Missed", IN_PROGRESS: "In progress", AWAITING_APPROVAL: "Awaiting approval", COMPLETED: "Completed" };
+const TICKET_STATUS = { OPEN: "Open", IN_PROGRESS: "In progress", VISIT_SCHEDULED: "Visit scheduled", RESOLVED: "Resolved", CLOSED: "Closed" };
+const REQ_STATUS = { NEW: "Waiting to book", ASSIGNED: "Booked", REJECTED: "Rejected", CANCELLED: "Cancelled" };
+const SOS_STATUS = { NOT_STARTED: ["No sheet yet", C.r], DRAFT: ["Draft, not submitted", C.a], SUBMITTED: ["Submitted", C.g] };
+const CONTRACT_TYPE = { AMC: "AMC", ONE_TIME: "One time", TERMITE: "Termite", CHEMICAL: "Chemical" };
+const plural = (n, word) => `${n0(n)} ${word}${n === 1 ? "" : "s"}`;
+
+function OpsDetail({ query, refreshKey }) {
+  const [state, setState] = useState(null);
+  const [list, setList] = useState("notAssigned");
+  const seq = useRef(0);
+  const lastFresh = useRef(refreshKey);
+  useEffect(() => {
+    const my = ++seq.current;
+    const fresh = refreshKey !== lastFresh.current;
+    lastFresh.current = refreshKey;
+    setState((s) => (s?.data ? { ...s, loading: true } : null));
+    (async () => {
+      try {
+        const res = await apiFetch(`/api/company-dashboard/ops-detail?${query}${fresh ? "&fresh=1" : ""}`);
+        const data = await safeJson(res);
+        if (!res?.ok || !data) throw new Error("failed");
+        if (my === seq.current) setState({ data });
+      } catch {
+        if (my === seq.current) setState({ error: true });
+      }
+    })();
+  }, [query, refreshKey]);
+
+  const d = state?.data;
+  const Box = ({ id, label, value, sub, color }) => (
+    <button type="button" className={`cod-box cod-boxbtn ${list === id ? "on" : ""}`} onClick={() => setList(id)} aria-pressed={list === id}>
+      {label}<b style={color ? { color } : undefined}>{value}</b>{sub && <span className="cod-box-sub">{sub}</span>}
+    </button>
+  );
+
+  let body;
+  if (state?.error) body = <div className="cod-error">This section could not load. Press refresh to try again.</div>;
+  else if (!d) body = <div className="cod-skel" style={{ height: 320 }} />;
+  else {
+    const s = d.services;
+    const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+    const late = (v) => v.d < d.today;
+    const visitCols = (extra) => [{ l: "Date", w: "86px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Service", w: "minmax(0, 1.5fr)" }, ...extra];
+    const custCell = (r) => <span className="cod-ellip" title={`${r.customer || ""}${r.site ? ` · ${r.site}` : ""}`}><b style={{ fontWeight: 500 }}>{r.customer || "—"}</b>{r.site ? <span className="cod-muted"> · {r.site}</span> : null}</span>;
+    const lists = {
+      notAssigned: { label: "Not assigned", title: `Not assigned: no technician yet · ${n0(d.notAssigned.rows.length)}`, el: <BwTable empty="Every service in this period has a technician."
+        cols={visitCols([{ l: "Why not assigned", w: "minmax(0, 1.8fr)" }, { l: "Supervisor" }])}
+        rows={d.notAssigned.rows} render={(r) => <>
+          <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service}</span>
+          <span className="cod-ellip" style={{ color: /rejected|passed/i.test(r.reason) ? C.r : C.a, fontWeight: 600 }} title={r.reason}>{r.reason}</span>
+          <span className="cod-ellip">{r.supervisor || "—"}</span>
+        </>} /> },
+      notStarted: { label: "Not started", title: `Assigned, not started · ${n0(d.notStartedRows.length)}`, el: <BwTable empty="Every assigned service has started."
+        cols={visitCols([{ l: "Technician", w: "minmax(0, 1.3fr)" }, { l: "Status" }])}
+        rows={d.notStartedRows} render={(r) => <>
+          <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service}</span>
+          <span className="cod-ellip">{r.techs || "—"}</span>
+          <span style={{ color: late(r) ? C.r : C.b, fontWeight: 600 }}>{late(r) ? "Date passed" : "Upcoming"}</span>
+        </>} /> },
+      missed: { label: "Missed", title: `Missed services · ${n0(d.missedRows.length)}`, el: <BwTable empty="No missed services in this period."
+        cols={visitCols([{ l: "Technician", w: "minmax(0, 1.3fr)" }, { l: "Supervisor" }, { l: "Late by", w: "70px" }])}
+        rows={d.missedRows} render={(r) => {
+          const days = Math.round((new Date(`${d.today}T00:00:00`) - new Date(`${r.d}T00:00:00`)) / 86400000);
+          return <>
+            <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service}</span>
+            <span className="cod-ellip">{r.techs || <span style={{ color: C.r }}>No technician</span>}</span>
+            <span className="cod-ellip">{r.supervisor || "—"}</span>
+            <span className="cod-num" style={{ color: days > 7 ? C.r : C.a }}>{days > 0 ? `${n0(days)} d` : "today"}</span>
+          </>;
+        }} /> },
+      plan: { label: "Service plan", title: d.plan ? `Service plan ${monthName(d.plan.month)}: services still short · ${n0(d.plan.rows.length)}` : "Service plan", el: !d.plan ? <Empty text="No service plans set up." /> : <BwTable empty="Every planned service this month is done or booked."
+        cols={[{ l: "Customer", w: "minmax(0, 1.7fr)" }, { l: "Service", w: "minmax(0, 1.5fr)" }, { l: "Planned", w: "70px" }, { l: "Done", w: "60px" }, { l: "Still to do", w: "84px" }, { l: "Next visit" }]}
+        rows={d.plan.rows} render={(r) => <>
+          {custCell(r)}<span className="cod-ellip">{r.service}</span>
+          <span className="cod-num">{n0(r.planned)}</span><span className="cod-num">{n0(r.done)}</span>
+          <span className="cod-num" style={{ color: C.r, fontWeight: 600 }}>{n0(r.pending)}</span>
+          <span style={{ color: r.next ? "var(--ink)" : C.r }}>{r.next ? dmy(r.next) : "No visit booked"}</span>
+        </>} /> },
+      rescheduled: { label: "Rescheduled", title: `Rescheduled · ${n0(d.rescheduled.n)}`, el: <BwTable empty="No services were rescheduled in this period."
+        cols={[{ l: "On", w: "80px" }, { l: "Customer", w: "minmax(0, 1.5fr)" }, { l: "Service", w: "minmax(0, 1.3fr)" }, { l: "From → to", w: "130px" }, { l: "Reason", w: "minmax(0, 1.6fr)" }, { l: "By" }]}
+        rows={d.rescheduled.rows} render={(r) => <>
+          <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service}</span>
+          <span>{r.from ? dmy(r.from) : "—"} → {r.to ? dmy(r.to) : "—"}</span>
+          <span className="cod-ellip" title={r.reason} style={{ color: r.reason ? "var(--ink)" : "var(--muted)" }}>{r.reason || "No reason given"}</span>
+          <span className="cod-ellip">{r.by || "—"}</span>
+        </>} /> },
+      revisits: { label: "Revisits", title: `Revisits asked from complaints · ${n0(d.revisits.n)}`, el: <BwTable empty="No revisits were asked in this period."
+        cols={[{ l: "Asked on", w: "84px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Service", w: "minmax(0, 1.5fr)" }, { l: "Preferred", w: "86px" }, { l: "Status" }, { l: "Note", w: "minmax(0, 1.2fr)" }]}
+        rows={d.revisits.rows} render={(r) => <>
+          <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service}</span>
+          <span>{r.pref ? dmy(r.pref) : "Any day"}</span>
+          <span style={{ color: r.status === "ASSIGNED" ? C.g : r.status === "NEW" ? C.a : C.r, fontWeight: 600 }}>{REQ_STATUS[r.status] || r.status}</span>
+          <span className="cod-ellip" title={r.note}>{r.note || "—"}</span>
+        </>} /> },
+      issues: { label: "Complaints", title: `Complaints raised · ${n0(d.issues.n)}`, el: <BwTable empty="No complaints were raised in this period."
+        cols={[{ l: "Raised", w: "80px" }, { l: "Customer", w: "minmax(0, 1.5fr)" }, { l: "Service", w: "minmax(0, 1.3fr)" }, { l: "Complaint", w: "minmax(0, 1.7fr)" }, { l: "Priority", w: "76px" }, { l: "Status" }, { l: "Age", w: "56px" }]}
+        rows={d.issues.rows} render={(r) => {
+          const open = !["RESOLVED", "CLOSED"].includes(r.status);
+          return <>
+            <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service || "—"}</span>
+            <span className="cod-ellip" title={r.subject}>{r.subject}</span>
+            <span style={{ color: ["HIGH", "URGENT"].includes(r.priority) ? C.r : "var(--ink)" }}>{titleCase(r.priority)}</span>
+            <span style={{ color: open ? C.a : C.g, fontWeight: 600 }}>{TICKET_STATUS[r.status] || r.status}</span>
+            <span className="cod-num">{open ? `${n0(r.age)} d` : "—"}</span>
+          </>;
+        }} /> },
+      newCustomers: { label: "New customers", title: `New customers: contracts started · ${n0(d.newCustomers.contracts)}`, el: <BwTable empty="No new contracts started in this period."
+        cols={[{ l: "Started", w: "84px" }, { l: "Customer", w: "minmax(0, 2fr)" }, { l: "Contract" }, { l: "Type" }, { l: "Frequency" }, { l: "Status" }]}
+        rows={d.newCustomers.rows} render={(r) => <>
+          <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.code}</span>
+          <span>{CONTRACT_TYPE[r.type] || r.type}</span>
+          <span>{r.every ? (r.every === 1 ? "Monthly" : `Every ${r.every} months`) : "—"}</span>
+          <span>{titleCase(r.status)}</span>
+        </>} /> },
+      lost: { label: "Customers lost", title: `Customers lost: service stopped · ${n0(d.lost.n)}`, el: <BwTable empty="No contracts ended or paused in this period."
+        cols={[{ l: "Stopped", w: "84px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Contract" }, { l: "Type", w: "80px" }, { l: "Status", w: "76px" }, { l: "Reason", w: "minmax(0, 2fr)" }]}
+        rows={d.lost.rows} render={(r) => <>
+          <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.code}</span>
+          <span>{CONTRACT_TYPE[r.type] || r.type}</span>
+          <span style={{ color: r.status === "ENDED" ? C.r : C.a, fontWeight: 600 }}>{titleCase(r.status)}</span>
+          <span className="cod-ellip" title={r.reason} style={{ color: r.reason ? "var(--ink)" : "var(--muted)" }}>{r.reason || "No reason given"}</span>
+        </>} /> },
+      sos: { label: "SOS", title: `Service sheets (SOS) · ${d.sos.months.map(monthName).join(", ") || "this period"}`, el: <BwTable empty="No customers needed a service sheet in this period."
+        cols={[{ l: "Month", w: "90px" }, { l: "Customer", w: "minmax(0, 2fr)" }, { l: "Status" }, { l: "Value on sheet" }, { l: "Submitted on" }]}
+        rows={d.sos.rows} render={(r) => <>
+          <span>{monthName(r.m)}</span>{custCell(r)}
+          <span style={{ color: SOS_STATUS[r.status][1], fontWeight: 600 }}>{SOS_STATUS[r.status][0]}</span>
+          <span className="cod-num">{r.value == null ? "—" : money(r.value)}</span>
+          <span>{r.submitted ? dmy(r.submitted) : "—"}</span>
+        </>} /> },
+    };
+    const cur = lists[list] || lists.notAssigned;
+    const flow = [
+      { label: "Done on time", v: d.flow.onTime, color: C.g },
+      { label: "Done late", v: d.flow.late, color: C.t },
+      { label: "In progress", v: d.flow.inProgress, color: C.b },
+      { label: "Awaiting approval", v: d.flow.awaitingApproval, color: C.s },
+      { label: "Assigned, upcoming", v: d.flow.upcoming, color: C.n },
+      { label: "Not assigned yet", v: d.flow.notAssigned, color: C.a },
+      { label: "Missed", v: d.flow.missed, color: C.r },
+    ];
+    const plan = d.plan;
+    body = <>
+      <div className="cod-bw-groups">
+        <div><div className="cod-sub">Services in this period</div>
+          <div className="cod-mini four">
+            <Box id="notStarted" label="Services" value={n0(s.total)} sub="visits dated in the period" />
+            <Box id="notStarted" label="Assigned" value={n0(s.assigned)} color={C.b} sub={`${pct(s.assigned, s.total)} have a technician`} />
+            <Box id="notAssigned" label="Not assigned" value={n0(d.notAssigned.rows.length)} color={d.notAssigned.rows.length ? C.r : C.g} sub={s.notAssigned ? `${plural(s.notAssigned, "visit")} · requests` : "client requests included"} />
+            <Box id="notStarted" label="Assigned, not started" value={n0(s.notStarted)} color={s.notStartedLate ? C.a : undefined} sub={`${n0(s.notStartedLate)} date passed · ${n0(s.notStartedUpcoming)} upcoming`} />
+          </div></div>
+        <div><div className="cod-sub">How the services went</div>
+          <div className="cod-mini four">
+            <Box id="missed" label="Completed on time" value={n0(s.onTime)} color={C.g} sub={`${pct(s.onTime, s.completed)} of ${plural(s.completed, "done service")}`} />
+            <Box id="missed" label="Completed late" value={n0(s.late)} color={s.late ? C.a : undefined} sub="done after the date" />
+            <Box id="notStarted" label="In progress" value={n0(s.inProgress)} sub={`${n0(s.awaitingApproval)} awaiting approval`} />
+            <Box id="missed" label="Missed" value={n0(s.missed)} color={s.missed ? C.r : C.g} sub="date passed, not done" />
+          </div></div>
+        <div><div className="cod-sub">Changes and issues</div>
+          <div className="cod-mini four">
+            <Box id="rescheduled" label="Rescheduled" value={n0(d.rescheduled.n)} color={d.rescheduled.n ? C.a : undefined} sub={`${n0(d.reassigned)} reassigned to another technician`} />
+            <Box id="revisits" label="Revisits" value={n0(d.revisits.n)} sub={`${n0(d.revisits.booked)} booked · ${n0(d.revisits.waiting)} waiting`} />
+            <Box id="issues" label="Complaints raised" value={n0(d.issues.n)} color={d.issues.open ? C.r : undefined} sub={`${n0(d.issues.open)} open · ${n0(d.issues.urgent)} high priority`} />
+            <Box id="issues" label="Complaints resolved" value={n0(d.issues.resolved)} color={d.issues.resolved ? C.g : undefined} sub={pct(d.issues.resolved, d.issues.n)} />
+          </div></div>
+        <div><div className="cod-sub">Customers</div>
+          <div className="cod-mini four">
+            <Box id="newCustomers" label="New customers" value={n0(d.newCustomers.contracts)} color={d.newCustomers.contracts ? C.g : undefined} sub="contracts started" />
+            <Box id="newCustomers" label="Customer records added" value={n0(d.newCustomers.records)} sub="new in the customer list" />
+            <Box id="lost" label="Customers lost" value={n0(d.lost.n)} color={d.lost.n ? C.r : C.g} sub={`${n0(d.lost.ended)} ended · ${n0(d.lost.paused)} paused`} />
+            <Box id="plan" label={plan ? `Service plan · ${monthName(plan.month)}` : "Service plan"} value={plan ? `${n0(plan.done)} / ${n0(plan.planned)}` : "—"}
+              color={plan && plan.shortServices ? C.a : undefined} sub={plan ? `${plural(plan.shortServices, "service")} short · ${plural(plan.shortCustomers, "customer")}` : "no plans set up"} />
+          </div></div>
+        <div><div className="cod-sub">Service sheets (SOS) · {d.sos.months.map(monthName).join(", ")}</div>
+          <div className="cod-mini four">
+            <Box id="sos" label="Sheets needed" value={n0(d.sos.needed)} sub="customers with a running contract" />
+            <Box id="sos" label="Submitted" value={n0(d.sos.submitted)} color={C.g} sub={`${money(d.sos.submittedValue)} on the sheets`} />
+            <Box id="sos" label="Draft, not submitted" value={n0(d.sos.draft)} color={d.sos.draft ? C.a : undefined} sub={`${money(d.sos.draftValue)} waiting`} />
+            <Box id="sos" label="No sheet yet" value={n0(d.sos.missing)} color={d.sos.missing ? C.r : C.g} sub="not started" />
+          </div></div>
+      </div>
+
+      <div className="cod-ops-viz">
+        <div className="cod-box cod-ops-card">
+          <div className="cod-sub" style={{ marginTop: 0 }}>Where the services stand</div>
+          {s.total ? <>
+            <div className="cod-split" style={{ height: 16 }}>
+              {flow.filter((p) => p.v > 0).map((p, i) => <div key={p.label} className="cod-gx" data-tip={`${p.label}: ${n0(p.v)}`} style={{ flex: p.v, background: p.color, ...delay(0.4 + i * 0.08) }} />)}
+            </div>
+            <div className="cod-ops-legend">
+              {flow.map((p) => <span key={p.label} style={{ opacity: p.v ? 1 : 0.5 }}><i style={{ background: p.color }} />{p.label}<b>{n0(p.v)}</b></span>)}
+            </div>
+          </> : <Empty text="No services dated in this period." />}
+        </div>
+        <div className="cod-box cod-ops-card">
+          <div className="cod-sub" style={{ marginTop: 0 }}>Why not assigned</div>
+          {d.notAssigned.reasons.length ? <HBars data={d.notAssigned.reasons.map((x) => ({ ...x, color: /rejected|passed/i.test(x.label) ? C.r : C.a }))} labelWidth={190} /> : <Empty text="Every service has a technician." />}
+        </div>
+        <div className="cod-box cod-ops-card">
+          <div className="cod-sub" style={{ marginTop: 0 }}>Why rescheduled</div>
+          {d.rescheduled.reasons.length ? <HBars data={d.rescheduled.reasons} color={C.a} labelWidth={190} /> : <Empty text="Nothing was rescheduled." />}
+        </div>
+        <div className="cod-box cod-ops-card">
+          <div className="cod-sub" style={{ marginTop: 0 }}>Done by service <span className="cod-muted" style={{ fontWeight: 400 }}>· done of scheduled</span></div>
+          {d.byService.length ? <HBars data={d.byService.map((x) => ({ label: x.label, v: x.total ? Math.round((x.done / x.total) * 100) : 0, color: C.t }))}
+            labelWidth={190} fmt={(v) => `${v}%`} /> : <Empty text="No services in this period." />}
+        </div>
+      </div>
+
+      <div className="cod-sub-row" style={{ marginTop: 18 }}>
+        <div className="cod-sub" style={{ margin: 0 }}>{cur.title}</div>
+        <div className="cod-mini-seg cod-ops-seg" role="group" aria-label="List">
+          {Object.entries(lists).map(([k, l]) => (
+            <button key={k} type="button" className={list === k ? "on" : ""} aria-pressed={list === k} onClick={() => setList(k)}>{l.label}</button>
+          ))}
+        </div>
+      </div>
+      {cur.el}
+    </>;
+  }
+
+  return (
+    <section className="cod-panel cod-in-up" style={{ ...delay(0.1), "--acc": META.opsDetail.acc }}>
+      <div className="cod-panel-head">
+        <h2><Ico id="opsDetail" />{META.opsDetail.title}</h2>
+        <span className="cod-panel-note">{d ? "click a number for its list" : ""}{state?.loading && <FiRefreshCw className="cod-spin" size={13} aria-hidden="true" style={{ marginLeft: 6 }} />}</span>
       </div>
       {body}
     </section>
@@ -1781,7 +2293,7 @@ const TABS = [
   { id: "collection", label: "Collection Team", icon: "collection", panels: ["collection"] },
   { id: "brigade", label: "Brigade", icon: "brigade", panels: ["brigadeWork"] },
   { id: "audits", label: "Audits", icon: "audits", panels: ["audits"] },
-  { id: "operations", label: "Operations", icon: "operations", panels: ["operations"] },
+  { id: "operations", label: "Operations", icon: "operations", panels: ["opsDetail", "operations"] },
   { id: "sales", label: "Sales Growth", icon: "sales", panels: ["sales"] },
   { id: "customer", label: "Complaints & Feedback", icon: "customer", panels: ["customer"] },
   { id: "people", label: "People", icon: "people", panels: ["people"] },
@@ -2108,6 +2620,7 @@ export default function CompanyDashboard() {
           <div className="cod-tabview" key={`${tab}-${intro}`} role="tabpanel">
             {(TABS.find((t) => t.id === tab)?.panels || []).map((id, i) => (id === "brigadeWork"
               ? <BrigadeWork key={id} query={query} refreshKey={freshKey} />
+              : id === "opsDetail" ? <OpsDetail key={id} query={query} refreshKey={freshKey} />
               : id === "billingGlance" ? <BillingGlance key={id} query={query} refreshKey={freshKey} />
                 : panel(id, 0.1 + i * 0.1, "up")))}
           </div>

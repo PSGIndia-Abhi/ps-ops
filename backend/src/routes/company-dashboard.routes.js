@@ -4,7 +4,8 @@
 // One endpoint per dashboard section so each section loads on its own:
 //   GET /api/company-dashboard/:section?period=today|week|month|quarter
 // sections: finance, operations, sales, customer, people, brigade, clients, missed,
-//           brigade-work (Brigade tab; also takes &property=<company id>)
+//           brigade-work (Brigade tab; also takes &property=<company id>),
+//           ops-detail (Operations tab: services, assignment, plan, SOS, revisits, customers)
 //
 // Every query here is a plain SELECT — this file never writes. Results are
 // cached in memory for 5 minutes per (section, period) so a dashboard left
@@ -409,6 +410,34 @@ async function finance(r) {
   };
 }
 
+// The Operations chart over the chosen dates: one point per day (up to 45 days), per week
+// (Monday start, up to 6 months) or per month beyond that. Each point splits the services
+// dated in it into done on time / done late / in progress / missed / upcoming.
+const TREND_KEYS = ["on_time", "late", "in_progress", "missed", "upcoming"];
+function trendBuckets(r, dm) {
+  const start = new Date(`${r.from}T00:00:00`);
+  const end = new Date(`${r.to}T00:00:00`);
+  const days = Math.round((end - start) / 86400000) + 1;
+  const unit = days <= 45 ? "day" : days <= 183 ? "week" : "month";
+  const keyOf = (d) => {
+    if (unit === "day") return ymd(d);
+    if (unit === "week") return ymd(addDays(d, -((d.getDay() + 6) % 7)));
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-01`;
+  };
+  const buckets = new Map();
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    const k = keyOf(d);
+    if (!buckets.has(k)) buckets.set(k, { d: k, from: ymd(d), to: ymd(d), on_time: 0, late: 0, in_progress: 0, missed: 0, upcoming: 0 });
+    const b = buckets.get(k);
+    b.to = ymd(d);
+    const row = dm.get(ymd(d));
+    if (row) for (const t of TREND_KEYS) b[t] += num(row[t]);
+  }
+  const trend = [...buckets.values()].map((b) => ({ ...b, total: TREND_KEYS.reduce((s, t) => s + b[t], 0) }));
+  const totals = Object.fromEntries(TREND_KEYS.map((t) => [t, trend.reduce((s, b) => s + b[t], 0)]));
+  return { trendUnit: unit, trend, trendTotals: { ...totals, total: TREND_KEYS.reduce((s, t) => s + totals[t], 0) } };
+}
+
 // ---------------------------------------------------------------- OPERATIONS
 async function operations(r) {
   const svc = (from, to) => one(
@@ -420,13 +449,20 @@ async function operations(r) {
       WHERE ${LIVE_JOB} AND j.status <> 'CANCELED'
         AND DATE(j.start_date) BETWEEN ? AND ? AND j.start_date < NOW()`, [from, to]);
 
-  const days = lastDays(14);
   const [cur, prev, daily, overdue] = await Promise.all([
     svc(r.from, r.to),
     svc(r.prevFrom, r.prevTo),
-    many(`SELECT DATE_FORMAT(j.start_date,'%Y-%m-%d') d, COUNT(*) scheduled, SUM(j.status='COMPLETED') completed
-            FROM jobs j WHERE ${LIVE_JOB} AND j.status <> 'CANCELED' AND DATE(j.start_date) BETWEEN ? AND ?
-           GROUP BY d`, [days[0], days[days.length - 1]]),
+    // Services (visits) per day across the chosen dates, by how they stand.
+    many(`SELECT DATE_FORMAT(v.scheduled_date,'%Y-%m-%d') d,
+                 SUM(v.status = 'COMPLETED' AND DATE(v.completed_at) <= DATE(v.scheduled_date)) on_time,
+                 SUM(v.status = 'COMPLETED' AND (v.completed_at IS NULL OR DATE(v.completed_at) > DATE(v.scheduled_date))) late,
+                 SUM(v.status IN ('IN_PROGRESS','AWAITING_APPROVAL')) in_progress,
+                 SUM(v.status = 'MISSED' OR (v.status = 'SCHEDULED' AND DATE(v.scheduled_date) < CURDATE())) missed,
+                 SUM(v.status = 'SCHEDULED' AND DATE(v.scheduled_date) >= CURDATE()) upcoming
+            FROM job_visits v JOIN jobs j ON j.id = v.job_id
+           WHERE ${LIVE_JOB} AND j.status <> 'CANCELED' AND v.status <> 'CANCELED'
+             AND DATE(v.scheduled_date) BETWEEN ? AND ?
+           GROUP BY d`, [r.from, r.to]),
     many(`SELECT co.name company, s.name site, j.sub_service, u.name supervisor,
                  DATEDIFF(CURDATE(), j.start_date) days_late
             FROM jobs j
@@ -444,7 +480,7 @@ async function operations(r) {
     completedPct: pct(cur.completed, cur.scheduled), completedPctPrev: pct(prev.completed, prev.scheduled),
     missed: num(cur.missed), missedPrev: num(prev.missed),
     onTimePct: pct(cur.on_time, cur.completed),
-    daily: days.map((d) => ({ d, scheduled: num(dm.get(d)?.scheduled), completed: num(dm.get(d)?.completed) })),
+    ...trendBuckets(r, dm),
     overdue: overdue.map((o) => ({
       name: `${o.company || ""}${o.site ? " · " + o.site : ""}`,
       service: o.sub_service, owner: o.supervisor, daysLate: num(o.days_late),
@@ -1433,7 +1469,263 @@ async function missed() {
   };
 }
 
-const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, "billing-glance": billingGlance, clients, missed };
+// ---------------------------------------------------------------- OPERATIONS (tab detail)
+// The Operations tab's full picture for the period. Read-only, like the rest of this file.
+//   services  - visits (job_visits) dated in the period: assigned / not assigned, not started,
+//               in progress, awaiting approval, done on time / late, missed.
+//   notAssigned - why open visits have no technician (worked out from the job: approval, date),
+//               plus client requests still to book or rejected (with the staff note).
+//   plan      - the Service Tracker for the month of the To date: planned, done, still short.
+//   rescheduled / reassigned - job_history in the period (reason from the history metadata).
+//   revisits  - revisits asked from a complaint (client_service_requests.complaint_id).
+//   issues    - complaints (job_tickets) raised in the period, with the service they are about.
+//   newCustomers / lost - billing contracts started / ended or paused in the period (same rule
+//               as Reports > Service Coordinator) and customer records created.
+//   sos       - monthly service sheets for the months in the period: submitted, draft, not
+//               started, and their value (rate from the sheet line, else the contract line).
+const OPS_ROWS = 300;
+const custName = "COALESCE(NULLIF(c.display_name, ''), c.name)";
+const parseMeta = (v) => { if (!v) return {}; if (typeof v === "object") return v; try { return JSON.parse(v); } catch { return {}; } };
+
+async function opsDetail(r) {
+  const { todayIst } = require("../services/billing/common");
+  const { trackerForMonth } = require("../services/billing/tracker.service");
+  const today = todayIst();
+  const monthFrom = `${r.from.slice(0, 7)}-01`;
+  const monthTo = `${r.to.slice(0, 7)}-01`;
+  // Every month the period touches ("2026-11-01", "2026-12-01"); at most 13 for a one-year range.
+  const months = [];
+  for (let d = new Date(`${monthFrom}T00:00:00`); ymd(d) <= monthTo; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(ymd(d));
+
+  const [visits, history, requests, tickets, starts, stops, newCos, sosRows, expected, plan] = await Promise.all([
+    many(`SELECT v.id, v.status, v.visit_number, DATE_FORMAT(v.scheduled_date, '%Y-%m-%d') d,
+                 DATE_FORMAT(v.completed_at, '%Y-%m-%d') done_on,
+                 (v.status = 'COMPLETED' AND DATE(v.completed_at) <= DATE(v.scheduled_date)) on_time,
+                 j.code, j.sub_service, j.service_type, j.approval_status,
+                 s.name site, ${custName} customer, su.name supervisor,
+                 GROUP_CONCAT(DISTINCT tu.name ORDER BY tu.name SEPARATOR ', ') techs
+            FROM job_visits v
+            JOIN jobs j ON j.id = v.job_id
+            LEFT JOIN sites s ON s.id = j.company_id
+            LEFT JOIN companies c ON c.id = s.company_id
+            LEFT JOIN users su ON su.id = j.supervisor_id
+            LEFT JOIN visit_technicians vt ON vt.visit_id = v.id
+            LEFT JOIN users tu ON tu.id = vt.technician_id
+           WHERE ${LIVE_JOB} AND j.status <> 'CANCELED' AND v.status <> 'CANCELED'
+             AND DATE(v.scheduled_date) BETWEEN ? AND ?
+           GROUP BY v.id
+           ORDER BY v.scheduled_date`, [r.from, r.to]),
+    many(`SELECT h.action, h.metadata, DATE_FORMAT(h.created_at, '%Y-%m-%d') d, u.name by_name,
+                 j.code, j.sub_service, s.name site, ${custName} customer
+            FROM job_history h
+            JOIN jobs j ON j.id = h.job_id
+            LEFT JOIN users u ON u.id = h.created_by_user_id
+            LEFT JOIN sites s ON s.id = j.company_id
+            LEFT JOIN companies c ON c.id = s.company_id
+           WHERE h.action IN ('RESCHEDULED', 'REASSIGNED') AND DATE(h.created_at) BETWEEN ? AND ?
+           ORDER BY h.created_at DESC`, [r.from, r.to]),
+    many(`SELECT q.status, q.complaint_id, q.service_type, q.sub_services, q.staff_note, q.notes,
+                 DATE_FORMAT(q.created_at, '%Y-%m-%d') d, DATE_FORMAT(q.preferred_date, '%Y-%m-%d') pref,
+                 s.name site, ${custName} customer
+            FROM client_service_requests q
+            LEFT JOIN sites s ON s.id = q.site_id
+            LEFT JOIN companies c ON c.id = q.company_id
+           WHERE DATE(q.created_at) BETWEEN ? AND ?
+           ORDER BY q.created_at DESC`, [r.from, r.to]).catch(() => []),
+    many(`SELECT t.subject, t.status, t.priority, t.category, DATE_FORMAT(t.created_at, '%Y-%m-%d') d,
+                 DATEDIFF(CURDATE(), t.created_at) age, s.name site, ${custName} customer,
+                 (SELECT GROUP_CONCAT(DISTINCT j.sub_service SEPARATOR ', ') FROM job_ticket_links l JOIN jobs j ON j.id = l.job_id WHERE l.ticket_id = t.id) service
+            FROM job_tickets t
+            LEFT JOIN sites s ON s.id = t.site_id
+            LEFT JOIN companies c ON c.id = s.company_id
+           WHERE DATE(t.created_at) BETWEEN ? AND ?
+           ORDER BY t.created_at DESC`, [r.from, r.to]),
+    many(`SELECT ${custName} customer, bc.contract_code, bc.billing_type, bc.frequency_months, bc.status,
+                 DATE_FORMAT(bc.start_date, '%Y-%m-%d') start_date
+            FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+           WHERE bc.start_date BETWEEN ? AND ?
+           ORDER BY bc.start_date`, [r.from, r.to]),
+    many(`SELECT ${custName} customer, bc.contract_code, bc.billing_type, bc.status, bc.status_reason,
+                 DATE_FORMAT(COALESCE(bc.end_date, bc.updated_at), '%Y-%m-%d') stopped_on
+            FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+           WHERE (bc.end_date BETWEEN ? AND ?)
+              OR (bc.status IN ('ENDED','PAUSED') AND bc.end_date IS NULL AND DATE(bc.updated_at) BETWEEN ? AND ?)
+           ORDER BY stopped_on`, [r.from, r.to, r.from, r.to]),
+    one(`SELECT COUNT(*) n FROM companies WHERE DATE(created_at) BETWEEN ? AND ?`, [r.from, r.to]),
+    many(`SELECT so.id, so.status, DATE_FORMAT(so.month, '%Y-%m') m, ${custName} customer,
+                 DATE_FORMAT(so.submitted_at, '%Y-%m-%d') submitted_on,
+                 COALESCE(SUM(CASE WHEN l.kind = 'AREA' THEN COALESCE(l.area, 0)
+                                   WHEN bc.shortfall_billing = 'FULL' THEN COALESCE(l.assigned, 0)
+                                   ELSE COALESCE(l.completed, 0) END * COALESCE(l.rate, cl.rate, 0)), 0) value
+            FROM billing_sos so
+            LEFT JOIN companies c ON c.id = so.company_id
+            LEFT JOIN billing_sos_lines l ON l.sos_id = so.id
+            LEFT JOIN billing_contract_lines cl ON cl.id = l.contract_line_id
+            LEFT JOIN billing_contracts bc ON bc.id = l.contract_id
+           WHERE so.month BETWEEN ? AND ?
+           GROUP BY so.id ORDER BY so.month, customer`, [monthFrom, monthTo]),
+    // Customers with a contract running in each month of the period: each needs a service sheet.
+    many(`SELECT DISTINCT DATE_FORMAT(m.month, '%Y-%m') m, bc.company_id, ${custName} customer
+            FROM (${months.map(() => "SELECT ? AS month").join(" UNION ALL ")}) m
+            JOIN billing_contracts bc ON bc.start_date <= LAST_DAY(m.month)
+                 AND (bc.end_date IS NULL OR bc.end_date >= m.month) AND bc.status <> 'ENDED'
+            JOIN companies c ON c.id = bc.company_id
+           ORDER BY m, customer`, months),
+    trackerForMonth(pool, r.to.slice(0, 7)).catch(() => null),
+  ]);
+
+  // ---- services (visits)
+  const isDone = (v) => v.status === "COMPLETED";
+  const late = (v) => v.d < today;
+  const svc = { total: visits.length, assigned: 0, notAssigned: 0, notStarted: 0, notStartedLate: 0, notStartedUpcoming: 0,
+    inProgress: 0, awaitingApproval: 0, completed: 0, onTime: 0, late: 0, missed: 0 };
+  // Where each service stands, one bucket each (they add up to the total) - for the status bar.
+  const flow = { onTime: 0, late: 0, inProgress: 0, awaitingApproval: 0, missed: 0, notAssigned: 0, upcoming: 0 };
+  const reasonCount = new Map();
+  const notAssignedRows = [];
+  const notStartedRows = [];
+  const missedRows = [];
+  const byService = new Map();
+  for (const v of visits) {
+    const hasTech = Boolean(v.techs);
+    const missed = v.status === "MISSED" || (v.status === "SCHEDULED" && late(v));
+    const key = v.sub_service || v.service_type || "Other";
+    if (isDone(v)) flow[num(v.on_time) ? "onTime" : "late"]++;
+    else if (v.status === "IN_PROGRESS") flow.inProgress++;
+    else if (v.status === "AWAITING_APPROVAL") flow.awaitingApproval++;
+    else if (missed) flow.missed++;
+    else if (!hasTech) flow.notAssigned++;
+    else flow.upcoming++;
+    const bs = byService.get(key) || { label: key, total: 0, done: 0 };
+    bs.total++; if (isDone(v)) bs.done++;
+    byService.set(key, bs);
+    if (isDone(v)) { svc.completed++; if (num(v.on_time)) svc.onTime++; else svc.late++; }
+    if (v.status === "IN_PROGRESS") svc.inProgress++;
+    if (v.status === "AWAITING_APPROVAL") svc.awaitingApproval++;
+    if (missed) { svc.missed++; missedRows.push(v); }
+    if (!hasTech && !isDone(v)) {
+      svc.notAssigned++;
+      const reason = v.approval_status === "PENDING" ? "Job waiting for approval"
+        : v.approval_status === "REJECTED" ? "Job rejected"
+          : late(v) ? "Date passed, no technician sent"
+            : "Technician not picked yet";
+      reasonCount.set(reason, (reasonCount.get(reason) || 0) + 1);
+      notAssignedRows.push({ ...v, reason });
+      continue;
+    }
+    svc.assigned++;
+    if (["SCHEDULED", "MISSED"].includes(v.status)) {
+      svc.notStarted++;
+      if (late(v)) svc.notStartedLate++; else svc.notStartedUpcoming++;
+      notStartedRows.push(v);
+    }
+  }
+  // Client requests in the period still waiting to be booked, or rejected (the staff note says why).
+  const reqWaiting = requests.filter((q) => q.status === "NEW");
+  const reqRejected = requests.filter((q) => q.status === "REJECTED");
+  if (reqWaiting.length) reasonCount.set("Client request not booked yet", reqWaiting.length);
+  if (reqRejected.length) reasonCount.set("Client request rejected", reqRejected.length);
+  const subList = (x) => { try { const a = typeof x === "string" ? JSON.parse(x) : x; return Array.isArray(a) ? a.join(", ") : ""; } catch { return ""; } };
+  const requestRows = [...reqWaiting, ...reqRejected].map((q) => ({
+    customer: q.customer, site: q.site, service: subList(q.sub_services) || q.service_type, d: q.pref || q.d,
+    reason: q.status === "NEW" ? "Client request not booked yet" : `Client request rejected${q.staff_note ? `: ${q.staff_note}` : ""}`,
+  }));
+
+  // ---- reschedules / reassignments
+  const changes = history.map((h) => ({ ...h, meta: parseMeta(h.metadata) }));
+  const resched = changes.filter((h) => h.action === "RESCHEDULED");
+  const reasons = new Map();
+  for (const h of resched) { const k = String(h.meta.reason || "").trim() || "No reason given"; reasons.set(k, (reasons.get(k) || 0) + 1); }
+  const ymdOf = (d) => (d ? String(d instanceof Date ? ymd(d) : d).slice(0, 10) : null);
+
+  // ---- revisits (asked from a complaint)
+  const revisits = requests.filter((q) => q.complaint_id);
+
+  // ---- complaints about services
+  const openTicket = (t) => !["RESOLVED", "CLOSED"].includes(t.status);
+
+  // ---- service sheets (SOS)
+  const sosKey = (m, cust) => `${m}|${cust}`;
+  const haveSos = new Set(sosRows.map((s) => sosKey(s.m, s.customer)));
+  const sosMissing = expected.filter((e) => !haveSos.has(sosKey(e.m, e.customer)));
+  const submitted = sosRows.filter((s) => s.status === "SUBMITTED");
+  const drafts = sosRows.filter((s) => s.status === "DRAFT");
+  const sum = (list) => list.reduce((t, s) => t + num(s.value), 0);
+
+  const tr = plan?.summary || null;
+  const shortRows = (plan?.rows || []).filter((x) => x.status === "SHORT");
+
+  const cap = (list) => list.slice(0, OPS_ROWS);
+  const visitRow = (v) => ({ code: v.code, customer: v.customer, site: v.site, service: v.sub_service || v.service_type, d: v.d,
+    status: v.status, techs: v.techs, supervisor: v.supervisor, visit: v.visit_number, reason: v.reason });
+
+  return {
+    today,
+    services: svc,
+    flow,
+    byService: [...byService.values()].sort((a, b) => b.total - a.total).slice(0, 8),
+    notAssigned: {
+      reasons: [...reasonCount.entries()].map(([label, v]) => ({ label, v })).sort((a, b) => b.v - a.v),
+      rows: cap([...notAssignedRows.map(visitRow), ...requestRows]),
+    },
+    notStartedRows: cap(notStartedRows.map(visitRow)),
+    missedRows: cap(missedRows.map(visitRow)),
+    plan: tr && {
+      month: plan.month, planned: num(tr.planned), done: num(tr.done), pct: num(tr.done_percent),
+      shortServices: num(tr.short_services), shortCustomers: num(tr.short_customers), scheduledNotDue: num(tr.scheduled_not_due),
+      rows: cap(shortRows.map((x) => ({ customer: x.customer, site: x.site, service: x.sub_service, planned: x.planned, done: x.done,
+        pending: x.pending, next: x.next_visit ? ymdOf(x.next_visit) : null }))),
+    },
+    rescheduled: {
+      n: resched.length,
+      reasons: [...reasons.entries()].map(([label, v]) => ({ label, v })).sort((a, b) => b.v - a.v).slice(0, 6),
+      rows: cap(resched.map((h) => ({ d: h.d, customer: h.customer, site: h.site, service: h.sub_service, code: h.code,
+        from: ymdOf(h.meta.old_date), to: ymdOf(h.meta.new_date), reason: h.meta.reason || "", by: h.by_name }))),
+    },
+    reassigned: changes.filter((h) => h.action === "REASSIGNED").length,
+    revisits: {
+      n: revisits.length,
+      booked: revisits.filter((q) => q.status === "ASSIGNED").length,
+      waiting: revisits.filter((q) => q.status === "NEW").length,
+      rejected: revisits.filter((q) => ["REJECTED", "CANCELLED"].includes(q.status)).length,
+      rows: cap(revisits.map((q) => ({ d: q.d, customer: q.customer, site: q.site, service: subList(q.sub_services) || q.service_type,
+        status: q.status, pref: q.pref, note: q.staff_note || "" }))),
+    },
+    issues: {
+      n: tickets.length,
+      open: tickets.filter(openTicket).length,
+      resolved: tickets.filter((t) => !openTicket(t)).length,
+      urgent: tickets.filter((t) => openTicket(t) && ["HIGH", "URGENT"].includes(t.priority)).length,
+      rows: cap(tickets.map((t) => ({ d: t.d, customer: t.customer, site: t.site, service: t.service || "", subject: t.subject,
+        status: t.status, priority: t.priority, age: num(t.age) }))),
+    },
+    newCustomers: {
+      records: num(newCos.n),
+      contracts: starts.length,
+      rows: cap(starts.map((s) => ({ customer: s.customer, code: s.contract_code, type: s.billing_type, every: num(s.frequency_months), d: s.start_date, status: s.status }))),
+    },
+    lost: {
+      n: stops.length,
+      ended: stops.filter((s) => s.status === "ENDED").length,
+      paused: stops.filter((s) => s.status === "PAUSED").length,
+      rows: cap(stops.map((s) => ({ customer: s.customer, code: s.contract_code, type: s.billing_type, d: s.stopped_on, status: s.status, reason: s.status_reason || "" }))),
+    },
+    sos: {
+      months: [...new Set(expected.map((e) => e.m).concat(sosRows.map((s) => s.m)))].sort(),
+      needed: expected.length,
+      submitted: submitted.length, submittedValue: sum(submitted),
+      draft: drafts.length, draftValue: sum(drafts),
+      missing: sosMissing.length,
+      rows: cap([
+        ...sosMissing.map((e) => ({ customer: e.customer, m: e.m, status: "NOT_STARTED", value: null, submitted: null })),
+        ...drafts.map((s) => ({ customer: s.customer, m: s.m, status: "DRAFT", value: num(s.value), submitted: null })),
+        ...submitted.map((s) => ({ customer: s.customer, m: s.m, status: "SUBMITTED", value: num(s.value), submitted: s.submitted_on })),
+      ]),
+    },
+  };
+}
+
+const SECTIONS = { finance, collection, accounts, operations, sales, customer, people, brigade, audits, "brigade-work": brigadeWork, "billing-glance": billingGlance, clients, missed, "ops-detail": opsDetail };
 const PERIODS = ["today", "week", "month", "quarter"];
 
 router.get("/:section", auth, adminOnly, async (req, res) => {
