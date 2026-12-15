@@ -34,7 +34,7 @@ const PERMISSIONS = require("../access/permissions");
 const { brigadeDashboard, dashboardOptions } = require("../services/brigadeDashboard.service");
 
 const FLAT_FORMAT_MESSAGE =
-  "Flat number must be one capital letter, a hyphen and 4 digits (e.g. L-0123)";
+  "Flat number must be one capital letter, a hyphen and 4 digits (e.g. L-0123), or 3 digits and a capital letter (e.g. L-012P)";
 
 function sendError(res, err, fallback) {
   if (err?.status) {
@@ -1568,9 +1568,24 @@ async function listPos({ allStatuses = false } = {}) {
   }
 
   const invoicedBy = await loadInvoicedTotals(pool);
+  // Services already on an issued invoice: what is left to invoice is counted per service, not as
+  // "work value - invoiced amount" (an invoice can be for a different amount than the services).
+  const [onInvoice] = await pool.query(
+    `SELECT DISTINCT l.job_id FROM billing_invoice_lines l
+       JOIN billing_invoices i ON i.id = l.invoice_id AND i.source = 'BRIGADE' AND i.status = 'ISSUED'
+      WHERE l.job_id IS NOT NULL`
+  ).catch((err) => (err.code === "ER_NO_SUCH_TABLE" ? [[]] : Promise.reject(err)));
+  const invoicedJobs = new Set(onInvoice.map((r) => r.job_id));
   const list = [...byPo.values()].map(({ header, services, pending }) => {
     const poAmount = toAmount(header?.po_amount);
     const poNo = header?.po_number || services[0]?.po_number;
+    const notOnInvoice = services.filter((s) => !invoicedJobs.has(s.job_id));
+    const value = (list) => round2(list.reduce((t, s) => t + (s.amount || 0), 0));
+    const totals = billingTotals(poAmount, services, pending?.value || 0, invoicedBy.get(String(poNo || "").trim().toLowerCase()) || 0);
+    // incl. GST: services not on an invoice yet / of those, the completed ones (ready to invoice)
+    totals.uninvoiced_incl = gstOn(value(notOnInvoice)).total;
+    totals.ready_incl = gstOn(value(notOnInvoice.filter((s) => s.status === "COMPLETED"))).total;
+    totals.ready_services = notOnInvoice.filter((s) => s.status === "COMPLETED").length;
     return {
       po_number: header?.po_number || services[0]?.po_number,
       header_from: header?.header_from || null,
@@ -1578,13 +1593,9 @@ async function listPos({ allStatuses = false } = {}) {
       po_date: header?.po_date ?? null,
       properties: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.property).filter(Boolean))],
       flats: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.flat_number).filter(Boolean))],
-      flat_list: [...new Map([...services, ...(pending?.flats || [])].filter((s) => s.flat_number)
-        .map((s) => [`${String(s.property || "").trim().toLowerCase()}|${String(s.flat_number).trim().toUpperCase()}`, { property: s.property, flat_number: s.flat_number }])).values()],
       updated_at: header?.updated_at ?? null,
-      totals: billingTotals(poAmount, services, pending?.value || 0, invoicedBy.get(String(poNo || "").trim().toLowerCase()) || 0),
+      totals,
       pending_flats: pending?.flats.length || 0,
-      // The different PO amounts typed on this PO's pending flats (more than one = the flats disagree).
-      pending_amounts: [...new Set((pending?.flats || []).map((f) => f.po_amount).filter((v) => v !== null && v !== undefined))],
       // How far the work has got: services done vs assigned (PO tab).
       completed: services.filter((s) => s.status === "COMPLETED").length,
     };
@@ -1651,14 +1662,6 @@ async function getDashboard(req, res) {
       pos = pos.filter((p) => { const d = dayOf(p); return d && (!poFrom || d >= poFrom) && (!poTo || d <= poTo); });
     }
     const alerts = [];
-    // One flat = one PO: a PO number on more than one flat is flagged (often a typo in the sheet).
-    for (const p of pos) {
-      if ((p.flat_list || []).length > 1) {
-        const twoProps = new Set(p.flat_list.map((f) => String(f.property || "").toLowerCase())).size > 1;
-        const flats = p.flat_list.map((f) => (twoProps ? `${f.flat_number} (${f.property || "—"})` : f.flat_number));
-        alerts.push({ po_number: p.po_number, kind: "SHARED", properties: p.properties, flats, amounts: p.pending_amounts || [], po_amount: p.totals.po_amount });
-      }
-    }
     for (const p of pos) {
       const amount = p.totals.po_amount;
       if (amount === null || amount === undefined) {
@@ -1669,10 +1672,10 @@ async function getDashboard(req, res) {
       if (balance <= 0.5) alerts.push({ po_number: p.po_number, kind: balance < -0.5 ? "OVER" : "USED_UP", properties: p.properties, po_amount: amount, invoiced: p.totals.invoiced, balance });
       else if (balance < amount * 0.1) alerts.push({ po_number: p.po_number, kind: "NEARLY_USED", properties: p.properties, po_amount: amount, invoiced: p.totals.invoiced, balance });
     }
-    const order = { OVER: 0, USED_UP: 1, SHARED: 2, NEARLY_USED: 3, NO_AMOUNT: 4 };
+    const order = { OVER: 0, USED_UP: 1, NEARLY_USED: 2, NO_AMOUNT: 3 };
     alerts.sort((a, b) => order[a.kind] - order[b.kind] || String(a.po_number).localeCompare(String(b.po_number)));
     // Every PO with its money (all incl. GST): amount, invoiced, on the PO but not invoiced yet
-    // (services on it + pending flats, with GST, less what is invoiced), balance (amount - invoiced)
+    // (its services not on an invoice + pending flats, with GST), balance (amount - invoiced)
     // and what is free after the work already on it.
     const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
     const state = (amount, balance, free) =>
@@ -1681,8 +1684,8 @@ async function getDashboard(req, res) {
     const poList = pos.map((p) => {
       const amount = p.totals.po_amount;
       const invoiced = r2(p.totals.invoiced);
-      const onPo = r2((p.totals.billed_incl ?? 0) + (p.totals.pending_incl || 0));
-      const notInvoiced = r2(Math.max(onPo - invoiced, 0));
+      // Work on the PO not invoiced yet: its services not on an invoice + its pending flats (incl. GST).
+      const notInvoiced = r2((p.totals.uninvoiced_incl ?? 0) + (p.totals.pending_incl || 0));
       const balance = amount === null || amount === undefined ? null : r2(amount - invoiced);
       const free = balance === null ? null : r2(balance - notInvoiced);
       return {

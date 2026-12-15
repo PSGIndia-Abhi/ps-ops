@@ -8,8 +8,8 @@ import "./brigade.css";
 // work trend, where the work stands, quick action tiles, properties, collection, service mix.
 // Filters (period, property, service, PO, status) scope everything and live in the URL.
 // Service values are excl. GST; invoice and PO amounts incl. GST.
-// Colours (validated, fixed meaning everywhere): blue = invoiced / on a PO, aqua = ready to invoice /
-// collected, orange = without a PO, grey = not done yet.
+// Colours (validated, fixed meaning everywhere): blue = invoiced / on a PO, aqua = ready to invoice,
+// orange = without a PO, grey = not done yet. Payment (collected / outstanding) is not shown for now.
 
 const C = { blue: "#2563eb", aqua: "#0f9488", orange: "#e8772e", grey: "#cbd5e1", grid: "#eef2f7", axis: "#94a3b8" };
 
@@ -145,7 +145,7 @@ export default function BrigadeHome() {
             <HeroStat label="PO balance (not invoiced)" value={money(ps.balance)} accent="blue"
               title={`${formatInr(ps.balance)} = PO value ${formatInr(ps.po_amount)} - invoiced ${formatInr(ps.invoiced)}. Work already on the POs but not invoiced yet: ${formatInr(ps.not_invoiced)}. Free after that work: ${formatInr(ps.free)}.`}
               sub={`${money(ps.invoiced)} invoiced · ${money(ps.not_invoiced)} of work on POs to invoice · ${money(ps.free)} free`} />
-            <HeroStat label="Outstanding" value={money(t.outstanding)} title={formatInr(t.outstanding)} sub={t.overdue ? `${money(t.overdue)} overdue` : `${money(t.collected)} collected`} accent={t.overdue ? "red" : ""} />
+            <HeroStat label="Invoiced" value={money(t.invoiced)} title={formatInr(t.invoiced)} sub={`${num(t.invoices)} invoice${t.invoices === 1 ? "" : "s"} · ${num(t.invoiced_services)} services · incl. GST`} />
           </div>
         )}
       </section>
@@ -158,29 +158,21 @@ export default function BrigadeHome() {
         </div>
       )}
 
-      {(() => {
-        const shared = (data?.pos?.alerts || []).filter((a) => a.kind === "SHARED");
-        if (!shared.length) return null;
-        return (
-          <div className="bdz-note" role="status">
-            <Icon name="alert" />
-            <span>
-              <b>{shared.length}</b> PO number{shared.length === 1 ? " is" : "s are"} on more than one flat (one flat should have one PO):{" "}
-              {shared.map((a, i) => (
-                <span key={a.po_number}>
-                  {i ? "; " : ""}<b>{a.po_number}</b> on flats {a.flats.join(", ")}
-                  {a.amounts.length > 1 ? ` with different amounts (${a.amounts.map((v) => formatInr(v)).join(" / ")}; only ${a.po_amount === null || a.po_amount === undefined ? "one" : formatInr(a.po_amount)} is counted)` : ""}
-                </span>
-              ))}
-              . Correct the PO number on the flat (pending flats / import).
-            </span>
-          </div>
-        );
-      })()}
+      {(data?.import_fixes?.rows > 0 || data?.import_fixes?.invoices > 0) && (
+        <div className="bdz-note bdz-note-fix" role="status">
+          <Icon name="alert" />
+          <span>
+            <b>{num(data.import_fixes.rows)}</b> row{data.import_fixes.rows === 1 ? "" : "s"}
+            {data.import_fixes.invoices ? <> and <b>{num(data.import_fixes.invoices)}</b> invoice{data.import_fixes.invoices === 1 ? "" : "s"}</> : null} from the Excel
+            import need fixing - they are not in these figures until they are imported.
+          </span>
+          <button type="button" className="bdz-note-btn" onClick={() => navigate("/brigade/import-fixes")}>Fix them →</button>
+        </div>
+      )}
 
       {!data ? <Skeleton /> : (
         <div className={`bdz-grid ${loading ? "busy" : ""}`} aria-busy={loading}>
-          {/* action tiles (one flat = one project = one PO) */}
+          {/* action tiles (one flat = one project; a PO can cover several flats) */}
           <div className="span-12 bdz-tiles">
           <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)}
             sub={`1 flat = 1 project · ${num(t.completed_flats)} completed · ${num(Math.max(0, t.flats - t.completed_flats))} in work${t.pending_flats ? ` · ${num(t.pending_flats)} pending` : ""}`} />
@@ -249,7 +241,7 @@ export default function BrigadeHome() {
           </Panel>
 
           <div className="span-4 bdz-stack">
-            <Collections data={data} t={t} readyIncl={readyIncl} navigate={navigate} />
+            <Invoicing data={data} t={t} readyIncl={readyIncl} navigate={navigate} />
             <Panel title="Service mix" sub="Services booked">
               {!data.service_mix.length ? <Empty /> : (
                 <div className="bdz-mix">
@@ -403,34 +395,38 @@ function PieTip({ active, payload, total }) {
   );
 }
 
-function Collections({ data, t, readyIncl, navigate }) {
-  const ageMax = Math.max(...data.ageing.map((a) => a.amount), 1);
+// Invoices only - payment (collected / outstanding / overdue) is not shown for now.
+function Invoicing({ data, t, readyIncl, navigate }) {
+  const recent = data.months.slice(-6);
+  const max = Math.max(...recent.map((m) => m.invoiced), 1);
   return (
-    <Panel title="Billing & collection" sub="incl. GST">
+    <Panel title="Invoicing" sub="incl. GST">
       {!t.invoices ? (
         <div className="bdz-coll-empty">
           <span className="bdz-coll-icon" aria-hidden="true"><Icon name="rupee" /></span>
           <strong>No Brigade invoices yet</strong>
-          <p>{t.ready ? `${num(t.ready)} services (${money(readyIncl)}) are ready to invoice.` : "Invoices made from POs show here with their collection."}</p>
+          <p>{t.ready ? `${num(t.ready)} services (${money(readyIncl)}) are ready to invoice.` : "Invoices made on POs show here."}</p>
           {t.ready > 0 && <button type="button" className="bdz-btn" onClick={() => navigate("/brigade/billing")}>Generate invoices</button>}
         </div>
       ) : (
         <>
           <div className="bdz-coll-nums">
             <div><span>Invoiced</span><b title={formatInr(t.invoiced)}>{money(t.invoiced)}</b><small>{num(t.invoices)} invoices</small></div>
-            <div><span>Collected</span><b title={formatInr(t.collected)}>{money(t.collected)}</b><small>{pct(t.collected, t.invoiced)}%</small></div>
-            <div className={t.overdue ? "bad" : ""}><span>Outstanding</span><b title={formatInr(t.outstanding)}>{money(t.outstanding)}</b><small>{t.overdue ? `${money(t.overdue)} overdue` : "none overdue"}</small></div>
+            <div><span>Services billed</span><b>{num(t.invoiced_services)}</b><small>{money(t.invoiced_value)} excl. GST</small></div>
+            <div><span>Ready to invoice</span><b title={formatInr(readyIncl)}>{money(readyIncl)}</b><small>{num(t.ready)} services</small></div>
           </div>
-          <div className="bdz-coll-bar" title={`Collected ${pct(t.collected, t.invoiced)}%`}><i style={{ width: `${Math.min(pct(t.collected, t.invoiced), 100)}%` }} /></div>
-          <div className="bdz-age">
-            {data.ageing.map((a, i) => (
-              <div key={a.bucket} className="bdz-age-row" title={`${a.bucket} days: ${formatInr(a.amount)} (${a.count})`}>
-                <span>{a.bucket} d</span>
-                <span className="bdz-age-bar"><i style={{ width: `${(a.amount / ageMax) * 100}%`, opacity: 0.45 + i * 0.18 }} /></span>
-                <b>{money(a.amount)}</b>
-              </div>
-            ))}
-          </div>
+          {recent.some((m) => m.invoiced) && (
+            <div className="bdz-age" aria-label="Invoiced by month">
+              {recent.map((m) => (
+                <div key={m.month} className="bdz-age-row" title={`${monthLabel(m.month)}: ${formatInr(m.invoiced)}`}>
+                  <span>{monthLabel(m.month)}</span>
+                  <span className="bdz-age-bar"><i style={{ width: `${(m.invoiced / max) * 100}%` }} /></span>
+                  <b>{money(m.invoiced)}</b>
+                </div>
+              ))}
+            </div>
+          )}
+          {t.ready > 0 && <button type="button" className="bdz-btn bdz-btn-soft" onClick={() => navigate("/brigade/billing")}>Invoice the ready services</button>}
         </>
       )}
     </Panel>
@@ -461,7 +457,7 @@ function PropertyTable({ data, t }) {
           <tr>
             <th>Property</th><th className="num">Projects (flats)</th><th className="num">Booked</th><th className="num">Completed</th>
             <th className="num">Value</th><th className="num">Flats without PO</th><th className="num">Ready to invoice</th>
-            <th className="num">Invoiced</th><th className="num">Collected</th><th className="num">Outstanding</th>
+            <th className="num">Services invoiced</th><th className="num">Invoiced</th>
           </tr>
         </thead>
         <tbody>
@@ -474,9 +470,8 @@ function PropertyTable({ data, t }) {
               <td className="num">{formatInr(p.completed_value)}</td>
               <td className="num">{num(p.no_po_flats)}</td>
               <td className="num">{formatInr(gstOn(p.ready_value).total)}</td>
+              <td className="num">{num(p.invoiced_services)}</td>
               <td className="num">{formatInr(p.invoiced)}</td>
-              <td className="num">{formatInr(p.collected)}</td>
-              <td className="num">{formatInr(p.outstanding)}</td>
             </tr>
           ))}
         </tbody>
@@ -484,7 +479,7 @@ function PropertyTable({ data, t }) {
           <tr>
             <td><strong>Total</strong></td><td className="num">{num(t.projects)}</td><td className="num">{num(t.booked)}</td><td className="num">{num(t.completed)}</td>
             <td className="num">{formatInr(t.completed_value)}</td><td className="num">{num(t.no_po_flats)}</td><td className="num">{formatInr(gstOn(t.ready_value).total)}</td>
-            <td className="num">{formatInr(t.invoiced)}</td><td className="num">{formatInr(t.collected)}</td><td className="num">{formatInr(t.outstanding)}</td>
+            <td className="num">{num(t.invoiced_services)}</td><td className="num">{formatInr(t.invoiced)}</td>
           </tr>
         </tfoot>
       </table>

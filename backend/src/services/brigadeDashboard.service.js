@@ -251,8 +251,18 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
     return { month: ym, booked: m.booked, completed_po: m.completed_po, completed_no_po: m.completed_no_po, completed_value: round2(m.completed_value), invoiced: round2(m.invoiced), collected: round2(m.collected) };
   });
 
+  // Rows the Excel import held back that still need fixing (Import fixes page); not filtered.
+  const importFixes = { rows: 0, invoices: 0 };
+  try {
+    const [held] = await pool.query("SELECT kind, COUNT(*) AS n FROM brigade_import_held WHERE status = 'OPEN' GROUP BY kind");
+    for (const h of held) importFixes[h.kind === "ROW" ? "rows" : "invoices"] = Number(h.n);
+  } catch (err) {
+    if (err.code !== "ER_NO_SUCH_TABLE") throw err;
+  }
+
   return {
     filters: { from, to, company_ids: companyIds, services, po, status },
+    import_fixes: importFixes,
     totals,
     properties: rows,
     months,

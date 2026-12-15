@@ -110,6 +110,7 @@ import BrigadeInvoices from "./pages/brigade/BrigadeInvoices";
 import BrigadeBilling from "./pages/brigade/BrigadeBilling";
 import BrigadePos from "./pages/brigade/BrigadePos";
 import BrigadeImport from "./pages/brigade/BrigadeImport";
+import BrigadeImportFixes from "./pages/brigade/BrigadeImportFixes";
 import BrigadeNoPo from "./pages/brigade/BrigadeNoPo";
 import BrigadeHome from "./pages/brigade/BrigadeHome";
 // Customer Feedback desk + the customer's form — see pages/feedback/
@@ -242,6 +243,7 @@ const router = createBrowserRouter([
       { path: "billing", element: <BrigadeBilling /> },
       { path: "invoices", element: <BrigadeInvoices /> },
       { path: "import", element: <BrigadeImport /> },
+      { path: "import-fixes", element: <BrigadeImportFixes /> },
       { path: "jobs/:jobId", element: <JobPage /> },
       { path: "profile", element: <ProfilePage /> },
     ],
