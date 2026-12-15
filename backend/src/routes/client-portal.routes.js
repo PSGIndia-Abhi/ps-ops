@@ -452,7 +452,11 @@ router.get("/jobs", async (req, res) => {
               (SELECT COUNT(*) FROM job_visits v WHERE v.job_id = j.id AND v.status <> 'CANCELED') AS visits_total,
               (SELECT COUNT(*) FROM job_visits v WHERE v.job_id = j.id AND v.status = 'COMPLETED') AS visits_done,
               (SELECT MIN(v.scheduled_date) FROM job_visits v WHERE v.job_id = j.id AND v.status = 'SCHEDULED' AND v.scheduled_date >= CURDATE()) AS next_visit,
-              (SELECT MAX(v.completed_at) FROM job_visits v WHERE v.job_id = j.id AND v.status = 'COMPLETED') AS last_visit
+              (SELECT MAX(v.completed_at) FROM job_visits v WHERE v.job_id = j.id AND v.status = 'COMPLETED') AS last_visit,
+              -- The latest missed visit, when nothing is booked or done after it (the app shows that date as Missed).
+              (SELECT MAX(v.scheduled_date) FROM job_visits v WHERE v.job_id = j.id AND v.status = 'MISSED'
+                 AND NOT EXISTS (SELECT 1 FROM job_visits v2 WHERE v2.job_id = j.id AND v2.status NOT IN ('MISSED','CANCELED')
+                                   AND v2.scheduled_date > v.scheduled_date)) AS last_missed
        FROM jobs j
        LEFT JOIN sites s ON s.id = j.company_id
        WHERE ${where.join(" AND ")}

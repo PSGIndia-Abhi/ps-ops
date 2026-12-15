@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Bone, SkeletonGroup } from '../../components/Shimmer';
 import { useCrmTheme } from '../../crm/theme';
 import { radii, shadows, spacing, typography } from '../../theme';
-import type { ClientJob } from '../api';
+import type { ClientJob, ClientVisit } from '../api';
 import { formatDate, relativeDay, serviceLabel, statusInfo } from '../format';
 import { PinMark } from './JobArt';
 import { TONES, type ToneKey } from './page';
@@ -34,12 +34,22 @@ export function CalendarTile({ date, color, size = 56 }: { date: string | null |
 
 export function JobCard({ job, onPress }: { job: ClientJob; onPress: () => void }) {
   const t = useCrmTheme();
-  const st = statusInfo(job.status);
-  const tone = TONES[STATUS_TONE[st.tone] || 'slate'];
   const done = job.status === 'COMPLETED';
-  const dateValue = done ? job.completed_at || job.last_visit : job.next_visit;
+  // Not finished, nothing booked, and its last visit was missed: show that date as Missed (not TBD).
+  const missed = !done && !job.next_visit && !!job.last_missed;
+  const st = missed ? statusInfo('MISSED') : statusInfo(job.status);
+  const tone = TONES[STATUS_TONE[st.tone] || 'slate'];
+  const dateValue = done ? job.completed_at || job.last_visit : missed ? job.last_missed : job.next_visit;
   const title = job.sub_service || serviceLabel(job.service_type);
-  const when = done ? (dateValue ? `on ${formatDate(dateValue, { day: 'numeric', month: 'short' })}` : '') : job.next_visit ? relativeDay(job.next_visit) : '';
+  const when = done
+    ? dateValue
+      ? `on ${formatDate(dateValue, { day: 'numeric', month: 'short' })}`
+      : ''
+    : missed
+    ? relativeDay(job.last_missed)
+    : job.next_visit
+    ? relativeDay(job.next_visit)
+    : '';
 
   return (
     <Pressable
@@ -68,6 +78,52 @@ export function JobCard({ job, onPress }: { job: ClientJob; onPress: () => void 
           <View style={[styles.pill, { backgroundColor: tone.bg }]}>
             <Text style={[styles.pillText, { color: tone.fg }]} numberOfLines={1}>
               {when ? `${st.label} · ${when}` : st.label}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * One visit in the Jobs list's Upcoming / Missed filters: same card as a job, dated by the visit.
+ * Tapping it opens the visit's job.
+ */
+export function VisitCard({ visit, onPress }: { visit: ClientVisit; onPress: () => void }) {
+  const t = useCrmTheme();
+  const missed = visit.status === 'MISSED';
+  const label = missed ? 'Missed' : visit.status === 'SCHEDULED' ? 'Upcoming' : statusInfo(visit.status).label;
+  const tone = TONES[missed ? 'red' : 'blue'];
+  const title = visit.sub_service || serviceLabel(visit.service_type);
+  const when = relativeDay(visit.scheduled_date);
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, { backgroundColor: t.surface, borderColor: t.isDark ? t.border : '#ECEEF3' }, !t.isDark && shadows.card, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${visit.site_name || ''}, ${label} ${when}`}
+    >
+      <CalendarTile date={visit.scheduled_date} color={tone.fg} />
+      <View style={styles.flex1}>
+        <Text style={[styles.overline, { color: t.textMuted }]} numberOfLines={1}>
+          {serviceLabel(visit.service_type).toUpperCase()}
+        </Text>
+        <Text style={[styles.title, { color: t.textPrimary }]} numberOfLines={2}>
+          {title}
+        </Text>
+        <View style={styles.bottom}>
+          {!!visit.site_name && (
+            <View style={styles.outlet}>
+              <PinMark size={15} />
+              <Text style={[styles.outletText, { color: t.textSecondary }]} numberOfLines={1}>
+                {visit.site_name}
+              </Text>
+            </View>
+          )}
+          <View style={[styles.pill, { backgroundColor: tone.bg }]}>
+            <Text style={[styles.pillText, { color: tone.fg }]} numberOfLines={1}>
+              {when ? `${label} · ${when}` : label}
             </Text>
           </View>
         </View>

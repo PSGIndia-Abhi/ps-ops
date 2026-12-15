@@ -135,6 +135,8 @@ export interface ClientJob {
   visits_done: number;
   next_visit: string | null;
   last_visit: string | null;
+  /** The latest missed visit when nothing is booked or done after it. */
+  last_missed?: string | null;
 }
 
 export interface ClientVisit {

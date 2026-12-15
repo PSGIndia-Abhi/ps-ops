@@ -212,6 +212,12 @@ export function ClientDashboardScreen() {
 
   const outletTitle = multi ? (outletId ? outletName(outletId) : `All ${outlets.length} outlets`) : [single?.name, single?.city].filter(Boolean).join(', ') || 'Your outlet';
   const openOutlet = () => (multi ? setOutletSheet(true) : single ? navigation.navigate('ClientOutletDetail', { siteId: single.id }) : navigation.navigate('ClientOutlets'));
+  // Overview "View all": the full page for what is in view - that outlet's detail, or every outlet.
+  const viewAll = () => {
+    const siteId = multi ? outletId : single?.id;
+    if (siteId) navigation.navigate('ClientOutletDetail', { siteId });
+    else navigation.navigate('ClientOutlets');
+  };
 
   // Order the client asked for: Jobs, Photos, Audit reports, Complaints, Book a service, Documents, Invoices, Support.
   const actions: { key: string; label: string; Icon: Art; onPress: () => void; badge?: number }[] = [
@@ -384,7 +390,7 @@ export function ClientDashboardScreen() {
               missedVisits={k.visits_missed}
               onMissed={() => navigation.navigate('Jobs')}
               nextVisit={nextVisit}
-              onViewAll={openOutlet}
+              onViewAll={viewAll}
               onComplaints={() => navigation.navigate('Complaints')}
               onAudits={() => navigation.navigate('ClientAudits')}
               onInvoices={() => navigation.navigate('ClientDocuments', { kind: 'invoice' })}

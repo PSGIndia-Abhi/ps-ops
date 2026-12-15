@@ -7,25 +7,36 @@ import { BriefcaseIcon, CloseIcon, ShieldIcon, SparkleIcon } from '../../compone
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
 import { spacing, typography } from '../../theme';
-import { getClientDashboard, listJobs, type ClientJob, type DashboardKpis, type JobListResponse, type JobStatusFilter } from '../api';
+import { listJobs, listVisits, type ClientJob, type ClientVisit, type JobListResponse, type JobStatusFilter } from '../api';
 import { useClientPortal } from '../ClientPortalContext';
-import { periodRange } from '../format';
+import { ymd } from '../format';
 import type { ClientStackParamList } from '../navigation';
 import { ANY_TIME, DateFilterButton, DateFilterChip, rangeLabel, type DateRange } from '../ui/DateFilter';
 import { JobsSummary, OutletCircles } from '../ui/JobsDashboard';
-import { JobCard, JobCardSkeleton } from '../ui/JobCard';
+import { JobCard, JobCardSkeleton, VisitCard } from '../ui/JobCard';
 import { ChipRow, ClientPage, SOFT, type ToneKey } from '../ui/page';
 
 const JobGap = () => <View style={{ height: 12 }} />;
 
-// Visits are not listed on their own: each job shows its visit progress and next visit, and the
-// job detail page lists every visit.
-const JOB_CHIPS: { key: JobStatusFilter; label: string; count: keyof JobListResponse['counts'] }[] = [
-  { key: 'active', label: 'Active', count: 'active' },
-  { key: 'in_progress', label: 'In progress', count: 'in_progress' },
-  { key: 'completed', label: 'Completed', count: 'completed' },
-  { key: '', label: 'All', count: 'all' },
+// Job filters list jobs; Upcoming and Missed list visits (each opens its job), over the same
+// period as the Overview so their counts match it.
+type VisitMode = 'upcoming' | 'missed';
+type Filter = JobStatusFilter | VisitMode;
+const isVisitMode = (f: Filter): f is VisitMode => f === 'upcoming' || f === 'missed';
+const CHIPS: { key: Filter; label: string }[] = [
+  { key: 'active', label: 'Active' },
+  { key: 'upcoming', label: 'Upcoming' },
+  { key: 'missed', label: 'Missed' },
+  { key: 'in_progress', label: 'In progress' },
+  { key: 'completed', label: 'Completed' },
+  { key: '', label: 'All' },
 ];
+
+/** This calendar month, first to last day (so visits still to come this month count as upcoming). */
+function wholeMonth(): { from: string; to: string } {
+  const now = new Date();
+  return { from: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), to: ymd(new Date(now.getFullYear(), now.getMonth() + 1, 0)) };
+}
 /** Status tone -> Google-style tonal colour. */
 export const STATUS_TONE: Record<string, ToneKey> = { info: 'blue', warning: 'amber', success: 'green', danger: 'red', neutral: 'slate', accent: 'violet' };
 
@@ -79,13 +90,17 @@ export function ClientJobsScreen() {
   const { styles, theme } = useCrmStyles(factory);
   const { outlets, outletId, setOutletId, outletName } = useClientPortal();
 
-  const [jobStatus, setJobStatus] = useState<JobStatusFilter>('active');
+  const [filter, setFilter] = useState<Filter>('active');
+  const visitMode = isVisitMode(filter);
+  const jobStatus: JobStatusFilter = visitMode ? 'active' : filter;
   // The service filter was removed from this screen; jobs list every service.
   const service = '';
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
 
   const [jobs, setJobs] = useState<ClientJob[]>([]);
+  const [visits, setVisits] = useState<ClientVisit[]>([]);
+  const [visitTotal, setVisitTotal] = useState(0);
   const [jobMeta, setJobMeta] = useState<{ total: number; counts: Partial<JobListResponse['counts']>; services: string[] }>({ total: 0, counts: {}, services: [] });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -93,21 +108,18 @@ export function ClientJobsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [dates, setDates] = useState<DateRange>(ANY_TIME);
-  const [kpis, setKpis] = useState<DashboardKpis | null>(null);
+  const [visitCounts, setVisitCounts] = useState<{ upcoming: number; missed: number } | null>(null);
 
-  // Visit numbers need a period: the chosen dates, else this month.
-  const visitRange = useMemo(() => (dates.from && dates.to ? { from: dates.from, to: dates.to } : periodRange('month')), [dates.from, dates.to]);
+  // Visit numbers need a period: the chosen dates, else the whole of this month.
+  const visitRange = useMemo(() => (dates.from && dates.to ? { from: dates.from, to: dates.to } : wholeMonth()), [dates.from, dates.to]);
   const periodLabel = dates.preset === 'any' ? 'This month' : rangeLabel(dates);
 
-  // Summary numbers for the outlet in view (and, for "All", each outlet's flags on the circles).
+  // Upcoming / Missed for the outlet in view, from the same list the two filters show.
   useEffect(() => {
     let alive = true;
-    setKpis(null);
-    getClientDashboard({ from: visitRange.from, to: visitRange.to, siteId: outletId || undefined })
-      .then((d) => {
-        if (!alive) return;
-        setKpis(d.kpis);
-      })
+    setVisitCounts(null);
+    listVisits({ status: 'upcoming', siteId: outletId || undefined, from: visitRange.from, to: visitRange.to })
+      .then((d) => alive && setVisitCounts({ upcoming: d.counts.upcoming, missed: d.counts.missed }))
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -121,7 +133,7 @@ export function ClientJobsScreen() {
   }, [searchInput]);
 
   // Any filter change starts again from page 1.
-  const filterKey = `${jobStatus}|${service}|${search}|${outletId}|${dates.from}|${dates.to}|${reloadKey}`;
+  const filterKey = `${filter}|${service}|${search}|${outletId}|${dates.from}|${dates.to}|${reloadKey}`;
   const lastKey = useRef(filterKey);
   if (lastKey.current !== filterKey) {
     lastKey.current = filterKey;
@@ -132,12 +144,20 @@ export function ClientJobsScreen() {
     let alive = true;
     setLoading(true);
     const siteId = outletId || undefined;
-    listJobs({ page, siteId, status: jobStatus, service, search, from: dates.from || undefined, to: dates.to || undefined })
-      .then((body) => {
-        if (!alive) return;
-        setJobs((prev) => (page === 1 ? body.jobs : [...prev, ...body.jobs]));
-        setJobMeta({ total: body.total, counts: body.counts, services: body.services });
-      })
+    // Job chip counts stay current while a visit filter is showing.
+    const jobsReq = listJobs({ page: visitMode ? 1 : page, siteId, status: jobStatus, service, search, from: dates.from || undefined, to: dates.to || undefined }).then((body) => {
+      if (!alive) return;
+      if (!visitMode) setJobs((prev) => (page === 1 ? body.jobs : [...prev, ...body.jobs]));
+      setJobMeta({ total: body.total, counts: body.counts, services: body.services });
+    });
+    const visitsReq = visitMode
+      ? listVisits({ page, siteId, status: filter, from: visitRange.from, to: visitRange.to }).then((body) => {
+          if (!alive) return;
+          setVisits((prev) => (page === 1 ? body.visits : [...prev, ...body.visits]));
+          setVisitTotal(body.total);
+        })
+      : Promise.resolve();
+    Promise.all([jobsReq, visitsReq])
       .then(() => alive && setError(null))
       .catch((err: Error) => alive && setError(err.message || 'Could not load'))
       .finally(() => {
@@ -148,16 +168,19 @@ export function ClientJobsScreen() {
     return () => {
       alive = false;
     };
-  }, [filterKey, page, jobStatus, service, search, outletId, dates.from, dates.to]);
+  }, [filterKey, page, filter, visitMode, jobStatus, service, search, outletId, dates.from, dates.to, visitRange.from, visitRange.to]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     setReloadKey((n) => n + 1);
   }, []);
 
-  const items = jobs;
-  const total = jobMeta.total;
-  const canLoadMore = !loading && items.length < total;
+  // The visits list has no server search, so the search box filters the loaded visits here.
+  const q = search.toLowerCase();
+  const shownVisits = q ? visits.filter((v) => [v.sub_service, v.job_code, v.site_name].some((x) => (x || '').toLowerCase().includes(q))) : visits;
+  const items: (ClientJob | ClientVisit)[] = visitMode ? shownVisits : jobs;
+  const total = visitMode ? visitTotal : jobMeta.total;
+  const canLoadMore = !loading && (visitMode ? visits.length : jobs.length) < total;
   const openJob = (jobId: string) => navigation.navigate('ClientJobDetail', { jobId });
 
   const header = (
@@ -165,11 +188,13 @@ export function ClientJobsScreen() {
       <OutletCircles outlets={outlets} value={outletId} onChange={setOutletId} />
       <JobsSummary
         active={jobMeta.counts.active}
-        upcoming={kpis?.upcoming_visits}
-        missed={kpis?.visits_missed}
-        loading={!kpis}
+        upcoming={visitCounts?.upcoming}
+        missed={visitCounts?.missed}
+        loading={!visitCounts}
         periodLabel={periodLabel}
-        onActive={() => setJobStatus('active')}
+        onActive={() => setFilter('active')}
+        onUpcoming={() => setFilter('upcoming')}
+        onMissed={() => setFilter('missed')}
         onReport={() => navigation.navigate('ClientJobReport', { from: dates.from, to: dates.to, label: dates.preset === 'any' ? '' : rangeLabel(dates) })}
       />
       <View style={styles.searchRow}>
@@ -196,7 +221,16 @@ export function ClientJobsScreen() {
           <DateFilterChip value={dates} onClear={() => setDates(ANY_TIME)} />
         </View>
       )}
-      <ChipRow options={JOB_CHIPS.map((c) => ({ key: c.key, label: c.label, count: jobMeta.counts[c.count] }))} value={jobStatus} onChange={setJobStatus} style={{ marginTop: spacing.sm, marginBottom: spacing.md }} />
+      <ChipRow
+        options={CHIPS.map((c) => ({
+          key: c.key,
+          label: c.label,
+          count: c.key === 'upcoming' ? visitCounts?.upcoming : c.key === 'missed' ? visitCounts?.missed : jobMeta.counts[(c.key || 'all') as keyof JobListResponse['counts']],
+        }))}
+        value={filter}
+        onChange={setFilter}
+        style={{ marginTop: spacing.sm, marginBottom: spacing.md }}
+      />
       {!!error && (
         <View style={styles.error}>
           <CrmErrorBanner message={error} onRetry={() => setReloadKey((n) => n + 1)} />
@@ -205,7 +239,8 @@ export function ClientJobsScreen() {
     </View>
   );
 
-  const renderJob = (j: ClientJob) => <JobCard job={j} onPress={() => openJob(j.id)} />;
+  const renderItem = (item: ClientJob | ClientVisit) =>
+    'job_id' in item ? <VisitCard visit={item} onPress={() => openJob(item.job_id)} /> : <JobCard job={item} onPress={() => openJob(item.id)} />;
 
   const firstLoad = loading && page === 1 && items.length === 0;
 
@@ -214,7 +249,7 @@ export function ClientJobsScreen() {
       <FlatList
         data={firstLoad ? [] : items}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => renderJob(item)}
+        renderItem={({ item }) => renderItem(item)}
         ItemSeparatorComponent={JobGap}
         ListHeaderComponent={
           <>
@@ -239,8 +274,10 @@ export function ClientJobsScreen() {
               <View style={styles.emptyCircle}>
                 <BriefcaseIcon size={28} color={theme.textMuted} />
               </View>
-              <Text style={styles.emptyTitle}>No jobs here</Text>
-              <Text style={styles.emptySub}>{search ? 'Nothing matches your search.' : 'Try another filter, or request a new service.'}</Text>
+              <Text style={styles.emptyTitle}>{filter === 'upcoming' ? 'No upcoming visits' : filter === 'missed' ? 'No missed visits' : 'No jobs here'}</Text>
+              <Text style={styles.emptySub}>
+                {search ? 'Nothing matches your search.' : visitMode ? `Nothing in ${periodLabel.toLowerCase() === 'this month' ? 'this month' : periodLabel}.` : 'Try another filter, or request a new service.'}
+              </Text>
             </View>
           )
         }
