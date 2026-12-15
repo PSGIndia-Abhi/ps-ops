@@ -144,6 +144,10 @@ function byMember(team, rows) {
   return out.sort((a, b) => Number(a.other) - Number(b.other) || b.v - a.v || a.name.localeCompare(b.name));
 }
 
+// A tile's list (the rows behind a number). A failing list query is logged and gives an
+// empty list, so it never hides the numbers.
+const tileList = (name, q) => q.catch((err) => { console.error(`Company dashboard list ${name} error:`, err.message); return []; });
+
 // Accounts receivable (invoices table): open = not paid, not cancelled, money due.
 const OPEN_AR = "i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0";
 
@@ -196,6 +200,18 @@ async function collection(r) {
            GROUP BY x.band, x.customer_id, c.name
            ORDER BY v DESC`),
   ]);
+  // Tile lists: every payment in the period, and every customer still owing (with the overdue part).
+  const [payList, owing] = await Promise.all([
+    tileList("collection.payments", many(`SELECT DATE_FORMAT(p.payment_date, '%Y-%m-%d') d, c.name customer, p.received_amount v, u.name by_user
+            FROM payments p LEFT JOIN companies c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.created_by
+           WHERE p.status='POSTED' AND p.payment_date BETWEEN ? AND ?
+           ORDER BY p.payment_date DESC, p.created_at DESC LIMIT 500`, [r.from, r.to])),
+    tileList("collection.owing", many(`SELECT c.name, COUNT(*) n, COALESCE(SUM(i.pending_amount),0) v,
+                 SUM(i.due_date < CURDATE()) od_n, COALESCE(SUM(CASE WHEN i.due_date < CURDATE() THEN i.pending_amount END),0) od_v,
+                 MAX(DATEDIFF(CURDATE(), i.due_date)) oldest
+            FROM invoices i LEFT JOIN companies c ON c.id = i.customer_id
+           WHERE ${OPEN_AR} GROUP BY i.customer_id, c.name ORDER BY v DESC LIMIT 500`)),
+  ]);
   const order = ["Paid", "Partly paid", "Unpaid"];
   const st = new Map(status.map((x) => [x.s, x]));
   const ageList = (b) => ageCust.filter((x) => num(x.band) === b).map((x) => ({
@@ -224,6 +240,10 @@ async function collection(r) {
     recent: recent.map((x) => ({ d: x.d, customer: x.customer || "Unknown customer", v: num(x.v), by: x.by_user || "—" })),
     byMember: byMember(team, mine),
     noContact: num(noContact.n),
+    lists: {
+      payments: payList.map((x) => ({ d: x.d, customer: x.customer || "Unknown customer", v: num(x.v), by: x.by_user || "—" })),
+      owing: owing.map((x) => ({ name: x.name || "Unknown customer", n: num(x.n), v: num(x.v), odN: num(x.od_n), odV: num(x.od_v), oldest: num(x.oldest) })),
+    },
   };
 }
 
@@ -356,6 +376,9 @@ async function accounts(r) {
 // Open-job filter shared with the Analysis dashboard: jobs.company_id points
 // at sites.id; archived jobs are ignored.
 const LIVE_JOB = "COALESCE(j.is_archived, 0) = 0";
+// BestServe jobs only: a Brigade job is one booked from the Brigade panel (it has a Brigade booking).
+// Used by the Operations detail; Brigade work has its own tab.
+const NOT_BRIGADE_JOB = "NOT EXISTS (SELECT 1 FROM brigade_booking_details bd WHERE bd.booking_id = j.booking_id)";
 
 // ---------------------------------------------------------------- FINANCE
 async function finance(r) {
@@ -541,6 +564,17 @@ async function sales(r) {
   ]);
   const cm = new Map(createdM.map((x) => [x.k, num(x.n)]));
   const wm = new Map(wonM.map((x) => [x.k, num(x.n)]));
+  // Tile lists: today's sales visits, and the orders won in the period.
+  const LEAD_NAME = "COALESCE(NULLIF(TRIM(l.company_name),''), NULLIF(TRIM(l.customer_name),''), 'Lead')";
+  const [visitList, wonList] = await Promise.all([
+    tileList("sales.visits", many(`SELECT DATE_FORMAT(m.scheduled_at, '%H:%i') t, ${LEAD_NAME} lead_name, u.name person, m.meeting_type type,
+                 m.status, DATE_FORMAT(m.check_in_at, '%H:%i') check_in
+            FROM crm_lead_meetings m LEFT JOIN crm_leads l ON l.id = m.lead_id LEFT JOIN users u ON u.id = m.sales_employee_id
+           WHERE DATE(m.scheduled_at) = CURDATE() AND m.status <> 'CANCELLED' ORDER BY m.scheduled_at LIMIT 500`)),
+    tileList("sales.won", many(`SELECT DATE_FORMAT(c.converted_at, '%Y-%m-%d') d, ${LEAD_NAME} lead_name, u.name person, l.amount v
+            FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = l.assigned_sales_employee_id
+           WHERE DATE(c.converted_at) BETWEEN ? AND ? ORDER BY c.converted_at DESC LIMIT 500`, [r.from, r.to])),
+  ]);
 
   return {
     sources: sources.map((s) => ({ name: s.src, n: num(s.n), won: num(s.won) })),
@@ -560,6 +594,10 @@ async function sales(r) {
       conv: num(p.leads) ? Math.round((num(p.won) / num(p.leads)) * 100) : 0,
     })),
     visitsToday: { planned: num(visits.planned), done: num(visits.done) },
+    lists: {
+      visits: visitList.map((x) => ({ t: x.t, lead: x.lead_name, person: x.person || "—", type: x.type, status: x.status, checkIn: x.check_in || null })),
+      won: wonList.map((x) => ({ d: x.d, lead: x.lead_name, person: x.person || "—", v: num(x.v) })),
+    },
     followUpOnTimePct: num(fu.due) ? Math.round((num(fu.on_time) / num(fu.due)) * 100) : null,
   };
 }
@@ -581,14 +619,15 @@ async function customer(r) {
            SELECT TIMESTAMPDIFF(HOUR, created_at, NOW()) h FROM feedback_tickets WHERE status = 'ACTION_PENDING'
          ) t`),
     many(`SELECT * FROM (
-            SELECT t.subject title, NULL company, TIMESTAMPDIFF(HOUR, t.created_at, NOW()) hours FROM job_tickets t
+            SELECT t.subject title, tc.name company, TIMESTAMPDIFF(HOUR, t.created_at, NOW()) hours FROM job_tickets t
+              LEFT JOIN sites ts ON ts.id = t.site_id LEFT JOIN companies tc ON tc.id = ts.company_id
              WHERE t.status IN ('OPEN','IN_PROGRESS')
             UNION ALL
             SELECT f.issue_summary, c.name, TIMESTAMPDIFF(HOUR, f.created_at, NOW()) FROM feedback_tickets f
               LEFT JOIN companies c ON c.id = f.company_id WHERE f.status = 'ACTION_PENDING'
-          ) x ORDER BY hours DESC LIMIT 5`),
+          ) x ORDER BY hours DESC LIMIT 200`),
     many(`SELECT c.name company, f.issue_summary, f.status, f.created_at FROM feedback_tickets f
-            LEFT JOIN companies c ON c.id = f.company_id ORDER BY f.created_at DESC LIMIT 5`),
+            LEFT JOIN companies c ON c.id = f.company_id ORDER BY f.created_at DESC LIMIT 100`),
     one(`SELECT COUNT(*) n FROM client_service_requests WHERE status = 'NEW'`),
     one(`SELECT COUNT(*) n FROM (
            SELECT cid FROM (
@@ -609,6 +648,64 @@ async function customer(r) {
   const sat = (x) => (num(x.good) + num(x.issue) ? Math.round((num(x.good) / (num(x.good) + num(x.issue))) * 100) : null);
   const total = num(ages.total);
 
+  // More for the period: feedback calls, complaints raised vs resolved, what they were about,
+  // which customers complained most, what was done on feedback issues, and satisfaction by month.
+  const months = lastMonths(6);
+  const monthStart = (d) => `${d.slice(0, 7)}-01`;
+  const [calls, raised, resolved, byCategory, byCustomer, actions, satM] = await Promise.all([
+    one(`SELECT COUNT(*) total, SUM(status='DONE') done, SUM(status='NOT_ANSWERED') not_answered,
+                SUM(status IN ('TO_CALL','NOT_ANSWERED','FORM_SENT','FORM_RECEIVED')) pending
+           FROM feedback_requests WHERE period_month BETWEEN ? AND ?`, [monthStart(r.from), r.to]),
+    one(`SELECT (SELECT COUNT(*) FROM job_tickets WHERE DATE(created_at) BETWEEN ? AND ?) complaints,
+                (SELECT COUNT(*) FROM feedback_tickets WHERE DATE(created_at) BETWEEN ? AND ?) feedback`, [r.from, r.to, r.from, r.to]),
+    one(`SELECT (SELECT COUNT(*) FROM job_tickets WHERE status IN ('RESOLVED','CLOSED') AND DATE(updated_at) BETWEEN ? AND ?) complaints,
+                (SELECT COUNT(*) FROM feedback_tickets WHERE status='CLOSED' AND DATE(closed_at) BETWEEN ? AND ?) feedback`, [r.from, r.to, r.from, r.to]),
+    many(`SELECT COALESCE(NULLIF(TRIM(category),''),'Other') k, COUNT(*) n FROM job_tickets
+           WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY k ORDER BY n DESC LIMIT 6`, [r.from, r.to]),
+    many(`SELECT COALESCE(c.name, 'Unknown customer') name, COUNT(*) n FROM (
+            SELECT s.company_id cid FROM job_tickets t JOIN sites s ON s.id = t.site_id WHERE DATE(t.created_at) BETWEEN ? AND ?
+            UNION ALL
+            SELECT f.company_id FROM feedback_tickets f WHERE DATE(f.created_at) BETWEEN ? AND ?
+          ) x LEFT JOIN companies c ON c.id = x.cid GROUP BY x.cid, c.name ORDER BY n DESC LIMIT 5`, [r.from, r.to, r.from, r.to]),
+    many(`SELECT COALESCE(action, 'NONE') k, COUNT(*) n FROM feedback_tickets WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY k`, [r.from, r.to]),
+    many(`SELECT DATE_FORMAT(period_month, '%Y-%m') k, SUM(result='GOOD') good, SUM(result='ISSUE') issue
+            FROM feedback_requests WHERE result IS NOT NULL AND period_month >= ? GROUP BY k`, [`${months[0].key}-01`]),
+  ]);
+  const sm = new Map(satM.map((x) => [x.k, x]));
+  // Tile lists: complaints and feedback issues raised in the period, the feedback calls,
+  // client requests waiting to be booked, and the customers at risk (with why).
+  const [raisedList, callList, reqList, riskList] = await Promise.all([
+    tileList("customer.raised", many(`SELECT * FROM (
+            SELECT DATE_FORMAT(t.created_at, '%Y-%m-%d') d, 'Complaint' kind, tc.name customer, t.subject what, t.status
+              FROM job_tickets t LEFT JOIN sites ts ON ts.id = t.site_id LEFT JOIN companies tc ON tc.id = ts.company_id
+             WHERE DATE(t.created_at) BETWEEN ? AND ?
+            UNION ALL
+            SELECT DATE_FORMAT(f.created_at, '%Y-%m-%d'), 'Feedback', c.name, f.issue_summary, f.status
+              FROM feedback_tickets f LEFT JOIN companies c ON c.id = f.company_id
+             WHERE DATE(f.created_at) BETWEEN ? AND ?
+          ) x ORDER BY x.d DESC LIMIT 500`, [r.from, r.to, r.from, r.to])),
+    tileList("customer.calls", many(`SELECT DATE_FORMAT(fr.period_month, '%Y-%m') m, c.name customer, s.name site, fr.status, fr.result, u.name person
+            FROM feedback_requests fr LEFT JOIN companies c ON c.id = fr.company_id LEFT JOIN sites s ON s.id = fr.site_id
+            LEFT JOIN users u ON u.id = fr.collector_user_id
+           WHERE fr.period_month BETWEEN ? AND ?
+           ORDER BY fr.status = 'DONE', fr.period_month DESC, c.name LIMIT 500`, [monthStart(r.from), r.to])),
+    tileList("customer.requests", many(`SELECT DATE_FORMAT(sr.created_at, '%Y-%m-%d') d, c.name customer, s.name site, sr.service_type,
+                 DATE_FORMAT(sr.preferred_date, '%Y-%m-%d') pref, DATEDIFF(CURDATE(), DATE(sr.created_at)) days
+            FROM client_service_requests sr LEFT JOIN companies c ON c.id = sr.company_id LEFT JOIN sites s ON s.id = sr.site_id
+           WHERE sr.status = 'NEW' ORDER BY sr.created_at LIMIT 500`)),
+    tileList("customer.atRisk", many(`SELECT c.name, GROUP_CONCAT(DISTINCT u.k ORDER BY u.k SEPARATOR ',') ks FROM (
+             SELECT DISTINCT f.company_id cid, 'feedback' k FROM feedback_tickets f WHERE f.status='ACTION_PENDING'
+             UNION ALL
+             SELECT DISTINCT s.company_id, 'service' FROM jobs j JOIN sites s ON j.company_id = s.id
+              WHERE ${LIVE_JOB} AND j.status NOT IN ('COMPLETED','CANCELED') AND j.start_date < CURDATE()
+             UNION ALL
+             SELECT DISTINCT i.customer_id, 'payment' FROM invoices i
+              WHERE i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0 AND DATEDIFF(CURDATE(), i.due_date) > 90
+           ) u LEFT JOIN companies c ON c.id = u.cid
+           GROUP BY u.cid, c.name HAVING COUNT(DISTINCT u.k) >= 2 ORDER BY COUNT(DISTINCT u.k) DESC, c.name LIMIT 500`)),
+  ]);
+  const ACTION = { RESOLVED_ON_CALL: "Resolved on the call", SCHEDULE_REVISIT: "Revisit scheduled", ESCALATE_OPERATIONS: "Sent to Operations", NONE: "No action yet" };
+
   return {
     satisfactionPct: sat(cur), satisfactionPctPrev: sat(prev),
     feedbackCount: num(cur.good) + num(cur.issue),
@@ -620,9 +717,23 @@ async function customer(r) {
     ],
     withinSlaPct: total ? Math.round(((total - num(ages.c)) / total) * 100) : null,
     oldest: oldest.map((o) => ({ title: o.title, company: o.company, hours: num(o.hours) })),
-    negative: negative.map((n) => ({ company: n.company || "Unknown customer", issue: n.issue_summary, status: n.status })),
+    negative: negative.map((n) => ({ company: n.company || "Unknown customer", issue: n.issue_summary, status: n.status, d: n.created_at ? ymd(new Date(n.created_at)) : null })),
     requestsWaiting: num(requests.n),
     atRisk: num(atRisk.n),
+    calls: { total: num(calls.total), done: num(calls.done), pending: num(calls.pending), notAnswered: num(calls.not_answered),
+      good: num(cur.good), issue: num(cur.issue) },
+    raised: { complaints: num(raised.complaints), feedback: num(raised.feedback) },
+    resolved: { complaints: num(resolved.complaints), feedback: num(resolved.feedback) },
+    byCategory: byCategory.map((x) => ({ label: x.k, v: num(x.n) })),
+    byCustomer: byCustomer.map((x) => ({ label: x.name, v: num(x.n) })),
+    actions: actions.map((x) => ({ label: ACTION[x.k] || x.k, v: num(x.n) })).sort((a, b) => b.v - a.v),
+    satisfactionMonthly: months.map((m) => ({ label: m.label, m: m.key, pct: sat(sm.get(m.key) || {}) })),
+    lists: {
+      raised: raisedList.map((x) => ({ d: x.d, kind: x.kind, customer: x.customer || "Unknown customer", what: x.what || "—", status: x.status })),
+      calls: callList.map((x) => ({ m: x.m, customer: x.customer || "Unknown customer", site: x.site || "—", status: x.status, result: x.result, person: x.person || "—" })),
+      requests: reqList.map((x) => ({ d: x.d, customer: x.customer || "Unknown customer", site: x.site || "—", service: x.service_type, pref: x.pref, days: num(x.days) })),
+      atRisk: riskList.map((x) => ({ name: x.name || "Unknown customer", why: String(x.ks || "").split(",").filter(Boolean) })),
+    },
   };
 }
 
@@ -635,6 +746,9 @@ const STAFF = "u.is_active = 1 AND COALESCE(r.name, u.role, '') NOT LIKE '%clien
 // nothing scheduled are not flagged. Overdue = visits from before today that
 // are still scheduled, in progress or missed (archived jobs excluded).
 const TECH = `${STAFF} AND COALESCE(r.name, u.role, '') LIKE '%technician%'`;
+const SUPERVISOR = `${STAFF} AND COALESCE(r.name, u.role, '') LIKE '%supervisor%'`;
+// The People section: the field team only - technicians and supervisors.
+const FIELD = `${STAFF} AND (COALESCE(r.name, u.role, '') LIKE '%technician%' OR COALESCE(r.name, u.role, '') LIKE '%supervisor%')`;
 const OPEN_VISIT = "v.status IN ('SCHEDULED','IN_PROGRESS','MISSED')";
 
 async function technicianToday() {
@@ -693,26 +807,26 @@ async function technicianToday() {
   };
 }
 
-async function people() {
+async function people(r) {
   const [totals, prevActive, onShift, idle] = await Promise.all([
     one(`SELECT COUNT(*) staff,
                 SUM(EXISTS (SELECT 1 FROM user_daily_activity a WHERE a.user_id = u.id AND a.activity_date = CURDATE())) active
-           FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE ${STAFF}`),
+           FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE ${FIELD}`),
     one(`SELECT COUNT(DISTINCT a.user_id) n FROM user_daily_activity a
            JOIN users u ON u.id = a.user_id LEFT JOIN roles r ON r.id = u.role_id
-          WHERE ${STAFF} AND a.activity_date = DATE_SUB(CURDATE(), INTERVAL 1 DAY)`),
+          WHERE ${FIELD} AND a.activity_date = DATE_SUB(CURDATE(), INTERVAL 1 DAY)`),
     one(`SELECT COUNT(DISTINCT technician_id) n FROM technician_shifts WHERE status = 'ACTIVE'`),
     one(`SELECT COUNT(*) n FROM (
            SELECT a.user_id, MAX(a.last_seen_at) seen FROM user_daily_activity a
              JOIN users u ON u.id = a.user_id LEFT JOIN roles r ON r.id = u.role_id
-            WHERE ${STAFF} AND a.activity_date = CURDATE() GROUP BY a.user_id
+            WHERE ${FIELD} AND a.activity_date = CURDATE() GROUP BY a.user_id
          ) t WHERE t.seen < DATE_SUB(NOW(), INTERVAL 1 HOUR)`),
   ]);
   const days = lastDays(14);
   const dailyRows = await many(
     `SELECT DATE_FORMAT(a.activity_date,'%Y-%m-%d') d, COUNT(DISTINCT a.user_id) n
        FROM user_daily_activity a JOIN users u ON u.id = a.user_id LEFT JOIN roles r ON r.id = u.role_id
-      WHERE ${STAFF} AND a.activity_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]);
+      WHERE ${FIELD} AND a.activity_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]);
   const dm = new Map(dailyRows.map((x) => [x.d, num(x.n)]));
   // Every staff member with today's login and shift, so the page can show
   // names behind each count (active, not logged in, idle, on shift, working).
@@ -726,7 +840,7 @@ async function people() {
                     FROM user_daily_activity WHERE activity_date = CURDATE() GROUP BY user_id) a ON a.user_id = u.id
        LEFT JOIN (SELECT technician_id, MIN(started_at) started_at
                     FROM technician_shifts WHERE status = 'ACTIVE' GROUP BY technician_id) sh ON sh.technician_id = u.id
-      WHERE ${STAFF}
+      WHERE ${FIELD}
       ORDER BY u.name`);
   const staffList = staffRows.map((x) => ({
     name: x.name, role: x.role,
@@ -741,7 +855,61 @@ async function people() {
     console.error("Company dashboard technicians error:", err.message);
     return null;
   });
+  // Technicians and supervisors in the period. Each list is on its own: one that fails leaves only
+  // its chart empty (and says which in the server log) instead of the whole section.
+  const safe = (name, q) => q.catch((err) => { console.error(`Company dashboard people.${name} error:`, err.message); return []; });
+  const [byRole, techRows, techIssues, supRows] = await Promise.all([
+    safe("byRole", many(`SELECT COALESCE(NULLIF(r.name,''), u.role, 'No role') k, COUNT(*) n FROM users u LEFT JOIN roles r ON r.id = u.role_id
+           WHERE ${FIELD} GROUP BY k ORDER BY n DESC`)),
+    // Per technician: visits dated in the period on their name (done / on time / missed / still open),
+    // and their shifts in the period (days with a shift, hours on shift).
+    safe("technicians", many(`SELECT u.id, u.name,
+                 COALESCE(v.total, 0) total, COALESCE(v.done, 0) done, COALESCE(v.on_time, 0) on_time, COALESCE(v.missed, 0) missed,
+                 COALESCE(sh.days, 0) shift_days, COALESCE(sh.minutes, 0) shift_min
+            FROM users u LEFT JOIN roles r ON r.id = u.role_id
+            LEFT JOIN (
+              SELECT vt.technician_id tid, COUNT(DISTINCT v.id) total,
+                     COUNT(DISTINCT CASE WHEN v.status = 'COMPLETED' THEN v.id END) done,
+                     COUNT(DISTINCT CASE WHEN v.status = 'COMPLETED' AND DATE(v.completed_at) <= DATE(v.scheduled_date) THEN v.id END) on_time,
+                     COUNT(DISTINCT CASE WHEN v.status = 'MISSED' OR (v.status = 'SCHEDULED' AND DATE(v.scheduled_date) < CURDATE()) THEN v.id END) missed
+                FROM visit_technicians vt JOIN job_visits v ON v.id = vt.visit_id JOIN jobs j ON j.id = v.job_id
+               WHERE ${LIVE_JOB} AND v.status <> 'CANCELED' AND DATE(v.scheduled_date) BETWEEN ? AND ?
+               GROUP BY vt.technician_id) v ON v.tid = u.id
+            LEFT JOIN (
+              SELECT technician_id tid, COUNT(DISTINCT DATE(started_at)) days,
+                     SUM(GREATEST(0, TIMESTAMPDIFF(MINUTE, started_at, COALESCE(ended_at, NOW())))) minutes
+                FROM technician_shifts WHERE DATE(started_at) BETWEEN ? AND ? GROUP BY technician_id) sh ON sh.tid = u.id
+           WHERE ${TECH}
+           ORDER BY done DESC, total DESC, u.name`, [r.from, r.to, r.from, r.to])),
+    safe("techIssues", many(`SELECT u.name, COUNT(*) n FROM feedback_tickets f JOIN users u ON u.id = f.technician_user_id
+           WHERE DATE(f.created_at) BETWEEN ? AND ? GROUP BY u.id, u.name ORDER BY n DESC LIMIT 8`, [r.from, r.to])),
+    // Per supervisor: team size, visits dated in the period on the jobs they supervise, visits
+    // waiting for their approval now, site audits they did and complaints raised on their jobs.
+    safe("supervisors", many(`SELECT u.id, u.name,
+                 (SELECT COUNT(*) FROM supervisor_technicians st WHERE st.supervisor_id = u.id) team,
+                 COALESCE(v.total, 0) total, COALESCE(v.done, 0) done, COALESCE(v.missed, 0) missed,
+                 (SELECT COUNT(*) FROM job_visits av JOIN jobs aj ON aj.id = av.job_id
+                   WHERE aj.supervisor_id = u.id AND av.status = 'AWAITING_APPROVAL' AND COALESCE(aj.is_archived, 0) = 0) awaiting,
+                 (SELECT COUNT(*) FROM audits a WHERE a.auditor_user_id = u.id AND a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?) audits,
+                 (SELECT COUNT(DISTINCT t.id) FROM job_tickets t JOIN job_ticket_links l ON l.ticket_id = t.id JOIN jobs tj ON tj.id = l.job_id
+                   WHERE tj.supervisor_id = u.id AND DATE(t.created_at) BETWEEN ? AND ?) complaints
+            FROM users u LEFT JOIN roles r ON r.id = u.role_id
+            LEFT JOIN (
+              SELECT j.supervisor_id sid, COUNT(*) total, SUM(v.status = 'COMPLETED') done,
+                     SUM(v.status = 'MISSED' OR (v.status = 'SCHEDULED' AND DATE(v.scheduled_date) < CURDATE())) missed
+                FROM job_visits v JOIN jobs j ON j.id = v.job_id
+               WHERE ${LIVE_JOB} AND v.status <> 'CANCELED' AND DATE(v.scheduled_date) BETWEEN ? AND ?
+               GROUP BY j.supervisor_id) v ON v.sid = u.id
+           WHERE ${SUPERVISOR}
+           ORDER BY total DESC, u.name`, [r.from, r.to, r.from, r.to, r.from, r.to])),
+  ]);
   return {
+    byRole: byRole.map((x) => ({ label: x.k, v: num(x.n) })),
+    techRows: techRows.map((x) => ({ name: x.name, total: num(x.total), done: num(x.done), onTime: num(x.on_time), missed: num(x.missed),
+      shiftDays: num(x.shift_days), shiftHours: Math.round(num(x.shift_min) / 6) / 10 })),
+    techIssues: techIssues.map((x) => ({ label: x.name, v: num(x.n) })),
+    supRows: supRows.map((x) => ({ name: x.name, team: num(x.team), total: num(x.total), done: num(x.done), missed: num(x.missed),
+      awaiting: num(x.awaiting), audits: num(x.audits), complaints: num(x.complaints) })),
     technicians,
     staffList,
     activeDaily: days.map((d) => ({ d, n: dm.get(d) || 0 })),
@@ -1018,8 +1186,11 @@ async function brigadeWork(r, opts = {}) {
             LEFT JOIN customer_pos p ON p.id = l.po_id
            WHERE j.status <> 'CANCELED' AND DATE(COALESCE(j.start_date, j.created_at)) BETWEEN ? AND ?${bdWhere}`,
       [r.from, r.to, ...bdParam]),
-    one(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
-          WHERE source = 'BRIGADE' AND status = 'ISSUED' AND invoice_date BETWEEN ? AND ?${prop ? " AND company_id = ?" : ""}`,
+    many(`SELECT i.invoice_number, DATE_FORMAT(i.invoice_date, '%Y-%m-%d') d, i.total, TRIM(co.name) property,
+                 (SELECT COUNT(*) FROM billing_invoice_lines il WHERE il.invoice_id = i.id) lines_n
+            FROM billing_invoices i LEFT JOIN companies co ON co.id = i.company_id
+           WHERE i.source = 'BRIGADE' AND i.status = 'ISSUED' AND i.invoice_date BETWEEN ? AND ?${prop ? " AND i.company_id = ?" : ""}
+           ORDER BY i.invoice_date DESC, i.id DESC`,
       [r.from, r.to, ...bdParam]),
   ]);
 
@@ -1091,16 +1262,25 @@ async function brigadeWork(r, opts = {}) {
   let unbilledV = 0;
   const pendingJobs = [];
   const noPoJobs = [];
+  const doneJobs = [];
+  const unbilledJobs = [];
+  const bookingMap = new Map(); // booking -> { property, flat, d, services, done, value }
   const today = Date.now();
   for (const j of jobs) {
     bookings.add(j.booking_id);
     const v = servicePrice(j);
     workValue += v;
     const row = { code: j.code, property: j.property || "—", flat: j.flat_number, service: j.sub_service, status: j.status, d: j.d, value: v, po: j.po_number || null };
+    const b = bookingMap.get(j.booking_id) || { booking: j.booking_id, property: j.property || "—", flat: j.flat_number, d: j.d, services: 0, done: 0, value: 0 };
+    b.services += 1; b.value += v;
+    if (j.status === "COMPLETED") b.done += 1;
+    if (j.d && (!b.d || j.d < b.d)) b.d = j.d;
+    bookingMap.set(j.booking_id, b);
     if (j.status === "COMPLETED") {
       completed += 1;
+      doneJobs.push({ ...row, billed: !!num(j.invoiced) });
       // Done, on a PO, not on an issued invoice yet: ready to bill.
-      if (j.po_number && !num(j.invoiced)) { unbilledN += 1; unbilledV += v; }
+      if (j.po_number && !num(j.invoiced)) { unbilledN += 1; unbilledV += v; unbilledJobs.push(row); }
     } else {
       if (j.status === "IN_PROGRESS" || j.status === "PAUSED") inProgress += 1;
       pendingJobs.push({ ...row, days: j.d ? Math.max(0, Math.floor((today - new Date(`${j.d}T00:00:00`).getTime()) / 86400000)) : 0 });
@@ -1108,6 +1288,9 @@ async function brigadeWork(r, opts = {}) {
     if (!j.po_number) { noPoN += 1; noPoV += v; noPoJobs.push(row); }
   }
   pendingJobs.sort((a, b) => b.days - a.days);
+  doneJobs.sort((a, b) => String(b.d || "").localeCompare(String(a.d || "")));
+  unbilledJobs.sort((a, b) => b.value - a.value);
+  const bookingRows = [...bookingMap.values()].sort((a, b) => String(b.d || "").localeCompare(String(a.d || "")));
   noPoJobs.sort((a, b) => b.value - a.value);
 
   const poRows = pos.map((p) => ({
@@ -1136,11 +1319,15 @@ async function brigadeWork(r, opts = {}) {
       rows: poRows.slice(0, 200),
     },
     withoutPo: { n: noPoN, v: noPoV, rows: noPoJobs.slice(0, 200) },
-    billed: { n: num(billed.n), v: num(billed.v) },
-    unbilled: { n: unbilledN, v: unbilledV },
+    billed: {
+      n: billed.length, v: billed.reduce((t, x) => t + num(x.total), 0),
+      rows: billed.slice(0, 200).map((x) => ({ invoice: x.invoice_number, d: x.d, property: x.property || "—", lines: num(x.lines_n), value: num(x.total) })),
+    },
+    unbilled: { n: unbilledN, v: unbilledV, rows: unbilledJobs.slice(0, 200) },
+    bookingRows: bookingRows.slice(0, 200),
     monthly: months.map((m) => ({ label: m.label, booked: num(mm.get(m.key)?.n), completed: num(mm.get(m.key)?.done) })),
     bookings: bookings.size,
-    jobs: { total: jobs.length, completed, pending: jobs.length - completed, inProgress, value: workValue, pendingRows: pendingJobs.slice(0, 200) },
+    jobs: { total: jobs.length, completed, pending: jobs.length - completed, inProgress, value: workValue, pendingRows: pendingJobs.slice(0, 200), doneRows: doneJobs.slice(0, 200) },
   };
 }
 
@@ -1165,7 +1352,20 @@ async function clients(r) {
                  (SELECT COUNT(*) FROM sites s WHERE s.company_id = c.id) sites
             FROM companies c WHERE c.is_active = 1 AND DATE(c.created_at) BETWEEN ? AND ? ORDER BY c.created_at DESC LIMIT 200`, [r.from, r.to]),
   ]);
+  // More: new customers by month, who owes the most, and who has a running contract.
+  const months = lastMonths(6);
+  const [newM, owing, contracts] = await Promise.all([
+    many(`SELECT DATE_FORMAT(created_at, '%Y-%m') k, COUNT(*) n FROM companies WHERE created_at >= ? GROUP BY k`, [`${months[0].key}-01`]),
+    many(`SELECT COALESCE(c.name, 'Unknown customer') name, SUM(i.pending_amount) v FROM invoices i LEFT JOIN companies c ON c.id = i.customer_id
+           WHERE ${OPEN_AR} GROUP BY i.customer_id, c.name ORDER BY v DESC LIMIT 5`),
+    one(`SELECT COUNT(*) active, SUM(EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id AND bc.status = 'ACTIVE')) with_contract
+           FROM companies c WHERE c.is_active = 1`),
+  ]);
+  const nm = new Map(newM.map((x) => [x.k, num(x.n)]));
   return {
+    newMonthly: months.map((m) => ({ label: m.label, m: m.key, n: nm.get(m.key) || 0 })),
+    topOwing: owing.map((x) => ({ name: x.name, v: num(x.v) })),
+    withContract: num(contracts.with_contract), withoutContract: num(contracts.active) - num(contracts.with_contract),
     byType: byType.map((x) => ({ type: x.t, n: num(x.n) })),
     active: num(counts.active), newThisPeriod: num(counts.new_n), inactive: num(counts.inactive),
     sites: num(sites.n),
@@ -1389,6 +1589,14 @@ const problemSelect = (s) => `SELECT ${s.what} what, ${s.customer || "NULL"} cus
     DATE_FORMAT(${s.since}, '%Y-%m-%d') since, GREATEST(0, ${s.days}) days, ${s.amount || "NULL"} amount,
     (${s.red}) red ${s.from}`;
 const PROBLEM_ROWS = 25; // most urgent rows sent per type
+const problemRow = (src, x) => ({
+  module: src.module, tag: src.tag, next: src.next,
+  what: x.what || src.module, customer: x.customer || "—",
+  owner: x.owner || src.team, noOwner: !x.owner,
+  since: x.since || null, days: num(x.days),
+  amount: x.amount == null ? null : num(x.amount),
+  severity: num(x.red) ? "RED" : "AMBER",
+});
 
 async function missed() {
   const results = await Promise.all(PROBLEM_SOURCES.map(async (src) => {
@@ -1407,14 +1615,7 @@ async function missed() {
         v: ownerRows.reduce((s, o) => s + o.v, 0),
         noOwner: ownerRows.filter((o) => !o.owner).reduce((s, o) => s + o.n, 0),
         owners: ownerRows,
-        rows: rows.map((x) => ({
-          module: src.module, tag: src.tag, next: src.next,
-          what: x.what || src.module, customer: x.customer || "—",
-          owner: x.owner || src.team, noOwner: !x.owner,
-          since: x.since || null, days: num(x.days),
-          amount: x.amount == null ? null : num(x.amount),
-          severity: num(x.red) ? "RED" : "AMBER",
-        })),
+        rows: rows.map((x) => problemRow(src, x)),
       };
     } catch (err) {
       // One table being unavailable must not hide every other problem.
@@ -1460,7 +1661,7 @@ async function missed() {
     byModule: results.map((x) => ({
       module: x.src.module, tag: x.src.tag, team: x.src.team, next: x.src.next,
       n: x.n, red: x.red, v: x.v, noOwner: x.noOwner, error: !!x.error,
-      rows: [...x.rows].sort(urgency).slice(0, 12),
+      rows: [...x.rows].sort(urgency),
     })),
     owners,
     rowsByOwner,
@@ -1510,7 +1711,7 @@ async function opsDetail(r) {
             LEFT JOIN users su ON su.id = j.supervisor_id
             LEFT JOIN visit_technicians vt ON vt.visit_id = v.id
             LEFT JOIN users tu ON tu.id = vt.technician_id
-           WHERE ${LIVE_JOB} AND j.status <> 'CANCELED' AND v.status <> 'CANCELED'
+           WHERE ${LIVE_JOB} AND j.status <> 'CANCELED' AND v.status <> 'CANCELED' AND ${NOT_BRIGADE_JOB}
              AND DATE(v.scheduled_date) BETWEEN ? AND ?
            GROUP BY v.id
            ORDER BY v.scheduled_date`, [r.from, r.to]),
@@ -1521,7 +1722,7 @@ async function opsDetail(r) {
             LEFT JOIN users u ON u.id = h.created_by_user_id
             LEFT JOIN sites s ON s.id = j.company_id
             LEFT JOIN companies c ON c.id = s.company_id
-           WHERE h.action IN ('RESCHEDULED', 'REASSIGNED') AND DATE(h.created_at) BETWEEN ? AND ?
+           WHERE h.action IN ('RESCHEDULED', 'REASSIGNED') AND ${NOT_BRIGADE_JOB} AND DATE(h.created_at) BETWEEN ? AND ?
            ORDER BY h.created_at DESC`, [r.from, r.to]),
     many(`SELECT q.status, q.complaint_id, q.service_type, q.sub_services, q.staff_note, q.notes,
                  DATE_FORMAT(q.created_at, '%Y-%m-%d') d, DATE_FORMAT(q.preferred_date, '%Y-%m-%d') pref,
@@ -1613,9 +1814,11 @@ async function opsDetail(r) {
       continue;
     }
     svc.assigned++;
-    if (["SCHEDULED", "MISSED"].includes(v.status)) {
+    // Not started = assigned and the date has not come yet (today included). Once the date has
+    // passed without a start it is Missed, not Not started.
+    if (v.status === "SCHEDULED" && !late(v)) {
       svc.notStarted++;
-      if (late(v)) svc.notStartedLate++; else svc.notStartedUpcoming++;
+      svc.notStartedUpcoming++;
       notStartedRows.push(v);
     }
   }

@@ -4,30 +4,31 @@
 // the Company pulse beside it. Each area's numbers are on its tab (the tab
 // shows a count when something there is red or amber).
 // Each section loads from its own endpoint (/api/company-dashboard/:section),
-// so a slow or failing section never blocks the rest. Refreshes every 5 min.
+// so a slow or failing section never blocks the rest. Refreshes every hour (or on the Refresh button).
 // Small screens (below about 1100×640) fall back to a scrolling page.
 // Tabs under the header: Overview is this one-screen page; the other tabs show
 // one area's full panels on a scrolling page (Brigade adds projects, POs and
 // jobs with a property filter, from /api/company-dashboard/brigade-work).
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   FiActivity, FiAlertTriangle, FiArrowLeft, FiBookOpen, FiBriefcase, FiChevronLeft, FiChevronRight, FiClipboard, FiCreditCard, FiGrid,
   FiLayers, FiMaximize, FiPieChart, FiMoon, FiRefreshCw, FiShield, FiSmile, FiSun, FiTool, FiTrendingUp, FiUsers,
+  FiCheck, FiClock, FiPlayCircle, FiSearch, FiUserCheck, FiUserX, FiAlertCircle, FiCalendar,
 } from "react-icons/fi";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { apiFetch, safeJson } from "../../api";
 import "./companyDashboard.css";
 
-const SECTIONS = ["missed", "finance", "collection", "accounts", "operations", "sales", "customer", "people", "brigade", "audits", "clients"];
+const SECTIONS = ["missed", "finance", "collection", "accounts", "operations", "sales", "customer", "brigade", "audits"];
 const PERIODS = [
   { key: "today", label: "Today" },
   { key: "week", label: "Week" },
   { key: "month", label: "This month" },
   { key: "quarter", label: "Quarter" },
 ];
-const REFRESH_MS = 5 * 60 * 1000;
+const REFRESH_MS = 60 * 60 * 1000; // auto-refresh once an hour; the Refresh button loads fresh data any time
 const THEME_KEY = "cod-theme";
 // Colours are CSS variables so both themes work from the same markup.
 const C = { g: "var(--green)", a: "var(--amber)", r: "var(--red)", t: "var(--teal)", b: "var(--blue)", s: "var(--sky)", n: "var(--neutral)" };
@@ -237,7 +238,7 @@ const META = {
   opsDetail: { title: "Operations team", icon: FiTool, acc: "var(--blue)" },
   sales: { title: "Sales and growth", icon: FiTrendingUp, acc: "var(--violet)" },
   customer: { title: "Complaints & Feedback", icon: FiSmile, acc: "var(--amber)" },
-  people: { title: "People and technicians", icon: FiUsers, acc: "var(--green)" },
+  people: { title: "Technicians & supervisors", icon: FiUsers, acc: "var(--green)" },
   brigade: { title: "Brigade", icon: FiShield, acc: "var(--sky)" },
   audits: { title: "Audits", icon: FiClipboard, acc: "var(--rose)" },
   clients: { title: "Customers", icon: FiBriefcase, acc: "var(--neutral)" },
@@ -408,6 +409,42 @@ function AgePopup({ band, host, onClose }) {
   );
 }
 
+// Number tiles that open the list behind them, right under the tiles (click again or ✕ to close).
+// tiles: [{ id, label, value, sub, color, tip, list?: { title, cols, rows, render, empty } }].
+// A tile without a list (older server) stays a plain box.
+function TileLists({ cls = "cod-mini", style, tiles }) {
+  const [open, setOpen] = useState(null);
+  const ref = useRef(null);
+  const cur = tiles.find((t) => t && t.id === open && t.list);
+  const toggle = (id) => {
+    setOpen((o) => (o === id ? null : id));
+    requestAnimationFrame(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  };
+  return <>
+    <div className={cls} style={style}>
+      {tiles.filter(Boolean).map((t) => {
+        const inner = <>{t.label}<b style={t.color ? { color: t.color } : undefined}>{t.value}</b>{t.sub && <span className="cod-box-sub">{t.sub}</span>}</>;
+        return t.list
+          ? <button key={t.id} type="button" className={`cod-box cod-boxbtn ${open === t.id ? "on" : ""}`} aria-expanded={open === t.id}
+              data-tip={`${t.tip ? `${t.tip}. ` : ""}Click to see the list`} onClick={() => toggle(t.id)}>{inner}</button>
+          : <div key={t.id} className="cod-box" data-tip={t.tip}>{inner}</div>;
+      })}
+    </div>
+    <div ref={ref} style={{ scrollMarginTop: 12 }}>
+      {cur && (
+        <div className="cod-names cod-tlist cod-rise">
+          <div className="cod-names-head">
+            <b>{cur.list.title} · {n0(cur.list.rows.length)}</b>
+            <button type="button" className="cod-names-x" onClick={() => setOpen(null)} aria-label="Close list">✕</button>
+          </div>
+          <BwTable key={cur.id} empty={cur.list.empty} cols={cur.list.cols} rows={cur.list.rows} render={cur.list.render} />
+        </div>
+      )}
+    </div>
+  </>;
+}
+const daysTone = (d) => (d > 90 ? C.r : d > 30 ? C.a : "var(--ink)");
+
 function CollectionMain({ c }) {
   const [chaseBy, setChaseBy] = useState("amount");
   const [ageOpen, setAgeOpen] = useState(null);
@@ -417,12 +454,28 @@ function CollectionMain({ c }) {
   const closeAge = useCallback(() => setAgeOpen(null), []);
   const raised = c.invoiceStatus.reduce((s, x) => s + x.n, 0);
   const chase = c.chase[chaseBy];
+  const L = c.lists || {};
+  const overdueRows = L.owing && L.owing.filter((x) => x.odN > 0).sort((a, b) => b.odV - a.odV);
   return <>
-    <div className="cod-mini three">
-      <div className="cod-box" data-tip="Payments received in the selected period">Collected<b style={{ color: C.g }}>{money(c.collected)}</b><span className="cod-box-sub">{n0(c.payments)} payments</span></div>
-      <div className="cod-box" data-tip="Everything still to be collected, as of today">Outstanding<b>{money(c.outstanding)}</b><span className="cod-box-sub">{n0(c.openInvoices)} invoices · {n0(c.owingCustomers)} customers</span></div>
-      <div className="cod-box" data-tip="Unpaid invoices past their due date, as of today">Overdue<b style={{ color: c.overdue?.v ? C.r : C.g }}>{money(c.overdue?.v)}</b><span className="cod-box-sub">{n0(c.overdue?.n)} invoices · {n0(c.overdue?.customers)} customers</span></div>
-    </div>
+    <TileLists cls="cod-mini three" tiles={[
+      { id: "collected", label: "Collected", value: money(c.collected), color: C.g, sub: `${n0(c.payments)} payments`, tip: "Payments received in the selected period",
+        list: L.payments && { title: "Payments received", empty: "No payments in this period.", rows: L.payments,
+          cols: [{ l: "Date", w: "90px" }, { l: "Customer", w: "minmax(0, 2fr)" }, { l: "Amount" }, { l: "Entered by", w: "minmax(0, 1.2fr)" }],
+          render: (r) => <><span>{dmy(r.d)}</span><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.customer}>{r.customer}</span>
+            <span className="cod-num" style={{ color: C.g }}>{money(r.v)}</span><span className="cod-ellip">{r.by}</span></> } },
+      { id: "outstanding", label: "Outstanding", value: money(c.outstanding), sub: `${n0(c.openInvoices)} invoices · ${n0(c.owingCustomers)} customers`, tip: "Everything still to be collected, as of today",
+        list: L.owing && { title: "Customers still owing", empty: "Nothing outstanding.", rows: L.owing,
+          cols: [{ l: "Customer", w: "minmax(0, 2fr)" }, { l: "Invoices" }, { l: "Outstanding" }, { l: "Of it overdue" }, { l: "Oldest" }],
+          render: (r) => <><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.name}>{r.name}</span><span className="cod-num">{n0(r.n)}</span>
+            <span className="cod-num">{money(r.v)}</span><span className="cod-num" style={{ color: r.odV ? C.r : "var(--muted)" }}>{r.odV ? money(r.odV) : "—"}</span>
+            <span className="cod-num" style={{ color: daysTone(r.oldest) }}>{r.oldest > 0 ? `${n0(r.oldest)} d` : "not due"}</span></> } },
+      { id: "overdue", label: "Overdue", value: money(c.overdue?.v), color: c.overdue?.v ? C.r : C.g, sub: `${n0(c.overdue?.n)} invoices · ${n0(c.overdue?.customers)} customers`, tip: "Unpaid invoices past their due date, as of today",
+        list: overdueRows && { title: "Customers with overdue invoices", empty: "Nothing overdue.", rows: overdueRows,
+          cols: [{ l: "Customer", w: "minmax(0, 2fr)" }, { l: "Overdue invoices" }, { l: "Overdue amount" }, { l: "Oldest" }],
+          render: (r) => <><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.name}>{r.name}</span><span className="cod-num">{n0(r.odN)}</span>
+            <span className="cod-num" style={{ color: C.r }}>{money(r.odV)}</span>
+            <span className="cod-num" style={{ color: daysTone(r.oldest) }}>{n0(r.oldest)} d</span></> } },
+    ]} />
 
     <div className="cod-sub">Invoices raised this period · {n0(raised)}</div>
     <SplitBar parts={c.invoiceStatus.map((x) => ({ label: x.s, v: x.billed, color: STATUS_COLORS[x.s] }))} />
@@ -1067,10 +1120,19 @@ function salesBody(s) {
         <PairBars data={s.monthly} a="created" b="won" colorA={C.b} colorB={C.g} height={110} start={0.6} grow emptyText="No leads in the last 6 months." />
       </>)}
       {!hasMonthly && <div className="cod-spacer" />}
-      <div className="cod-mini" style={{ marginTop: 16 }}>
-        <div className="cod-box">Sales visits today<b>{s.visitsToday.done} of {s.visitsToday.planned}</b></div>
-        <div className="cod-box">Orders won<b style={{ color: C.g }}>{s.ordersWonCount} · {money(s.ordersWon)}</b></div>
-      </div>
+      <TileLists style={{ marginTop: 16 }} tiles={[
+        { id: "visits", label: "Sales visits today", value: `${s.visitsToday.done} of ${s.visitsToday.planned}`, tip: "Checked in / planned for today",
+          list: s.lists?.visits && { title: "Sales visits today", empty: "No sales visits planned today.", rows: s.lists.visits,
+            cols: [{ l: "Time", w: "60px" }, { l: "Lead", w: "minmax(0, 2fr)" }, { l: "Salesperson", w: "minmax(0, 1.3fr)" }, { l: "Type" }, { l: "Checked in" }],
+            render: (r) => <><span className="cod-num">{r.t}</span><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.lead}>{r.lead}</span>
+              <span className="cod-ellip">{r.person}</span><span className="cod-ellip">{titleCase(String(r.type || "").replace(/_/g, " "))}</span>
+              <span style={{ color: r.checkIn ? C.g : C.a, fontWeight: 600 }}>{r.checkIn ? `at ${r.checkIn}` : "Not yet"}</span></> } },
+        { id: "won", label: "Orders won", value: `${s.ordersWonCount} · ${money(s.ordersWon)}`, color: C.g, tip: "Leads converted in the selected period",
+          list: s.lists?.won && { title: "Orders won", empty: "No orders won in this period.", rows: s.lists.won,
+            cols: [{ l: "Date", w: "90px" }, { l: "Lead", w: "minmax(0, 2fr)" }, { l: "Salesperson", w: "minmax(0, 1.3fr)" }, { l: "Value" }],
+            render: (r) => <><span>{dmy(r.d)}</span><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.lead}>{r.lead}</span>
+              <span className="cod-ellip">{r.person}</span><span className="cod-num" style={{ color: C.g }}>{money(r.v)}</span></> } },
+      ]} />
     </>,
     details: <>
       {s.sources && (<>
@@ -1086,6 +1148,168 @@ function salesBody(s) {
   };
 }
 
+// Complaints: open complaints ranked by age. The card shows the 5 oldest; "View all" opens every
+// one in a pop-up (search, age filter, 15 a page).
+const ageTone = (hours) => (hours >= 24 * 14 ? "r" : hours >= 48 ? "a" : "g");
+function AgeRow({ o, rank, max }) {
+  const days = Math.floor(o.hours / 24);
+  return (
+    <li className={`cod-age tone-${ageTone(o.hours)}`}>
+      <span className="cod-age-rank">{rank}</span>
+      <div className="cod-age-main">
+        <b className="cod-ellip" title={o.company || "Complaint"}>{o.company || "Complaint"}</b>
+        <span className="cod-ellip" title={o.title}>{o.title || "—"}</span>
+        <span className="cod-age-track"><i style={{ width: `${Math.max(4, (o.hours / max) * 100)}%` }} /></span>
+      </div>
+      <span className="cod-age-days"><b className="cod-num">{days || n0(o.hours)}</b><small>{days ? (days === 1 ? "day" : "days") : "hours"}</small></span>
+    </li>
+  );
+}
+const PREVIEW = 5;
+function OldestComplaints({ rows }) {
+  const [host, setHost] = useState(null);
+  if (!rows.length) return <Empty text="No open complaints." />;
+  const max = Math.max(1, ...rows.map((x) => x.hours));
+  const bands = [["r", "14+ days"], ["a", "2–14 days"], ["g", "Under 2 days"]].map(([k, l]) => ({ k, l, n: rows.filter((x) => ageTone(x.hours) === k).length }));
+  return <>
+    <div className="cod-agebands">
+      {bands.map((b) => <span key={b.k} className={`cod-ageband tone-${b.k}`}><b className="cod-num">{n0(b.n)}</b>{b.l}</span>)}
+    </div>
+    <ol className="cod-age-list">{rows.slice(0, PREVIEW).map((o, i) => <AgeRow key={i} o={o} rank={i + 1} max={max} />)}</ol>
+    <ViewAll n={rows.length} onOpen={(e) => setHost(e.currentTarget.closest(".cod"))} />
+    {host && (
+      <ListPopup host={host} onClose={() => setHost(null)} title="Open complaints" sub="longest waiting first" rows={rows.map((o, i) => ({ ...o, rank: i + 1 }))}
+        filters={[["all", "All"], ...bands.map((b) => [b.k, `${b.l} · ${b.n}`])]} pick={(o, f) => f === "all" || ageTone(o.hours) === f}
+        search={(o) => `${o.company || ""} ${o.title || ""}`}
+        render={(list) => <ol className="cod-age-list">{list.map((o) => <AgeRow key={o.rank} o={o} rank={o.rank} max={max} />)}</ol>} />
+    )}
+  </>;
+}
+
+// Complaints: feedback issues, newest first. The card shows a closed/pending split and the 5 latest;
+// "View all" opens every one in a pop-up (search, status filter, 15 a page).
+function IssueRow({ n }) {
+  const done = n.status === "CLOSED";
+  return (
+    <li className={`cod-issue ${done ? "ok" : "bad"}`}>
+      <span className="cod-issue-ico" aria-hidden="true">{done ? <FiCheck /> : <FiClock />}</span>
+      <div className="cod-issue-main">
+        <b className="cod-ellip" title={n.company}>{n.company}</b>
+        <span className="cod-issue-txt" title={n.issue}>{n.issue || "—"}</span>
+      </div>
+      <div className="cod-issue-side">
+        <span className={`cod-pill ${done ? "good" : "bad"}`}>{done ? "Closed" : "Pending"}</span>
+        {n.d && <small className="cod-muted"><FiCalendar aria-hidden="true" /> {dmy(n.d)}</small>}
+      </div>
+    </li>
+  );
+}
+function FeedbackTimeline({ rows }) {
+  const [host, setHost] = useState(null);
+  if (!rows.length) return <Empty text="No feedback issues raised." />;
+  const closed = rows.filter((n) => n.status === "CLOSED").length;
+  const pending = rows.length - closed;
+  return <>
+    <div className="cod-agebands">
+      <span className="cod-ageband tone-r"><b className="cod-num">{n0(pending)}</b>Pending</span>
+      <span className="cod-ageband tone-g"><b className="cod-num">{n0(closed)}</b>Closed</span>
+    </div>
+    <ul className="cod-issues">{rows.slice(0, PREVIEW).map((n, i) => <IssueRow key={i} n={n} />)}</ul>
+    <ViewAll n={rows.length} onOpen={(e) => setHost(e.currentTarget.closest(".cod"))} />
+    {host && (
+      <ListPopup host={host} onClose={() => setHost(null)} title="Feedback issues" sub="newest first" rows={rows}
+        filters={[["all", "All"], ["PENDING", `Pending · ${pending}`], ["CLOSED", `Closed · ${closed}`]]}
+        pick={(n, f) => f === "all" || (f === "CLOSED" ? n.status === "CLOSED" : n.status !== "CLOSED")}
+        search={(n) => `${n.company || ""} ${n.issue || ""}`}
+        render={(list) => <ul className="cod-issues">{list.map((n, i) => <IssueRow key={i} n={n} />)}</ul>} />
+    )}
+  </>;
+}
+
+function ViewAll({ n, onOpen }) {
+  if (n <= PREVIEW) return null;
+  return <button type="button" className="cod-viewall" onClick={onOpen}>View all {n0(n)} <FiChevronRight aria-hidden="true" /></button>;
+}
+
+// A pop-up with a whole list: search, filter chips and 15 a page.
+function ListPopup({ host, onClose, title, sub, rows, filters, pick, search, render }) {
+  const [q, setQ] = useState("");
+  const [f, setF] = useState("all");
+  const term = q.trim().toLowerCase();
+  const list = rows.filter((r) => pick(r, f) && (!term || search(r).toLowerCase().includes(term)));
+  const { shown, pager } = usePaged(list);
+  return (
+    <Overlay onClose={onClose} host={host} className="cod-overlay-age" label={title}>
+      <section className="cod-panel cod-listpop">
+        <div className="cod-listpop-head"><h3>{title}</h3><span className="cod-muted">{n0(rows.length)} · {sub}</span></div>
+        <div className="cod-listpop-tools">
+          <label className="cod-listpop-search"><FiSearch aria-hidden="true" />
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customer or text…" aria-label="Search" autoFocus />
+          </label>
+          <div className="cod-mini-seg" role="group" aria-label="Filter">
+            {filters.map(([k, l]) => <button key={k} type="button" className={f === k ? "on" : ""} aria-pressed={f === k} onClick={() => setF(k)}>{l}</button>)}
+          </div>
+        </div>
+        {list.length ? <>{render(shown)}{pager}</> : <Empty text="Nothing matches." />}
+      </section>
+    </Overlay>
+  );
+}
+
+// ---------- small charts for the Complaints, People and Customers sections ----------
+const PAL = [C.t, "var(--cat1)", C.a, "var(--cat3)", C.r, C.g, C.s, C.n];
+const slices = (rows, colors = PAL) => rows.map((x, i) => ({ key: `${x.label}-${i}`, label: x.label, n: x.v, color: x.color || colors[i % colors.length] }));
+
+function ChartTip({ active, payload, label, fmt = n0 }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="cod-ops-tip">
+      <b>{payload[0].payload.full || label}</b>
+      {payload.map((p) => <span key={p.dataKey}><i style={{ background: p.color || p.fill }} />{p.name}<em>{fmt(p.value)}</em></span>)}
+    </div>
+  );
+}
+
+// Column (or, with horizontal, bar) chart: data [{ x, full?, ...values }], series [{ k, label, color }].
+function MiniBars({ data, series, height = 190, horizontal = false, stacked = false, fmt = n0, empty = "No data yet." }) {
+  if (!data?.length || data.every((d) => series.every((s) => !d[s.k]))) return <Empty text={empty} />;
+  const tick = { fill: "var(--muted)", fontSize: 11 };
+  return (
+    <div style={{ width: "100%", height }}>
+      <ResponsiveContainer>
+        <BarChart data={data} layout={horizontal ? "vertical" : "horizontal"} margin={{ top: 8, right: 16, left: horizontal ? 4 : -16, bottom: 0 }} barCategoryGap="22%">
+          <CartesianGrid vertical={horizontal} horizontal={!horizontal} stroke="var(--line)" strokeDasharray="3 4" />
+          {horizontal ? <>
+            <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} tick={tick} tickFormatter={fmt} />
+            <YAxis type="category" dataKey="x" tickLine={false} axisLine={false} tick={tick} width={120} />
+          </> : <>
+            <XAxis dataKey="x" tickLine={false} axisLine={false} tick={tick} interval={0} />
+            <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={tick} width={44} tickFormatter={fmt} />
+          </>}
+          <Tooltip content={<ChartTip fmt={fmt} />} cursor={{ fill: "var(--track)", fillOpacity: 0.45 }} />
+          {series.map((sr, i) => (
+            <Bar key={sr.k} dataKey={sr.k} name={sr.label} fill={sr.color} stackId={stacked ? "a" : undefined} maxBarSize={horizontal ? 18 : 42}
+              radius={stacked && i < series.length - 1 ? 0 : horizontal ? [0, 6, 6, 0] : [6, 6, 0, 0]} animationDuration={800} />
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+const short = (t, n = 16) => (t && t.length > n ? `${t.slice(0, n - 1)}…` : t || "—");
+
+function ChartCard({ title, sub, children }) {
+  return (
+    <div className="cod-donut">
+      <div className="cod-donut-title">{title}{sub && <span className="cod-muted" style={{ fontWeight: 400 }}> · {sub}</span>}</div>
+      {children}
+    </div>
+  );
+}
+
+const RAISED_STATUS = { OPEN: "Open", IN_PROGRESS: "In progress", VISIT_SCHEDULED: "Visit scheduled", RESOLVED: "Resolved", CLOSED: "Closed", ACTION_PENDING: "Action pending" };
+const CALL_STATUS = { TO_CALL: "To call", NOT_ANSWERED: "Not answered", FORM_SENT: "Form sent", FORM_RECEIVED: "Form received", DONE: "Done" };
+const RISK_WHY = { feedback: "Feedback issue open", service: "Service overdue", payment: "Unpaid 90+ days" };
 function customerBody(c) {
   const maxAge = Math.max(1, ...c.ages.map((a) => a.v));
   const ageColor = [C.g, C.a, C.r];
@@ -1106,21 +1330,99 @@ function customerBody(c) {
         </div>
       </div>
       <div className="cod-spacer" />
-      <div className="cod-mini" style={{ marginTop: 16 }}>
-        <div className="cod-box">Client requests waiting<b style={{ color: c.requestsWaiting ? C.a : C.g }}>{c.requestsWaiting}</b></div>
-        <div className="cod-box" data-tip="At risk: 2 or more of open feedback issue, overdue service, invoice unpaid 90+ days">Customers at risk<b style={{ color: c.atRisk ? C.r : C.g }}>{c.atRisk}</b></div>
-      </div>
-    </>,
-    details: <>
-      <div className="cod-sub" style={{ marginTop: 0 }}>Latest feedback issues</div>
-      {c.negative.length ? c.negative.map((n, i) => (
-        <div key={i} className="cod-row" data-tip={n.issue}>
-          <span className="cod-ellip">{n.company}{n.issue && <span className="cod-muted"> · {n.issue}</span>}</span>
-          <span className={`cod-pill ${n.status === "CLOSED" ? "good" : "bad"}`}>{n.status === "CLOSED" ? "Closed" : "Pending"}</span>
+      <TileLists cls="cod-mini four" style={{ marginTop: 16 }} tiles={[
+        c.raised && { id: "raised", label: "Raised this period", color: C.a, value: n0(c.raised.complaints + c.raised.feedback),
+          sub: `${n0(c.raised.complaints)} complaints · ${n0(c.raised.feedback)} feedback · ${n0(c.resolved.complaints + c.resolved.feedback)} resolved`,
+          tip: "Complaints and feedback issues raised in the selected period, and how many were resolved in it",
+          list: c.lists?.raised && { title: "Raised this period", empty: "Nothing raised in this period.", rows: c.lists.raised,
+            cols: [{ l: "Date", w: "90px" }, { l: "Type", w: "86px" }, { l: "Customer", w: "minmax(0, 1.5fr)" }, { l: "What", w: "minmax(0, 2fr)" }, { l: "Status", w: "110px" }],
+            render: (r) => <><span>{dmy(r.d)}</span><span style={{ color: r.kind === "Complaint" ? C.r : C.a, fontWeight: 600 }}>{r.kind}</span>
+              <span className="cod-ellip" style={{ fontWeight: 500 }} title={r.customer}>{r.customer}</span><span className="cod-ellip" title={r.what}>{r.what}</span>
+              <span className="cod-ellip">{RAISED_STATUS[r.status] || titleCase(r.status || "")}</span></> } },
+        c.calls && { id: "calls", label: "Feedback calls done", color: C.t,
+          value: <>{n0(c.calls.done)}<span className="cod-muted" style={{ fontSize: 12, fontWeight: 500 }}> of {n0(c.calls.total)}</span></>,
+          sub: `${n0(c.calls.pending)} pending · ${n0(c.calls.notAnswered)} not answered`, tip: "Feedback calls due in the selected period's months",
+          list: c.lists?.calls && { title: "Feedback calls", empty: "No feedback calls due in this period.", rows: c.lists.calls,
+            cols: [{ l: "Month", w: "80px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Site", w: "minmax(0, 1.4fr)" }, { l: "Status", w: "120px" }, { l: "Result", w: "70px" }, { l: "Caller" }],
+            render: (r) => <><span>{monthName(r.m)}</span><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.customer}>{r.customer}</span>
+              <span className="cod-ellip" title={r.site}>{r.site}</span>
+              <span style={{ color: r.status === "DONE" ? C.g : r.status === "NOT_ANSWERED" ? C.r : C.a, fontWeight: 600 }}>{CALL_STATUS[r.status] || titleCase(r.status || "")}</span>
+              <span style={{ color: r.result === "GOOD" ? C.g : r.result === "ISSUE" ? C.r : "var(--muted)" }}>{r.result ? titleCase(r.result) : "—"}</span>
+              <span className="cod-ellip">{r.person}</span></> } },
+        { id: "requests", label: "Client requests waiting", value: n0(c.requestsWaiting), color: c.requestsWaiting ? C.a : C.g, sub: "not booked yet",
+          list: c.lists?.requests && { title: "Client requests waiting to be booked", empty: "No client requests waiting.", rows: c.lists.requests,
+            cols: [{ l: "Asked on", w: "90px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Site", w: "minmax(0, 1.4fr)" }, { l: "Service" }, { l: "Wants it on", w: "96px" }, { l: "Waiting", w: "70px" }],
+            render: (r) => <><span>{dmy(r.d)}</span><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.customer}>{r.customer}</span>
+              <span className="cod-ellip" title={r.site}>{r.site}</span><span className="cod-ellip">{titleCase(String(r.service || "").replace(/_/g, " "))}</span>
+              <span>{r.pref ? dmy(r.pref) : "—"}</span><span className="cod-num" style={{ color: r.days > 2 ? C.r : r.days ? C.a : "var(--ink)" }}>{r.days ? `${n0(r.days)} d` : "today"}</span></> } },
+        { id: "atRisk", label: "Customers at risk", value: n0(c.atRisk), color: c.atRisk ? C.r : C.g, sub: "2+ problems at once",
+          tip: "At risk: 2 or more of open feedback issue, overdue service, invoice unpaid 90+ days",
+          list: c.lists?.atRisk && { title: "Customers at risk", empty: "No customer has 2 or more problems at once.", rows: c.lists.atRisk,
+            cols: [{ l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Problems", w: "minmax(0, 2fr)" }],
+            render: (r) => <><span className="cod-ellip" style={{ fontWeight: 500 }} title={r.name}>{r.name}</span>
+              <span className="cod-chips">{r.why.map((k) => <span key={k} className="cod-pill bad">{RISK_WHY[k] || k}</span>)}</span></> } },
+      ]} />
+      {c.satisfactionMonthly && <>
+        <div className="cod-sub">Charts · this period</div>
+        <div className="cod-donuts">
+          <Donut title="Feedback calls" center={c.calls.total ? `${Math.round((c.calls.done / c.calls.total) * 100)}%` : "0"} centerLabel="done" empty="No calls due"
+            parts={[
+              { key: "done", label: "Done", n: c.calls.done, color: C.g },
+              { key: "open", label: "To call / in progress", n: Math.max(0, c.calls.pending - c.calls.notAnswered), color: "var(--cat1)" },
+              { key: "na", label: "Not answered", n: c.calls.notAnswered, color: C.a },
+            ]} />
+          <Donut title="Feedback result" center={pctText(c.satisfactionPct)} centerLabel="satisfied" empty="No results yet"
+            parts={[{ key: "good", label: "Good", n: c.calls.good, color: C.g }, { key: "issue", label: "Issue raised", n: c.calls.issue, color: C.r }]} />
+          <Donut title="Complaints by type" center={n0(c.byCategory.reduce((t, x) => t + x.v, 0))} centerLabel="complaints" empty="No complaints"
+            parts={slices(c.byCategory.map((x) => ({ ...x, label: titleCase(x.label) })))} />
+          <Donut title="Action on feedback issues" center={n0(c.actions.reduce((t, x) => t + x.v, 0))} centerLabel="issues" empty="No feedback issues"
+            parts={slices(c.actions.map((x) => ({ ...x, color: x.label === "No action yet" ? C.r : undefined })), [C.g, "var(--cat1)", C.a, "var(--cat3)"])} />
         </div>
-      )) : <Empty text="No feedback issues raised." />}
+        <div className="cod-donuts" style={{ marginTop: 14 }}>
+          <ChartCard title="Satisfaction" sub="6 months, % good feedback">
+            <MiniBars data={c.satisfactionMonthly.map((m) => ({ x: m.label, pct: m.pct || 0 }))} series={[{ k: "pct", label: "Satisfied", color: C.g }]}
+              fmt={(v) => `${v}%`} empty="No feedback results in the last 6 months." />
+          </ChartCard>
+          <ChartCard title="Raised vs resolved" sub="this period">
+            <MiniBars data={[
+              { x: "Complaints", raised: c.raised.complaints, resolved: c.resolved.complaints },
+              { x: "Feedback issues", raised: c.raised.feedback, resolved: c.resolved.feedback },
+            ]} series={[{ k: "raised", label: "Raised", color: C.a }, { k: "resolved", label: "Resolved", color: C.g }]} empty="Nothing raised or resolved in this period." />
+          </ChartCard>
+          <ChartCard title="Most complaints" sub="customers, this period">
+            <MiniBars horizontal data={c.byCustomer.map((x) => ({ x: short(x.label), full: x.label, n: x.v }))} series={[{ k: "n", label: "Complaints", color: C.r }]}
+              empty="No complaints in this period." />
+          </ChartCard>
+        </div>
+      </>}
     </>,
+    details: (() => {
+      const oldest = c.oldest || [];
+      const closedN = c.negative.filter((n) => n.status === "CLOSED").length;
+      return <div className="cod-donuts">
+        <ChartCard title="Oldest open complaints" sub={`${n0(oldest.length)} open · longest waiting first`}>
+          <OldestComplaints rows={oldest} />
+        </ChartCard>
+        <ChartCard title="Latest feedback issues" sub={`${n0(closedN)} closed · ${n0(c.negative.length - closedN)} pending`}>
+          <FeedbackTimeline rows={c.negative} />
+        </ChartCard>
+      </div>;
+    })(),
   };
+}
+
+// A coloured KPI tile: icon, label, big value (with "of N"), a note and an optional bar (pct).
+// With id + onToggle it is a button that opens the list of names behind it.
+function KpiTile({ id, open, onToggle, icon, tone = "b", label, value, of, sub, pct = null, tip }) {
+  const Icon = icon;
+  const body = <>
+    <span className="cod-kpi-top"><span className="cod-kpi-ico" aria-hidden="true"><Icon /></span><span className="cod-kpi-label">{label}</span></span>
+    <b className="cod-kpi-val cod-num"><Count value={value} />{of != null && <small> of {n0(of)}</small>}</b>
+    {pct != null && <span className="cod-kpi-bar"><i style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></span>}
+    {sub && <span className="cod-kpi-sub">{sub}</span>}
+  </>;
+  if (!onToggle) return <div className={`cod-kpi tone-${tone}`} data-tip={tip}>{body}</div>;
+  return <button type="button" className={`cod-kpi tone-${tone} ${open === id ? "on" : ""}`} aria-expanded={open === id} data-tip={tip} onClick={() => onToggle(id)}>{body}</button>;
 }
 
 // A count box that opens the list of names behind it. Boxes without names
@@ -1178,15 +1480,15 @@ function techSection(t, open, onToggle, listEl) {
   const notDone = t.visitsToday.total - t.visitsToday.done;
   return <>
     <div className="cod-sub">Technicians · {n0(t.total)}</div>
-    <div className="cod-mini four">
-      <NameBox id="working" open={open} onToggle={onToggle} label="Working" tip="Logged in today or a shift is running. Click for names">
-        <b style={{ color: t.working ? C.g : C.a }}><Count value={t.working} /></b>
-      </NameBox>
-      <NameBox id="notWorking" open={open} onToggle={t.notWorkingList ? onToggle : null} label="Not working" tip="Has visits today, not logged in, no shift running. Click for names">
-        <b style={{ color: t.notWorking ? C.r : C.g }}><Count value={t.notWorking} /></b>
-      </NameBox>
-      <div className="cod-box">Visits not done<b style={{ color: notDone ? C.a : C.g }}>{n0(notDone)}<span className="cod-muted" style={{ fontSize: 12, fontWeight: 500 }}> of {n0(t.visitsToday.total)}</span></b></div>
-      <div className="cod-box">Overdue visits<b style={{ color: t.overdueVisits ? C.r : C.g }}>{n0(t.overdueVisits)}<span className="cod-muted" style={{ fontSize: 12, fontWeight: 500 }}> · {t.overdueTechs} tech{t.overdueTechs === 1 ? "" : "s"}</span></b></div>
+    <div className="cod-kpis four">
+      <KpiTile id="working" open={open} onToggle={onToggle} icon={FiActivity} tone="g" label="Working" value={t.working} of={t.total}
+        pct={t.total ? (t.working / t.total) * 100 : 0} sub="logged in or on shift" tip="Logged in today or a shift is running. Click for names" />
+      <KpiTile id="notWorking" open={open} onToggle={t.notWorkingList ? onToggle : null} icon={FiUserX} tone="r" label="Not working" value={t.notWorking}
+        sub="has visits today, not logged in" tip="Has visits today, not logged in, no shift running. Click for names" />
+      <KpiTile icon={FiCalendar} tone="a" label="Today's visits not done" value={notDone} of={t.visitsToday.total}
+        pct={t.visitsToday.total ? (t.visitsToday.done / t.visitsToday.total) * 100 : 0} sub={`${n0(t.visitsToday.done)} done so far today`} />
+      <KpiTile icon={FiAlertCircle} tone="r" label="Overdue visits" value={t.overdueVisits}
+        sub={`${n0(t.overdueTechs)} technician${t.overdueTechs === 1 ? "" : "s"} · date passed, not done`} />
     </div>
     {listEl}
   </>;
@@ -1213,29 +1515,107 @@ function PeopleMain({ p }) {
       <Ring pct={p.activePct} color={C[band(p.activePct, 95, 85)]} label="Staff active today">
         <span className="cod-num" style={{ fontSize: 22 }}>{pctText(p.activePct)}</span>
       </Ring>
-      <div className="cod-mini" style={{ flex: 1 }}>
-        <NameBox id="active" open={open} onToggle={toggle} label="Active today" tip="Staff who logged in today. Click for names">
-          <b style={{ color: C.g }}><Count value={p.activeToday} /><span className="cod-muted" style={{ fontSize: 12, fontWeight: 500 }}> of {n0(p.staff)}</span></b>
-        </NameBox>
-        <NameBox id="absent" open={open} onToggle={toggle} label="Not logged in today" tip="Staff with no login and no shift today. Click for names">
-          <b style={{ color: absent ? C.r : C.g }}><Count value={absent} /></b>
-        </NameBox>
-        <NameBox id="shift" open={open} onToggle={toggle} label="Technicians on shift" tip="Click for names">
-          <b style={{ color: C.t }}><Count value={p.onShift} /></b>
-        </NameBox>
-        <NameBox id="idle" open={open} onToggle={toggle} label="Not seen in 1 hour" tip="Logged in today, nothing in the last hour. Click for names">
-          <b style={{ color: p.idle ? C.a : C.g }}><Count value={p.idle} /></b>
-        </NameBox>
+      <div className="cod-kpis" style={{ flex: 1 }}>
+        <KpiTile id="active" open={open} onToggle={toggle} icon={FiUserCheck} tone="g" label="Active today" value={p.activeToday} of={p.staff}
+          pct={p.staff ? (p.activeToday / p.staff) * 100 : 0} sub="logged in today · click for names" tip="Technicians and supervisors who logged in today" />
+        <KpiTile id="absent" open={open} onToggle={toggle} icon={FiUserX} tone="r" label="Not logged in today" value={absent}
+          pct={p.staff ? (absent / p.staff) * 100 : 0} sub={`${p.staff ? Math.round((absent / p.staff) * 100) : 0}% of the field team`} tip="No login and no shift today. Click for names" />
+        <KpiTile id="shift" open={open} onToggle={toggle} icon={FiPlayCircle} tone="t" label="Technicians on shift" value={p.onShift} sub="a shift is running now" tip="Click for names" />
+        <KpiTile id="idle" open={open} onToggle={toggle} icon={FiClock} tone="a" label="Not seen in 1 hour" value={p.idle} sub="logged in, quiet for an hour" tip="Logged in today, nothing in the last hour. Click for names" />
       </div>
     </div>
     {!techKeys.includes(open) && list}
     {t && techSection(t, open, toggle, techKeys.includes(open) ? list : null)}
+    {p.techRows && <PeopleCharts p={p} absent={absent} />}
     {p.activeDaily ? <>
         <div className="cod-sub">Staff logins · 14 days</div>
         <SingleBars data={p.activeDaily.map((d, i) => ({ label: i === p.activeDaily.length - 1 ? "Today" : dayLabel(d.d), title: d.d.split("-").reverse().join("/"), v: d.n }))} color={C.g} height={100} grow emptyText="No staff logins recorded in the last 14 days." />
       </> : null}
   </>;
 }
+// People: technicians and supervisors - charts, then a scorecard each (15 a page).
+function PeopleCharts({ p, absent }) {
+  const techs = p.techRows;
+  const sups = p.supRows || [];
+  const top = (list, key, n = 10) => list.filter((x) => x[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, n);
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
+  const numCell = (v, color) => <span className="num cod-num" style={{ color: v ? color : "var(--muted)" }}>{n0(v)}</span>;
+  return <>
+    <div className="cod-sub">Field team</div>
+    <div className="cod-donuts">
+      <Donut title="Field team today" center={pctText(p.activePct)} centerLabel="logged in" empty="No technicians or supervisors"
+        parts={[
+          { key: "on", label: "Active", n: Math.max(0, p.activeToday - p.idle), color: C.g },
+          { key: "idle", label: "Not seen in 1 hour", n: p.idle, color: C.a },
+          { key: "off", label: "Not logged in", n: absent, color: C.r },
+        ]} />
+      <Donut title="Team" center={n0(p.staff)} centerLabel="people" empty="No technicians or supervisors"
+        parts={slices(p.byRole.map((x) => ({ ...x, label: titleCase(x.label) })), [C.t, "var(--cat3)", "var(--cat1)", C.a])} />
+      <Donut title="Technician visits · this period" center={pct(techs.reduce((t, x) => t + x.done, 0), techs.reduce((t, x) => t + x.total, 0))} centerLabel="done" empty="No visits"
+        parts={[
+          { key: "ot", label: "Done on time", n: techs.reduce((t, x) => t + x.onTime, 0), color: C.g },
+          { key: "lt", label: "Done late", n: techs.reduce((t, x) => t + x.done - x.onTime, 0), color: C.t },
+          { key: "ms", label: "Missed", n: techs.reduce((t, x) => t + x.missed, 0), color: C.r },
+          { key: "op", label: "Still to do", n: techs.reduce((t, x) => t + Math.max(0, x.total - x.done - x.missed), 0), color: C.n },
+        ]} />
+    </div>
+
+    <div className="cod-sub">Technicians · this period</div>
+    <div className="cod-donuts">
+      <ChartCard title="Visits by technician" sub="top 10">
+        <MiniBars stacked data={top(techs, "total").map((t) => ({ x: short(t.name, 10), full: t.name, onTime: t.onTime, late: t.done - t.onTime, missed: t.missed }))}
+          series={[{ k: "onTime", label: "On time", color: C.g }, { k: "late", label: "Late", color: C.t }, { k: "missed", label: "Missed", color: C.r }]} empty="No visits in this period." />
+      </ChartCard>
+      <ChartCard title="Hours on shift" sub="top 10">
+        <MiniBars horizontal fmt={(v) => `${v} h`} data={top(techs, "shiftHours").map((t) => ({ x: short(t.name), full: t.name, h: t.shiftHours }))}
+          series={[{ k: "h", label: "Hours on shift", color: "var(--cat1)" }]} empty="No shifts in this period." />
+      </ChartCard>
+      <ChartCard title="Feedback issues by technician">
+        <MiniBars horizontal data={p.techIssues.map((x) => ({ x: short(x.label), full: x.label, n: x.v }))} series={[{ k: "n", label: "Feedback issues", color: C.r }]}
+          empty="No feedback issues against a technician." />
+      </ChartCard>
+    </div>
+    <div className="cod-donut" style={{ marginTop: 14 }}>
+      <div className="cod-donut-title">Technician scorecard <span className="cod-muted" style={{ fontWeight: 400 }}>· {n0(techs.length)} technicians</span></div>
+      <PagedTable rows={techs} empty="No technicians."
+        cols={[{ l: "Technician", w: "minmax(0, 2fr)" }, { l: "Visits", num: true }, { l: "Done", num: true }, { l: "On time", num: true }, { l: "Missed", num: true }, { l: "Shift days", num: true }, { l: "Hours", num: true }]}
+        render={(t) => <>
+          <span className="cod-cl-name"><i className="cod-cl-av" style={{ background: PAL[t.name.length % PAL.length] }}>{t.name.slice(0, 1).toUpperCase()}</i><span className="cod-ellip">{t.name}</span></span>
+          {numCell(t.total, "var(--ink)")}{numCell(t.done, C.g)}
+          <span className="num cod-num">{pct(t.onTime, t.done)}</span>
+          {numCell(t.missed, C.r)}{numCell(t.shiftDays, "var(--ink)")}
+          <span className="num cod-num">{t.shiftHours ? `${t.shiftHours} h` : "—"}</span>
+        </>} />
+    </div>
+
+    <div className="cod-sub">Supervisors · this period</div>
+    <div className="cod-donuts">
+      <ChartCard title="Visits on their jobs">
+        <MiniBars stacked data={top(sups, "total").map((x) => ({ x: short(x.name, 10), full: x.name, done: x.done, missed: x.missed, open: Math.max(0, x.total - x.done - x.missed) }))}
+          series={[{ k: "done", label: "Done", color: C.g }, { k: "missed", label: "Missed", color: C.r }, { k: "open", label: "Still to do", color: C.n }]} empty="No visits on supervised jobs in this period." />
+      </ChartCard>
+      <ChartCard title="Waiting for their approval" sub="now">
+        <MiniBars horizontal data={top(sups, "awaiting").map((x) => ({ x: short(x.name), full: x.name, n: x.awaiting }))} series={[{ k: "n", label: "Visits waiting", color: C.a }]}
+          empty="No visits waiting for approval." />
+      </ChartCard>
+      <ChartCard title="Site audits and complaints">
+        <MiniBars data={sups.filter((x) => x.audits || x.complaints).slice(0, 10).map((x) => ({ x: short(x.name, 10), full: x.name, audits: x.audits, complaints: x.complaints }))}
+          series={[{ k: "audits", label: "Site audits", color: "var(--cat3)" }, { k: "complaints", label: "Complaints on their jobs", color: C.r }]} empty="No audits or complaints in this period." />
+      </ChartCard>
+    </div>
+    <div className="cod-donut" style={{ marginTop: 14 }}>
+      <div className="cod-donut-title">Supervisor scorecard <span className="cod-muted" style={{ fontWeight: 400 }}>· {n0(sups.length)} supervisors</span></div>
+      <PagedTable rows={sups} empty="No supervisors."
+        cols={[{ l: "Supervisor", w: "minmax(0, 2fr)" }, { l: "Team", num: true }, { l: "Visits", num: true }, { l: "Done", num: true }, { l: "Missed", num: true }, { l: "Awaiting approval", num: true }, { l: "Audits", num: true }, { l: "Complaints", num: true }]}
+        render={(x) => <>
+          <span className="cod-cl-name"><i className="cod-cl-av" style={{ background: PAL[x.name.length % PAL.length] }}>{x.name.slice(0, 1).toUpperCase()}</i><span className="cod-ellip">{x.name}</span></span>
+          {numCell(x.team, "var(--ink)")}{numCell(x.total, "var(--ink)")}{numCell(x.done, C.g)}{numCell(x.missed, C.r)}
+          {numCell(x.awaiting, C.a)}{numCell(x.audits, "var(--cat3)")}{numCell(x.complaints, C.r)}
+        </>} />
+    </div>
+  </>;
+}
+
 function peopleBody(p) {
   return { main: <PeopleMain p={p} /> };
 }
@@ -1476,8 +1856,14 @@ function BrigadeWork({ query, refreshKey }) {
   const [property, setProperty] = useState("");
   const [state, setState] = useState(null);
   const [list, setList] = useState("projects");
+  const listRef = useRef(null);
   const seq = useRef(0);
   const lastFresh = useRef(refreshKey);
+  // Clicking a number opens its list below and brings it into view.
+  const openList = (id) => {
+    setList(id);
+    requestAnimationFrame(() => listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   useEffect(() => {
     const my = ++seq.current;
     // Skip the server cache only when Refresh was pressed.
@@ -1498,13 +1884,61 @@ function BrigadeWork({ query, refreshKey }) {
 
   const d = state?.data;
   const Box = ({ id, label, value, sub, color }) => (
-    <button type="button" className={`cod-box cod-boxbtn ${list === id ? "on" : ""}`} onClick={() => setList(id)} aria-pressed={list === id}>
+    <button type="button" className={`cod-box cod-boxbtn ${list === id ? "on" : ""}`} onClick={() => openList(id)} aria-pressed={list === id} data-tip="Click to see the list">
       {label}<b style={color ? { color } : undefined}>{value}</b>{sub && <span className="cod-box-sub">{sub}</span>}
     </button>
   );
-  const Stat = ({ label, value, sub, color }) => (
-    <div className="cod-box">{label}<b style={color ? { color } : undefined}>{value}</b>{sub && <span className="cod-box-sub">{sub}</span>}</div>
-  );
+
+  // The rows behind every number, made once per load (the tables reset to page 1 when their rows change).
+  const sets = useMemo(() => {
+    if (!d) return null;
+    const pr = d.projects.rows || [];
+    const byDate = (a, b) => String(b.d || "").localeCompare(String(a.d || ""));
+    return {
+      projDone: pr.filter((r) => r.state === "Completed"),
+      projProg: pr.filter((r) => r.state === "In progress"),
+      projNot: pr.filter((r) => r.state === "Not started"),
+      revised: (d.pos.rows || []).filter((r) => r.revised),
+      jobs: [...(d.jobs.doneRows || []), ...(d.jobs.pendingRows || [])].sort(byDate),
+      done: d.jobs.doneRows || [],
+      bookings: d.bookingRows || [],
+      billed: d.billed.rows || [],
+      unbilled: d.unbilled?.rows || [],
+    };
+  }, [d]);
+
+  const projTable = (rows, empty) => <BwTable empty={empty}
+    cols={[{ l: "Property", w: "minmax(0, 2fr)" }, { l: "Status" }, { l: "Flats done" }, { l: "Jobs" }, { l: "Open jobs" }, { l: "Flats waiting" }]}
+    rows={rows} render={(r) => <>
+      <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.name}</span>
+      <span style={{ color: PROJECT_COLORS[r.state], fontWeight: 600 }}>{r.state}</span>
+      <span className="cod-num">{r.flats ? `${n0(r.flatsDone)} / ${n0(r.flats)}` : "—"}</span>
+      <span className="cod-num">{n0(r.jobs)}</span>
+      <span className="cod-num" style={{ color: r.open ? C.a : "var(--muted)" }}>{n0(r.open)}</span>
+      <span className="cod-num" style={{ color: r.pendingFlats ? C.a : "var(--muted)" }}>{n0(r.pendingFlats)}</span>
+    </>} />;
+  const poTable = (rows, empty) => <BwTable empty={empty}
+    cols={[{ l: "PO number", w: "minmax(0, 1.4fr)" }, { l: "Date" }, { l: "Properties", w: "minmax(0, 1.6fr)" }, { l: "PO value" }, { l: "Work on PO" }, { l: "Balance" }, { l: "Revised", w: "70px" }]}
+    rows={rows} render={(r) => <>
+      <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.po}</span>
+      <span>{dmy(r.date)}</span>
+      <span className="cod-ellip" title={r.properties}>{r.properties || "— no work yet"}</span>
+      <span className="cod-num">{r.amount == null ? "No limit" : money(r.amount)}</span>
+      <span className="cod-num">{money(r.work)} <small className="cod-muted">· {n0(r.services)}</small></span>
+      <span className="cod-num" style={{ color: r.amount == null ? "var(--muted)" : r.amount - r.work < 0 ? C.r : "var(--ink)" }}>{r.amount == null ? "—" : money(r.amount - r.work)}</span>
+      <span style={{ color: r.revised ? C.a : "var(--muted)" }}>{r.revised ? "Yes" : "—"}</span>
+    </>} />;
+  // Jobs: date, property, flat, service, status, value, PO (and billed? for completed jobs).
+  const jobTable = (rows, empty, showBilled) => <BwTable empty={empty}
+    cols={[{ l: "Job" }, { l: "Date", w: "86px" }, { l: "Property", w: "minmax(0, 1.6fr)" }, { l: "Flat" }, { l: "Service", w: "minmax(0, 1.4fr)" }, { l: "Status" }, { l: "Value" }, { l: showBilled ? "Billed" : "PO" }]}
+    rows={rows} render={(r) => <>
+      <span className="cod-ellip">{r.code}</span><span>{dmy(r.d)}</span><span className="cod-ellip">{r.property}</span><span>{r.flat || "—"}</span>
+      <span className="cod-ellip">{r.service}</span><span>{JOB_STATUS[r.status] || r.status}</span>
+      <span className="cod-num">{money(r.value)}</span>
+      {showBilled
+        ? <span style={{ color: r.billed ? C.g : r.po ? C.a : C.r, fontWeight: 600 }}>{r.billed ? "Billed" : r.po ? "Not yet" : "No PO"}</span>
+        : <span className="cod-ellip" style={{ color: r.po ? "var(--ink)" : C.r }}>{r.po || "No PO"}</span>}
+    </>} />;
 
   let body;
   if (state?.error) body = <div className="cod-error">This section could not load. Press refresh to try again.</div>;
@@ -1512,27 +1946,12 @@ function BrigadeWork({ query, refreshKey }) {
   else {
     const p = d.projects;
     const lists = {
-      projects: { title: `Projects (properties) · ${n0(p.total)}`, el: <BwTable empty="No Brigade properties."
-        cols={[{ l: "Property", w: "minmax(0, 2fr)" }, { l: "Status" }, { l: "Flats done" }, { l: "Jobs" }, { l: "Open jobs" }, { l: "Flats waiting" }]}
-        rows={p.rows} render={(r) => <>
-          <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.name}</span>
-          <span style={{ color: PROJECT_COLORS[r.state], fontWeight: 600 }}>{r.state}</span>
-          <span className="cod-num">{r.flats ? `${n0(r.flatsDone)} / ${n0(r.flats)}` : "—"}</span>
-          <span className="cod-num">{n0(r.jobs)}</span>
-          <span className="cod-num" style={{ color: r.open ? C.a : "var(--muted)" }}>{n0(r.open)}</span>
-          <span className="cod-num" style={{ color: r.pendingFlats ? C.a : "var(--muted)" }}>{n0(r.pendingFlats)}</span>
-        </>} /> },
-      pos: { title: `POs dated in this period · ${n0(d.pos.n)}`, el: <BwTable empty="No Brigade POs in this period."
-        cols={[{ l: "PO number", w: "minmax(0, 1.4fr)" }, { l: "Date" }, { l: "Properties", w: "minmax(0, 1.6fr)" }, { l: "PO value" }, { l: "Work on PO" }, { l: "Balance" }, { l: "Revised", w: "70px" }]}
-        rows={d.pos.rows} render={(r) => <>
-          <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.po}</span>
-          <span>{dmy(r.date)}</span>
-          <span className="cod-ellip" title={r.properties}>{r.properties || "— no work yet"}</span>
-          <span className="cod-num">{r.amount == null ? "No limit" : money(r.amount)}</span>
-          <span className="cod-num">{money(r.work)} <small className="cod-muted">· {n0(r.services)}</small></span>
-          <span className="cod-num" style={{ color: r.amount == null ? "var(--muted)" : r.amount - r.work < 0 ? C.r : "var(--ink)" }}>{r.amount == null ? "—" : money(r.amount - r.work)}</span>
-          <span style={{ color: r.revised ? C.a : "var(--muted)" }}>{r.revised ? "Yes" : "—"}</span>
-        </>} /> },
+      projects: { title: `Projects (properties) · ${n0(p.total)}`, el: projTable(p.rows, "No Brigade properties.") },
+      projDone: { title: `Completed projects · ${n0(p.completed)}`, el: projTable(sets.projDone, "No project is fully completed yet.") },
+      projProg: { title: `Projects in progress · ${n0(p.inProgress)}`, el: projTable(sets.projProg, "No project in progress.") },
+      projNot: { title: `Projects not started · ${n0(p.notStarted)}`, el: projTable(sets.projNot, "Every project has started.") },
+      pos: { title: `POs dated in this period · ${n0(d.pos.n)}`, el: poTable(d.pos.rows, "No Brigade POs in this period.") },
+      revised: { title: `Revised POs · ${n0(d.pos.revised)}`, el: poTable(sets.revised, "No revised POs in this period.") },
       nopo: { title: `Jobs without a PO · ${n0(d.withoutPo.n)}`, el: <BwTable empty="Every job in this period has a PO."
         cols={[{ l: "Job" }, { l: "Property", w: "minmax(0, 1.6fr)" }, { l: "Flat" }, { l: "Service", w: "minmax(0, 1.4fr)" }, { l: "Date" }, { l: "Status" }, { l: "Value" }]}
         rows={d.withoutPo.rows} render={(r) => <>
@@ -1540,6 +1959,16 @@ function BrigadeWork({ query, refreshKey }) {
           <span className="cod-ellip">{r.service}</span><span>{dmy(r.d)}</span><span>{JOB_STATUS[r.status] || r.status}</span>
           <span className="cod-num">{money(r.value)}</span>
         </>} /> },
+      bookings: { title: `Bookings in this period · ${n0(d.bookings)}`, el: <BwTable empty="No Brigade bookings in this period."
+        cols={[{ l: "Date", w: "86px" }, { l: "Property", w: "minmax(0, 1.8fr)" }, { l: "Flat" }, { l: "Services" }, { l: "Completed" }, { l: "Value" }]}
+        rows={sets.bookings} render={(r) => <>
+          <span>{dmy(r.d)}</span><span className="cod-ellip" style={{ fontWeight: 500 }}>{r.property}</span><span>{r.flat || "—"}</span>
+          <span className="cod-num">{n0(r.services)}</span>
+          <span className="cod-num" style={{ color: r.done === r.services ? C.g : r.done ? C.a : "var(--muted)" }}>{n0(r.done)} / {n0(r.services)}</span>
+          <span className="cod-num">{money(r.value)}</span>
+        </>} /> },
+      jobs: { title: `All jobs in this period · ${n0(d.jobs.total)}`, el: jobTable(sets.jobs, "No Brigade jobs in this period.") },
+      done: { title: `Completed jobs · ${n0(d.jobs.completed)}`, el: jobTable(sets.done, "No completed jobs in this period.", true) },
       pending: { title: `Pending jobs (not completed) · ${n0(d.jobs.pending)}`, el: <BwTable empty="No pending jobs in this period."
         cols={[{ l: "Job" }, { l: "Property", w: "minmax(0, 1.6fr)" }, { l: "Flat" }, { l: "Service", w: "minmax(0, 1.4fr)" }, { l: "Status" }, { l: "Since" }, { l: "PO" }]}
         rows={d.jobs.pendingRows} render={(r) => <>
@@ -1548,6 +1977,13 @@ function BrigadeWork({ query, refreshKey }) {
           <span className="cod-num" style={{ color: r.days > 7 ? C.r : r.days > 2 ? C.a : "var(--ink)" }}>{r.days ? `${n0(r.days)} d` : "today"}</span>
           <span className="cod-ellip" style={{ color: r.po ? "var(--ink)" : C.r }}>{r.po || "No PO"}</span>
         </>} /> },
+      billed: { title: `Invoices issued · ${n0(d.billed.n)} · ${money(d.billed.v)}`, el: <BwTable empty="No Brigade invoices issued in this period."
+        cols={[{ l: "Invoice", w: "minmax(0, 1.3fr)" }, { l: "Date", w: "86px" }, { l: "Property", w: "minmax(0, 1.8fr)" }, { l: "Lines" }, { l: "Amount" }]}
+        rows={sets.billed} render={(r) => <>
+          <span className="cod-ellip" style={{ fontWeight: 500 }}>{r.invoice || "—"}</span><span>{dmy(r.d)}</span>
+          <span className="cod-ellip">{r.property}</span><span className="cod-num">{n0(r.lines)}</span><span className="cod-num">{money(r.value)}</span>
+        </>} /> },
+      unbilled: { title: `Work done, not billed yet · ${n0(d.unbilled?.n)} · ${money(d.unbilled?.v)}`, el: jobTable(sets.unbilled, "Every completed job on a PO is billed.") },
     };
     const cur = lists[list] || lists.projects;
     body = <>
@@ -1555,30 +1991,30 @@ function BrigadeWork({ query, refreshKey }) {
         <div><div className="cod-sub">Projects (all time)</div>
           <div className="cod-mini four">
             <Box id="projects" label="Total projects" value={n0(p.total)} sub="Brigade properties" />
-            <Box id="projects" label="Completed" value={n0(p.completed)} color={C.g} sub="every flat done" />
-            <Box id="projects" label="In progress" value={n0(p.inProgress)} color={C.b} />
-            <Box id="projects" label="Not started" value={n0(p.notStarted)} />
+            <Box id="projDone" label="Completed" value={n0(p.completed)} color={C.g} sub="every flat done" />
+            <Box id="projProg" label="In progress" value={n0(p.inProgress)} color={C.b} />
+            <Box id="projNot" label="Not started" value={n0(p.notStarted)} />
           </div></div>
         <div><div className="cod-sub">Purchase orders (this period)</div>
           <div className="cod-mini four">
             <Box id="pos" label="POs came" value={n0(d.pos.n)} />
             <Box id="pos" label="PO value" value={money(d.pos.value)} sub="incl. GST" />
-            <Box id="pos" label="Revised POs" value={n0(d.pos.revised)} color={d.pos.revised ? C.a : undefined} sub="new copy or edited" />
+            <Box id="revised" label="Revised POs" value={n0(d.pos.revised)} color={d.pos.revised ? C.a : undefined} sub="new copy or edited" />
             <Box id="nopo" label="Jobs without PO" value={n0(d.withoutPo.n)} color={d.withoutPo.n ? C.r : C.g} sub={money(d.withoutPo.v)} />
           </div></div>
         <div><div className="cod-sub">Bookings → jobs (this period)</div>
           <div className="cod-mini four">
-            <Stat label="Bookings" value={n0(d.bookings)} />
-            <Box id="pending" label="Jobs" value={n0(d.jobs.total)} sub={`${money(d.jobs.value)} of work`} />
-            <Stat label="Completed" value={n0(d.jobs.completed)} color={C.g} sub={d.jobs.total ? `${Math.round((d.jobs.completed / d.jobs.total) * 100)}%` : "—"} />
+            <Box id="bookings" label="Bookings" value={n0(d.bookings)} />
+            <Box id="jobs" label="Jobs" value={n0(d.jobs.total)} sub={`${money(d.jobs.value)} of work`} />
+            <Box id="done" label="Completed" value={n0(d.jobs.completed)} color={C.g} sub={d.jobs.total ? `${Math.round((d.jobs.completed / d.jobs.total) * 100)}%` : "—"} />
             <Box id="pending" label="Pending" value={n0(d.jobs.pending)} color={d.jobs.pending ? C.a : C.g} sub={`${n0(d.jobs.inProgress)} in progress`} />
           </div></div>
         <div><div className="cod-sub">Billed and work value</div>
           <div className="cod-mini four">
-            <Stat label="Billed" value={money(d.billed.v)} sub={`${n0(d.billed.n)} invoice${d.billed.n === 1 ? "" : "s"} issued`} />
+            <Box id="billed" label="Billed" value={money(d.billed.v)} sub={`${n0(d.billed.n)} invoice${d.billed.n === 1 ? "" : "s"} issued`} />
             <Box id="pos" label="Work value on PO" value={money(d.pos.work)} sub="services on these POs" />
             <Box id="pos" label="PO balance left" value={money(d.pos.balance)} color={d.pos.balance < 0 ? C.r : undefined} sub="PO value − work" />
-            {d.unbilled && <Stat label="Work done, not billed yet" value={money(d.unbilled.v)} color={d.unbilled.n ? C.a : undefined}
+            {d.unbilled && <Box id="unbilled" label="Work done, not billed yet" value={money(d.unbilled.v)} color={d.unbilled.n ? C.a : undefined}
               sub={`${n0(d.unbilled.n)} completed job${d.unbilled.n === 1 ? "" : "s"} on a PO`} />}
           </div></div>
       </div>
@@ -1586,10 +2022,10 @@ function BrigadeWork({ query, refreshKey }) {
         <div className="cod-sub">Jobs per month · 6 months <span className="cod-muted" style={{ fontWeight: 400 }}>· booked vs completed</span></div>
         <PairBars data={d.monthly} a="booked" b="completed" colorA={C.b} colorB={C.g} height={130} emptyText="No Brigade jobs in the last 6 months." />
       </>}
-      <div className="cod-sub-row" style={{ marginTop: 18 }}>
+      <div className="cod-sub-row" style={{ marginTop: 18, scrollMarginTop: 12 }} ref={listRef}>
         <div className="cod-sub" style={{ margin: 0 }}>{cur.title}</div>
         <div className="cod-mini-seg" role="group" aria-label="List">
-          {[["projects", "Projects"], ["pos", "POs"], ["nopo", "Without PO"], ["pending", "Pending jobs"]].map(([k, l]) => (
+          {[["projects", "Projects"], ["pos", "POs"], ["nopo", "Without PO"], ["bookings", "Bookings"], ["jobs", "Jobs"], ["pending", "Pending"], ["billed", "Billed"], ["unbilled", "Not billed"]].map(([k, l]) => (
             <button key={k} type="button" className={list === k ? "on" : ""} aria-pressed={list === k} onClick={() => setList(k)}>{l}</button>
           ))}
         </div>
@@ -1660,7 +2096,6 @@ function OpsDetail({ query, refreshKey }) {
   else {
     const s = d.services;
     const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "—");
-    const late = (v) => v.d < d.today;
     const visitCols = (extra) => [{ l: "Date", w: "86px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Service", w: "minmax(0, 1.5fr)" }, ...extra];
     const custCell = (r) => <span className="cod-ellip" title={`${r.customer || ""}${r.site ? ` · ${r.site}` : ""}`}><b style={{ fontWeight: 500 }}>{r.customer || "—"}</b>{r.site ? <span className="cod-muted"> · {r.site}</span> : null}</span>;
     const lists = {
@@ -1671,12 +2106,12 @@ function OpsDetail({ query, refreshKey }) {
           <span className="cod-ellip" style={{ color: /rejected|passed/i.test(r.reason) ? C.r : C.a, fontWeight: 600 }} title={r.reason}>{r.reason}</span>
           <span className="cod-ellip">{r.supervisor || "—"}</span>
         </>} /> },
-      notStarted: { label: "Not started", title: `Assigned, not started · ${n0(d.notStartedRows.length)}`, el: <BwTable empty="Every assigned service has started."
+      notStarted: { label: "Not started", title: `Assigned, date not reached yet · ${n0(d.notStartedRows.length)}`, el: <BwTable empty="No assigned service is waiting for its date."
         cols={visitCols([{ l: "Technician", w: "minmax(0, 1.3fr)" }, { l: "Status" }])}
         rows={d.notStartedRows} render={(r) => <>
           <span>{dmy(r.d)}</span>{custCell(r)}<span className="cod-ellip">{r.service}</span>
           <span className="cod-ellip">{r.techs || "—"}</span>
-          <span style={{ color: late(r) ? C.r : C.b, fontWeight: 600 }}>{late(r) ? "Date passed" : "Upcoming"}</span>
+          <span style={{ color: r.d === d.today ? C.a : C.b, fontWeight: 600 }}>{r.d === d.today ? "Today" : "Upcoming"}</span>
         </>} /> },
       missed: { label: "Missed", title: `Missed services · ${n0(d.missedRows.length)}`, el: <BwTable empty="No missed services in this period."
         cols={visitCols([{ l: "Technician", w: "minmax(0, 1.3fr)" }, { l: "Supervisor" }, { l: "Late by", w: "70px" }])}
@@ -1767,8 +2202,8 @@ function OpsDetail({ query, refreshKey }) {
           <div className="cod-mini four">
             <Box id="notStarted" label="Services" value={n0(s.total)} sub="visits dated in the period" />
             <Box id="notStarted" label="Assigned" value={n0(s.assigned)} color={C.b} sub={`${pct(s.assigned, s.total)} have a technician`} />
-            <Box id="notAssigned" label="Not assigned" value={n0(d.notAssigned.rows.length)} color={d.notAssigned.rows.length ? C.r : C.g} sub={s.notAssigned ? `${plural(s.notAssigned, "visit")} · requests` : "client requests included"} />
-            <Box id="notStarted" label="Assigned, not started" value={n0(s.notStarted)} color={s.notStartedLate ? C.a : undefined} sub={`${n0(s.notStartedLate)} date passed · ${n0(s.notStartedUpcoming)} upcoming`} />
+            <Box id="notAssigned" label="Client request" value={n0(d.notAssigned.rows.length)} color={d.notAssigned.rows.length ? C.r : C.g} sub={s.notAssigned ? `${plural(s.notAssigned, "visit")} · requests` : "client requests included"} />
+            <Box id="notStarted" label="Assigned, not started" value={n0(s.notStarted)} sub="date not reached yet" />
           </div></div>
         <div><div className="cod-sub">How the services went</div>
           <div className="cod-mini four">
@@ -1857,7 +2292,7 @@ function auditsBody(b) {
   const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
   const risk = (b.risk || []).slice().sort((x, y) => (order[String(x.level).toUpperCase()] ?? 9) - (order[String(y.level).toUpperCase()] ?? 9));
   return {
-    main: <>
+    main: b.list ? <AuditsMain b={b} risk={risk} riskColor={riskColor} /> : <>
       <div className="cod-mini four">
         <div className="cod-box">Audits done<b style={{ color: C.g }}>{n0(b.audits.done)}</b></div>
         <div className="cod-box">In progress<b style={{ color: C.b }}>{n0(b.audits.inProgress)}</b></div>
@@ -1866,8 +2301,7 @@ function auditsBody(b) {
       </div>
       <div className="cod-sub">Site audits · 14 days</div>
       <SingleBars data={b.auditDaily.map((d, i) => ({ label: i === b.auditDaily.length - 1 ? "Today" : dayLabel(d.d), title: d.d.split("-").reverse().join("/"), v: d.n }))} color={C.s} height={110} emptyText="No site audits in the last 14 days." />
-      {b.list ? <AuditLists b={b} risk={risk} riskColor={riskColor} />
-        : b.risk && <><div className="cod-sub">Audit issues by risk · this period</div>
+      {b.risk && <><div className="cod-sub">Audit issues by risk · this period</div>
           {risk.length ? <HBars data={risk.map((x) => ({ label: titleCase(x.level), v: x.n, color: riskColor[String(x.level).toUpperCase()] || C.n }))} labelWidth={90} /> : <Empty text="No audit issues in this period." />}</>}
     </>,
   };
@@ -1877,10 +2311,40 @@ function auditsBody(b) {
 // they found (all for the selected period), worst risk first. Clicking a risk bar opens the issues at that level.
 const AUDIT_STATUS = { SUBMITTED: "Done", AMENDING: "Done (amending)", IN_PROGRESS: "In progress" };
 const RISK_LEVELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
-function AuditLists({ b, risk, riskColor }) {
+function AuditTile({ on, onClick, tip, label, value, color }) {
+  return (
+    <button type="button" className={`cod-box cod-boxbtn ${on ? "on" : ""}`} aria-pressed={on} data-tip={`${tip ? `${tip}. ` : ""}Click to see the list`} onClick={onClick}>
+      {label}<b style={{ color }}>{value}</b>
+    </button>
+  );
+}
+// Audits tab: the 4 tiles open the matching list below (done / in progress audits, all issues, Critical + High).
+function AuditsMain({ b, risk, riskColor }) {
   const [view, setView] = useState("issues");
   const [status, setStatus] = useState("all");
   const [level, setLevel] = useState("TOP"); // TOP = Critical + High
+  const ref = useRef(null);
+  const go = (v, st, lv) => {
+    setView(v); if (st) setStatus(st); if (lv) setLevel(lv);
+    requestAnimationFrame(() => ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+  return <>
+    <div className="cod-mini four">
+      <AuditTile label="Audits done" value={n0(b.audits.done)} color={C.g} on={view === "audits" && status === "done"} onClick={() => go("audits", "done")} />
+      <AuditTile label="In progress" value={n0(b.audits.inProgress)} color={C.b} on={view === "audits" && status === "progress"} onClick={() => go("audits", "progress")} />
+      <AuditTile label="Issues found" value={n0(b.findings.recorded)} color={b.findings.recorded ? C.a : C.g} tip="Issues recorded in site audits done in the selected period"
+        on={view === "issues" && level === "ALL"} onClick={() => go("issues", null, "ALL")} />
+      <AuditTile label="High / Critical" value={n0(b.findings.highRisk)} color={b.findings.highRisk ? C.r : C.g} tip="Of those, rated High or Critical risk"
+        on={view === "issues" && level === "TOP"} onClick={() => go("issues", null, "TOP")} />
+    </div>
+    <div className="cod-sub">Site audits · 14 days</div>
+    <SingleBars data={b.auditDaily.map((d, i) => ({ label: i === b.auditDaily.length - 1 ? "Today" : dayLabel(d.d), title: d.d.split("-").reverse().join("/"), v: d.n }))} color={C.s} height={110} emptyText="No site audits in the last 14 days." />
+    <AuditLists b={b} risk={risk} riskColor={riskColor} st={{ view, setView, status, setStatus, level, setLevel, ref }} />
+  </>;
+}
+
+function AuditLists({ b, risk, riskColor, st }) {
+  const { view, setView, status, setStatus, level, setLevel, ref } = st;
   const rc = (lvl) => riskColor[String(lvl || "").toUpperCase()] || C.n;
   const Risk = ({ lvl }) => (lvl ? <span style={{ color: rc(lvl), fontWeight: 600 }}>{titleCase(lvl)}</span> : <span className="cod-muted">—</span>);
   const Num = ({ v, color }) => <span className="cod-num" style={{ color: v ? color : "var(--muted)" }}>{n0(v)}</span>;
@@ -1910,7 +2374,7 @@ function AuditLists({ b, risk, riskColor }) {
       </div>
     ) : <Empty text="No audit issues in this period." />}
 
-    <div className="cod-sub-row" style={{ marginTop: 20 }}>
+    <div className="cod-sub-row" style={{ marginTop: 20, scrollMarginTop: 12 }} ref={ref}>
       <div className="cod-mini-seg" role="group" aria-label="List">
         {[["issues", `Critical & High issues · ${n0(topN)}`], ["audits", `Audits · ${n0(b.list.length)}`], ["customers", `Customers · ${n0(b.customers.length)}`]].map(([k, l]) => (
           <button key={k} type="button" className={view === k ? "on" : ""} aria-pressed={view === k} onClick={() => { setView(k); if (k === "issues") setLevel("TOP"); }}>{l}</button>
@@ -1966,34 +2430,75 @@ function AuditLists({ b, risk, riskColor }) {
 }
 
 // Clients: the inactive and the new customers are listed by name, in view.
-const CL_ROWS = 6;
-function ClientTable({ title, n, rows, due = false, empty, total = 0 }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, CL_ROWS);
+const CL_ROWS = 15;
+// One page of a long list (15 a page) and its page numbers.
+function usePaged(rows, size = CL_ROWS) {
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const cur = Math.min(page, pages);
+  return {
+    shown: rows.slice((cur - 1) * size, cur * size),
+    offset: (cur - 1) * size,
+    pager: <Pager page={cur} pages={pages} onPage={setPage} from={(cur - 1) * size + 1} to={Math.min(cur * size, rows.length)} total={rows.length} />,
+  };
+}
+// A table with page numbers: cols [{ l, w?, num? }], render(row, i) -> cells.
+function PagedTable({ cols, rows, render, empty }) {
+  const { shown, offset, pager } = usePaged(rows);
+  if (!rows.length) return <Empty text={empty} />;
+  const grid = { gridTemplateColumns: cols.map((c) => c.w || "minmax(0, 1fr)").join(" ") };
+  return <>
+    <div className="cod-pt-row head" style={grid}>{cols.map((c) => <span key={c.l} className={c.num ? "num" : ""}>{c.l}</span>)}</div>
+    {shown.map((r, i) => <div key={offset + i} className="cod-pt-row" style={grid}>{render(r, offset + i)}</div>)}
+    {pager}
+  </>;
+}
+// Page numbers: 1 … 4 5 6 … 41 (current page in the middle).
+function pageList(cur, total) {
+  const set = new Set([1, total, cur - 1, cur, cur + 1].filter((p) => p >= 1 && p <= total));
+  const out = [];
+  [...set].sort((a, b) => a - b).forEach((p, i, arr) => { if (i && p - arr[i - 1] > 1) out.push("…"); out.push(p); });
+  return out;
+}
+function Pager({ page, pages, onPage, from, to, total }) {
+  if (pages <= 1) return null;
   return (
-    <div className="cod-cl-table">
-      <div className="cod-sub" style={{ marginTop: 0 }}>{title} · {n0(n)}</div>
+    <div className="cod-pgn">
+      <span className="cod-muted">{n0(from)}–{n0(to)} of {n0(total)}</span>
+      <div className="cod-pgn-btns">
+        <button type="button" disabled={page === 1} onClick={() => onPage(page - 1)} aria-label="Previous page">‹</button>
+        {pageList(page, pages).map((p, i) => (p === "…"
+          ? <span key={`g${i}`} className="cod-pgn-gap">…</span>
+          : <button key={p} type="button" className={p === page ? "on" : ""} aria-current={p === page ? "page" : undefined} onClick={() => onPage(p)}>{p}</button>))}
+        <button type="button" disabled={page === pages} onClick={() => onPage(page + 1)} aria-label="Next page">›</button>
+      </div>
+    </div>
+  );
+}
+
+function ClientTable({ title, n, rows, due = false, empty, total = 0 }) {
+  const { shown, pager } = usePaged(rows);
+  return (
+    <div className="cod-donut cod-cl-table">
+      <div className="cod-donut-title cod-cl-title">{title}<span className={`cod-cl-count ${due ? "bad" : "good"}`}>{n0(n)}</span></div>
       {rows.length ? <>
         <div className={`cod-cl-row head ${due ? "due" : ""}`}><span>Customer</span>{due && <span>Still due</span>}<span>Sites</span><span>Added</span></div>
         {shown.map((x, i) => (
           <div key={`${x.name}-${i}`} className={`cod-cl-row ${due ? "due" : ""}`} data-tip={x.type ? `${x.name} · ${titleCase(x.type)}` : x.name}>
-            <span className="cod-ellip" style={{ fontWeight: 500 }}>{x.name}</span>
+            <span className="cod-cl-name"><i className="cod-cl-av" style={{ background: PAL[(x.name || "").length % PAL.length] }}>{(x.name || "?").trim().slice(0, 1).toUpperCase()}</i><span className="cod-ellip">{x.name}</span></span>
             {due && <b className="cod-num" style={{ color: x.due ? C.r : "var(--muted)" }}>{x.due ? money(x.due) : "—"}</b>}
             <span className="cod-num" style={{ color: x.sites ? "var(--ink)" : C.a }}>{n0(x.sites)}</span>
             <span>{dmy(x.d)}</span>
           </div>
         ))}
-        {rows.length > CL_ROWS && (
-          <button type="button" className="cod-names-more" onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show all ${n0(rows.length)}`}</button>
-        )}
         {due && total > 0 && <div className="cod-cl-row due total"><span>Total still due</span><b className="cod-num" style={{ color: C.r }}>{money(total)}</b><span /><span /></div>}
+        {pager}
       </> : <Empty text={empty} />}
     </div>
   );
 }
 
 function ClientsMain({ c }) {
-  const typeColors = [C.t, C.b, C.a, C.s, C.n];
   const hasLists = Array.isArray(c.inactiveList) && Array.isArray(c.newList);
   const stat = (label, value, color, sub) => (
     <div className="cod-cl-stat"><div className="cod-muted" style={{ fontSize: 12 }}>{label}</div><div className="cod-num" style={{ fontSize: 24, color }}>{value}</div>{sub}</div>
@@ -2006,18 +2511,29 @@ function ClientsMain({ c }) {
         {stat("Sites", n0(c.sites), "var(--ink)", null)}
         {stat("Inactive", n0(c.inactive), "var(--ink-2)", c.inactiveDue ? <div className="cod-cl-due">{money(c.inactiveDue)} still due</div> : null)}
       </div>
-      {c.byType && (
-        <div style={{ flex: "1 1 260px", minWidth: 240 }}>
-          <div className="cod-sub" style={{ marginTop: 0 }}>Customers by type</div>
-          <HBars data={c.byType.map((t, i) => ({ label: titleCase(t.type), v: t.n, color: typeColors[i % typeColors.length] }))} labelWidth={90} />
-        </div>
-      )}
-      <div style={{ flex: "2 1 360px", minWidth: 300 }}>
-        <div className="cod-sub" style={{ marginTop: 0 }}>Top customers by invoiced value</div>
-        {c.top.length ? <HBars data={c.top.map((t) => ({ label: t.name, v: t.v }))} color={C.t} labelWidth={190} fmt={money} start={0.8} />
-          : <Empty text="No invoices issued from Billing in this period." />}
-      </div>
     </div>
+    {c.newMonthly && <>
+      <div className="cod-sub">Charts</div>
+      <div className="cod-donuts">
+        <Donut title="Customers" center={n0(c.active + c.inactive)} centerLabel="in total" empty="No customers"
+          parts={[{ key: "a", label: "Active", n: c.active, color: C.g }, { key: "i", label: "Inactive", n: c.inactive, color: C.n }]} />
+        <Donut title="Contracts" center={c.active ? `${Math.round((c.withContract / c.active) * 100)}%` : "0"} centerLabel="have a contract" empty="No active customers"
+          parts={[{ key: "y", label: "Running contract", n: c.withContract, color: C.t }, { key: "n", label: "No running contract", n: c.withoutContract, color: C.a }]} />
+        {c.byType && <Donut title="Customers by type" center={n0(c.active)} centerLabel="active" empty="No customers"
+          parts={slices(c.byType.map((t) => ({ label: titleCase(t.type), v: t.n })))} />}
+      </div>
+      <div className="cod-donuts" style={{ marginTop: 14 }}>
+        <ChartCard title="New customers" sub="6 months">
+          <MiniBars data={c.newMonthly.map((m) => ({ x: m.label, n: m.n }))} series={[{ k: "n", label: "New customers", color: C.g }]} empty="No new customers in the last 6 months." />
+        </ChartCard>
+        <ChartCard title="Owe the most" sub="outstanding today">
+          <MiniBars horizontal fmt={money} data={c.topOwing.map((t) => ({ x: short(t.name), full: t.name, v: t.v }))} series={[{ k: "v", label: "Outstanding", color: C.r }]} empty="Nothing outstanding." />
+        </ChartCard>
+        <ChartCard title="Top customers by invoiced value" sub="this period">
+          <MiniBars horizontal fmt={money} data={c.top.map((t) => ({ x: short(t.name), full: t.name, v: t.v }))} series={[{ k: "v", label: "Invoiced", color: C.t }]} empty="No invoices issued from Billing in this period." />
+        </ChartCard>
+      </div>
+    </>}
     {hasLists && (
       <div className="cod-cl-tables">
         <ClientTable title="Inactive customers" n={c.inactive} rows={c.inactiveList} due empty="No inactive customers." total={c.inactiveDue} />
@@ -2032,31 +2548,6 @@ function clientsBody(c) {
 }
 
 // ---------- Problem board ----------
-// One list of every problem: what, for whom, who owns it, since when, how big,
-// and the next step. Three views: all red, by person, by area.
-const BOARD_ROWS = 12;
-
-function ProblemRow({ r, i }) {
-  return (
-    <div className={`cod-prow cod-rise sev-${r.severity}`} style={delay(0.04 + i * 0.025)}>
-      <span className="cod-mtag" data-tip={r.module}>{r.tag}</span>
-      <span className="cod-ellip" data-tip={r.what} style={{ fontWeight: 500 }}>{r.what}</span>
-      <span className="cod-ellip cod-ink2" data-tip={r.customer}>{r.customer}</span>
-      <span className="cod-ellip">
-        {r.noOwner
-          ? <><span className="cod-ink2">{r.owner}</span> <span className="cod-pill warn" data-tip="No person is assigned in the system">no owner</span></>
-          : <span data-tip={r.owner}>{r.owner}</span>}
-      </span>
-      <span className="cod-since">
-        {r.since ? <span className="cod-muted">{dmy(r.since)}</span> : null}
-        <b className="cod-num" style={{ color: r.severity === "RED" ? C.r : C.a }}>{r.days ? `${n0(r.days)} d` : "today"}</b>
-      </span>
-      <b className="cod-num cod-impact">{r.amount != null ? money(r.amount) : "—"}</b>
-      <span className="cod-ellip cod-next" data-tip={`Next step: ${r.next}`}>{r.next}</span>
-    </div>
-  );
-}
-
 // Height of an element, kept up to date (used to fit board rows to the screen).
 function useBoxHeight(ref, on, ready) {
   const [h, setH] = useState(0);
@@ -2069,117 +2560,107 @@ function useBoxHeight(ref, on, ready) {
   return h;
 }
 
-const PROW_H = 36;     // fixed row height in one-screen mode
-const PHEAD_H = 26;    // column header row
-const PPAGER_H = 34;   // ◂ 1–14 of 60 ▸
-const PROBLEM_HEAD = <div className="cod-prow head"><span /><span>Problem</span><span>Customer / site</span><span>Who</span><span>Since</span><span>Impact</span><span>Next step</span></div>;
-
-// The rows. In one-screen mode (`fit`) it shows as many rows as fit the space
-// and pages with arrows, so the page never scrolls; otherwise "Show more".
-function ProblemList({ rows, empty, fit }) {
-  const [more, setMore] = useState(false);
-  const [page, setPage] = useState(0);
-  const boxRef = useRef(null);
-  const h = useBoxHeight(boxRef, fit, rows.length > 0);
-  if (!rows.length) return <Empty text={empty} />;
-  if (fit) {
-    const per = Math.max(3, Math.floor((h - PHEAD_H - PPAGER_H) / PROW_H));
-    const pages = Math.max(1, Math.ceil(rows.length / per));
-    const p = Math.min(page, pages - 1);
-    const start = p * per;
-    const shown = rows.slice(start, start + per);
-    return (
-      <div ref={boxRef} className="cod-ptable fit">
-        {PROBLEM_HEAD}
-        {shown.map((r, i) => <ProblemRow key={`${r.tag}-${start + i}-${r.what}`} r={r} i={i} />)}
-        <div className="cod-pager">
-          <button type="button" onClick={() => setPage(Math.max(0, p - 1))} disabled={p === 0} aria-label="Previous rows"><FiChevronLeft size={16} aria-hidden="true" /></button>
-          <span>{n0(start + 1)}–{n0(Math.min(rows.length, start + per))} of {n0(rows.length)}</span>
-          <button type="button" onClick={() => setPage(Math.min(pages - 1, p + 1))} disabled={p >= pages - 1} aria-label="Next rows"><FiChevronRight size={16} aria-hidden="true" /></button>
-        </div>
-      </div>
-    );
-  }
-  const shown = more ? rows : rows.slice(0, BOARD_ROWS);
-  return (
-    <div className="cod-ptable">
-      {PROBLEM_HEAD}
-      {shown.map((r, i) => <ProblemRow key={`${r.tag}-${i}-${r.what}`} r={r} i={i} />)}
-      {rows.length > BOARD_ROWS && (
-        <button type="button" className="cod-names-more" onClick={() => setMore((v) => !v)}>
-          {more ? "Show fewer" : `Show ${n0(rows.length - BOARD_ROWS)} more`}
-        </button>
-      )}
-    </div>
-  );
-}
-
+// Problem board, chart + list. Left: problems per team as red/amber bars (click one to filter).
+// Right: the most urgent problems as a list with page numbers.
+const PB_ROW_H = 50;
 function ProblemBoard({ mis, error, fit }) {
-  const [view, setView] = useState("red");
-  const [pick, setPick] = useState(null);
-  const setViewKeep = (v) => { setView(v); setPick(null); };
+  const [filter, setFilter] = useState(null); // { t: "team" | "person", k }
+  const [redOnly, setRedOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const boxRef = useRef(null);
+  const peopleRef = useRef(null);
+  const h = useBoxHeight(boxRef, fit, !!mis);
+  const ph = useBoxHeight(peopleRef, true, !!mis);
   if (error) return <div className="cod-error">The Problem board could not load. It will retry at the next refresh.</div>;
   if (!mis) return <div className="cod-skel" style={{ height: 320 }} />;
 
-  const rows = mis.rows || [];
-  const reds = rows.filter((r) => r.severity === "RED");
   const areas = (mis.byModule || []).filter((m) => m.n > 0 || m.error).sort((a, b) => b.red - a.red || b.n - a.n);
-  const owners = mis.owners || [];
-  let list = null;
-  if (view === "red") {
-    list = <ProblemList key="red" fit={fit} rows={reds.length ? reds : rows} empty="No problems right now." />;
-  } else if (view === "area") {
-    const m = areas.find((a) => a.module === pick);
-    list = <>
-      <div className="cod-missed-chips" role="group" aria-label="Problem areas">
-        {areas.map((a) => (
-          <button key={a.module} type="button" aria-pressed={pick === a.module} className={pick === a.module ? "on" : ""}
-            data-tip={`${a.module}: ${n0(a.n)} problems, ${n0(a.red)} red`} onClick={() => setPick((cur) => (cur === a.module ? null : a.module))}>
-            {a.module}<b>{a.error ? "?" : n0(a.n)}</b>
-          </button>
-        ))}
-      </div>
-      <ProblemList key={`area-${pick}`} fit={fit} rows={m ? m.rows : rows} empty="Nothing in this area." />
-    </>;
-  } else {
-    const noOwnerRows = rows.filter((r) => r.noOwner);
-    const personRows = pick === "__none" ? noOwnerRows : pick ? (mis.rowsByOwner?.[pick] || []) : null;
-    list = <>
-      <div className="cod-people">
-        <button type="button" className={`cod-person ${pick === "__none" ? "on" : ""}`} onClick={() => setPick((cur) => (cur === "__none" ? null : "__none"))}
-          data-tip="Problems with no person assigned in the system">
-          <span className="cod-ellip"><b>No owner</b><span className="cod-muted"> · teams only</span></span>
-          <span className="cod-person-n" style={{ color: C.a }}>{n0(mis.noOwner)}</span>
-        </button>
-        {owners.slice(0, fit ? 11 : 15).map((p) => (
-          <button key={p.name} type="button" className={`cod-person ${pick === p.name ? "on" : ""}`} onClick={() => setPick((cur) => (cur === p.name ? null : p.name))}
-            data-tip={`${p.name}: ${p.modules.map((m) => `${m.module} ${m.n}`).join(", ")} · oldest ${n0(p.oldest)} days`}>
-            <span className="cod-ellip"><b style={{ fontWeight: 600 }}>{p.name}</b><span className="cod-muted"> · {p.modules.slice(0, 2).map((m) => m.module).join(", ")}</span></span>
-            <span className="cod-person-n">{p.red ? <span style={{ color: C.r }}>{n0(p.red)} red</span> : null}{p.red && p.red < p.n ? " · " : ""}{p.red < p.n ? `${n0(p.n - p.red)} amber` : ""}</span>
-          </button>
-        ))}
-      </div>
-      {personRows
-        ? <ProblemList key={`p-${pick}`} fit={fit} rows={personRows} empty="No open problems for this person." />
-        : <div className="cod-muted" style={{ padding: "8px 2px", fontSize: 12.5 }}>Click a person to see their problems.</div>}
-    </>;
-  }
-  return <div className="cod-board">
+  const max = Math.max(1, ...areas.map((a) => a.n));
+  const team = filter?.t === "team" ? filter.k : null;
+  const person = filter?.t === "person" ? filter.k : null;
+  const sel = areas.find((a) => a.module === team);
+  const owner = (mis.owners || []).find((o) => o.name === person);
+  const base = sel ? sel.rows || [] : owner ? mis.rowsByOwner?.[owner.name] || [] : mis.rows || [];
+  const rows = redOnly ? base.filter((r) => r.severity === "RED") : base;
+  const size = fit ? Math.max(4, Math.floor((h - 100) / PB_ROW_H)) : CL_ROWS;
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const cur = Math.min(page, pages);
+  const shown = rows.slice((cur - 1) * size, cur * size);
+  const pick = (t, k) => { setFilter((f) => (k == null || (f?.t === t && f.k === k) ? null : { t, k })); setPage(1); };
+  const total = sel ? sel.n : owner ? owner.n : mis.total;
+  const owners = (mis.owners || []).slice(0, Math.max(1, Math.floor((ph + 4) / 38)));
+
+  return <div className="cod-board cod-pb">
     <div className="cod-board-bar">
       <div className="cod-board-sum">
         <span><b className={`cod-num ${mis.red ? "cod-beat" : ""}`} style={{ color: C.r, fontSize: 22 }}><Count value={mis.total} /></b> problems</span>
         <span><b className="cod-num" style={{ color: C.r }}>{n0(mis.red)}</b> red</span>
         {mis.atStake ? <span data-tip="Unpaid invoices, invoices missing in Accounts, drafts and Brigade work without a PO"><b className="cod-num">{money(mis.atStake)}</b> at stake</span> : null}
-        <span><b className="cod-num">{n0(mis.people)}</b> people involved</span>
         {mis.noOwner ? <span data-tip="No person assigned in the system"><b className="cod-num" style={{ color: C.a }}>{n0(mis.noOwner)}</b> with no owner</span> : null}
       </div>
-      <span className="cod-mini-seg" role="group" aria-label="Board view">
-        {[["red", "All red"], ["person", "By person"], ["area", "By area"]].map(([k, l]) => (
-          <button key={k} type="button" className={view === k ? "on" : ""} aria-pressed={view === k} onClick={() => setViewKeep(k)}>{l}</button>
-        ))}
-      </span>
     </div>
-    {list}
+    <div className="cod-pb-body">
+      <div className="cod-pb-chart">
+        <div className="cod-pb-title"><b>Problems by team</b><span className="cod-pb-key"><i className="red" />red <i className="amber" />amber</span></div>
+        <button type="button" className={`cod-pb-bar all ${!filter ? "on" : ""}`} onClick={() => pick("team", null)}>
+          <span className="cod-pb-name">All teams</span><b className="cod-num">{n0(mis.total)}</b>
+        </button>
+        {areas.map((a, i) => (
+          <button key={a.module} type="button" className={`cod-pb-bar ${team === a.module ? "on" : ""}`} aria-pressed={team === a.module}
+            onClick={() => pick("team", a.module)} data-tip={`${a.module}: ${n0(a.n)} problems, ${n0(a.red)} red${a.v ? ` · ${money(a.v)}` : ""} · next step: ${a.next}`}>
+            <span className="cod-pb-name"><span className="cod-mtag">{a.tag}</span><span className="cod-ellip">{a.module}</span></span>
+            <span className="cod-pb-track">
+              {a.error ? <span className="cod-muted" style={{ fontSize: 11 }}>could not load</span> : <>
+                <span className="cod-pb-seg red" style={{ width: `${(a.red / max) * 100}%`, animationDelay: `${0.05 + i * 0.04}s` }} />
+                <span className="cod-pb-seg amber" style={{ width: `${((a.n - a.red) / max) * 100}%`, animationDelay: `${0.05 + i * 0.04}s` }} />
+              </>}
+            </span>
+            <b className="cod-num">{a.error ? "?" : n0(a.n)}</b>
+          </button>
+        ))}
+        <div className="cod-pb-title cod-pb-sub"><b>Who has the most</b><span className="cod-muted">click a person to see their problems</span></div>
+        <div className="cod-pb-people" ref={peopleRef}>
+          <div className="cod-pb-people-in">
+            {owners.length ? owners.map((o) => (
+              <button key={o.name} type="button" className={`cod-pb-person ${person === o.name ? "on" : ""}`} aria-pressed={person === o.name}
+                onClick={() => pick("person", o.name)} data-tip={`${o.name}: ${o.modules.map((m) => `${m.module} ${m.n}`).join(", ")} · oldest ${n0(o.oldest)} days`}>
+                <span className="cod-ellip"><b>{o.name}</b><span className="cod-muted"> · {o.modules.slice(0, 2).map((m) => m.module).join(", ")}</span></span>
+                <span className="cod-pb-pn">{o.red ? <span style={{ color: C.r }}>{n0(o.red)} red</span> : null}{o.red && o.red < o.n ? " · " : ""}{o.red < o.n ? <span style={{ color: C.a }}>{n0(o.n - o.red)} amber</span> : null}</span>
+              </button>
+            )) : <Empty text="No one has open problems." />}
+          </div>
+        </div>
+      </div>
+      <div className="cod-pb-list" ref={boxRef}>
+        <div className="cod-pb-title">
+          <b>{sel ? sel.module : owner ? owner.name : "Top problems"}</b>
+          <span className="cod-muted">{rows.length < total ? `most urgent ${n0(rows.length)} of ${n0(total)}` : `${n0(rows.length)} problems`}</span>
+          <span className="cod-mini-seg" role="group" aria-label="Severity">
+            {[[false, "All"], [true, "Red only"]].map(([k, l]) => (
+              <button key={l} type="button" className={redOnly === k ? "on" : ""} aria-pressed={redOnly === k} onClick={() => { setRedOnly(k); setPage(1); }}>{l}</button>
+            ))}
+          </span>
+        </div>
+        {shown.length ? <>
+          <div className="cod-pb-rows">
+            {shown.map((r, i) => (
+              <div key={`${r.tag}-${cur}-${i}`} className={`cod-pb-row cod-rise ${r.severity === "RED" ? "red" : "amber"}`} style={delay(0.03 + i * 0.02)} data-tip={`Next step: ${r.next}`}>
+                <span className="cod-mtag">{r.tag}</span>
+                <div className="cod-pb-main">
+                  <b className="cod-ellip" title={r.what}>{r.what}</b>
+                  <span className="cod-ellip cod-muted" title={`${r.customer} · ${r.owner}`}>{r.customer} · {r.noOwner ? <em>no owner ({r.owner})</em> : r.owner}</span>
+                </div>
+                <div className="cod-pb-side">
+                  <b className="cod-num" style={{ color: r.severity === "RED" ? C.r : C.a }}>{r.days ? `${n0(r.days)} d` : "today"}</b>
+                  {r.amount != null && <small className="cod-num">{money(r.amount)}</small>}
+                </div>
+              </div>
+            ))}
+          </div>
+          {pages > 1 && <Pager page={cur} pages={pages} onPage={setPage} from={(cur - 1) * size + 1} to={Math.min(cur * size, rows.length)} total={rows.length} />}
+        </> : <Empty text={redOnly ? "No red problems here." : "No problems here."} />}
+      </div>
+    </div>
   </div>;
 }
 
@@ -2195,85 +2676,6 @@ function useMedia(query) {
     return () => mq.removeEventListener("change", onChange);
   }, [query]);
   return match;
-}
-
-// Which section feeds each area (every area now has its own endpoint).
-const DATA_OF = {};
-const has = (n, t) => (n ? t : "g");
-
-// The 3–4 numbers a manager needs from each area, with a colour each (used
-// for the count on each tab).
-function cardLines(id, d) {
-  switch (id) {
-    case "collection": {
-      const old = d.ageing?.[4]?.v || 0;
-      return [
-        { l: "Collected", v: money(d.collected), t: "g" },
-        { l: "Outstanding", v: money(d.outstanding), t: "n" },
-        { l: "Over 120 days", v: money(old), t: has(old, "r") },
-        { l: "Overdue", v: money(d.overdue?.v || 0), t: has(d.overdue?.v, "r") },
-      ];
-    }
-    case "accounts":
-      return [
-        { l: "Contracts not billed", v: n0(d.contractsDue.n), t: !d.contractsDue.n ? "g" : daysSince(d.contractsDue.oldest) > 15 ? "r" : "a" },
-        { l: "Missing in Accounts", v: d.missingInAccounts.n ? `${n0(d.missingInAccounts.n)} · ${money(d.missingInAccounts.v)}` : "0", t: has(d.missingInAccounts.n, "r") },
-        { l: "Billed / received", v: `${money(d.billRecv?.billed)} / ${money(d.billRecv?.received)}`, t: (d.billRecv?.received || 0) >= (d.billRecv?.billed || 0) ? "g" : "a" },
-        { l: "Service sheets pending", v: n0(d.sosPending), t: has(d.sosPending, "a") },
-      ];
-    case "operations":
-      return [
-        { l: "Services done", v: pctText(d.completedPct), t: band(d.completedPct, 95, 85) },
-        { l: "Missed services", v: n0(d.missed), t: has(d.missed, "r") },
-        { l: "Done on the day", v: pctText(d.onTimePct), t: band(d.onTimePct, 95, 85) },
-        { l: "Scheduled", v: n0(d.scheduled), t: "n" },
-      ];
-    case "sales":
-      return [
-        { l: "New leads", v: n0(d.newLeads), t: d.newLeads >= d.newLeadsPrev ? "g" : "a" },
-        { l: "Pipeline", v: money(d.pipeline), t: "t" },
-        { l: "Orders won", v: money(d.ordersWon), t: d.ordersWon >= d.ordersWonPrev ? "g" : "a" },
-        { l: "Follow-ups on time", v: pctText(d.followUpOnTimePct), t: band(d.followUpOnTimePct, 80, 60) },
-      ];
-    case "customer":
-      return [
-        { l: "Open complaints", v: n0(d.openComplaints), t: has(d.openComplaints, "a") },
-        { l: "Past 48 h SLA", v: n0(d.ages?.[2]?.v || 0), t: has(d.ages?.[2]?.v, "r") },
-        { l: "Satisfaction", v: pctText(d.satisfactionPct), t: band(d.satisfactionPct, 80, 60) },
-        { l: "Customers at risk", v: n0(d.atRisk), t: has(d.atRisk, "r") },
-      ];
-    case "people": {
-      const absent = Math.max(0, d.staff - d.activeToday);
-      const t = d.technicians || {};
-      return [
-        { l: "Active today", v: `${n0(d.activeToday)} of ${n0(d.staff)}`, t: band(d.activePct, 95, 85) },
-        { l: "Not logged in", v: n0(absent), t: has(absent, "a") },
-        { l: "Technicians not working", v: n0(t.notWorking || 0), t: has(t.notWorking, "r") },
-        { l: "Overdue visits", v: n0(t.overdueVisits || 0), t: has(t.overdueVisits, "r") },
-      ];
-    }
-    case "brigade":
-      return [
-        { l: "Jobs without PO", v: d.noPo.n ? `${n0(d.noPo.n)} · ${money(d.noPo.v)}` : "0", t: has(d.noPo.n, "r") },
-        { l: "POs not invoiced", v: d.notInvoiced.n ? `${n0(d.notInvoiced.n)} · ${money(d.notInvoiced.v)}` : "0", t: has(d.notInvoiced.n, "a") },
-        { l: "Booked this period", v: money(d.booked), t: "n" },
-      ];
-    case "audits":
-      return [
-        { l: "Audit issues found", v: n0(d.findings.recorded), t: has(d.findings.recorded, "a") },
-        { l: "High / Critical", v: n0(d.findings.highRisk), t: has(d.findings.highRisk, "r") },
-        { l: "Audits done", v: `${n0(d.audits.done)} · ${n0(d.audits.inProgress)} in progress`, t: "n" },
-      ];
-    case "clients":
-      return [
-        { l: "Active customers", v: n0(d.active), t: "n" },
-        { l: "New this period", v: `+${n0(d.newThisPeriod)}`, t: d.newThisPeriod ? "g" : "n" },
-        { l: "Inactive", v: d.inactiveDue ? `${n0(d.inactive)} · ${money(d.inactiveDue)} due` : n0(d.inactive), t: d.inactiveDue ? "r" : "n" },
-        { l: "Sites", v: n0(d.sites), t: "n" },
-      ];
-    default:
-      return [];
-  }
 }
 
 // The full panel of one area over the page. Esc or ✕ closes it.
@@ -2319,8 +2721,6 @@ const TABS = [
   { id: "operations", label: "Operations", icon: "operations", panels: ["opsDetail", "operations"] },
   { id: "sales", label: "Sales Growth", icon: "sales", panels: ["sales"] },
   { id: "customer", label: "Complaints & Feedback", icon: "customer", panels: ["customer"] },
-  { id: "people", label: "People", icon: "people", panels: ["people"] },
-  { id: "clients", label: "Customers", icon: "clients", panels: ["clients"] },
 ];
 const TAB_KEY = "cod-tab";
 
@@ -2399,7 +2799,7 @@ export default function CompanyDashboard() {
   }, []);
 
   // Bumping `intro` remounts the page body so the slide-in plays again.
-  // Done on Refresh and period change; the 5-minute auto-refresh does not
+  // Done on Refresh and period change; the hourly auto-refresh does not
   // replay it (changed numbers flash instead), so readers aren't disturbed.
   const [intro, setIntro] = useState(0);
   const replay = () => setIntro((n) => n + 1);
@@ -2434,7 +2834,7 @@ export default function CompanyDashboard() {
 
   const D = (s) => sections[s]?.data;
   const fin = D("finance"), ops = D("operations"), sal = D("sales"), cus = D("customer"),
-    ppl = D("people"), bri = D("brigade"), mis = D("missed");
+    bri = D("brigade"), mis = D("missed");
 
   const allRows = mis?.rows || [];
   const reds = allRows.filter((r) => r.severity === "RED");
@@ -2452,9 +2852,9 @@ export default function CompanyDashboard() {
     cus && { label: "Customer satisfaction", value: cus.satisfactionPct, fmt: (v) => `${Math.round(v)}%`, d: delta(cus.satisfactionPct, cus.satisfactionPctPrev, true, "pts"), note: cus.satisfactionPct == null ? "no feedback yet" : `${cus.feedbackCount} responses`, s: band(cus.satisfactionPct, 80, 60) },
     sal && { label: "New leads", value: sal.newLeads, d: delta(sal.newLeads, sal.newLeadsPrev), s: sal.newLeads >= sal.newLeadsPrev ? "g" : "a" },
     sal && { label: "Orders won", value: sal.ordersWon, fmt: money, d: delta(sal.ordersWon, sal.ordersWonPrev), s: sal.ordersWon >= sal.ordersWonPrev ? "g" : "a" },
-    ppl && { label: "Staff active today", value: ppl.activeToday, note: `${pctText(ppl.activePct)} of ${n0(ppl.staff)}`, d: delta(ppl.activeToday, ppl.activeYesterday, true, "n"), s: band(ppl.activePct, 95, 85) },
+    cus && { label: "Customers at risk", upIsGood: false, value: cus.atRisk, note: "2+ problems at once", s: cus.atRisk ? "r" : "g" },
   ];
-  const TILE_ORDER = ["Invoiced", "Collected", "Outstanding", "90+ days due", "Services completed", "Missed services", "Open complaints", "Customer satisfaction", "New leads", "Sales pipeline", "Orders won", "Staff active today"];
+  const TILE_ORDER = ["Invoiced", "Collected", "Outstanding", "90+ days due", "Services completed", "Missed services", "Open complaints", "Customer satisfaction", "New leads", "Sales pipeline", "Orders won", "Customers at risk"];
   const tileFor = (label) => tiles[TILE_ORDER.indexOf(label)];
   const statusWord = { g: "On track", a: "Watch", r: "Act today", t: "Info", n: "No data" };
 
@@ -2465,7 +2865,6 @@ export default function CompanyDashboard() {
     { name: "Services on time", v: ops?.completedPct ?? null, hint: "completed ÷ scheduled" },
     { name: "Lead follow-ups on time", v: sal?.followUpOnTimePct ?? null, hint: "done by due date" },
     { name: "Complaints within SLA", v: cus?.withinSlaPct ?? null, hint: "open under 48 h" },
-    { name: "Staff active today", v: ppl?.activePct ?? null, hint: "logged in today" },
   ];
   const scored = areas.filter((a) => a.v != null);
   const health = scored.length ? Math.round(scored.reduce((s, a) => s + a.v, 0) / scored.length) : null;
@@ -2554,23 +2953,7 @@ export default function CompanyDashboard() {
     </section>
   );
 
-  const panel = (id, d, from) => <Panel key={id} id={id} state={sections[DATA_OF[id] || id]} render={BODIES[id]} d={d} from={from} />;
-
-  // The count on each tab: the area's first red number (else amber), the
-  // same numbers the area cards used to show; hover lists all of them.
-  const tabBadge = (tabId) => {
-    let lines = [];
-    try {
-      if (tabId !== "overview") {
-        const data = sections[DATA_OF[tabId] || tabId]?.data;
-        if (data) lines = cardLines(tabId, data);
-      }
-    } catch { lines = []; }
-    const bad = lines.filter((x) => x.t === "r" || x.t === "a");
-    if (!bad.length) return null;
-    const top = bad.find((x) => x.t === "r") || bad[0];
-    return { t: top.t, text: String(top.v).split(" · ")[0], tip: bad.map((x) => `${x.l}: ${x.v}`).join(" · ") };
-  };
+  const panel = (id, d, from) => <Panel key={id} id={id} state={sections[id]} render={BODIES[id]} d={d} from={from} />;
 
   return (
     <div className={`cod ${theme === "dark" ? "dark" : ""} ${one ? "one" : ""}`} onMouseOver={onTipOver} onMouseLeave={() => setTip(null)}>
@@ -2618,16 +3001,12 @@ export default function CompanyDashboard() {
         </header>
 
         <nav className="cod-tabs cod-in-down" role="tablist" aria-label="Dashboard areas">
-          {TABS.map((t) => {
-            const b = tabBadge(t.id);
-            return (
-              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""}
-                style={{ "--acc": META[t.icon].acc }} onClick={() => pickTab(t.id)} title={b?.tip || undefined}>
-                <Ico id={t.icon} size={13} />{t.label}
-                {b && <span className={`cod-tab-badge ${b.t}`} aria-label={b.tip}>{b.text}</span>}
-              </button>
-            );
-          })}
+          {TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""}
+              style={{ "--acc": META[t.icon].acc }} onClick={() => pickTab(t.id)}>
+              <Ico id={t.icon} size={13} />{t.label}
+            </button>
+          ))}
         </nav>
 
         {tab === "overview" ? (
@@ -2649,7 +3028,7 @@ export default function CompanyDashboard() {
           </div>
         )}
 
-        {!one && <div className="cod-foot">Company Overview · live from all modules · cached up to 5 minutes · admin only · {tab === "overview" ? "click an area card for its full details" : "pick a tab above"}</div>}
+        {!one && <div className="cod-foot">Company Overview · live from all modules · refreshes every hour (use Refresh for the latest) · admin only · {tab === "overview" ? "click an area card for its full details" : "pick a tab above"}</div>}
       </div>
       {overlay && (
         <Overlay onClose={closeOverlay}>
