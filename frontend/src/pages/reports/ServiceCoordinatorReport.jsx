@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FiAlertCircle, FiArrowLeft, FiCalendar, FiCheckCircle, FiClipboard, FiClock, FiSearch, FiX } from "react-icons/fi";
-import { ExportButton, FilterBar, FilterSelect, People, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { ExportButton, FilterBar, FilterSelect, People, PeriodPicker, PersonPicker, Pill, StatTile, Table } from "./reportParts";
 import ServiceCoordinatorDashboard from "./ServiceCoordinatorDashboard";
-import { monthLabel, showDate, thisMonth, useMonthReport } from "./reportUtils";
+import { monthLabel, showDate, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
 
 // Reports > Service Coordinator (/admin/reports/service-coordinators), and a coordinator's own
 // report (Billing > My report, mine): the server limits it to their branch's customers.
 // Tabs: SOS (planned / scheduled / done per customer + service), Service start, Service stop.
 // Admin: everyone or one coordinator (person picker, ?user_id=).
-// API: GET /api/reports/service-coordinator?month=YYYY-MM[&user_id=][&format=xlsx]
+// API: GET /api/reports/service-coordinator?from=YYYY-MM-DD&to=YYYY-MM-DD[&user_id=][&format=xlsx]
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
 const money = (n) => (n === null || n === undefined ? "—" : inr.format(n));
 const share = (part, whole) => (whole ? (part * 100) / whole : 0);
@@ -19,11 +19,11 @@ const CONTRACT_STATUS = { ACTIVE: ["Active", "ok"], PAUSED: ["Paused", "warn"], 
 
 export default function ServiceCoordinatorReport({ mine = false }) {
   const navigate = useNavigate();
-  const [month, setMonth] = useState(thisMonth());
+  const period = usePeriod();
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const [person, setPerson] = useState(null); // admin: null = all coordinators
-  const { data, loading, error, startLoading } = useMonthReport("/api/reports/service-coordinator", month, mine ? null : person);
+  const { data, loading, error, startLoading } = usePeriodReport("/api/reports/service-coordinator", period, mine ? null : person);
   const personName = data?.person?.name;
 
   // Filters for the list tabs ("" = all); they combine with the search box.
@@ -58,6 +58,7 @@ export default function ServiceCoordinatorReport({ mine = false }) {
   const sosFiltered = Object.values(sosF).some(Boolean) || Boolean(q);
   const conFiltered = Object.entries(conF).some(([k, v]) => v && (k !== "status" || tab === "stops")) || Boolean(q);
   const s = data?.sos.summary;
+  const multiMonth = (data?.months?.length || 0) > 1;
 
   // Choices from the data on screen.
   const uniqSorted = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -82,17 +83,14 @@ export default function ServiceCoordinatorReport({ mine = false }) {
           )}
           <h2>{mine ? "My report" : personName ? `Service Coordinator report · ${personName}` : "Service Coordinator report"}</h2>
           <p className="rh-sub">
-            {monthLabel(month)} · {mine ? "SOS, services started and services stopped" : personName ? `${personName}'s activity: customers whose SOS or services they worked on` : "All coordinators' activity: SOS, services started and services stopped"}
+            {period.label} · {mine ? "SOS, services started and services stopped" : personName ? `${personName}'s activity: customers whose SOS or services they worked on` : "All coordinators' activity: SOS, services started and services stopped"}
           </p>
         </div>
-        <ExportButton path="/api/reports/service-coordinator" month={month} userId={mine ? null : person} sheet={{ sos: "SOS", starts: "Service start", stops: "Service stop" }[tab] || null} name={mine ? "My service report" : "Service Coordinator report"} />
+        <ExportButton path="/api/reports/service-coordinator" period={period} userId={mine ? null : person} sheet={{ sos: "SOS", starts: "Service start", stops: "Service stop" }[tab] || null} name={mine ? "My service report" : "Service Coordinator report"} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          <FiCalendar aria-hidden="true" />
-          <input type="month" value={month} max={thisMonth()} onChange={(e) => { if (!e.target.value) return; startLoading(); setMonth(e.target.value); }} aria-label="Month" />
-        </label>
+        <PeriodPicker period={period} />
         {!mine && (
           <PersonPicker people={data?.people || []} value={person} allLabel="All coordinators"
             onChange={(id) => { startLoading(); setPerson(id); }} />
@@ -136,8 +134,8 @@ export default function ServiceCoordinatorReport({ mine = false }) {
       ) : data && tab === "sos" ? (
         <>
           <div className="rp-tiles">
-            <StatTile tone="blue" icon={FiClipboard} label="Services planned" value={s.planned} note={`${s.customers} customer${s.customers === 1 ? "" : "s"} this month`} />
-            <StatTile tone="teal" icon={FiCalendar} label="Scheduled" value={s.scheduled} share={share(s.scheduled, s.planned)} note="visits booked this month" />
+            <StatTile tone="blue" icon={FiClipboard} label="Services planned" value={s.planned} note={`${s.customers} customer${s.customers === 1 ? "" : "s"} in this period`} />
+            <StatTile tone="teal" icon={FiCalendar} label="Scheduled" value={s.scheduled} share={share(s.scheduled, s.planned)} note="visits booked in this period" />
             <StatTile tone="rose" icon={FiAlertCircle} label="Not scheduled" value={s.not_scheduled} share={share(s.not_scheduled, s.planned)} note="still to be booked" />
             <StatTile tone="green" icon={FiCheckCircle} label="Services done" value={s.done} share={share(Math.min(s.done, s.planned), s.planned)} note="of planned services" />
             <StatTile tone="amber" icon={FiClock} label="Services pending" value={s.pending} share={share(s.pending, s.planned)} note={`${s.sos_submitted} SOS submitted`} />
@@ -154,10 +152,11 @@ export default function ServiceCoordinatorReport({ mine = false }) {
               options={[...uniqSorted(allSos.flatMap((r) => r.technicians)).map((n) => [n, n]), ["NONE", "No technician"]]} />
           </FilterBar>
           <Table
-            empty="No service plans for this month"
-            head={["Client", "Service", "Frequency", "Technicians", "Scheduled", "Not scheduled", "Done", "Pending", "SOS"]}
-            num={[4, 5, 6, 7]}
+            empty="No service plans in this period"
+            head={[...(multiMonth ? ["Month"] : []), "Client", "Service", "Frequency", "Technicians", "Scheduled", "Not scheduled", "Done", "Pending", "SOS"]}
+            num={multiMonth ? [5, 6, 7, 8] : [4, 5, 6, 7]}
             rows={sosRows.map((r) => [
+              ...(multiMonth ? [monthLabel(r.month)] : []),
               <span key="c" className="rp-name"><b>{r.customer}</b>{r.site && <small>{r.site}</small>}</span>,
               r.service,
               r.frequency,
@@ -270,7 +269,7 @@ function ContractList({ rows, stop }) {
   if (stop) head.push("Reason for stop");
   return (
     <Table
-      empty={stop ? "No services stopped this month" : "No services started this month"}
+      empty={stop ? "No services stopped in this period" : "No services started in this period"}
       head={head}
       num={[6]}
       rows={rows.map((r) => {

@@ -1959,7 +1959,7 @@
 /* Brigade report (brr- prefix: the Brigade panel's own CSS already uses bg-) */
 .brr-prop { display: inline-flex; }
 .brr-prop .rp-fs-btn { height: 40px; border-radius: 10px; border-color: #dfe4ec; background: #fff; }
-.brr-tabs { flex-basis: 100%; }
+.brr-tabs { flex: 0 1 auto; min-width: 0; } /* same row as the period and property; scrolls sideways if the row is too narrow */
 .brr-tiles { grid-template-columns: repeat(var(--n, 6), minmax(0, 1fr)); }
 .brr-tile-btn { all: unset; display: block; min-width: 0; cursor: pointer; border-radius: 18px; transition: transform .15s; }
 .brr-tile-btn:hover { transform: translateY(-1px); }
@@ -1991,3 +1991,12 @@
 .brr-inv-bar { height: 10px; border-radius: 999px; background: #fef3c7; overflow: hidden; }
 .brr-inv-bar i { display: block; height: 100%; border-radius: inherit; background: #10b981; }
 @media (max-width: 640px) { .brr-donut { grid-template-columns: 1fr; justify-items: center; } }
+
+/* Sales Executive report > Petrol expenses: its own button beside the tabs, then the petrol view. */
+.rp-petrol-btn { display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 16px; border: 1px solid #fcd9a8; border-radius: 12px; background: #fff7ed; color: #c2410c; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.rp-petrol-btn:hover { background: #ffedd5; }
+.rp-petrol-btn.on { background: linear-gradient(135deg, #ea580c, #f97316); border-color: transparent; color: #fff; box-shadow: 0 8px 18px -10px rgba(234, 88, 12, .8); }
+.rp-petrol-rate input { width: 80px; border: 0; outline: 0; font: inherit; font-size: 14px; font-weight: 700; color: #0f172a; background: transparent; }
+.rp-petrol .rp-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rp-petrol-h { margin: 18px 0 10px; font-size: 15px; color: #0f172a; }
+@media (max-width: 900px) { .rp-petrol .rp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

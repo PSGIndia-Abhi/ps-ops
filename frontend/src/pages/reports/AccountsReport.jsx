@@ -1,19 +1,19 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  FiAlertCircle, FiArrowLeft, FiCalendar, FiCheckCircle, FiFileText, FiLink, FiMail, FiMessageCircle, FiPrinter,
+  FiAlertCircle, FiArrowLeft, FiCheckCircle, FiFileText, FiLink, FiMail, FiMessageCircle, FiPrinter,
   FiSearch, FiSend, FiShare2, FiTrendingUp, FiUserCheck, FiUsers, FiX, FiXCircle, FiZap,
 } from "react-icons/fi";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-import { BarList, Card, ExportButton, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
-import { monthLabel, showDate, showDateTime, thisMonth, useMonthReport } from "./reportUtils";
+import { BarList, Card, ExportButton, FilterBar, FilterSelect, PeriodPicker, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
 
 // Reports > Accounts Executive (/admin/reports/accounts-executives).
 // Bills generated in the month and how each reached the customer (mailed, WhatsApp, printed, link,
 // other), bills not sent yet, every delivery done, and customer billing profiles created.
 // Dashboard + tabs: By executive, Bills, Deliveries, Profiles. Person picker, filters, Excel.
-// API: GET /api/reports/accounts-executive?month=YYYY-MM[&user_id=][&format=xlsx][&sheet=]
+// API: GET /api/reports/accounts-executive?from=YYYY-MM-DD&to=YYYY-MM-DD[&user_id=][&format=xlsx][&sheet=]
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const money = (n) => inr.format(Number(n) || 0);
 const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
@@ -33,11 +33,11 @@ const uniqSorted = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => a
 // mine: the Accounts Executive's own report (Billing > My report) - the server limits it to them.
 export default function AccountsReport({ mine = false }) {
   const navigate = useNavigate();
-  const [month, setMonth] = useState(thisMonth());
+  const period = usePeriod();
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const [person, setPerson] = useState(null);
-  const { data, loading, error, startLoading } = useMonthReport("/api/reports/accounts-executive", month, person);
+  const { data, loading, error, startLoading } = usePeriodReport("/api/reports/accounts-executive", period, person);
   const personName = data?.person?.name;
   const single = Boolean(person) || mine;
 
@@ -84,19 +84,15 @@ export default function AccountsReport({ mine = false }) {
           )}
           <h2>{mine ? "My report" : personName ? `Accounts Executive report · ${personName}` : "Accounts Executive report"}</h2>
           <p className="rh-sub">
-            {monthLabel(month)} · {personName ? `${personName}'s bills and how they reached customers` : "All accounts executives: bills generated, how they reached customers, and profiles created"}
+            {period.label} · {personName ? `${personName}'s bills and how they reached customers` : "All accounts executives: bills generated, how they reached customers, and profiles created"}
           </p>
         </div>
-        <ExportButton path="/api/reports/accounts-executive" month={month} userId={person} name={mine ? "My accounts report" : "Accounts Executive report"}
+        <ExportButton path="/api/reports/accounts-executive" period={period} userId={person} name={mine ? "My accounts report" : "Accounts Executive report"}
           sheet={{ executives: "By executive", bills: "Bills", deliveries: "Deliveries", profiles: "Profiles" }[tab] || null} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          <FiCalendar aria-hidden="true" />
-          <input type="month" value={month} max={thisMonth()} aria-label="Month"
-            onChange={(e) => { if (!e.target.value) return; startLoading(); setMonth(e.target.value); }} />
-        </label>
+        <PeriodPicker period={period} />
         {!mine && (
           <PersonPicker people={data?.people || []} value={person} allLabel="All accounts executives"
             onChange={(id) => { startLoading(); setPerson(id); setF(NO_F); if (id && tab === "executives") setTab("dashboard"); }} />
@@ -171,7 +167,7 @@ export default function AccountsReport({ mine = false }) {
             <Table
               head={["Invoice", "Customer", "Amount", "Issued by", "Sent as", "Status"]}
               num={[2]}
-              empty="No bills generated this month"
+              empty="No bills generated in this period"
               rows={bills.map((b) => [
                 <span key="i" className="tk-job"><b>{b.invoice_number || "—"}</b><small>{showDate(b.invoice_date)}{b.manual ? " · manual" : ""}</small></span>,
                 <span key="c" className="tk-job"><b>{b.customer || "—"}</b>{b.site && <small>{b.site}</small>}</span>,
@@ -186,7 +182,7 @@ export default function AccountsReport({ mine = false }) {
           {tab === "deliveries" && (
             <Table
               head={["When", "Sent as", "Invoice", "Customer", "To", "By", "Status"]}
-              empty="No bills sent this month"
+              empty="No bills sent in this period"
               rows={deliveries.map((d) => [
                 showDateTime(d.at),
                 <span key="c" className="rp-chips"><Pill map={CH_PILL} value={d.channel} />{d.auto && <span className="rp-chip">auto</span>}</span>,
@@ -202,7 +198,7 @@ export default function AccountsReport({ mine = false }) {
           {tab === "profiles" && (
             <Table
               head={["Customer", "Bill to name", "State", "Payment terms", "Created", "By", "Active"]}
-              empty="No customer profiles created this month"
+              empty="No customer profiles created in this period"
               rows={profiles.map((p) => [
                 <b key="c">{p.customer || "—"}</b>, p.billing_name || "—", p.state || "—",
                 p.payment_terms_days ? `${p.payment_terms_days} days` : "—", showDateTime(p.created_at), p.by,
@@ -237,7 +233,7 @@ function AccountsDashboard({ data, single, onOpenTab }) {
       <section className="fd-card sd-hero">
         <AcRing value={pct(s.delivered, s.generated)} />
         <div className="sd-hero-main">
-          <span className="fd-hero-label">Bills generated this month</span>
+          <span className="fd-hero-label">Bills generated in this period</span>
           <b>{s.generated}<small> bill{s.generated === 1 ? "" : "s"} · {money(s.value)}</small></b>
           <div className="sd-kpis">
             <div className="green"><i aria-hidden="true"><FiCheckCircle /></i><b>{s.delivered}</b><span>sent to the customer</span></div>
@@ -253,7 +249,7 @@ function AccountsDashboard({ data, single, onOpenTab }) {
         <div className="ac-ways">
           <div className="ac-way total">
             <span className="ac-way-ico" aria-hidden="true"><FiFileText /></span>
-            <span className="ac-way-txt"><b>{s.generated}</b><span>Bills generated this month</span><small>{money(s.value)}</small></span>
+            <span className="ac-way-txt"><b>{s.generated}</b><span>Bills generated in this period</span><small>{money(s.value)}</small></span>
           </div>
           {rows.map(([k, label, n, note, tone]) => (
             <button key={k} type="button" className={`ac-way ${tone} ${n ? "" : "zero"}`} onClick={() => onOpenTab("bills", { channel: k })}>
@@ -274,7 +270,7 @@ function AccountsDashboard({ data, single, onOpenTab }) {
       </Card>
 
       <Card title="Bills generated per day" sub="By invoice date" icon={FiTrendingUp} tone="blue">
-        {!days.length ? <div className="fd-empty">No bills generated this month</div> : (
+        {!days.length ? <div className="fd-empty">No bills generated in this period</div> : (
           <ResponsiveContainer width="100%" height={200}>
             <BarChart data={days} margin={{ top: 10, right: 8, bottom: 0, left: 8 }}>
               <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#94a3b8" }} axisLine={false} tickLine={false} />
@@ -302,9 +298,9 @@ function AccountsDashboard({ data, single, onOpenTab }) {
       </Card>
 
       {!single && (
-        <Card title="By accounts executive" sub="Bills generated this month" icon={FiUsers} tone="teal" className="wide"
+        <Card title="By accounts executive" sub="Bills generated in this period" icon={FiUsers} tone="teal" className="wide"
           actions={[{ label: "Open executive table", onClick: () => onOpenTab("executives") }]}>
-          {!execRows.length ? <div className="fd-empty">No activity this month</div> : (
+          {!execRows.length ? <div className="fd-empty">No activity in this period</div> : (
             <div className="ac-execs">
               {execRows.map((e) => (
                 <div key={e.id || e.name} className="ac-exec">

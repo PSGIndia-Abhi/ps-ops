@@ -2,17 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { FiAlertTriangle, FiArrowLeft, FiTarget } from "react-icons/fi";
-import DateInput from "../../../components/accountant/DateInput";
 import { DataError, EmptyRow, Skeleton } from "../ui";
 import { money } from "../format";
 import { showDate, todayYmd, useAccountantData } from "../data";
 import { BUSINESSES, useBusiness } from "../business";
 import {
-  PRESETS, addMonths, buildCollectionReport, downloadReportPdf, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
+  addMonths, buildCollectionReport, downloadReportPdf, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
   monthEndFor, monthEndTrend, monthEndWindow,
-  longDate, modeLabel, monthOf, presetRange, short,
+  longDate, modeLabel, monthOf, short,
 } from "./reportData";
-import { DownloadButtons } from "../../reports/reportParts";
+import { DownloadButtons, PeriodPicker } from "../../reports/reportParts";
+import { usePeriod } from "../../reports/reportUtils";
 import "../../reports/ReportsHub.css";
 import "./reports.css";
 
@@ -44,10 +44,9 @@ export default function CollectionReport({ admin = false }) {
   const toggleAll = (key) => setShowAll((s) => ({ ...s, [key]: !s[key] }));
   const rowsOf = (key, list, preview = PREVIEW) => (showAll[key] ? list : list.slice(0, preview));
 
-  const [preset, setPreset] = useState("month");
-  const [range, setRange] = useState(() => presetRange("month"));
+  const period = usePeriod(); // Month | Date range, the same filter as every other report
   const [executiveId, setExecutiveId] = useState("");
-  const { from, to } = range;
+  const { from, to } = period;
   const validRange = Boolean(from && to && from <= to);
 
   // Extras from /api/reports: which invoices the payments paid, invoices added, uploads (per date range).
@@ -118,15 +117,6 @@ export default function CollectionReport({ admin = false }) {
   const businessLabel = BUSINESSES.find((b) => b.key === business)?.label || business;
   const executiveLabel = executiveId ? executives.find((e) => String(e.id) === executiveId)?.name || "—" : "All executives";
 
-  function choosePreset(key) {
-    setPreset(key);
-    setRange(presetRange(key));
-  }
-  const setDate = (key) => (v) => {
-    setPreset("custom");
-    setRange((cur) => ({ ...cur, [key]: v }));
-  };
-
   const chip = STATUS_CHIP[r?.status || "NONE"];
   const gaugePct = r?.achievement == null ? 0 : Math.min(1, r.achievement);
 
@@ -154,16 +144,9 @@ export default function CollectionReport({ admin = false }) {
       </div>
 
       <div className="ac-card ac-cr-filters">
-        <div className="ac-cr-chips">
-          {PRESETS.map((p) => (
-            <button key={p.key} type="button" className={`ac-cr-chip${preset === p.key ? " on" : ""}`} onClick={() => choosePreset(p.key)}>{p.label}</button>
-          ))}
-          <span className={`ac-cr-chip static${preset === "custom" ? " on" : ""}`}>Custom</span>
-        </div>
         <div className="ac-cr-fields">
+          <PeriodPicker period={period} />
           {admin && <BusinessSwitch value={business} onChange={setBusiness} />}
-          <div className="ac-date-field"><span>From</span><DateInput value={from} onChange={setDate("from")} ariaLabel="From date" /></div>
-          <div className="ac-date-field"><span>To</span><DateInput value={to} onChange={setDate("to")} ariaLabel="To date" /></div>
           <select className="ac-select" value={executiveId} onChange={(e) => setExecutiveId(e.target.value)} aria-label="Collection executive">
             <option value="">All executives</option>
             {executives.map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}

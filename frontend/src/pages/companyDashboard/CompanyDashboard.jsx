@@ -421,7 +421,7 @@ function CollectionMain({ c }) {
     <div className="cod-mini three">
       <div className="cod-box" data-tip="Payments received in the selected period">Collected<b style={{ color: C.g }}>{money(c.collected)}</b><span className="cod-box-sub">{n0(c.payments)} payments</span></div>
       <div className="cod-box" data-tip="Everything still to be collected, as of today">Outstanding<b>{money(c.outstanding)}</b><span className="cod-box-sub">{n0(c.openInvoices)} invoices · {n0(c.owingCustomers)} customers</span></div>
-      <div className="cod-box" data-tip="Money received but not yet matched to invoices">Not matched<b style={{ color: c.unmatched.n ? C.a : C.g }}>{n0(c.unmatched.n)}</b><span className="cod-box-sub">{money(c.unmatched.v)}</span></div>
+      <div className="cod-box" data-tip="Unpaid invoices past their due date, as of today">Overdue<b style={{ color: c.overdue?.v ? C.r : C.g }}>{money(c.overdue?.v)}</b><span className="cod-box-sub">{n0(c.overdue?.n)} invoices · {n0(c.overdue?.customers)} customers</span></div>
     </div>
 
     <div className="cod-sub">Invoices raised this period · {n0(raised)}</div>
@@ -603,22 +603,46 @@ function ContractsTimeline({ ending, posExpiring, late, chips, open, onToggle })
   );
 }
 
-// Tax and books: TDS headline with its top customers, then month-end and alerts.
+// Billed vs received per customer: two bars each, on one scale (the biggest amount of the five).
+function BillRecvBars({ data }) {
+  const max = Math.max(1, ...data.flatMap((x) => [x.billed, x.received]));
+  const w = (v) => `${v ? Math.max(2, (v / max) * 100) : 0}%`;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {data.map((x, i) => (
+        <div key={x.name} className="cod-barline" data-tip={`${x.name}: billed ${money(x.billed)} · received ${money(x.received)}`}>
+          <span className="cod-ellip" style={{ width: 150 }}>{x.name}</span>
+          <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 3 }}>
+            <div className="cod-track" style={{ height: 7 }}><div className="cod-gx" style={{ width: w(x.billed), background: C.b, ...delay(0.6 + i * 0.07) }} /></div>
+            <div className="cod-track" style={{ height: 7 }}><div className="cod-gx" style={{ width: w(x.received), background: C.g, ...delay(0.65 + i * 0.07) }} /></div>
+          </div>
+          <span style={{ minWidth: 92, textAlign: "right", display: "flex", flexDirection: "column", lineHeight: 1.15 }}>
+            <b style={{ color: C.b }}>{money(x.billed)}</b>
+            <b style={{ color: C.g }}>{money(x.received)}</b>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Tax and books: billed vs received with the top customers, then month-end and alerts.
 function TaxBooks({ a, prevMonth, open, onToggle, rows }) {
-  const top = (a.tdsByCustomer || []).slice(0, 5);
-  const canTds = !!(a.tdsPending.n && rows.tds?.length && onToggle);
+  const br = a.billRecv || { billed: 0, received: 0, invoices: 0, payments: 0 };
+  const top = (a.lists?.billRecv || []).slice(0, 5);
+  const canTds = !!(top.length && onToggle);
   const canLate = !!(a.lateAlerts && rows.late?.length && onToggle);
   return (
     <div className="cod-tax">
       <div className="cod-tax-tds">
         <button type="button" className={`cod-tax-head ${open === "tds" ? "on" : ""}`} disabled={!canTds} onClick={canTds ? () => onToggle("tds") : undefined}
-          data-tip="TDS expected from customers, not yet recorded as deducted" aria-expanded={canTds ? open === "tds" : undefined}>
-          <span className="cod-tax-cap">TDS pending</span>
-          <b className="cod-num">{money(a.tdsPending.v)}</b>
-          <span className="cod-muted">{n0(a.tdsPending.n)} invoices{canTds ? (open === "tds" ? " ▴" : " · all customers ▾") : ""}</span>
+          data-tip="Billed: invoices dated in this period. Received: payments posted in this period." aria-expanded={canTds ? open === "tds" : undefined}>
+          <span className="cod-tax-cap">Billed vs received · this period</span>
+          <b className="cod-num"><span style={{ color: C.b }}>{money(br.billed)}</span> <span className="cod-muted">billed</span> · <span style={{ color: C.g }}>{money(br.received)}</span> <span className="cod-muted">received</span></b>
+          <span className="cod-muted">{n0(br.invoices)} invoice{br.invoices === 1 ? "" : "s"} · {n0(br.payments)} payment{br.payments === 1 ? "" : "s"}{canTds ? (open === "tds" ? " ▴" : " · all customers ▾") : ""}</span>
         </button>
-        {top.length ? <HBars data={top.map((t) => ({ label: t.name, v: t.v }))} color={C.a} labelWidth={150} fmt={money} />
-          : <Empty text="No TDS pending." />}
+        {top.length ? <BillRecvBars data={top} />
+          : <Empty text="No invoices or payments in this period." />}
       </div>
       <div className="cod-tax-side">
         <div className={`cod-tax-stat tone-${a.monthEnd.lastSaved ? "g" : "r"}`} data-tip={a.monthEnd.lastMonth ? `Last saved month-end: ${monthName(a.monthEnd.lastMonth)}` : "No month-end saved yet"}>
@@ -653,7 +677,7 @@ function AccountsMain({ a }) {
     poMissing: L.poMissing?.map((x) => ({ name: x.name, role: x.code, info: "no valid PO", tone: "bad" })),
     posExpiring: L.posExpiring?.map((x) => ({ name: x.name, role: `PO ${x.code}`, info: `expires ${dmy(x.d)}`, tone: "warn" })),
     posExpired: L.posExpired?.map((x) => ({ name: x.name, role: `PO ${x.code}`, info: `expired ${dmy(x.d)}`, tone: "bad" })),
-    tds: L.tds?.map((x) => ({ name: x.name, info: `${n0(x.n)} invoice${x.n === 1 ? "" : "s"} · ${money(x.v)}`, tone: "warn" })),
+    tds: L.billRecv?.map((x) => ({ name: x.name, info: `billed ${money(x.billed)} · received ${money(x.received)}`, tone: x.received >= x.billed ? "" : "warn" })),
     late: L.late?.map((x) => ({ name: x.name, info: `${monthName(x.m)} alert sent`, tone: "warn" })),
   };
   return <>
@@ -708,7 +732,7 @@ function AccountsMain({ a }) {
 const LIST_TITLES = {
   contractsDue: "Contracts due, not billed", sos: "Service sheets not submitted", drafts: "Draft invoices not issued", missing: "Issued, missing in Accounts",
   expired: "Contracts past end date, still active", posExpired: "Expired POs still active", ending: "Contracts ending in 30 days",
-  posExpiring: "POs expiring in 15 days", paused: "Paused contracts", poMissing: "PO needed, no valid PO", tds: "TDS pending by customer", late: "Late-billing alerts (30 days)",
+  posExpiring: "POs expiring in 15 days", paused: "Paused contracts", poMissing: "PO needed, no valid PO", tds: "Billed vs received by customer (this period)", late: "Late-billing alerts (30 days)",
 };
 
 function accountsBody(a) {
@@ -1837,20 +1861,20 @@ function auditsBody(b) {
       <div className="cod-mini four">
         <div className="cod-box">Audits done<b style={{ color: C.g }}>{n0(b.audits.done)}</b></div>
         <div className="cod-box">In progress<b style={{ color: C.b }}>{n0(b.audits.inProgress)}</b></div>
-        <div className="cod-box">Open issues<b style={{ color: b.findings.open ? C.a : C.g }}>{n0(b.findings.open)}</b></div>
-        <div className="cod-box">Issues overdue<b style={{ color: b.findings.overdue ? C.r : C.g }}>{n0(b.findings.overdue)}</b></div>
+        <div className="cod-box" data-tip="Issues recorded in site audits done in the selected period">Issues found<b style={{ color: b.findings.recorded ? C.a : C.g }}>{n0(b.findings.recorded)}</b></div>
+        <div className="cod-box" data-tip="Of those, rated High or Critical risk">High / Critical<b style={{ color: b.findings.highRisk ? C.r : C.g }}>{n0(b.findings.highRisk)}</b></div>
       </div>
       <div className="cod-sub">Site audits · 14 days</div>
       <SingleBars data={b.auditDaily.map((d, i) => ({ label: i === b.auditDaily.length - 1 ? "Today" : dayLabel(d.d), title: d.d.split("-").reverse().join("/"), v: d.n }))} color={C.s} height={110} emptyText="No site audits in the last 14 days." />
       {b.list ? <AuditLists b={b} risk={risk} riskColor={riskColor} />
-        : b.risk && <><div className="cod-sub">Open audit issues by risk</div>
-          {risk.length ? <HBars data={risk.map((x) => ({ label: titleCase(x.level), v: x.n, color: riskColor[String(x.level).toUpperCase()] || C.n }))} labelWidth={90} /> : <Empty text="No open audit issues." />}</>}
+        : b.risk && <><div className="cod-sub">Audit issues by risk · this period</div>
+          {risk.length ? <HBars data={risk.map((x) => ({ label: titleCase(x.level), v: x.n, color: riskColor[String(x.level).toUpperCase()] || C.n }))} labelWidth={90} /> : <Empty text="No audit issues in this period." />}</>}
     </>,
   };
 }
 
-// The Audits tab lists: which audits were done, per customer, and the open
-// issues worst risk first. Clicking a risk bar opens the issues at that level.
+// The Audits tab lists: which audits were done, per customer, and the issues
+// they found (all for the selected period), worst risk first. Clicking a risk bar opens the issues at that level.
 const AUDIT_STATUS = { SUBMITTED: "Done", AMENDING: "Done (amending)", IN_PROGRESS: "In progress" };
 const RISK_LEVELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 function AuditLists({ b, risk, riskColor }) {
@@ -1867,7 +1891,7 @@ function AuditLists({ b, risk, riskColor }) {
   const topN = b.issues.filter((x) => x.level === "CRITICAL" || x.level === "HIGH").length;
 
   return <>
-    <div className="cod-sub">Open audit issues by risk <span className="cod-muted" style={{ fontWeight: 400 }}>· click a level to list those issues</span></div>
+    <div className="cod-sub">Audit issues by risk · this period <span className="cod-muted" style={{ fontWeight: 400 }}>· click a level to list those issues</span></div>
     {risk.length ? (
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {(() => {
@@ -1875,7 +1899,7 @@ function AuditLists({ b, risk, riskColor }) {
           return risk.map((x, i) => {
             const lvl = String(x.level).toUpperCase();
             return (
-              <button key={x.level} type="button" className={`cod-riskbtn ${view === "issues" && level === lvl ? "on" : ""}`} onClick={() => pickLevel(lvl)} aria-label={`${titleCase(x.level)}: ${x.n} open issues. Show them`}>
+              <button key={x.level} type="button" className={`cod-riskbtn ${view === "issues" && level === lvl ? "on" : ""}`} onClick={() => pickLevel(lvl)} aria-label={`${titleCase(x.level)}: ${x.n} issues. Show them`}>
                 <span className="cod-ellip" style={{ width: 90 }}>{titleCase(x.level)}</span>
                 <div className="cod-track" style={{ height: 10 }}><div className="cod-gx" style={{ width: `${Math.max(3, (x.n / max) * 100)}%`, background: rc(lvl), ...delay(0.4 + i * 0.07) }} /></div>
                 <b style={{ minWidth: 44, textAlign: "right" }}>{n0(x.n)}</b>
@@ -1884,7 +1908,7 @@ function AuditLists({ b, risk, riskColor }) {
           });
         })()}
       </div>
-    ) : <Empty text="No open audit issues." />}
+    ) : <Empty text="No audit issues in this period." />}
 
     <div className="cod-sub-row" style={{ marginTop: 20 }}>
       <div className="cod-mini-seg" role="group" aria-label="List">
@@ -1910,33 +1934,32 @@ function AuditLists({ b, risk, riskColor }) {
 
     {view === "audits" && <BwTable empty="No audits in this period. Pick Quarter or a wider date range."
       cols={[{ l: "Audit no" }, { l: "Date", w: "90px" }, { l: "Customer", w: "minmax(0, 1.6fr)" }, { l: "Site", w: "minmax(0, 1.4fr)" }, { l: "Auditor" }, { l: "Status" }, { l: "Risk", w: "80px" },
-        { l: "Crit", w: "44px" }, { l: "High", w: "44px" }, { l: "Med", w: "44px" }, { l: "Low", w: "44px" }, { l: "Open", w: "50px" }]}
+        { l: "Crit", w: "44px" }, { l: "High", w: "44px" }, { l: "Med", w: "44px" }, { l: "Low", w: "44px" }, { l: "Issues", w: "50px" }]}
       rows={audits} render={(a) => <>
         <span className="cod-ellip" style={{ fontWeight: 500 }}>{a.no}</span><span>{dmy(a.d)}</span>
         <span className="cod-ellip" title={a.customer}>{a.customer}</span><span className="cod-ellip" title={a.site}>{a.site}</span>
         <span className="cod-ellip">{a.auditor}</span>
         <span style={{ color: a.status === "IN_PROGRESS" ? C.b : C.g, fontWeight: 600 }}>{AUDIT_STATUS[a.status] || titleCase(a.status)}</span>
         <Risk lvl={a.risk} />
-        <Num v={a.c} color={C.r} /><Num v={a.h} color={C.r} /><Num v={a.m} color={C.a} /><Num v={a.l} color={C.g} /><Num v={a.open} color={C.a} />
+        <Num v={a.c} color={C.r} /><Num v={a.h} color={C.r} /><Num v={a.m} color={C.a} /><Num v={a.l} color={C.g} /><Num v={a.issues} color={C.a} />
       </>} />}
 
-    {view === "customers" && <BwTable empty="No customers with audits in this period or open issues."
-      cols={[{ l: "Customer", w: "minmax(0, 2fr)" }, { l: "Audits (period)" }, { l: "Last audit" }, { l: "Open critical" }, { l: "Open high" }, { l: "All open" }, { l: "Overdue" }]}
+    {view === "customers" && <BwTable empty="No customers with audits in this period."
+      cols={[{ l: "Customer", w: "minmax(0, 2fr)" }, { l: "Audits" }, { l: "Last audit" }, { l: "Critical" }, { l: "High" }, { l: "All issues" }]}
       rows={b.customers} render={(c) => <>
         <span className="cod-ellip" style={{ fontWeight: 500 }} title={c.customer}>{c.customer}</span>
         <Num v={c.audits} color="var(--ink)" /><span>{dmy(c.last)}</span>
-        <Num v={c.critical} color={C.r} /><Num v={c.high} color={C.r} /><Num v={c.open} color={C.a} /><Num v={c.overdue} color={C.r} />
+        <Num v={c.critical} color={C.r} /><Num v={c.high} color={C.r} /><Num v={c.issues} color={C.a} />
       </>} />}
 
-    {view === "issues" && <BwTable empty="No open issues at this level."
-      cols={[{ l: "Risk", w: "80px" }, { l: "Issue", w: "minmax(0, 2fr)" }, { l: "Customer / site", w: "minmax(0, 1.6fr)" }, { l: "Audit no" }, { l: "Due", w: "90px" }, { l: "Overdue", w: "76px" }, { l: "Customer action", w: "minmax(0, 1.8fr)" }]}
+    {view === "issues" && <BwTable empty="No issues at this level in this period."
+      cols={[{ l: "Risk", w: "80px" }, { l: "Issue", w: "minmax(0, 2fr)" }, { l: "Customer / site", w: "minmax(0, 1.6fr)" }, { l: "Audit no" }, { l: "Action by", w: "90px" }, { l: "Customer action", w: "minmax(0, 1.8fr)" }]}
       rows={issues} render={(x) => <>
         <Risk lvl={x.level} />
         <span className="cod-ellip" title={x.title} style={{ fontWeight: 500 }}>{x.title}</span>
         <span className="cod-ellip" title={`${x.customer} · ${x.site}`}>{x.customer} <span className="cod-muted">· {x.site}</span></span>
         <span className="cod-ellip">{x.no}</span>
         <span>{x.due ? dmy(x.due) : "—"}</span>
-        <span className="cod-num" style={{ color: x.late > 0 ? C.r : "var(--muted)" }}>{x.late > 0 ? `${n0(x.late)} d` : "—"}</span>
         <span className="cod-ellip" title={x.action}>{x.action || "—"}</span>
       </>} />}
   </>;
@@ -2188,14 +2211,14 @@ function cardLines(id, d) {
         { l: "Collected", v: money(d.collected), t: "g" },
         { l: "Outstanding", v: money(d.outstanding), t: "n" },
         { l: "Over 120 days", v: money(old), t: has(old, "r") },
-        { l: "Not matched", v: n0(d.unmatched?.n || 0), t: has(d.unmatched?.n, "a") },
+        { l: "Overdue", v: money(d.overdue?.v || 0), t: has(d.overdue?.v, "r") },
       ];
     }
     case "accounts":
       return [
         { l: "Contracts not billed", v: n0(d.contractsDue.n), t: !d.contractsDue.n ? "g" : daysSince(d.contractsDue.oldest) > 15 ? "r" : "a" },
         { l: "Missing in Accounts", v: d.missingInAccounts.n ? `${n0(d.missingInAccounts.n)} · ${money(d.missingInAccounts.v)}` : "0", t: has(d.missingInAccounts.n, "r") },
-        { l: "TDS pending", v: money(d.tdsPending.v), t: has(d.tdsPending.n, "a") },
+        { l: "Billed / received", v: `${money(d.billRecv?.billed)} / ${money(d.billRecv?.received)}`, t: (d.billRecv?.received || 0) >= (d.billRecv?.billed || 0) ? "g" : "a" },
         { l: "Service sheets pending", v: n0(d.sosPending), t: has(d.sosPending, "a") },
       ];
     case "operations":
@@ -2237,8 +2260,8 @@ function cardLines(id, d) {
       ];
     case "audits":
       return [
-        { l: "Open audit issues", v: n0(d.findings.open), t: has(d.findings.open, "a") },
-        { l: "Issues overdue", v: n0(d.findings.overdue), t: has(d.findings.overdue, "r") },
+        { l: "Audit issues found", v: n0(d.findings.recorded), t: has(d.findings.recorded, "a") },
+        { l: "High / Critical", v: n0(d.findings.highRisk), t: has(d.findings.highRisk, "r") },
         { l: "Audits done", v: `${n0(d.audits.done)} · ${n0(d.audits.inProgress)} in progress`, t: "n" },
       ];
     case "clients":
@@ -2454,7 +2477,7 @@ export default function CompanyDashboard() {
   if (fin?.over90) actions.push(`collect ${money(fin.over90)} stuck over 90 days`);
   if (cus?.ages?.[2]?.v) actions.push(`close ${cus.ages[2].v} complaint${cus.ages[2].v > 1 ? "s" : ""} past SLA`);
   if (ops?.missed) actions.push(`rebook ${ops.missed} missed service visit${ops.missed > 1 ? "s" : ""}`);
-  if (bri?.findings?.overdue) actions.push(`chase ${bri.findings.overdue} overdue audit issues`);
+  if (bri?.findings?.highRisk) actions.push(`follow up ${bri.findings.highRisk} high-risk audit issue${bri.findings.highRisk > 1 ? "s" : ""}`);
 
   const ticker = reds.slice(0, 14);
 

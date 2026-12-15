@@ -1,6 +1,6 @@
 // Reports > Feedback Module (Admin panel). Read-only.
 //
-// GET /api/reports/feedback?month=YYYY-MM
+// GET /api/reports/feedback?from=YYYY-MM-DD&to=YYYY-MM-DD (or ?month=YYYY-MM)  - "the month" below = the period
 //   summary    - calls scheduled in the month (by due date), done, pending, overdue, not answered,
 //                wrong number, forms sent / received, results (good / issue / no response),
 //                call attempts, satisfaction % and complaints raised / closed.
@@ -16,19 +16,13 @@ const express = require("express");
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime, label } = require("../utils/reportExcel");
+const { reportPeriod } = require("../utils/reportPeriod");
 
 const router = express.Router();
 const ALLOWED = ["admin", "admin_assistant"];
 
-const pad = (n) => String(n).padStart(2, "0");
-const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const todayIst = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-function monthRange(month) {
-  const [y, m] = month.split("-").map(Number);
-  const next = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
-  return { start: `${month}-01`, next };
-}
 
 // Admin: everything. Admin assistant: own branch. A feedback collector (FEEDBACK_COLLECT): only
 // their own calls (assigned to them or done by them), their answers and the tickets they raised.
@@ -80,8 +74,8 @@ router.get("/feedback", auth, async (req, res) => {
   try {
     const scope = await access(req, res);
     if (!scope) return;
-    const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
-    const { start, next } = monthRange(month);
+    const period = reportPeriod(req.query);
+    const { start, next, month } = period;
     const today = todayIst();
     const branchSql = scope.branchId ? " AND s.branch_id = ?" : "";
     const branchArg = scope.branchId ? [scope.branchId] : [];
@@ -242,6 +236,10 @@ router.get("/feedback", auth, async (req, res) => {
 
     const payload = {
       month,
+      from: period.from,
+      to: period.to,
+      period: period.label,
+      file_label: period.fileLabel,
       as_of: today,
       mine: Boolean(scope.mine),
       person,
@@ -283,7 +281,7 @@ function sendFeedbackExcel(res, d, only = null) {
       name: "Summary",
       columns: [{ header: "Figure", key: "k", width: 30 }, { header: "Value", key: "v", width: 18 }],
       rows: [
-        { k: "Month", v: d.month },
+        { k: "Period", v: d.period },
         { k: "Collector", v: d.mine ? "Me" : d.person ? d.person.name : "All collectors" },
         { k: "Calls scheduled", v: s.scheduled },
         { k: "Calls done", v: s.done },
@@ -360,7 +358,7 @@ function sendFeedbackExcel(res, d, only = null) {
     }
   );
   const who = d.mine ? " (mine)" : d.person ? ` - ${d.person.name.replace(/[\\/:*?"<>|]/g, "")}` : "";
-  return sendReportWorkbook(res, `Feedback report ${d.month}${who}.xlsx`, sheets, only);
+  return sendReportWorkbook(res, `Feedback report ${d.file_label}${who}.xlsx`, sheets, only);
 }
 
 module.exports = router;

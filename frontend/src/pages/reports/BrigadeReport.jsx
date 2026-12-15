@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClock, FiDroplet, FiEdit3, FiFileText, FiHome, FiInbox, FiLayers, FiPieChart, FiSearch, FiTool, FiX } from "react-icons/fi";
 import { Cell, Pie, PieChart, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
-import { BarList, Card, DownloadButtons, FilterSelect, Pill, StatTile, Table } from "./reportParts";
-import { downloadFile, showDate } from "./reportUtils";
+import { BarList, Card, DownloadButtons, FilterSelect, PeriodPicker, Pill, StatTile, Table } from "./reportParts";
+import { downloadFile, showDate, usePeriod } from "./reportUtils";
 import "./ReportsHub.css";
 
 // Reports > Brigade (/admin/reports/brigade), admin only. For a period (from - to) and a property:
@@ -26,8 +26,8 @@ const stateOf = (s) => (s.not_booked ? "NOT_BOOKED" : s.done ? "DONE" : "PENDING
 // inPanel: opened from the Brigade panel (Brigade Executive) - no "All reports" link back to the admin hub.
 export default function BrigadeReport({ inPanel = false }) {
   const navigate = useNavigate();
-  const [from, setFrom] = useState(() => `${todayYmd().slice(0, 7)}-01`);
-  const [to, setTo] = useState(todayYmd);
+  const period = usePeriod(); // Month | Date range, same as every other report
+  const { from, to } = period;
   const [company, setCompany] = useState("");
   const [properties, setProperties] = useState([]);
   const [data, setData] = useState(null);
@@ -156,30 +156,18 @@ export default function BrigadeReport({ inPanel = false }) {
           )}
           <h2>{inPanel ? "Report" : "Brigade report"}</h2>
           <p className="rh-sub">
-            {showDate(from)} – {showDate(to)} · {data?.property || "All properties"} · requests by request date, completed by completion date
+            {period.label} · {data?.property || "All properties"} · requests by request date, completed by completion date
           </p>
         </div>
         <DownloadButtons label={sheet || "Full report"} onDownload={download} disabled={!data} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          From
-          <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From date" />
-        </label>
-        <label className="rp-month">
-          To
-          <input type="date" value={to} min={from} max={todayYmd()} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To date" />
-        </label>
+        <PeriodPicker period={period} />
         <span className="brr-prop">
           <FilterSelect label="Property" value={company} onChange={setCompany} allLabel="All properties"
             options={properties.map((p) => [String(p.id), p.display_name || p.name])} />
         </span>
-        <label className="rp-search">
-          <FiSearch aria-hidden="true" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search flat, service, PO, invoice…" aria-label="Search" />
-          {search && <button type="button" onClick={() => setSearch("")} aria-label="Clear search"><FiX /></button>}
-        </label>
         <div className="rp-tabs brr-tabs" role="tablist">
           {TABS.map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
@@ -187,6 +175,13 @@ export default function BrigadeReport({ inPanel = false }) {
             </button>
           ))}
         </div>
+        {tab !== "dashboard" && (
+          <label className="rp-search">
+            <FiSearch aria-hidden="true" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search flat, service, PO, invoice…" aria-label="Search" />
+            {search && <button type="button" onClick={() => setSearch("")} aria-label="Clear search"><FiX /></button>}
+          </label>
+        )}
       </div>
 
       {error && <div className="rp-error">{error}</div>}

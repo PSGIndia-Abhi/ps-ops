@@ -1,7 +1,38 @@
 // Shared pieces for the report pages (Service Coordinator, Feedback, …).
 import { useEffect, useRef, useState } from "react";
-import { FiCheck, FiChevronDown, FiDownload, FiFileText, FiFilter, FiGrid, FiSearch, FiUsers, FiX } from "react-icons/fi";
-import { downloadReport, monthLabel } from "./reportUtils";
+import { FiCalendar, FiCheck, FiChevronDown, FiDownload, FiFileText, FiFilter, FiGrid, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { downloadReport, thisMonth, todayYmd } from "./reportUtils";
+
+/**
+ * The period filter every report shares: Month | Date range, then a month box or From / To dates.
+ * period: the object from usePeriod() (reportUtils).
+ */
+export function PeriodPicker({ period }) {
+  const today = todayYmd();
+  return (
+    <>
+      <div className="rp-tabs tk-seg" role="tablist" aria-label="Period">
+        <button type="button" role="tab" aria-selected={period.mode === "month"} className={period.mode === "month" ? "on" : ""} onClick={() => period.setMode("month")}>Month</button>
+        <button type="button" role="tab" aria-selected={period.mode === "range"} className={period.mode === "range" ? "on" : ""} onClick={() => period.setMode("range")}>Date range</button>
+      </div>
+      {period.mode === "month" ? (
+        <label className="rp-month">
+          <FiCalendar aria-hidden="true" />
+          <input type="month" value={period.month} max={thisMonth()} aria-label="Month" onChange={(e) => e.target.value && period.setMonth(e.target.value)} />
+        </label>
+      ) : (
+        <>
+          <label className="rp-month"><span>From</span>
+            <input type="date" value={period.rangeFrom} max={period.rangeTo} aria-label="From" onChange={(e) => e.target.value && period.setFrom(e.target.value)} />
+          </label>
+          <label className="rp-month"><span>To</span>
+            <input type="date" value={period.rangeTo} min={period.rangeFrom} max={today} aria-label="To" onChange={(e) => e.target.value && period.setTo(e.target.value)} />
+          </label>
+        </>
+      )}
+    </>
+  );
+}
 
 /**
  * The report download: a caption ("Full report" / the tab's name) and an Excel and a PDF button.
@@ -38,13 +69,13 @@ export function DownloadButtons({ label = "Full report", onDownload, disabled = 
 }
 
 /**
- * Excel / PDF download for a month's report.
+ * Excel / PDF download for a period's report (period: from usePeriod()).
  * sheet: download only that tab's sheet; none = the full report with every sheet.
  */
-export function ExportButton({ path, month, name, userId = null, sheet = null }) {
+export function ExportButton({ path, period, name, userId = null, sheet = null }) {
   return (
     <DownloadButtons label={sheet || "Full report"}
-      onDownload={(format) => downloadReport(path, month, `${name} - ${monthLabel(month)}${sheet ? ` - ${sheet}` : ""}.${format}`, userId, sheet, format)} />
+      onDownload={(format) => downloadReport(path, period, `${name} - ${period.label}${sheet ? ` - ${sheet}` : ""}.${format}`, userId, sheet, format)} />
   );
 }
 

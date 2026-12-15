@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FiAlertTriangle, FiArrowLeft, FiCalendar, FiCheckCircle, FiCheckSquare, FiClock, FiPhoneCall, FiSearch, FiSmile, FiX } from "react-icons/fi";
-import { ExportButton, FilterBar, FilterSelect, People, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { FiAlertTriangle, FiArrowLeft, FiCheckCircle, FiCheckSquare, FiClock, FiPhoneCall, FiSearch, FiSmile, FiX } from "react-icons/fi";
+import { ExportButton, FilterBar, FilterSelect, People, PeriodPicker, PersonPicker, Pill, StatTile, Table } from "./reportParts";
 import FeedbackDashboard from "./FeedbackDashboard";
-import { monthLabel, showDate, showDateTime, thisMonth, useMonthReport } from "./reportUtils";
+import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
 
 // Reports > Feedback Module (/admin/reports/feedback), and a collector's own report
 // (Feedback Desk > My report, mine): the server limits it to their calls and tickets.
 // Summary cards + tabs: By collector (admin only), Calls, Tickets. Excel download.
 // Admin: everyone or one collector (person picker, ?user_id=) - the same rows as their own report.
-// API: GET /api/reports/feedback?month=YYYY-MM[&user_id=][&format=xlsx]
+// API: GET /api/reports/feedback?from=YYYY-MM-DD&to=YYYY-MM-DD[&user_id=][&format=xlsx]
 const CALL_STATUS = {
   DONE: ["Done", "ok"],
   TO_CALL: ["To call", "info"],
@@ -30,11 +30,11 @@ const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
 
 export default function FeedbackReport({ mine = false }) {
   const navigate = useNavigate();
-  const [month, setMonth] = useState(thisMonth());
+  const period = usePeriod();
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const [person, setPerson] = useState(null); // admin: null = all collectors
-  const { data, loading, error, startLoading } = useMonthReport("/api/reports/feedback", month, mine ? null : person);
+  const { data, loading, error, startLoading } = usePeriodReport("/api/reports/feedback", period, mine ? null : person);
   const personName = data?.person?.name;
   const single = mine || Boolean(person); // one person's report: no per-collector breakdown
 
@@ -68,7 +68,7 @@ export default function FeedbackReport({ mine = false }) {
   const ticketFiltered = Object.values(ticketF).some(Boolean) || Boolean(q);
   const s = data?.summary;
 
-  // Choices from the data on screen (only what exists this month).
+  // Choices from the data on screen (only what exists in this period).
   const uniqSorted = (list) => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const callCustomers = uniqSorted(allCalls.map((c) => c.customer));
   const callCollectors = uniqSorted(allCalls.map((c) => c.collector));
@@ -94,18 +94,14 @@ export default function FeedbackReport({ mine = false }) {
           )}
           <h2>{mine ? "My feedback report" : personName ? `Feedback report · ${personName}` : "Feedback report"}</h2>
           <p className="rh-sub">
-            {monthLabel(month)} · {mine ? "your feedback calls and the tickets you raised" : personName ? `${personName}'s calls and the tickets they raised` : "all collectors: feedback calls scheduled, done and tickets raised"}
+            {period.label} · {mine ? "your feedback calls and the tickets you raised" : personName ? `${personName}'s calls and the tickets they raised` : "all collectors: feedback calls scheduled, done and tickets raised"}
           </p>
         </div>
-        <ExportButton path="/api/reports/feedback" month={month} userId={mine ? null : person} sheet={{ collectors: "By collector", calls: "Calls", complaints: "Tickets" }[tab] || null} name={mine ? "My feedback report" : "Feedback report"} />
+        <ExportButton path="/api/reports/feedback" period={period} userId={mine ? null : person} sheet={{ collectors: "By collector", calls: "Calls", complaints: "Tickets" }[tab] || null} name={mine ? "My feedback report" : "Feedback report"} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          <FiCalendar aria-hidden="true" />
-          <input type="month" value={month} max={thisMonth()} aria-label="Month"
-            onChange={(e) => { if (!e.target.value) return; startLoading(); setMonth(e.target.value); }} />
-        </label>
+        <PeriodPicker period={period} />
         {!mine && (
           <PersonPicker people={data?.people || []} value={person} allLabel="All collectors"
             onChange={(id) => { startLoading(); setPerson(id); if (id && tab === "collectors") setTab("dashboard"); }} />
@@ -173,11 +169,11 @@ export default function FeedbackReport({ mine = false }) {
             </FilterBar>
           )}
 
-          {tab === "dashboard" && <FeedbackDashboard data={data} month={month} mine={single} onOpenTab={(t) => { setSearch(""); setTab(t); }} />}
+          {tab === "dashboard" && <FeedbackDashboard data={data} from={period.from} to={period.to} mine={single} onOpenTab={(t) => { setSearch(""); setTab(t); }} />}
 
           {tab === "collectors" && (
             <Table
-              empty="No feedback calls scheduled this month"
+              empty="No feedback calls scheduled in this period"
               head={["Collector", "Scheduled", "Done", "Pending", "Not answered", "Attempts", "Good", "Issue", "Satisfaction", "Tickets raised", "Tickets closed"]}
               num={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
               rows={collectors.map((r) => (r.id === null ? [
@@ -203,7 +199,7 @@ export default function FeedbackReport({ mine = false }) {
 
           {tab === "calls" && (
             <Table
-              empty="No feedback calls scheduled this month"
+              empty="No feedback calls scheduled in this period"
               head={["Customer", "Due date", "Collector", "Status", "Result", "Attempts", "Last call", "Done by"]}
               num={[5]}
               rows={calls.map((r) => [
@@ -221,7 +217,7 @@ export default function FeedbackReport({ mine = false }) {
 
           {tab === "complaints" && (
             <Table
-              empty="No tickets raised this month"
+              empty="No tickets raised in this period"
               head={["Ticket", "Customer", "Service", "Technician", "Priority", "Action", "Departments", "Status", "Raised by"]}
               rows={complaints.map((r) => [
                 <span key="t" className="rp-name"><b>{r.ticket}</b>{r.issue_summary && <small>{r.issue_summary}</small>}</span>,

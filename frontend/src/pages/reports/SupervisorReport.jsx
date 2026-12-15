@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClipboard, FiMessageSquare, FiRefreshCw, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
-import { DownloadButtons, PersonPicker, Pill, Table } from "./reportParts";
-import { downloadFile, showDate, showDateTime } from "./reportUtils";
+import { DownloadButtons, PersonPicker, PeriodPicker, Pill, Table } from "./reportParts";
+import { downloadFile, showDate, showDateTime, usePeriod } from "./reportUtils";
 import SupervisorDashboard from "./SupervisorDashboard";
 import SupervisorPerformance from "./SupervisorPerformance";
 import { AuditPdfButtons } from "./svParts";
@@ -14,11 +14,6 @@ import "./SupervisorReport.css";
 //   Overview (one row per supervisor), Approvals (waiting now / approved with time taken), Site audits,
 //   Complaints, Feedback follow-ups and Reschedules. Excel downloads all of it.
 // API: GET /api/reports/supervisors?from=&to=[&user_id=][&format=xlsx]
-const pad = (n) => String(n).padStart(2, "0");
-const todayYmd = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
 const hrs = (h) => (h === null || h === undefined ? "—" : h < 24 ? `${Math.round(h)} h` : `${Math.round((h / 24) * 10) / 10} days`);
 const TICKET = { OPEN: ["Open", "warn"], IN_PROGRESS: ["In progress", "info"], VISIT_SCHEDULED: ["Visit scheduled", "info"], RESOLVED: ["Resolved", "ok"], CLOSED: ["Closed", "ok"] };
 const FOLLOW = { DONE: ["Done", "ok"], PENDING: ["Pending", "warn"], OVERDUE: ["Overdue", "bad"] };
@@ -83,8 +78,8 @@ function Strip({ items }) {
 
 export default function SupervisorReport() {
   const navigate = useNavigate();
-  const [from, setFrom] = useState(() => `${todayYmd().slice(0, 7)}-01`);
-  const [to, setTo] = useState(todayYmd);
+  const period = usePeriod(); // Month | Date range, same as every other report
+  const { from, to } = period;
   const [person, setPerson] = useState(null); // null = all supervisors
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -138,21 +133,14 @@ export default function SupervisorReport() {
           </button>
           <h2>{data?.person ? `Supervisor report · ${data.person.name}` : "Supervisor report"}</h2>
           <p className="rh-sub">
-            {showDate(from)} – {showDate(to)} · {data?.person ? "this supervisor's team, approvals, audits, complaints and follow-ups" : "every supervisor: team performance, approvals, audits, complaints and follow-ups"}
+            {period.label} · {data?.person ? "this supervisor's team, approvals, audits, complaints and follow-ups" : "every supervisor: team performance, approvals, audits, complaints and follow-ups"}
           </p>
         </div>
         <DownloadButtons onDownload={download} disabled={!data} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          From
-          <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From date" />
-        </label>
-        <label className="rp-month">
-          To
-          <input type="date" value={to} min={from} max={todayYmd()} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To date" />
-        </label>
+        <PeriodPicker period={period} />
         <PersonPicker people={data?.people || []} value={person} allLabel="All supervisors" onChange={(id) => setPerson(id)} />
         <div className="rp-tabs" role="tablist">
           {tabs.map(([k, l, n]) => (

@@ -1,7 +1,7 @@
 // Reports > Accounts Executive (Admin panel). Read-only.
-// GET /api/reports/accounts-executive?month=YYYY-MM[&user_id=][&format=xlsx][&sheet=]
+// GET /api/reports/accounts-executive?from=YYYY-MM-DD&to=YYYY-MM-DD (or ?month=YYYY-MM)[&user_id=][&format=xlsx][&sheet=]
 //
-// For a month: bills generated (issued invoices) and how each reached the customer, from what the
+// For a period (a month or a date range): bills generated (issued invoices) and how each reached the customer, from what the
 // Billing module already records:
 //   billing_invoices        issued_by / issued_at, total, status (ISSUED / CANCELLED)
 //   billing_invoice_shares  every delivery: EMAIL (manual or "Sent automatically" on issue), WHATSAPP,
@@ -16,6 +16,7 @@ const express = require("express");
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExcel");
+const { reportPeriod } = require("../utils/reportPeriod");
 
 const router = express.Router();
 const ALLOWED = ["admin", "admin_assistant"];
@@ -23,15 +24,8 @@ const EXEC_ROLE = "Accounts Executive";
 const MINE_ROLES = ["Accounts Executive"]; // see their own report in Billing > My report
 const CHANNELS = ["EMAIL", "WHATSAPP", "PRINT", "LINK", "OTHER"];
 
-const pad = (n) => String(n).padStart(2, "0");
-const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const todayIst = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-function monthRange(month) {
-  const [y, m] = month.split("-").map(Number);
-  const next = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
-  return { start: `${month}-01`, next };
-}
 const num = (v) => Number(v || 0);
 const round2 = (v) => Math.round(num(v) * 100) / 100;
 const clean = (s) => String(s || "").trim();
@@ -71,8 +65,8 @@ router.get("/accounts-executive", auth, async (req, res) => {
   try {
     const scope = await access(req, res);
     if (!scope) return;
-    const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
-    const { start, next } = monthRange(month);
+    const period = reportPeriod(req.query);
+    const { start, next, month } = period;
 
     const people = scope.mine ? [] : await executivesFor(scope.branchId);
     const pick = Number(req.query.user_id);
@@ -252,6 +246,10 @@ router.get("/accounts-executive", auth, async (req, res) => {
 
     const payload = {
       month,
+      from: period.from,
+      to: period.to,
+      period: period.label,
+      file_label: period.fileLabel,
       as_of: todayIst(),
       person,
       people,
@@ -275,12 +273,12 @@ const CH_LABEL = { EMAIL: "Email", WHATSAPP: "WhatsApp", PRINT: "Printed", LINK:
 function sendAccountsExcel(res, d, only = null) {
   const s = d.summary;
   const who = d.person ? ` - ${d.person.name.replace(/[\\/:*?"<>|]/g, "")}` : "";
-  return sendReportWorkbook(res, `Accounts Executive report ${d.month}${who}.xlsx`, [
+  return sendReportWorkbook(res, `Accounts Executive report ${d.file_label}${who}.xlsx`, [
     {
       name: "Summary",
       columns: [{ header: "Figure", key: "k", width: 34 }, { header: "Value", key: "v", width: 18 }],
       rows: [
-        { k: "Month", v: d.month },
+        { k: "Period", v: d.period },
         { k: "Accounts executive", v: d.person ? d.person.name : "All accounts executives" },
         { k: "Bills generated", v: s.generated },
         { k: "Bill value", v: s.value },

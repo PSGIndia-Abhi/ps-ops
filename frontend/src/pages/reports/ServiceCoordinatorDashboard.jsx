@@ -92,7 +92,7 @@ function Funnel({ steps }) {
               </div>
               <Gauge value={n} total={first} tone={tone} id={`sdGauge-${tone}`} />
               <small className={prev !== null && prev - n > 0 ? "warn" : ""}>
-                {prev === null ? "This month's plan" : prev - n > 0 ? `${prev - n} dropped after ${steps[i - 1][0].toLowerCase()}` : `All ${steps[i - 1][0].toLowerCase()} carried on`}
+                {prev === null ? "This period's plan" : prev - n > 0 ? `${prev - n} dropped after ${steps[i - 1][0].toLowerCase()}` : `All ${steps[i - 1][0].toLowerCase()} carried on`}
               </small>
             </div>
           </div>
@@ -308,7 +308,7 @@ export default function ServiceCoordinatorDashboard({ data, onOpenTab = () => {}
       <section className="fd-card sd-hero">
         <Ring value={pct(s.done, s.planned)} label="done" />
         <div className="sd-hero-main">
-          <span className="fd-hero-label">Services done this month</span>
+          <span className="fd-hero-label">Services done in this period</span>
           <b>{s.done}<small> of {s.planned} planned</small></b>
           <div className="sd-kpis">
             <div className="blue"><i aria-hidden="true"><FiCalendar /></i><b>{pct(s.scheduled, s.planned)}%</b><span>scheduled ({s.scheduled})</span></div>
@@ -338,7 +338,7 @@ export default function ServiceCoordinatorDashboard({ data, onOpenTab = () => {}
           },
           customers.length > 0 && { label: "Open SOS list", onClick: () => onOpenTab("sos") },
         ]}>
-        {!customers.length ? <div className="fd-empty">No service plans for this month</div> : (
+        {!customers.length ? <div className="fd-empty">No service plans in this period</div> : (
           <>
             <div className="fd-legend">
               <span><i style={{ background: C.done }} />Done</span>
@@ -352,7 +352,7 @@ export default function ServiceCoordinatorDashboard({ data, onOpenTab = () => {}
         )}
       </Card>
 
-      <Card title="SOS status" sub={`${customers.length} customers this month`} icon={FiPieChart} tone="green" actions={[customers.length > 0 && toSos]}>
+      <Card title="SOS status" sub={`${customers.length} customers in this period`} icon={FiPieChart} tone="green" actions={[customers.length > 0 && toSos]}>
         <SosDonut slices={sosSlices} total={customers.length} />
       </Card>
 
@@ -360,7 +360,7 @@ export default function ServiceCoordinatorDashboard({ data, onOpenTab = () => {}
         <ServiceColumns services={services} />
       </Card>
 
-      <Card title="Technicians" sub="Services they worked on this month" icon={FiAward} tone="amber"
+      <Card title="Technicians" sub="Services they worked on in this period" icon={FiAward} tone="amber"
         actions={[techs.length > TECHS_SHOWN && {
           label: allTechs ? "Show fewer" : `View all ${techs.length} technicians`,
           onClick: () => setAllTechs((v) => !v),
@@ -370,7 +370,7 @@ export default function ServiceCoordinatorDashboard({ data, onOpenTab = () => {}
         <TechCards techs={shownTechs} />
       </Card>
 
-      <Card title="Service start & stop" sub="Contracts this month (rates, excl. GST)" icon={FiUsers} tone="rose"
+      <Card title="Service start & stop" sub="Contracts in this period (rates, excl. GST)" icon={FiUsers} tone="rose"
         actions={[
           data.stops.length > REASONS_SHOWN && {
             label: allReasons ? "Show fewer" : `View all ${data.stops.length} reasons`,

@@ -149,15 +149,13 @@ const OPEN_AR = "i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0";
 
 // ---------------------------------------------------------------- COLLECTION TEAM
 async function collection(r) {
-  const [team, col, out, unmatched, status, ageing, byAmount, byOldest, recent, mine, noContact, ageCust] = await Promise.all([
+  const [team, col, out, overdue, status, ageing, byAmount, byOldest, recent, mine, noContact, ageCust] = await Promise.all([
     orgTeam("Collection"),
     one(`SELECT COALESCE(SUM(received_amount),0) v, COUNT(*) n FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?`, [r.from, r.to]),
     one(`SELECT COALESCE(SUM(i.pending_amount),0) v, COUNT(*) n, COUNT(DISTINCT i.customer_id) customers FROM invoices i WHERE ${OPEN_AR}`),
-    // Money received but not yet matched to invoices.
-    one(`SELECT COUNT(*) n, COALESCE(SUM(p.received_amount - COALESCE(a.v,0)),0) v
-           FROM payments p
-           LEFT JOIN (SELECT payment_id, SUM(allocated_amount) v FROM payment_allocations GROUP BY payment_id) a ON a.payment_id = p.id
-          WHERE p.status='POSTED' AND p.received_amount - COALESCE(a.v,0) > 1`),
+    // Unpaid and past the due date, as of today.
+    one(`SELECT COALESCE(SUM(i.pending_amount),0) v, COUNT(*) n, COUNT(DISTINCT i.customer_id) customers
+           FROM invoices i WHERE ${OPEN_AR} AND i.due_date < CURDATE()`),
     // Invoices raised in the period, by what has been paid. Worked out from the
     // amounts: the status column only says PAID or OVERDUE, never partly paid.
     many(`SELECT CASE WHEN i.pending_amount <= 0 THEN 'Paid' WHEN i.paid_amount > 0 THEN 'Partly paid' ELSE 'Unpaid' END s,
@@ -207,7 +205,7 @@ async function collection(r) {
     team: { name: team.name, head: team.head },
     collected: num(col.v), payments: num(col.n),
     outstanding: num(out.v), openInvoices: num(out.n), owingCustomers: num(out.customers),
-    unmatched: { n: num(unmatched.n), v: num(unmatched.v) },
+    overdue: { v: num(overdue.v), n: num(overdue.n), customers: num(overdue.customers) },
     invoiceStatus: order.map((s) => {
       const x = st.get(s);
       return { s, n: num(x?.n), billed: num(x?.billed), paid: num(x?.paid), bal: num(x?.bal) };
@@ -232,7 +230,7 @@ async function collection(r) {
 // ---------------------------------------------------------------- ACCOUNTS TEAM
 // Work waiting for the Accounts team: billing, contracts and POs, tax and books.
 async function accounts(r) {
-  const [team, due, drafts, sos, missing, ending, expired, paused, poMissing, poSoon, poExpired, tds, monthEnd, late, issued] = await Promise.all([
+  const [team, due, drafts, sos, missing, ending, expired, paused, poMissing, poSoon, poExpired, billRecv, monthEnd, late, issued] = await Promise.all([
     orgTeam("Accounts"),
     // Contracts whose next billing period has started but is not invoiced.
     one(`SELECT COUNT(*) n, DATE_FORMAT(MIN(next_period_start), '%Y-%m-%d') oldest
@@ -254,7 +252,12 @@ async function accounts(r) {
                              AND (p.expiry_date IS NULL OR p.expiry_date >= CURDATE()))`),
     one(`SELECT COUNT(*) n FROM customer_pos WHERE status='ACTIVE' AND expiry_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 15 DAY`),
     one(`SELECT COUNT(*) n FROM customer_pos WHERE status='ACTIVE' AND expiry_date < CURDATE()`),
-    one(`SELECT COUNT(*) n, COALESCE(SUM(pending_tds),0) v FROM invoice_tds WHERE status='PENDING'`),
+    // Billed vs received in the period: invoices dated in it (not cancelled) and payments posted in it.
+    one(`SELECT (SELECT COALESCE(SUM(invoice_amount),0) FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?) billed,
+                (SELECT COUNT(*) FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?) invoices,
+                (SELECT COALESCE(SUM(received_amount),0) FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?) received,
+                (SELECT COUNT(*) FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?) payments`,
+        [r.from, r.to, r.from, r.to, r.from, r.to, r.from, r.to]),
     // Month-end snapshot for last month saved?
     one(`SELECT DATE_FORMAT(MAX(month), '%Y-%m') last_month,
                 SUM(DATE_FORMAT(month, '%Y-%m') = DATE_FORMAT(CURDATE() - INTERVAL 1 MONTH, '%Y-%m')) last_saved
@@ -270,14 +273,11 @@ async function accounts(r) {
   // Lists are capped; the counts above stay exact.
   const months = lastMonths(6);
   const LIST = 100;
-  const [backlog, issuedM, tdsTop, lDue, lDrafts, lSos, lMissing, lEnding, lExpired, lPaused, lPoMissing, lPoSoon, lPoExpired, lTds, lLate] = await Promise.all([
+  const [backlog, issuedM, lDue, lDrafts, lSos, lMissing, lEnding, lExpired, lPaused, lPoMissing, lPoSoon, lPoExpired, lBillRecv, lLate] = await Promise.all([
     many(`SELECT DATE_FORMAT(next_period_start, '%Y-%m') k, COUNT(*) n FROM billing_contracts
            WHERE status='ACTIVE' AND next_period_start <= CURDATE() GROUP BY k ORDER BY k`),
     many(`SELECT DATE_FORMAT(invoice_date, '%Y-%m') k, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
            WHERE status='ISSUED' AND invoice_date >= ? GROUP BY k`, [`${months[0].key}-01`]),
-    many(`SELECT c.name, COUNT(*) n, SUM(t.pending_tds) v FROM invoice_tds t JOIN invoices i ON i.id = t.invoice_id
-            LEFT JOIN companies c ON c.id = i.customer_id
-           WHERE t.status='PENDING' GROUP BY i.customer_id, c.name ORDER BY v DESC LIMIT 5`),
     many(`SELECT c.name, bc.contract_code code, bc.billing_type type, DATE_FORMAT(bc.next_period_start, '%Y-%m-%d') d
             FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
            WHERE bc.status='ACTIVE' AND bc.next_period_start <= CURDATE() ORDER BY bc.next_period_start, c.name LIMIT ${LIST}`),
@@ -304,9 +304,13 @@ async function accounts(r) {
            WHERE p.status='ACTIVE' AND p.expiry_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 15 DAY ORDER BY p.expiry_date LIMIT ${LIST}`),
     many(`SELECT c.name, p.po_number code, DATE_FORMAT(p.expiry_date, '%Y-%m-%d') d FROM customer_pos p LEFT JOIN companies c ON c.id = p.company_id
            WHERE p.status='ACTIVE' AND p.expiry_date < CURDATE() ORDER BY p.expiry_date LIMIT ${LIST}`),
-    many(`SELECT c.name, COUNT(*) n, SUM(t.pending_tds) v FROM invoice_tds t JOIN invoices i ON i.id = t.invoice_id
-            LEFT JOIN companies c ON c.id = i.customer_id
-           WHERE t.status='PENDING' GROUP BY i.customer_id, c.name ORDER BY v DESC LIMIT ${LIST}`),
+    // Billed vs received per customer in the period, biggest billing first.
+    many(`SELECT c.name, SUM(x.b) billed, SUM(x.r) received FROM (
+              SELECT customer_id, invoice_amount b, 0 r FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?
+              UNION ALL
+              SELECT customer_id, 0 b, received_amount r FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?
+            ) x LEFT JOIN companies c ON c.id = x.customer_id
+           GROUP BY x.customer_id, c.name ORDER BY billed DESC, received DESC LIMIT ${LIST}`, [r.from, r.to, r.from, r.to]),
     many(`SELECT c.name, DATE_FORMAT(a.month, '%Y-%m') m FROM billing_late_alerts a LEFT JOIN companies c ON c.id = a.company_id
            WHERE a.sent_at >= CURDATE() - INTERVAL 30 DAY ORDER BY a.sent_at DESC LIMIT ${LIST}`),
   ]);
@@ -316,7 +320,6 @@ async function accounts(r) {
   return {
     backlog: backlog.map((x) => ({ m: x.k, n: num(x.n) })),
     issuedMonthly: months.map((m) => ({ label: m.label, m: m.key, n: num(im.get(m.key)?.n), v: num(im.get(m.key)?.v) })),
-    tdsByCustomer: tdsTop.map((x) => ({ name: nm(x), n: num(x.n), v: num(x.v) })),
     lists: {
       contractsDue: lDue.map((x) => ({ name: nm(x), code: x.code, type: x.type, d: x.d })),
       drafts: lDrafts.map((x) => ({ name: nm(x), v: num(x.v), d: x.d })),
@@ -328,7 +331,7 @@ async function accounts(r) {
       poMissing: lPoMissing.map((x) => ({ name: nm(x), code: x.code })),
       posExpiring: lPoSoon.map((x) => ({ name: nm(x), code: x.code, d: x.d })),
       posExpired: lPoExpired.map((x) => ({ name: nm(x), code: x.code, d: x.d })),
-      tds: lTds.map((x) => ({ name: nm(x), n: num(x.n), v: num(x.v) })),
+      billRecv: lBillRecv.map((x) => ({ name: nm(x), billed: num(x.billed), received: num(x.received) })),
       late: lLate.map((x) => ({ name: nm(x), m: x.m })),
     },
     team: { name: team.name, head: team.head },
@@ -343,7 +346,7 @@ async function accounts(r) {
     poMissing: num(poMissing.n),
     posExpiring: num(poSoon.n),
     posExpired: num(poExpired.n),
-    tdsPending: { n: num(tds.n), v: num(tds.v) },
+    billRecv: { billed: num(billRecv.billed), received: num(billRecv.received), invoices: num(billRecv.invoices), payments: num(billRecv.payments) },
     monthEnd: { lastMonth: monthEnd.last_month || null, lastSaved: !!num(monthEnd.last_saved) },
     lateAlerts: num(late.n),
     byMember: members,
@@ -763,15 +766,19 @@ async function brigade(r) {
     one(`SELECT COALESCE(SUM(total),0) v FROM brigade_invoices WHERE invoice_date BETWEEN ? AND ?`, [r.from, r.to]),
     one(`SELECT SUM(status IN ('SUBMITTED','AMENDING')) done, SUM(status='IN_PROGRESS') in_progress
            FROM audits WHERE audit_date BETWEEN ? AND ?`, [r.from, r.to]),
-    one(`SELECT SUM(status='OPEN') open_n, SUM(status='OPEN' AND action_due_date < CURDATE()) overdue FROM audit_findings`),
+    // Issues found in audits dated in the period (findings are never closed in the software, so no open/overdue).
+    one(`SELECT COUNT(*) n, SUM(UPPER(TRIM(f.risk_level)) IN ('HIGH','CRITICAL')) high
+           FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
+          WHERE a.audit_date BETWEEN ? AND ?`, [r.from, r.to]),
     many(`SELECT DATE_FORMAT(audit_date,'%Y-%m-%d') d, COUNT(*) n FROM audits
            WHERE status <> 'CANCELLED' AND audit_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]),
   ]);
   const dm = new Map(daily.map((x) => [x.d, num(x.n)]));
   const months = lastMonths(6);
   const [risk, bookM] = await Promise.all([
-    many(`SELECT COALESCE(NULLIF(TRIM(risk_level),''),'Not rated') lvl, COUNT(*) n FROM audit_findings
-           WHERE status = 'OPEN' GROUP BY lvl ORDER BY n DESC LIMIT 5`),
+    many(`SELECT COALESCE(NULLIF(TRIM(f.risk_level),''),'Not rated') lvl, COUNT(*) n
+            FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
+           WHERE a.audit_date BETWEEN ? AND ? GROUP BY lvl ORDER BY n DESC LIMIT 5`, [r.from, r.to]),
     many(`SELECT DATE_FORMAT(created_at,'%Y-%m') k, COUNT(*) n, COALESCE(SUM(total_price),0) v FROM brigade_booking_details
            WHERE created_at >= ? GROUP BY k`, [`${months[0].key}-01`]),
   ]);
@@ -783,7 +790,7 @@ async function brigade(r) {
     notInvoiced: { n: num(notInvoiced.n), v: num(notInvoiced.v) },
     booked: num(booked.v), invoiced: num(invoiced.v),
     audits: { done: num(audits.done), inProgress: num(audits.in_progress) },
-    findings: { open: num(findings.open_n), overdue: num(findings.overdue) },
+    findings: { recorded: num(findings.n), highRisk: num(findings.high) },
     auditDaily: days.map((d) => ({ d, n: dm.get(d) || 0 })),
   };
 }
@@ -891,11 +898,15 @@ async function audits(r) {
   const [counts, findings, daily, risk, list, customers, issues] = await Promise.all([
     one(`SELECT SUM(status IN ('SUBMITTED','AMENDING')) done, SUM(status='IN_PROGRESS') in_progress
            FROM audits WHERE audit_date BETWEEN ? AND ?`, [r.from, r.to]),
-    one(`SELECT SUM(status='OPEN') open_n, SUM(status='OPEN' AND action_due_date < CURDATE()) overdue FROM audit_findings`),
+    // Issues found in audits dated in the period (findings are never closed in the software, so no open/overdue).
+    one(`SELECT COUNT(*) n, SUM(UPPER(TRIM(f.risk_level)) IN ('HIGH','CRITICAL')) high
+           FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
+          WHERE a.audit_date BETWEEN ? AND ?`, [r.from, r.to]),
     many(`SELECT DATE_FORMAT(audit_date,'%Y-%m-%d') d, COUNT(*) n FROM audits
            WHERE status <> 'CANCELLED' AND audit_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]),
-    many(`SELECT COALESCE(NULLIF(TRIM(risk_level),''),'Not rated') lvl, COUNT(*) n FROM audit_findings
-           WHERE status = 'OPEN' GROUP BY lvl ORDER BY n DESC LIMIT 5`),
+    many(`SELECT COALESCE(NULLIF(TRIM(f.risk_level),''),'Not rated') lvl, COUNT(*) n
+            FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
+           WHERE a.audit_date BETWEEN ? AND ? GROUP BY lvl ORDER BY n DESC LIMIT 5`, [r.from, r.to]),
     many(`SELECT a.audit_number no, DATE_FORMAT(a.audit_date,'%Y-%m-%d') d, COALESCE(c.display_name, c.name) customer,
                  s.name site, u.name auditor, a.audit_type type, a.status,
                  COALESCE(NULLIF(a.overall_risk_override,''), a.overall_risk) risk,
@@ -912,17 +923,15 @@ async function audits(r) {
     many(`SELECT COALESCE(c.display_name, c.name) customer,
                  COUNT(DISTINCT CASE WHEN a.audit_date BETWEEN ? AND ? THEN a.id END) audits_n,
                  DATE_FORMAT(MAX(a.audit_date),'%Y-%m-%d') last_d,
-                 COUNT(DISTINCT CASE WHEN f.status='OPEN' AND ${RISK}='CRITICAL' THEN f.id END) c_n,
-                 COUNT(DISTINCT CASE WHEN f.status='OPEN' AND ${RISK}='HIGH' THEN f.id END) h_n,
-                 COUNT(DISTINCT CASE WHEN f.status='OPEN' THEN f.id END) open_n,
-                 COUNT(DISTINCT CASE WHEN f.status='OPEN' AND f.action_due_date < CURDATE() THEN f.id END) overdue
+                 COUNT(DISTINCT CASE WHEN ${RISK}='CRITICAL' THEN f.id END) c_n,
+                 COUNT(DISTINCT CASE WHEN ${RISK}='HIGH' THEN f.id END) h_n,
+                 COUNT(DISTINCT f.id) issues_n
             FROM audits a
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN audit_findings f ON f.audit_id = a.id
-           WHERE a.status <> 'CANCELLED'
+           WHERE a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?
            GROUP BY a.company_id, c.display_name, c.name
-          HAVING audits_n > 0 OR open_n > 0
-           ORDER BY c_n DESC, h_n DESC, overdue DESC, open_n DESC LIMIT 300`, [r.from, r.to]),
+           ORDER BY c_n DESC, h_n DESC, issues_n DESC LIMIT 300`, [r.from, r.to, r.from, r.to]),
     many(`SELECT ${RISK} lvl, f.title, a.audit_number no, COALESCE(c.display_name, c.name) customer, s.name site,
                  DATE_FORMAT(f.action_due_date,'%Y-%m-%d') due, DATEDIFF(CURDATE(), f.action_due_date) late,
                  f.customer_action_text action
@@ -930,15 +939,15 @@ async function audits(r) {
             JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN sites s ON s.id = a.site_id
-           WHERE f.status = 'OPEN'
+           WHERE a.audit_date BETWEEN ? AND ?
            ORDER BY FIELD(${RISK}, 'CRITICAL','HIGH','MEDIUM','LOW') = 0, FIELD(${RISK}, 'CRITICAL','HIGH','MEDIUM','LOW'),
                     f.action_due_date IS NULL, f.action_due_date
-           LIMIT 500`),
+           LIMIT 500`, [r.from, r.to]),
   ]);
   const dm = new Map(daily.map((x) => [x.d, num(x.n)]));
   return {
     audits: { done: num(counts.done), inProgress: num(counts.in_progress) },
-    findings: { open: num(findings.open_n), overdue: num(findings.overdue) },
+    findings: { recorded: num(findings.n), highRisk: num(findings.high) },
     auditDaily: days.map((d) => ({ d, n: dm.get(d) || 0 })),
     risk: risk.map((x) => ({ level: x.lvl, n: num(x.n) })),
     list: list.map((x) => ({
@@ -948,7 +957,7 @@ async function audits(r) {
     })),
     customers: customers.map((x) => ({
       customer: x.customer || "—", audits: num(x.audits_n), last: x.last_d, critical: num(x.c_n), high: num(x.h_n),
-      open: num(x.open_n), overdue: num(x.overdue),
+      issues: num(x.issues_n),
     })),
     issues: issues.map((x) => ({
       level: x.lvl, title: x.title, no: x.no, customer: x.customer || "—", site: x.site || "—",
@@ -1232,16 +1241,6 @@ const PROBLEM_SOURCES = [
     what: "'No contact to call'", customer: "c.name", owner: null,
     since: "cu.since", days: "DATEDIFF(CURDATE(), cu.since)", amount: "cu.v",
     red: "DATEDIFF(CURDATE(), cu.since) > 90",
-  },
-  {
-    module: "Not matched", tag: "UNM", team: "Collection Team", next: "Match to invoices",
-    from: `FROM payments p
-           LEFT JOIN (SELECT payment_id, SUM(allocated_amount) v FROM payment_allocations GROUP BY payment_id) al ON al.payment_id = p.id
-           LEFT JOIN companies c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.created_by
-          WHERE p.status = 'POSTED' AND p.received_amount - COALESCE(al.v, 0) > 1`,
-    what: "CONCAT('Payment ', COALESCE(p.payment_number, ''), ' not matched')",
-    customer: "c.name", owner: "u.name", since: "p.payment_date", days: "DATEDIFF(CURDATE(), p.payment_date)",
-    amount: "p.received_amount - COALESCE(al.v, 0)", red: "DATEDIFF(CURDATE(), p.payment_date) > 7",
   },
   {
     module: "TDS", tag: "TDS", team: "Accounts Team", next: "Get the TDS details",
