@@ -69,8 +69,8 @@ const factory = (t: CrmTheme) => ({
   statusText: { ...typography.overline, fontSize: 10, letterSpacing: 0.8, color: WHITE },
   date: { ...typography.caption, fontWeight: '700' as const, color: 'rgba(255,255,255,0.85)' },
   padWrap: { alignItems: 'center' as const, marginTop: 2 },
-  title: { fontSize: 19, lineHeight: 24, fontWeight: '800' as const, color: WHITE, textAlign: 'center' as const, marginTop: 4 },
-  bigClock: { fontSize: 30, lineHeight: 36, fontWeight: '900' as const, color: WHITE, letterSpacing: 0.5, textAlign: 'center' as const, marginTop: 2 },
+  title: { fontSize: 16, lineHeight: 21, fontWeight: '800' as const, color: WHITE, textAlign: 'center' as const, marginTop: 4 },
+  bigClock: { fontSize: 26, lineHeight: 32, fontWeight: '900' as const, color: WHITE, letterSpacing: 0.5, textAlign: 'center' as const, marginTop: 2 },
   padHint: { ...typography.caption, fontSize: 12, color: 'rgba(255,255,255,0.82)', textAlign: 'center' as const, marginTop: 2 },
   link: {
     flexDirection: 'row' as const,
@@ -80,7 +80,7 @@ const factory = (t: CrmTheme) => ({
     paddingHorizontal: spacing.sm,
     borderRadius: radii.md,
     backgroundColor: 'rgba(255,255,255,0.14)',
-    minHeight: 36,
+    minHeight: 34,
   },
   linkText: { ...typography.caption, fontWeight: '700' as const, color: WHITE, flex: 1 },
   pressed: { opacity: 0.85 },
@@ -392,7 +392,7 @@ export function ShiftCard({
     return () => loop.stop();
   }, [active, isFocused, pulse]);
 
-  if (!loaded || holdSkeleton) return <BlockSkeleton height={showMyDayLink ? 300 : 250} radius={24} />;
+  if (!loaded || holdSkeleton) return <BlockSkeleton height={showMyDayLink ? 252 : 204} radius={24} />;
 
   // started_at is the server's wall-clock time, read as local time on the phone.
   const elapsed = shift ? Math.max(0, now - new Date(shift.startedAt.replace(' ', 'T')).getTime()) : 0;

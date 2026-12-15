@@ -89,7 +89,8 @@ const factory = (t: CrmTheme) => ({
   tileLabel: { ...typography.caption, color: t.textMuted },
   tileBar: { position: 'absolute' as const, left: '22%' as const, right: '22%' as const, bottom: 0, height: 4, borderTopLeftRadius: 4, borderTopRightRadius: 4 },
   body: { paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: 110 },
-  quickRow: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm },
+  // Rows fill from the left (3 tiles of 31.5% + two 2.75% gaps), so a short last row lines up under the columns.
+  quickRow: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, columnGap: '2.75%' as const, rowGap: spacing.sm },
   quick: {
     alignItems: 'center' as const,
     gap: spacing.xs,
@@ -167,12 +168,12 @@ const factory = (t: CrmTheme) => ({
   ovDate: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radii.pill, backgroundColor: 'rgba(255,255,255,0.12)' },
   ovDateText: { fontSize: 10.5, fontWeight: '700' as const, color: '#CFE0FF' },
   ovStats: { flexDirection: 'row' as const, marginTop: 16 },
-  ovStat: { flex: 1, paddingLeft: 7 },
+  ovStat: { flex: 1, minWidth: 0, paddingLeft: 7, paddingRight: 4 },
   ovStatLine: { borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.14)' },
   ovStatTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5 },
   ovStatIcon: { width: 22, height: 22, borderRadius: 11, alignItems: 'center' as const, justifyContent: 'center' as const },
   ovBang: { fontSize: 12, fontWeight: '900' as const, color: '#FFFFFF', lineHeight: 14 },
-  ovStatValue: { fontSize: 25, lineHeight: 30, fontWeight: '900' as const, color: '#FFFFFF' },
+  ovStatValue: { flexShrink: 1, fontSize: 25, lineHeight: 30, fontWeight: '900' as const, color: '#FFFFFF' },
   ovStatLabel: { fontSize: 12, fontWeight: '600' as const, color: '#C7D6F5', marginTop: 2 },
   // The overdue strip
   alert: {
@@ -511,7 +512,7 @@ export function BandBackground() {
 }
 
 /** A number that counts up from 0 when it first appears (and when it changes). */
-function CountUp({ value, style, suffix = '' }: { value: number; style: object; suffix?: string }) {
+function CountUp({ value, style, suffix = '', fit = false }: { value: number; style: object; suffix?: string; fit?: boolean }) {
   const anim = useRef(new Animated.Value(0)).current;
   const [shown, setShown] = useState(0);
   useEffect(() => {
@@ -520,7 +521,8 @@ function CountUp({ value, style, suffix = '' }: { value: number; style: object; 
     return () => anim.removeListener(id);
   }, [anim, value]);
   return (
-    <Text style={style}>
+    // fit: a long number shrinks to its space instead of running into its neighbour.
+    <Text style={style} numberOfLines={fit ? 1 : undefined} adjustsFontSizeToFit={fit} minimumFontScale={0.5}>
       {shown}
       {suffix}
     </Text>
@@ -793,7 +795,7 @@ export function TaskHomeScreen() {
                         <PopIn delay={250 + i * 140} pulse={st.key === 'overdue' && st.value > 0}>
                           <View style={[styles.ovStatIcon, { backgroundColor: st.color }]}>{st.icon}</View>
                         </PopIn>
-                        <CountUp value={st.value} style={styles.ovStatValue} />
+                        <CountUp value={st.value} style={styles.ovStatValue} fit />
                       </View>
                       <Text style={styles.ovStatLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                         {st.label}
