@@ -18,6 +18,7 @@ const express = require("express");
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime, label } = require("../utils/reportExcel");
+const { reportPeriod } = require("../utils/reportPeriod");
 
 const router = express.Router();
 // Admin only (the admin assistant sees just the Technician and Supervisor reports).
@@ -26,15 +27,8 @@ const EXEC_ROLE = "Sales Executive";
 const MINE_ROLES = ["Sales Executive", "sales"]; // see their own report in Lead Management > My report
 const CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
 
-const pad = (n) => String(n).padStart(2, "0");
-const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const todayIst = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-function monthRange(month) {
-  const [y, m] = month.split("-").map(Number);
-  const next = m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
-  return { start: `${month}-01`, next };
-}
 const num = (v) => Number(v || 0);
 const round2 = (v) => Math.round(num(v) * 100) / 100;
 
@@ -89,8 +83,8 @@ router.get("/sales", auth, async (req, res) => {
   try {
     const scope = await access(req, res);
     if (!scope) return;
-    const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
-    const { start, next } = monthRange(month);
+    const period = reportPeriod(req.query);
+    const { start, next, month } = period;
     const today = todayIst();
 
     const people = scope.mine ? [] : await executivesFor(scope.branchId);
@@ -133,7 +127,11 @@ router.get("/sales", auth, async (req, res) => {
          FROM work_tasks
         WHERE source_module = 'LEAD' AND task_type = 'LEAD_FOLLOW_UP' AND due_date >= ? AND due_date < ? AND assigned_to IN (?)
         GROUP BY assigned_to`, [today, start, next, ids]);
-    const [targetRows] = await pool.query("SELECT user_id, target_amount FROM crm_sales_targets WHERE month = ? AND user_id IN (?)", [month, ids]);
+    // Targets are set per month: a date range counts the targets of every month it touches.
+    const [targetRows] = await pool.query(
+      "SELECT user_id, SUM(target_amount) AS target_amount FROM crm_sales_targets WHERE month IN (?) AND user_id IN (?) GROUP BY user_id",
+      [period.months, ids]
+    );
     const targetOf = new Map(targetRows.map((t) => [Number(t.user_id), num(t.target_amount)]));
 
     // Open pipeline today (not limited to the month): leads they own by stage.
@@ -266,6 +264,10 @@ router.get("/sales", auth, async (req, res) => {
     const clean = (s) => String(s || "").trim();
     const payload = {
       month,
+      from: period.from,
+      to: period.to,
+      period: period.label,
+      file_label: period.fileLabel,
       as_of: today,
       person,
       people,
@@ -278,7 +280,7 @@ router.get("/sales", auth, async (req, res) => {
       conversions: wonList.map((w) => ({ ...w, value: round2(w.value), lead_name: clean(w.lead_name) })),
       lost: lostList.map((x) => ({ ...x, lead_name: clean(x.lead_name) })),
     };
-    if (req.query.format === "xlsx") return sendSalesExcel(res, payload, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendSalesExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Sales report error:", err);
@@ -289,12 +291,12 @@ router.get("/sales", auth, async (req, res) => {
 function sendSalesExcel(res, d, only = null) {
   const s = d.summary;
   const who = d.person ? ` - ${d.person.name.replace(/[\\/:*?"<>|]/g, "")}` : "";
-  return sendReportWorkbook(res, `Sales Executive report ${d.month}${who}.xlsx`, [
+  return sendReportWorkbook(res, `Sales Executive report ${d.file_label}${who}.xlsx`, [
     {
       name: "Summary",
       columns: [{ header: "Figure", key: "k", width: 30 }, { header: "Value", key: "v", width: 18 }],
       rows: [
-        { k: "Month", v: d.month },
+        { k: "Period", v: d.period },
         { k: "Sales executive", v: d.person ? d.person.name : "All sales executives" },
         { k: "Leads generated", v: s.leads_generated },
         { k: "Genuine leads", v: s.genuine },
@@ -310,10 +312,10 @@ function sendSalesExcel(res, d, only = null) {
         { k: "Achievement %", v: s.achievement ?? "" },
         { k: "Open leads today", v: s.open_leads },
         { k: "Quotations sent whose lead was won", v: `${s.quotes_won} of ${s.quotations}${s.win_rate === null ? "" : ` (${s.win_rate}%)`}` },
-        { k: "This month's leads - marked genuine", v: `${d.funnel.genuine} of ${d.funnel.leads}` },
-        { k: "This month's leads - had a meeting", v: `${d.funnel.met} of ${d.funnel.leads}` },
-        { k: "This month's leads - got a quotation", v: `${d.funnel.quoted} of ${d.funnel.leads}` },
-        { k: "This month's leads - won", v: `${d.funnel.won} of ${d.funnel.leads}` },
+        { k: "Leads created in the period - marked genuine", v: `${d.funnel.genuine} of ${d.funnel.leads}` },
+        { k: "Leads created in the period - had a meeting", v: `${d.funnel.met} of ${d.funnel.leads}` },
+        { k: "Leads created in the period - got a quotation", v: `${d.funnel.quoted} of ${d.funnel.leads}` },
+        { k: "Leads created in the period - won", v: `${d.funnel.won} of ${d.funnel.leads}` },
       ],
     },
     {

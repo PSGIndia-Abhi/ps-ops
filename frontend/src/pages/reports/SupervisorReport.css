@@ -134,7 +134,7 @@
 
 /* ---------- list tabs: page-level tweaks (only inside the Supervisor report) ---------- */
 /* The tabs get their own full-width line, wrapping instead of being cut off. */
-.sv-page .rp-toolbar .rp-tabs { order: 10; flex: 1 1 100%; display: flex; flex-wrap: wrap; overflow: visible; }
+.sv-page .rp-toolbar .rp-tabs:not(.tk-seg) { order: 10; flex: 1 1 100%; display: flex; flex-wrap: wrap; overflow: visible; }
 /* Compact empty boxes: one line with an icon. */
 .sv-page .rp-empty { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px; font-size: 13.5px; }
 .sv-page .rp-empty::before { content: "✓"; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #ecfdf3; color: #16a34a; font-weight: 800; font-size: 13px; flex: none; }

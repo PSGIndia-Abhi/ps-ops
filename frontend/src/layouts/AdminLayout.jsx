@@ -20,6 +20,7 @@ import {
   HiOutlineIdentification,
   HiOutlineInboxArrowDown,
   HiOutlineMap,
+  HiOutlinePresentationChartLine,
   HiOutlineRectangleGroup,
   HiOutlineShieldCheck,
   HiOutlineSquare3Stack3D,
@@ -215,6 +216,13 @@ export default function AdminLayout() {
         {!isMobile && (
           <aside className="sidebar">
             <nav className="nav nav-iconed">
+              {/* Company Overview: full-screen, admin only */}
+              {isAdmin && (
+                <button className="nav-btn" onClick={() => navigate("/company-dashboard")}>
+                  <span className="nav-ico"><HiOutlinePresentationChartLine aria-hidden="true" /></span>Overview
+                </button>
+              )}
+
               {/* Dashboard = the analysis overview (not shown to the admin assistant). */}
               {!isAssistant && (
                 <button
@@ -251,11 +259,11 @@ export default function AdminLayout() {
 
               {/* Reports > Technicians: admin and admin assistant (own branch) */}
               {(isAdmin || isAssistant) && (
-                <button  
-                  className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}  
-                  onClick={() => navigate("/admin/reports")}  
-                >  
-                  <span className="nav-ico"><HiOutlineDocumentChartBar aria-hidden="true" /></span>Reports  
+                <button  
+                  className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}  
+                  onClick={() => navigate("/admin/reports")}  
+                >  
+                  <span className="nav-ico"><HiOutlineDocumentChartBar aria-hidden="true" /></span>Reports  
                 </button>
               )}
 
@@ -430,6 +438,16 @@ export default function AdminLayout() {
 
       {isMobile && mobilePanel === "menu" && (
         <div className="mobile-panel mobile-panel-menu">
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/company-dashboard");
+              }}
+            >
+              Overview
+            </button>
+          )}
           {!isAssistant && (
             <button
               onClick={() => {

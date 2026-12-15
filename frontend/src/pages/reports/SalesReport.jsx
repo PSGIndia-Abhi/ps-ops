@@ -1,18 +1,20 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  FiArrowLeft, FiAward, FiCalendar, FiCheckCircle, FiFileText, FiMapPin, FiSearch, FiTrendingUp, FiUsers, FiX,
+  FiArrowLeft, FiAward, FiCheckCircle, FiDroplet, FiFileText, FiMapPin, FiSearch, FiTrendingUp, FiUsers, FiX,
 } from "react-icons/fi";
-import { ExportButton, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { ExportButton, FilterBar, FilterSelect, PeriodPicker, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import PetrolExpenses, { PetrolDownload, PetrolRate } from "./PetrolExpenses";
+import { usePetrol } from "./usePetrol";
 import SalesDashboard from "./SalesDashboard";
-import { monthLabel, showDate, showDateTime, thisMonth, useMonthReport } from "./reportUtils";
+import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
 import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Sales Executive (/admin/reports/sales-executives).
 // Dashboard + tabs: By executive, Meetings, Quotations, Conversions, Lost. Person picker (all /
 // one executive), filters, Excel download. Numbers follow the CRM's Sales Performance report.
-// API: GET /api/reports/sales?month=YYYY-MM[&user_id=][&format=xlsx]
+// API: GET /api/reports/sales?from=YYYY-MM-DD&to=YYYY-MM-DD[&user_id=][&format=xlsx]
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const money = (n) => (n === null || n === undefined ? "—" : inr.format(n));
 const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
@@ -23,13 +25,14 @@ const MEETING_TYPE = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office meeting
 // mine: the Sales Executive's own report (Lead Management > My report) - the server limits it to them.
 export default function SalesReport({ mine = false }) {
   const navigate = useNavigate();
-  const [month, setMonth] = useState(thisMonth());
+  const period = usePeriod();
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const [person, setPerson] = useState(null);
-  const { data, loading, error, startLoading } = useMonthReport("/api/reports/sales", month, person);
+  const { data, loading, error, startLoading } = usePeriodReport("/api/reports/sales", period, person);
   const personName = data?.person?.name;
   const single = Boolean(person) || mine;
+  const petrol = usePetrol({ period, userId: person, personName: personName || "", enabled: tab === "petrol" && !mine });
 
   const NO_F = { executive: "", status: "", type: "", contract: "" };
   const [f, setF] = useState(NO_F);
@@ -77,18 +80,14 @@ export default function SalesReport({ mine = false }) {
           )}
           <h2>{mine ? "My report" : personName ? `Sales Executive report · ${personName}` : "Sales Executive report"}</h2>
           <p className="rh-sub">
-            {monthLabel(month)} · {personName ? `${personName}'s leads, meetings, quotations and conversions` : "All sales executives: leads, meetings, quotations, conversions and targets"}
+            {period.label} · {personName ? `${personName}'s leads, meetings, quotations and conversions` : "All sales executives: leads, meetings, quotations, conversions and targets"}
           </p>
         </div>
-        <ExportButton path="/api/reports/sales" month={month} userId={person} sheet={{ executives: "By executive", meetings: "Meetings", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name={mine ? "My sales report" : "Sales Executive report"} />
+        {tab === "petrol" ? <PetrolDownload petrol={petrol} /> : <ExportButton path="/api/reports/sales" period={period} userId={person} sheet={{ executives: "By executive", meetings: "Meetings", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name={mine ? "My sales report" : "Sales Executive report"} />}
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          <FiCalendar aria-hidden="true" />
-          <input type="month" value={month} max={thisMonth()} aria-label="Month"
-            onChange={(e) => { if (!e.target.value) return; startLoading(); setMonth(e.target.value); }} />
-        </label>
+        <PeriodPicker period={period} />
         {!mine && (
           <PersonPicker people={data?.people || []} value={person} allLabel="All sales executives"
             onChange={(id) => { startLoading(); setPerson(id); setF(NO_F); if (id && tab === "executives") setTab("dashboard"); }} />
@@ -100,7 +99,14 @@ export default function SalesReport({ mine = false }) {
             </button>
           ))}
         </div>
-        {tab !== "dashboard" && (
+        {/* Petrol expenses: apart from the tabs, from Field Tracking (managers / admin only). */}
+        {!mine && (
+          <button type="button" className={`rp-petrol-btn${tab === "petrol" ? " on" : ""}`} aria-pressed={tab === "petrol"} onClick={() => setTab("petrol")}>
+            <FiDroplet aria-hidden="true" /> Petrol expenses
+          </button>
+        )}
+        {tab === "petrol" && !mine && <PetrolRate petrol={petrol} />}
+        {!["dashboard", "petrol"].includes(tab) && (
           <label className="rp-search">
             <FiSearch aria-hidden="true" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search lead, customer, executive…" aria-label="Search" />
@@ -113,6 +119,8 @@ export default function SalesReport({ mine = false }) {
 
       {loading && !data ? (
         <BrandLoader label="Loading report" />
+      ) : tab === "petrol" ? (
+        <PetrolExpenses petrol={petrol} />
       ) : data && tab === "dashboard" ? (
         <SalesDashboard data={data} single={single} onOpenTab={(t) => { setSearch(""); setF(NO_F); setTab(t); }} />
       ) : data ? (
@@ -124,7 +132,7 @@ export default function SalesReport({ mine = false }) {
             <StatTile tone="green" icon={FiAward} label="Converted" value={s.converted} note={`${money(s.converted_value)} won · ${s.win_rate === null ? "no quotes" : `${s.win_rate}% of quotes won`}`} />
             <StatTile tone="teal" icon={FiCheckCircle} label="Target achieved" value={s.achievement === null ? "—" : `${s.achievement}%`}
               share={s.achievement} note={s.target ? `of ${money(s.target)}` : "no target set"} />
-            <StatTile tone="rose" icon={FiTrendingUp} label="Open leads" value={s.open_leads} note={`${s.lost} lost this month`} />
+            <StatTile tone="rose" icon={FiTrendingUp} label="Open leads" value={s.open_leads} note={`${s.lost} lost in this period`} />
           </div>
 
           {listOf && (
@@ -165,7 +173,7 @@ export default function SalesReport({ mine = false }) {
           )}
           {tab === "meetings" && (
             <Table
-              empty="No meetings this month"
+              empty="No meetings in this period"
               head={["Scheduled", "Lead", "Sales executive", "Type", "Status", "Checked in", "Outcome"]}
               rows={meetings.map((m) => [
                 showDateTime(m.scheduled_at),
@@ -180,7 +188,7 @@ export default function SalesReport({ mine = false }) {
           )}
           {tab === "quotations" && (
             <Table
-              empty="No quotations sent this month"
+              empty="No quotations sent in this period"
               head={["Quotation", "Sent", "Lead", "Sales executive", "Amount", "Lead stage"]}
               num={[4]}
               rows={quotes.map((x) => [
@@ -195,7 +203,7 @@ export default function SalesReport({ mine = false }) {
           )}
           {tab === "conversions" && (
             <Table
-              empty="No leads converted this month"
+              empty="No leads converted in this period"
               head={["Converted", "Lead", "Sales executive", "Service", "Contract", "Value"]}
               num={[5]}
               rows={won.map((w) => [
@@ -210,7 +218,7 @@ export default function SalesReport({ mine = false }) {
           )}
           {tab === "lost" && (
             <Table
-              empty="No leads lost this month"
+              empty="No leads lost in this period"
               head={["Lost on", "Lead", "Sales executive", "Competitor", "Note"]}
               rows={lost.map((x) => [
                 showDate(x.lost_at),

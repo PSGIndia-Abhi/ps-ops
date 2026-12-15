@@ -5,6 +5,7 @@
 //   "Full report" sheet with every section one after another, then one sheet per section.
 // A "YYYY-MM" in the file name is written as the month's name: "... - November 2026.xlsx".
 const ExcelJS = require("exceljs");
+const { sendReportPdf } = require("./reportPdf");
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const BLUE = "FF1E40AF";
@@ -56,6 +57,8 @@ async function sendReportWorkbook(res, filename, sheets, only = null) {
     sheets = pick;
     filename = filename.replace(/\.xlsx$/i, ` - ${pick[0].name}.xlsx`);
   }
+  // ?format=pdf on the report URL: the same sections as a PDF instead of a workbook.
+  if (res.req?.query?.format === "pdf") return sendReportPdf(res, filename.replace(/\.xlsx$/i, ".pdf"), sheets);
   const wb = new ExcelJS.Workbook();
   wb.creator = "BestServe";
   wb.created = new Date();

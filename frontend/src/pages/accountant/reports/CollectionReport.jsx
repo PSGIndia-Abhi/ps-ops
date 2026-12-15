@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { FiAlertTriangle, FiArrowLeft, FiBarChart2, FiDownload, FiTarget } from "react-icons/fi";
-import DateInput from "../../../components/accountant/DateInput";
+import { FiAlertTriangle, FiArrowLeft, FiTarget } from "react-icons/fi";
 import { DataError, EmptyRow, Skeleton } from "../ui";
 import { money } from "../format";
 import { showDate, todayYmd, useAccountantData } from "../data";
 import { BUSINESSES, useBusiness } from "../business";
 import {
-  PRESETS, addMonths, buildCollectionReport, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
+  addMonths, buildCollectionReport, downloadReportPdf, downloadReportXlsx, fetchCollectionDetails, fetchExecutives, fetchMonthEnd, fetchTargets,
   monthEndFor, monthEndTrend, monthEndWindow,
-  longDate, modeLabel, monthOf, presetRange, short,
+  longDate, modeLabel, monthOf, short,
 } from "./reportData";
+import { DownloadButtons, PeriodPicker } from "../../reports/reportParts";
+import { usePeriod } from "../../reports/reportUtils";
+import "../../reports/ReportsHub.css";
 import "./reports.css";
 
 // Rows each list shows on the report; "View all" opens the full page.
@@ -42,10 +44,9 @@ export default function CollectionReport({ admin = false }) {
   const toggleAll = (key) => setShowAll((s) => ({ ...s, [key]: !s[key] }));
   const rowsOf = (key, list, preview = PREVIEW) => (showAll[key] ? list : list.slice(0, preview));
 
-  const [preset, setPreset] = useState("month");
-  const [range, setRange] = useState(() => presetRange("month"));
+  const period = usePeriod(); // Month | Date range, the same filter as every other report
   const [executiveId, setExecutiveId] = useState("");
-  const { from, to } = range;
+  const { from, to } = period;
   const validRange = Boolean(from && to && from <= to);
 
   // Extras from /api/reports: which invoices the payments paid, invoices added, uploads (per date range).
@@ -116,53 +117,36 @@ export default function CollectionReport({ admin = false }) {
   const businessLabel = BUSINESSES.find((b) => b.key === business)?.label || business;
   const executiveLabel = executiveId ? executives.find((e) => String(e.id) === executiveId)?.name || "—" : "All executives";
 
-  function choosePreset(key) {
-    setPreset(key);
-    setRange(presetRange(key));
-  }
-  const setDate = (key) => (v) => {
-    setPreset("custom");
-    setRange((cur) => ({ ...cur, [key]: v }));
-  };
-
   const chip = STATUS_CHIP[r?.status || "NONE"];
   const gaugePct = r?.achievement == null ? 0 : Math.min(1, r.achievement);
 
   return (
     <div className="ac-page ac-cr">
-      <div className="ac-head">
+      <div className="rh-head rp-head ac-cr-head">
         <div>
           {admin && (
-            <button type="button" className="ac-link ac-cr-back" onClick={() => navigate("/admin/reports")}>
+            <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
               <FiArrowLeft aria-hidden="true" /> All reports
             </button>
           )}
-          <h2 className="ac-title ac-title-icon"><FiBarChart2 /> Collection Report</h2>
-          <p className="ac-sub">
+          <h2>Collection Report</h2>
+          <p className="rh-sub">
             {businessLabel} · {executiveLabel} · {validRange ? `${longDate(from)} – ${longDate(to)}` : "choose the dates"}
           </p>
         </div>
-        <div className="ac-actions">
-          <button type="button" className="ac-btn" disabled={!r || busy} onClick={() => downloadReportXlsx(r, { businessLabel, executiveLabel })}>
-            <FiDownload /> Export Excel
-          </button>
-          <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate(targetsPath)}>
-            <FiTarget /> Set Targets
+        <div className="ac-cr-actions">
+          <DownloadButtons disabled={!r || busy}
+            onDownload={(format) => (format === "pdf" ? downloadReportPdf(r, { businessLabel, executiveLabel }) : downloadReportXlsx(r, { businessLabel, executiveLabel }))} />
+          <button type="button" className="ac-cr-targets" onClick={() => navigate(targetsPath)}>
+            <FiTarget aria-hidden="true" /> Set Targets
           </button>
         </div>
       </div>
 
       <div className="ac-card ac-cr-filters">
-        <div className="ac-cr-chips">
-          {PRESETS.map((p) => (
-            <button key={p.key} type="button" className={`ac-cr-chip${preset === p.key ? " on" : ""}`} onClick={() => choosePreset(p.key)}>{p.label}</button>
-          ))}
-          <span className={`ac-cr-chip static${preset === "custom" ? " on" : ""}`}>Custom</span>
-        </div>
         <div className="ac-cr-fields">
+          <PeriodPicker period={period} />
           {admin && <BusinessSwitch value={business} onChange={setBusiness} />}
-          <div className="ac-date-field"><span>From</span><DateInput value={from} onChange={setDate("from")} ariaLabel="From date" /></div>
-          <div className="ac-date-field"><span>To</span><DateInput value={to} onChange={setDate("to")} ariaLabel="To date" /></div>
           <select className="ac-select" value={executiveId} onChange={(e) => setExecutiveId(e.target.value)} aria-label="Collection executive">
             <option value="">All executives</option>
             {executives.map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}

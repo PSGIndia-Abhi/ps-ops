@@ -119,6 +119,7 @@ app.use("/api/attachments", attachmentsRouter);
 app.use("/api/auth", authroutes);
 app.use("/api/teams", teamRoutes);
 app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/company-dashboard", require("./src/routes/company-dashboard.routes"));
 app.use(express.json());
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/visits", visitRoutes);
@@ -129,6 +130,7 @@ app.use("/api/reports", require("./src/routes/sales-reports.routes"));
 app.use("/api/reports", require("./src/routes/accounts-reports.routes"));
 app.use("/api/reports", require("./src/routes/brigade-reports.routes")); // Reports > Brigade (admin)
 app.use("/api/reports", require("./src/routes/supervisor-reports.routes")); // Reports > Supervisor (admin, MD)
+app.use("/api/reports", require("./src/routes/report-pdf.routes")); // POST /api/reports/pdf (tables built in the page -> PDF)
 app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/notifications", notificationsRoutes);

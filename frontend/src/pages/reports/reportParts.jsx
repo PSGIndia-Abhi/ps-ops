@@ -1,33 +1,81 @@
 // Shared pieces for the report pages (Service Coordinator, Feedback, …).
 import { useEffect, useRef, useState } from "react";
-import { FiCheck, FiChevronDown, FiDownload, FiFilter, FiSearch, FiUsers, FiX } from "react-icons/fi";
-import { downloadReport, monthLabel } from "./reportUtils";
+import { FiCalendar, FiCheck, FiChevronDown, FiDownload, FiFileText, FiFilter, FiGrid, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { downloadReport, thisMonth, todayYmd } from "./reportUtils";
 
 /**
- * Excel download for a month's report; shows its own error under the button.
- * sheet: download only that tab's sheet ("Download SOS"); none = the full report with every sheet.
+ * The period filter every report shares: Month | Date range, then a month box or From / To dates.
+ * period: the object from usePeriod() (reportUtils).
  */
-export function ExportButton({ path, month, name, userId = null, sheet = null }) {
-  const [busy, setBusy] = useState(false);
+export function PeriodPicker({ period }) {
+  const today = todayYmd();
+  return (
+    <>
+      <div className="rp-tabs tk-seg" role="tablist" aria-label="Period">
+        <button type="button" role="tab" aria-selected={period.mode === "month"} className={period.mode === "month" ? "on" : ""} onClick={() => period.setMode("month")}>Month</button>
+        <button type="button" role="tab" aria-selected={period.mode === "range"} className={period.mode === "range" ? "on" : ""} onClick={() => period.setMode("range")}>Date range</button>
+      </div>
+      {period.mode === "month" ? (
+        <label className="rp-month">
+          <FiCalendar aria-hidden="true" />
+          <input type="month" value={period.month} max={thisMonth()} aria-label="Month" onChange={(e) => e.target.value && period.setMonth(e.target.value)} />
+        </label>
+      ) : (
+        <>
+          <label className="rp-month"><span>From</span>
+            <input type="date" value={period.rangeFrom} max={period.rangeTo} aria-label="From" onChange={(e) => e.target.value && period.setFrom(e.target.value)} />
+          </label>
+          <label className="rp-month"><span>To</span>
+            <input type="date" value={period.rangeTo} min={period.rangeFrom} max={today} aria-label="To" onChange={(e) => e.target.value && period.setTo(e.target.value)} />
+          </label>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * The report download: a caption ("Full report" / the tab's name) and an Excel and a PDF button.
+ * onDownload(format) - "xlsx" or "pdf" - returns a promise; its error shows under the buttons.
+ */
+export function DownloadButtons({ label = "Full report", onDownload, disabled = false }) {
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  async function run() {
-    setBusy(true);
+  async function run(format) {
+    setBusy(format);
     setError("");
     try {
-      await downloadReport(path, month, `${name} - ${monthLabel(month)}${sheet ? ` - ${sheet}` : ""}.xlsx`, userId, sheet);
+      await onDownload(format);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Could not download the report");
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
   return (
     <span className="rp-export">
-      <button type="button" className="rp-export-btn" onClick={run} disabled={busy}>
-        <FiDownload aria-hidden="true" /> {busy ? "Preparing…" : sheet ? `Download ${sheet}` : "Download full report"}
-      </button>
+      <span className="rp-dl" role="group" aria-label={`Download ${label}`}>
+        <span className="rp-dl-label"><FiDownload aria-hidden="true" /> {label}</span>
+        <button type="button" className="rp-dl-btn xlsx" onClick={() => run("xlsx")} disabled={disabled || Boolean(busy)} title={`Download ${label} as Excel`}>
+          <FiGrid aria-hidden="true" /> {busy === "xlsx" ? "Preparing…" : "Excel"}
+        </button>
+        <button type="button" className="rp-dl-btn pdf" onClick={() => run("pdf")} disabled={disabled || Boolean(busy)} title={`Download ${label} as PDF`}>
+          <FiFileText aria-hidden="true" /> {busy === "pdf" ? "Preparing…" : "PDF"}
+        </button>
+      </span>
       {error && <small role="alert">{error}</small>}
     </span>
+  );
+}
+
+/**
+ * Excel / PDF download for a period's report (period: from usePeriod()).
+ * sheet: download only that tab's sheet; none = the full report with every sheet.
+ */
+export function ExportButton({ path, period, name, userId = null, sheet = null }) {
+  return (
+    <DownloadButtons label={sheet || "Full report"}
+      onDownload={(format) => downloadReport(path, period, `${name} - ${period.label}${sheet ? ` - ${sheet}` : ""}.${format}`, userId, sheet, format)} />
   );
 }
 

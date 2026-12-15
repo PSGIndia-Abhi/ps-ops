@@ -11,6 +11,7 @@
 import { getJson, send, nameKey, todayYmd } from "../data";
 import { buildXlsx } from "../../taskpro/xlsx";
 import { apiFetch } from "../../../api";
+import { downloadTablesPdf } from "../../reports/reportUtils";
 
 // ---------------------------------------------------------------------------
 // API
@@ -558,7 +559,8 @@ export function short(n) {
 const MODE_LABEL = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", NEFT: "NEFT", CHEQUE: "Cheque", CARD: "Card", OTHER: "Other" };
 export const modeLabel = (m) => MODE_LABEL[m] || m || "";
 
-export function downloadReportXlsx(r, { businessLabel, executiveLabel }) {
+// The Collection Report's tables - the same ones go to the Excel file and the PDF.
+function collectionSheets(r, { businessLabel, executiveLabel }) {
   const m = (v) => ({ money: Math.round((Number(v) || 0) * 100) / 100 });
   const d = (v) => (v ? { dmy: v } : "");
   const sheets = [
@@ -612,6 +614,40 @@ export function downloadReportXlsx(r, { businessLabel, executiveLabel }) {
       ],
     },
   ];
+  return sheets;
+}
+
+function logExport(r, fileName, format, { businessLabel, executiveLabel }) {
+  apiFetch("/api/audit-logs/export-event", {
+    method: "POST",
+    body: JSON.stringify({ report: "Collection Report", file_name: fileName, rows: r.paymentRows.length, format, filters: { from: r.from, to: r.to, executive: executiveLabel, business: businessLabel } }),
+  }).catch(() => {});
+}
+
+// A cell as text for the PDF: { money } -> ₹1,23,456.00, { dmy } -> 01 Dec 2026, { pct } -> 45%.
+const pdfCell = (v) => {
+  if (v === null || v === undefined) return "";
+  if (typeof v !== "object") return v;
+  if ("money" in v) return `₹${Number(v.money).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if ("dmy" in v) return longDate(v.dmy);
+  if ("pct" in v) return `${Math.round(Number(v.pct) * 100)}%`;
+  return "";
+};
+
+/** The Collection Report as a PDF: the Excel tables, laid out by the server (POST /api/reports/pdf). */
+export async function downloadReportPdf(r, labels) {
+  const fileName = `Collection Report ${r.from} to ${r.to}.pdf`;
+  const sheets = collectionSheets(r, labels).map((sh) => ({
+    name: sh.name,
+    columns: sh.columns.map((c) => ({ header: c.label, width: c.width })),
+    rows: sh.rows.map((row) => row.map(pdfCell)),
+  }));
+  await downloadTablesPdf(fileName, sheets);
+  logExport(r, fileName, "PDF", labels);
+}
+
+export function downloadReportXlsx(r, labels) {
+  const sheets = collectionSheets(r, labels);
   const fileName = `Collection Report ${r.from} to ${r.to}.xlsx`;
   const href = URL.createObjectURL(buildXlsx(sheets));
   const link = document.createElement("a");
@@ -619,10 +655,7 @@ export function downloadReportXlsx(r, { businessLabel, executiveLabel }) {
   link.download = fileName;
   link.click();
   URL.revokeObjectURL(href);
-  apiFetch("/api/audit-logs/export-event", {
-    method: "POST",
-    body: JSON.stringify({ report: "Collection Report", file_name: fileName, rows: r.paymentRows.length, format: "XLSX", filters: { from: r.from, to: r.to, executive: executiveLabel, business: businessLabel } }),
-  }).catch(() => {});
+  logExport(r, fileName, "XLSX", labels);
 }
 
 // ---------------------------------------------------------------------------
