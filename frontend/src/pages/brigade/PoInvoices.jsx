@@ -147,7 +147,11 @@ export default function PoInvoices({ poNumber, selected, blockedReason, readOnly
                 <td className="num">{formatInr(inv.cgst + inv.sgst)}</td>
                 <td className="num"><strong>{formatInr(inv.total)}</strong></td>
                 <td className="num">
-                  <button type="button" className="bg-link-btn" onClick={() => download(inv)}>Download PDF</button>
+                  {inv.imported ? (
+                    <span className="binv-chip" title="Brought in from the invoice report - there is no PDF in BestServe">Invoice generated</span>
+                  ) : (
+                    <button type="button" className="bg-link-btn" onClick={() => download(inv)}>Download PDF</button>
+                  )}
                 </td>
               </tr>
             ))}

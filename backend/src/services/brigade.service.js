@@ -11,8 +11,8 @@
 const BRIGADE_ROLE = "brigade_executive";
 const BRIGADE_GROUP_NAME = "Brigade Group";
 
-// One capital letter, a hyphen, then exactly 4 digits: L-0123
-const FLAT_NUMBER_PATTERN = /^[A-Z]-\d{4}$/;
+// One capital letter, a hyphen, then 4 digits (L-0123) or 3 digits and a capital letter (L-012P)
+const FLAT_NUMBER_PATTERN = /^[A-Z]-(\d{4}|\d{3}[A-Z])$/;
 
 // Same Deep Cleaning list as the web booking form (CreateBookingModal).
 const BRIGADE_SUB_SERVICES = [
