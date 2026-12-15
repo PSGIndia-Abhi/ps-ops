@@ -12,15 +12,15 @@ import { CheckIcon } from '../crm/ui/crmIcons';
  */
 
 const HOLD_MS = 900;
-const SIZE = 164; // the whole control, tick ring included
+const SIZE = 124; // the whole control, tick ring included
 const C = SIZE / 2;
 const TICKS = 60;
-const RING_R = C - 13; // the hold-progress ring, just inside the ticks
-const RING_STROKE = 5;
+const RING_R = C - 10; // the hold-progress ring, just inside the ticks
+const RING_STROKE = 4;
 const RING_LEN = 2 * Math.PI * RING_R;
-const PAD = 116; // the glass pad
-const CORE = 94; // the white disc with the print
-const PRINT = 54;
+const PAD = 88; // the glass pad
+const CORE = 70; // the white disc with the print
+const PRINT = 40;
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
