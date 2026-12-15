@@ -75,7 +75,7 @@ const factory = (t: CrmTheme) => ({
 type Filter = { key: string; label: string };
 const ACTIVE_FILTERS: Filter[] = [
   { key: 'ACTIVE', label: 'All live' },
-  { key: 'WITH_PA', label: 'With PA' },
+  { key: 'WITH_PA', label: 'Received' },
   { key: 'PREPARING', label: 'Preparing' },
   { key: 'SUBMITTED', label: 'Submitted' },
   { key: 'IN_REVIEW', label: 'In Review' },
@@ -138,8 +138,8 @@ function TenderListBase({ closed }: { closed: boolean }) {
   const { access } = useTenderAccess();
   // The tender person also has drafts (only they see them).
   const baseFilters = closed ? CLOSED_FILTERS : access?.canCreate ? [...ACTIVE_FILTERS.slice(0, 1), { key: 'DRAFT', label: 'Drafts' }, ...ACTIVE_FILTERS.slice(1)] : ACTIVE_FILTERS;
-  // "With PA" in the PA's own words ("New"); "Sent to PA" for everyone else.
-  const filters = baseFilters.map((f) => (f.key === 'WITH_PA' ? { ...f, label: stageLabel('WITH_PA', !!access?.canManage) } : f));
+  // "New" for the PA, "Received" for the MD, "Sent to PA" for the tender person.
+  const filters = baseFilters.map((f) => (f.key === 'WITH_PA' ? { ...f, label: stageLabel('WITH_PA', !!access?.canManage, !!access?.canViewAll) } : f));
   const [stage, setStage] = useState(filters[0].key);
   const [q, setQ] = useState('');
   const [items, setItems] = useState<Tender[] | null>(null);

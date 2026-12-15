@@ -15,16 +15,14 @@ import { spacing, typography } from '../../theme';
 import { TaskBrandMark } from '../../tasks/ui/TaskBrandMark';
 import { SwapIcon } from '../../tasks/ui/taskIcons';
 import { showRole } from '../../utils/roleDisplay';
-import { getDashboard } from '../api';
+import { getDashboard, listTenders } from '../api';
 import { initials, inrShort } from '../format';
-import { IllusCalendar, IllusDraft, IllusReview, IllusRupee, IllusTender, IllusTrophy, StageIllus } from '../illustrations';
+import { IllusCalendar, IllusDraft, IllusReview, IllusRupee, IllusTender, IllusTrophy } from '../illustrations';
+import { PipelineCard } from '../PipelineCard';
 import type { TenderStackParamList } from '../navigation';
 import { useTenderAccess } from '../TenderAccessContext';
-import type { TenderDashboard, TenderStage } from '../types';
-import { EmptyIllus, NAVBAR_SPACE, NAVY, RED, SectionHeader, SoftWash, STAGE_TINT, TenderCard, TenderCardSkeleton, useStageLabel } from '../ui';
-
-/** The stages a live tender passes through, in order (the pipeline). */
-const PIPELINE: TenderStage[] = ['WITH_PA', 'PREPARING', 'SUBMITTED', 'IN_REVIEW'];
+import type { Tender, TenderDashboard } from '../types';
+import { EmptyIllus, NAVBAR_SPACE, NAVY, RED, SectionHeader, SoftWash, STAGE_TINT, TenderCard, TenderCardSkeleton } from '../ui';
 
 const factory = (t: CrmTheme) => {
   const ink = t.isDark ? t.textPrimary : NAVY;
@@ -69,14 +67,6 @@ const factory = (t: CrmTheme) => {
     addPill: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, backgroundColor: RED, borderRadius: 999, paddingHorizontal: 14, minHeight: 40 },
     addPillText: { ...typography.captionMedium, color: '#FFFFFF', fontWeight: '800' as const },
     card: { ...card, padding: spacing.md },
-    // Pipeline: a 2x2 grid of soft-coloured stage tiles.
-    tiles: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: spacing.sm },
-    // Compact: picture on the left, count and stage name beside it.
-    tile: { width: '48.4%' as const, flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, borderRadius: 20, paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 72 },
-    tileArt: { width: 46, height: 46, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.8)', alignItems: 'center' as const, justifyContent: 'center' as const },
-    tileText: { flex: 1, minWidth: 0 },
-    tileCount: { fontSize: 22, lineHeight: 26, fontWeight: '800' as const, color: NAVY },
-    tileLabel: { ...typography.caption, fontSize: 12.5, fontWeight: '700' as const },
     list: { gap: spacing.sm },
     duo: { flexDirection: 'row' as const, gap: spacing.sm },
     duoCard: { flex: 1, borderRadius: 24, padding: spacing.md, gap: 2 },
@@ -88,9 +78,6 @@ const factory = (t: CrmTheme) => {
     actTime: { ...typography.caption, fontSize: 11, color: t.textMuted },
     heroSkel: { gap: 10, marginTop: 8 },
     statsSkel: { flex: 1, flexDirection: 'row' as const },
-    tileSkel: { backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
-    tileSkelRow: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
-    tileSkelGap: { marginTop: 8 },
     sep: { height: 1, backgroundColor: t.border, marginLeft: 52 },
   };
 };
@@ -107,21 +94,25 @@ export function TenderHomeScreen() {
   const rawRole = useRawRole();
   const { canSwitch, openSwitcher } = useAppSwitch();
   const { access } = useTenderAccess();
-  const label = useStageLabel();
   const [data, setData] = useState<TenderDashboard | null>(null);
+  // MD / PA: the live tenders behind the pipeline card.
+  const [live, setLive] = useState<Tender[] | null>(null);
+  const viewAll = !!access?.canViewAll;
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setError(null);
-      setData(await getDashboard());
+      const [dash, list] = await Promise.all([getDashboard(), viewAll ? listTenders({ stage: 'ACTIVE' }) : Promise.resolve(null)]);
+      setData(dash);
+      setLive(list);
     } catch (err) {
       setError((err as Error).message || 'Could not load tenders.');
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [viewAll]);
   useFocusEffect(
     useCallback(() => {
       load();
@@ -132,9 +123,8 @@ export function TenderHomeScreen() {
   const openList = (stage?: string) => navigation.navigate('TenderTabs', { screen: 'Tenders', params: { stage, at: Date.now() } });
   const openResults = () => navigation.navigate('TenderTabs', { screen: 'Results' });
   const openTender = (id: string) => navigation.navigate('TenderDetail', { tenderId: id });
-  const viewAll = !!access?.canViewAll;
   const name = user?.name ?? '';
-  const live = data ? data.active + (viewAll ? 0 : data.drafts) : 0;
+  const liveCount = data ? data.active + (viewAll ? 0 : data.drafts) : 0;
 
   const stat = (art: React.ReactNode, tint: string, value: number, label: string, onPress: () => void) => (
     <Pressable key={label} onPress={onPress} style={({ pressed }) => [styles.stat, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${label}, ${value}`}>
@@ -192,7 +182,7 @@ export function TenderHomeScreen() {
               {data ? (
                 <>
                   <Text style={styles.big}>
-                    {live} <Text style={styles.bigUnit}>live</Text>
+                    {liveCount} <Text style={styles.bigUnit}>live</Text>
                   </Text>
                   <Text style={styles.heroSub}>
                     {data.won} won · {data.lost} lost{data.winRate !== null ? ` · ${data.winRate}% win rate` : ''}
@@ -258,44 +248,8 @@ export function TenderHomeScreen() {
 
         {viewAll && (
           <>
-            <SectionHeader title="Pipeline" action="See all" onAction={() => openList('ACTIVE')} />
-            <View style={styles.tiles}>
-              {PIPELINE.map((k) => {
-                if (!data)
-                  return (
-                    <SkeletonGroup key={k} style={[styles.tile, styles.tileSkel]}>
-                      <View style={styles.tileSkelRow}>
-                        <Bone width={46} height={46} radius={15} />
-                        <View style={styles.tileText}>
-                          <Bone width={28} height={20} radius={6} />
-                          <Bone width="70%" height={10} style={styles.tileSkelGap} />
-                        </View>
-                      </View>
-                    </SkeletonGroup>
-                  );
-                const n = data.byStage[k] || 0;
-                const tint = STAGE_TINT[k];
-                return (
-                  <Pressable
-                    key={k}
-                    onPress={() => openList(k)}
-                    style={({ pressed }) => [styles.tile, { backgroundColor: tint.bg }, pressed && styles.pressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${label(k)}, ${n}`}
-                  >
-                    <View style={styles.tileArt}>
-                      <StageIllus stage={k} size={36} />
-                    </View>
-                    <View style={styles.tileText}>
-                      <Text style={styles.tileCount}>{n}</Text>
-                      <Text style={[styles.tileLabel, { color: tint.fg }]} numberOfLines={1}>
-                        {label(k)}
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <SectionHeader title="Pipeline" subtitle="Live tenders by stage" action="See all" onAction={() => openList('ACTIVE')} />
+            <PipelineCard tenders={live} onStage={openList} />
           </>
         )}
 

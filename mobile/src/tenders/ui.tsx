@@ -93,15 +93,18 @@ const factory = (t: CrmTheme) => ({
 
 /**
  * A stage's name as this person should read it. A tender that has just reached the PA is "New" to
- * her (everything she sees came to her), and "Sent to PA" for the MD and the tender person.
+ * her (everything she sees came to her), "Received" for the MD (who watches the whole company), and
+ * "Sent to PA" for the tender person who sent it.
  */
-export function stageLabel(stage: TenderStage, isPa: boolean): string {
-  if (stage === 'WITH_PA') return isPa ? 'New' : 'Sent to PA';
+export function stageLabel(stage: TenderStage, isPa: boolean, isMd = false): string {
+  if (stage === 'WITH_PA') return isPa ? 'New' : isMd ? 'Received' : 'Sent to PA';
   return STAGE_META[stage].label;
 }
 export function useStageLabel(): (stage: TenderStage) => string {
-  const isPa = !!useTenderAccess().access?.canManage;
-  return useCallback((stage: TenderStage) => stageLabel(stage, isPa), [isPa]);
+  const { access } = useTenderAccess();
+  const isPa = !!access?.canManage;
+  const isMd = !!access?.canViewAll;
+  return useCallback((stage: TenderStage) => stageLabel(stage, isPa, isMd), [isPa, isMd]);
 }
 
 export function StagePill({ stage }: { stage: TenderStage }) {
