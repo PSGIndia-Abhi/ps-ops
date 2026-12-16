@@ -135,6 +135,8 @@ export interface ClientJob {
   visits_done: number;
   next_visit: string | null;
   last_visit: string | null;
+  /** The latest missed visit when nothing is booked or done after it. */
+  last_missed?: string | null;
 }
 
 export interface ClientVisit {
@@ -229,6 +231,8 @@ export interface ClientJobDetail {
   };
   visits: { id: string; visit_number: number | null; scheduled_date: string; status: string; started_at: string | null; completed_at: string | null; technicians: string[] }[];
   timeline: JobTimelineEntry[];
+  /** The job's supervisor (first name only - clients never get staff phone numbers). */
+  team?: { supervisor?: { name: string } | null };
 }
 
 export async function getJob(jobId: string): Promise<ClientJobDetail> {

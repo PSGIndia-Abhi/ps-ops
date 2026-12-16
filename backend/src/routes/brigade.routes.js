@@ -8,6 +8,7 @@ const brigade = require("../controllers/brigade.controller");
 const poFiles = require("../controllers/brigadePoFiles.controller");
 const invoices = require("../controllers/brigadeInvoices.controller");
 const imports = require("../controllers/brigadeImport.controller");
+const fixes = require("../controllers/brigadeImportFixes.controller");
 
 // Brigade invoices are also generated from the Billing panel (Billing -> Brigade) by Accounts:
 // these routes take the Brigade Executive's permission OR the billing one. Viewing needs VIEW_BILLING,
@@ -81,6 +82,7 @@ router.post("/billing/invoices/check", auth, VIEW, invoices.checkInvoice);
 router.post("/billing/invoices/preview", auth, VIEW, invoices.previewInvoice);
 router.post("/billing/invoices", auth, ISSUE, invoices.createInvoice);
 router.get("/billing/invoices", auth, VIEW, invoices.listInvoices);
+router.get("/billing/invoices/all", auth, VIEW, invoices.listAllInvoices);
 router.get("/billing/invoices/:id/pdf", auth, VIEW, invoices.invoicePdf);
 
 // PO files: documents attached to a client PO, shared by the booking form and Billing (max 3 MB each)
@@ -99,5 +101,15 @@ router.post("/import/check", auth, requirePermission(PERMISSIONS.BRIGADE_MANAGE_
 router.post("/import", auth, requirePermission(PERMISSIONS.BRIGADE_MANAGE_MASTERS), imports.acceptFile, imports.startImport);
 router.get("/import/history", auth, requirePermission(PERMISSIONS.BRIGADE_MANAGE_MASTERS), imports.listImports);
 router.post("/import/:id/undo", auth, requirePermission(PERMISSIONS.BRIGADE_MANAGE_MASTERS), imports.undoImport);
+
+// Import fixes: rows the import held back, corrected in a grid and imported from there
+const FIXES = [auth, requirePermission(PERMISSIONS.BRIGADE_MANAGE_MASTERS)];
+router.get("/import-fixes", ...FIXES, fixes.listFixes);
+router.get("/import-fixes/download", ...FIXES, fixes.downloadFixes);
+router.patch("/import-fixes", ...FIXES, fixes.saveFixes);
+router.post("/import-fixes/check", ...FIXES, fixes.checkFixes);
+router.post("/import-fixes/import", ...FIXES, fixes.importFixes);
+router.post("/import-fixes/:id/dismiss", ...FIXES, fixes.dismissFix);
+router.post("/import-fixes/:id/restore", ...FIXES, fixes.restoreFix);
 
 module.exports = router;

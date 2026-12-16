@@ -1,9 +1,9 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BrandLoader } from '../../components/BrandLoader';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
 import { AlertCircleIcon, DocumentIcon, UploadIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
@@ -15,6 +15,7 @@ import { DateSheet, TimeSheet } from '../../tasks/ui/sheets';
 import * as api from '../api';
 import { fmtDateTime, inr, nowString, parseDateTime } from '../format';
 import type { TenderStackParamList } from '../navigation';
+import { TenderFlowSkeleton } from '../skeletons';
 import { pickOne, type PickSource } from '../picker';
 import type { TenderDetail } from '../types';
 import { IllusSubmitted } from '../illustrations';
@@ -111,9 +112,10 @@ export function TenderSubmitScreen() {
   }
 
   if (!t) {
+    if (!error) return <TenderFlowSkeleton onBack={() => navigation.goBack()} topInset={insets.top} rows={3} />;
     return (
       <SafeAreaView style={styles.centered}>
-        {error ? <CrmErrorBanner message={error} onRetry={load} /> : <BrandLoader size={44} message="Loading tender" />}
+        <CrmErrorBanner message={error} onRetry={load} />
       </SafeAreaView>
     );
   }
@@ -170,9 +172,7 @@ export function TenderSubmitScreen() {
             accessibilityRole="button"
             accessibilityLabel={receipt ? 'Replace the receipt' : 'Upload the receipt'}
           >
-            {uploading ? (
-              <ActivityIndicator color={theme.primary} />
-            ) : receipt ? (
+            {receipt ? (
               <DocumentIcon size={20} color={theme.successText} />
             ) : (
               <UploadIcon size={20} color={theme.dangerText} />
@@ -210,6 +210,7 @@ export function TenderSubmitScreen() {
         value={when.slice(11, 16)}
         onPick={(time) => timeFor && setWhen(`${timeFor} ${time || '12:00'}`)}
       />
+      <BrandLoaderOverlay visible={saving || uploading} message={uploading ? 'Uploading receipt' : 'Marking submitted'} />
       {toastView}
     </SafeAreaView>
   );

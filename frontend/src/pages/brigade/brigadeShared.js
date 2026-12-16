@@ -5,9 +5,9 @@ import { apiFetch, safeJson } from "../../api";
 
 export const BRIGADE_ROLE = "brigade_executive";
 
-// One capital letter, a hyphen, then exactly 4 digits: L-0123
-export const FLAT_NUMBER_PATTERN = /^[A-Z]-\d{4}$/;
-export const FLAT_NUMBER_HINT = "Format: one capital letter, hyphen, 4 digits (e.g. L-0123)";
+// One capital letter, a hyphen, then 4 digits (L-0123) or 3 digits and a capital letter (L-012P)
+export const FLAT_NUMBER_PATTERN = /^[A-Z]-(\d{4}|\d{3}[A-Z])$/;
+export const FLAT_NUMBER_HINT = "Format: one capital letter, hyphen, 4 digits (e.g. L-0123) or 3 digits and a letter (e.g. L-012P)";
 
 export const MIN_VISIT_PHOTOS = 1;
 
@@ -22,7 +22,7 @@ export function flatNumberError(value) {
   if (/\s/.test(value)) return "No spaces allowed. " + FLAT_NUMBER_HINT;
   if (!/^[A-Z]/.test(value)) return "Must start with one capital letter. " + FLAT_NUMBER_HINT;
   if (value[1] !== "-") return "Second character must be a hyphen. " + FLAT_NUMBER_HINT;
-  return "Needs exactly 4 digits after the hyphen. " + FLAT_NUMBER_HINT;
+  return "Needs 4 digits, or 3 digits and a capital letter, after the hyphen. " + FLAT_NUMBER_HINT;
 }
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
@@ -144,21 +144,23 @@ export async function downloadInvoice(invoice) {
 
 /* ---- Bulk import from the Excel tracker ---- */
 
-function importForm(file, mapping) {
+// The status Excel ("file") and, optionally, the invoice report ("invoices").
+function importForm(file, mapping, invoicesFile) {
   const form = new FormData();
   form.append("file", file);
+  if (invoicesFile) form.append("invoices", invoicesFile);
   form.append("mapping", JSON.stringify(mapping || {}));
   return form;
 }
 
-/** POST /api/brigade/import/check - the report for the file (nothing saved). */
-export function checkImportFile(file, mapping) {
-  return brigadeRequest("/api/brigade/import/check", { method: "POST", body: importForm(file, mapping) });
+/** POST /api/brigade/import/check - the report for the files (nothing saved). */
+export function checkImportFile(file, mapping, invoicesFile = null) {
+  return brigadeRequest("/api/brigade/import/check", { method: "POST", body: importForm(file, mapping, invoicesFile) });
 }
 
 /** POST /api/brigade/import - starts the import; resolves to { import_id }. */
-export function startImportFile(file, mapping) {
-  return brigadeRequest("/api/brigade/import", { method: "POST", body: importForm(file, mapping) });
+export function startImportFile(file, mapping, invoicesFile = null) {
+  return brigadeRequest("/api/brigade/import", { method: "POST", body: importForm(file, mapping, invoicesFile) });
 }
 
 export function listImports() {
@@ -167,6 +169,46 @@ export function listImports() {
 
 export function undoImport(id) {
   return brigadeRequest(`/api/brigade/import/${id}/undo`, { method: "POST" });
+}
+
+/* ---- Import fixes: rows the import held back ---- */
+
+export function listImportFixes(status = "OPEN") {
+  return brigadeRequest(`/api/brigade/import-fixes?status=${encodeURIComponent(status)}`);
+}
+
+export function saveImportFixes(rows) {
+  return brigadeRequest("/api/brigade/import-fixes", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rows }),
+  });
+}
+
+export function checkImportFixes() {
+  return brigadeRequest("/api/brigade/import-fixes/check", { method: "POST" });
+}
+
+export function startImportFixes() {
+  return brigadeRequest("/api/brigade/import-fixes/import", { method: "POST" });
+}
+
+export function setImportFixLeftOut(id, leftOut) {
+  return brigadeRequest(`/api/brigade/import-fixes/${id}/${leftOut ? "dismiss" : "restore"}`, { method: "POST" });
+}
+
+/** The open rows as Excel (fetched with the login token). */
+export async function downloadImportFixes() {
+  const res = await apiFetch("/api/brigade/import-fixes/download");
+  if (!res?.ok) throw new Error((await safeJson(res))?.error || "Download failed");
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "Brigade import fixes.xlsx";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 // fetch + JSON + error message in one place.

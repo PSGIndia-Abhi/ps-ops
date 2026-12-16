@@ -305,13 +305,14 @@ export function CrmLeadSavedScreen() {
             </Text>
           </View>
           <View style={styles.cardRight}>
-            <Text style={styles.cardAmount}>{formatINR(lead.amount)}</Text>
+            {/* A commercial lead has no quote any more (as on the web): its pincode instead. */}
+            <Text style={styles.cardAmount}>{commercial ? lead.pincode || '-' : formatINR(lead.amount)}</Text>
             {commercial ? (
               <View style={styles.cardStatus}>
                 <Text
                   style={[styles.cardStatusText, { color: theme.textMuted }]}
                 >
-                  Approx. quote
+                  Pincode
                 </Text>
               </View>
             ) : (

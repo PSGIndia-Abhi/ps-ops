@@ -2,14 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { HiOutlineMagnifyingGlass, HiOutlineArrowDownTray, HiOutlineReceiptPercent } from "react-icons/hi2";
 import StatusAlertModal from "../../components/StatusAlertModal";
-import { brigadeRequest, listInvoices, downloadInvoice, formatInr, formatDate, round2 } from "./brigadeShared";
+import { brigadeRequest, downloadInvoice, formatInr, formatDate, round2 } from "./brigadeShared";
 import "./brigade.css";
 
-// Issued invoices (/brigade/invoices): every Brigade invoice already issued.
-// The existing invoice API lists invoices per PO, so this loads the PO list
-// (GET /api/brigade/pos), then the invoices of each PO that has anything
-// invoiced. An invoice covering several POs is shown once, with all its POs.
-const BATCH = 6;
+// Issued invoices (/brigade/invoices): every Brigade invoice (GET /api/brigade/billing/invoices/all),
+// generated here or brought in from the invoice report, cancelled ones too. Status is shown as
+// "Invoice generated" / "Cancelled" only - payment is not shown for now.
 
 const shortInr = (n) => {
   const v = Number(n) || 0;
@@ -27,29 +25,17 @@ export default function BrigadeInvoices() {
   const [search, setSearch] = useState("");
   const [property, setProperty] = useState("");
   const [month, setMonth] = useState("");
+  const [state, setState] = useState("ISSUED"); // ISSUED | CANCELLED | "" (all)
+  const [source, setSource] = useState(""); // "" | "app" | "report"
   const [busyId, setBusyId] = useState(null);
 
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const pos = await brigadeRequest("/api/brigade/pos");
-        const withInvoices = (Array.isArray(pos) ? pos : []).filter((p) => Number(p?.totals?.invoiced) > 0).map((p) => p.po_number);
-        const byId = new Map();
-        for (let i = 0; i < withInvoices.length; i += BATCH) {
-          const chunk = withInvoices.slice(i, i + BATCH);
-          const lists = await Promise.all(chunk.map((po) => listInvoices(po).then((rows) => [po, rows || []])));
-          for (const [po, rows] of lists) {
-            for (const inv of rows) {
-              const seen = byId.get(inv.id);
-              if (seen) seen.pos.push(po);
-              else byId.set(inv.id, { ...inv, pos: [po] });
-            }
-          }
-        }
+        const all = await brigadeRequest("/api/brigade/billing/invoices/all");
         if (!live) return;
-        const all = [...byId.values()].sort((a, b) => String(b.invoice_date).localeCompare(String(a.invoice_date)) || String(b.created_at).localeCompare(String(a.created_at)));
-        setInvoices(all);
+        setInvoices(Array.isArray(all) ? all : []);
       } catch (err) {
         if (live) setError(err.message || "Failed to load invoices");
       } finally {
@@ -64,12 +50,18 @@ export default function BrigadeInvoices() {
 
   const q = search.trim().toLowerCase();
   const rows = invoices.filter((i) => {
+    if (state && i.status !== state) return false;
+    if (source === "app" && i.imported) return false;
+    if (source === "report" && !i.imported) return false;
     if (property && i.property !== property) return false;
     if (month && !String(i.invoice_date || "").startsWith(month)) return false;
     if (!q) return true;
     return [i.invoice_number, i.property, i.created_by_name, ...i.pos].some((v) => String(v || "").toLowerCase().includes(q));
   });
 
+  const issued = rows.filter((i) => i.status === "ISSUED");
+  const cancelledCount = invoices.filter((i) => i.status === "CANCELLED").length;
+  const fromReport = issued.filter((i) => i.imported).length;
   const totals = useMemo(() => ({
     total: round2(rows.reduce((s, i) => s + i.total, 0)),
     subtotal: round2(rows.reduce((s, i) => s + i.subtotal, 0)),
@@ -88,7 +80,7 @@ export default function BrigadeInvoices() {
     }
   }
 
-  const filtered = Boolean(q || property || month);
+  const filtered = Boolean(q || property || month || source || state !== "ISSUED");
   const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
 
   return (
@@ -98,14 +90,14 @@ export default function BrigadeInvoices() {
           <div>
             <span className="bdz-eyebrow">Brigade · Billing</span>
             <h1>Issued invoices</h1>
-            <p>Every invoice generated for Brigade POs · amounts include GST</p>
+            <p>Every invoice on Brigade POs - generated here or brought in from the invoice report · amounts include GST</p>
           </div>
         </div>
         {loading ? (
           <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
           <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat blue"><span>Invoices{filtered ? " (filtered)" : ""}</span><b>{rows.length.toLocaleString("en-IN")}</b><em>{totals.lines.toLocaleString("en-IN")} services billed</em></div>
+            <div className="bdz-hstat blue"><span>Invoices{filtered ? " (filtered)" : ""}</span><b>{rows.length.toLocaleString("en-IN")}</b><em>{totals.lines.toLocaleString("en-IN")} services billed{fromReport ? ` · ${fromReport.toLocaleString("en-IN")} from the invoice report` : ""}</em></div>
             <div className="bdz-hstat aqua"><span>Total invoiced</span><b title={formatInr(totals.total)}>{shortInr(totals.total)}</b><em>incl. GST</em></div>
             <div className="bdz-hstat"><span>Service value</span><b title={formatInr(totals.subtotal)}>{shortInr(totals.subtotal)}</b><em>excl. GST</em></div>
             <div className="bdz-hstat red"><span>GST billed</span><b title={formatInr(totals.gst)}>{shortInr(totals.gst)}</b><em>CGST 9% + SGST 9%</em></div>
@@ -121,6 +113,16 @@ export default function BrigadeInvoices() {
             <HiOutlineMagnifyingGlass aria-hidden="true" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search invoice no., PO, property or issued by" aria-label="Search invoices" />
           </label>
+          <div className="binv-seg" role="tablist" aria-label="Status">
+            {[["ISSUED", "Invoice generated"], ["CANCELLED", `Cancelled${cancelledCount ? ` (${cancelledCount})` : ""}`], ["", "All"]].map(([k, l]) => (
+              <button key={k || "all"} type="button" role="tab" aria-selected={state === k} className={state === k ? "on" : ""} onClick={() => setState(k)}>{l}</button>
+            ))}
+          </div>
+          <select className="bms-select" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source">
+            <option value="">Made here + invoice report</option>
+            <option value="app">Made in BestServe</option>
+            <option value="report">From the invoice report</option>
+          </select>
           {properties.length > 1 && (
             <select className="bms-select" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
               <option value="">All properties</option>
@@ -143,6 +145,7 @@ export default function BrigadeInvoices() {
           <div className="bms-empty">
             <span className="bms-empty-ico"><HiOutlineReceiptPercent aria-hidden="true" /></span>
             <strong>{invoices.length ? "No invoices match" : "No invoices issued yet"}</strong>
+            {invoices.length > 0 && <p>Change the search or filters.</p>}
             {!invoices.length && <p>Invoices generated from Billing will appear here.</p>}
           </div>
         ) : (
@@ -163,10 +166,10 @@ export default function BrigadeInvoices() {
               </thead>
               <tbody>
                 {rows.map((inv) => (
-                  <tr key={inv.id}>
+                  <tr key={inv.id} className={inv.status === "CANCELLED" ? "binv-cancelled" : ""}>
                     <td>
                       <span className="binv-no">{inv.invoice_number}</span>
-                      {inv.created_by_name && <small className="binv-by">by {inv.created_by_name}</small>}
+                      {inv.imported ? <small className="binv-by">From the invoice report</small> : inv.created_by_name && <small className="binv-by">by {inv.created_by_name}</small>}
                     </td>
                     <td className="binv-nowrap">{formatDate(inv.invoice_date)}</td>
                     <td className="binv-prop">{inv.property || "—"}</td>
@@ -182,9 +185,15 @@ export default function BrigadeInvoices() {
                     <td className="num binv-nowrap">{formatInr(round2(inv.cgst + inv.sgst))}</td>
                     <td className="num binv-nowrap"><b>{formatInr(inv.total)}</b></td>
                     <td className="num">
-                      <button type="button" className="binv-dl" onClick={() => download(inv)} disabled={busyId === inv.id} aria-label={`Download ${inv.invoice_number}`} title="Download PDF">
-                        <HiOutlineArrowDownTray aria-hidden="true" /> {busyId === inv.id ? "…" : "PDF"}
-                      </button>
+                      {inv.status === "CANCELLED" ? (
+                        <span className="binv-chip off">Cancelled</span>
+                      ) : inv.imported ? (
+                        <span className="binv-chip" title="Brought in from the invoice report - there is no PDF in BestServe">Invoice generated</span>
+                      ) : (
+                        <button type="button" className="binv-dl" onClick={() => download(inv)} disabled={busyId === inv.id} aria-label={`Download ${inv.invoice_number}`} title="Download PDF">
+                          <HiOutlineArrowDownTray aria-hidden="true" /> {busyId === inv.id ? "…" : "PDF"}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

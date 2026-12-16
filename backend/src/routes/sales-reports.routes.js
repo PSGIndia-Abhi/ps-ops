@@ -21,7 +21,8 @@ const { sendReportWorkbook, fmtDate, fmtDateTime, label } = require("../utils/re
 const { reportPeriod } = require("../utils/reportPeriod");
 
 const router = express.Router();
-const ALLOWED = ["admin", "admin_assistant"];
+// Admin only (the admin assistant sees just the Technician and Supervisor reports).
+const ALLOWED = ["admin"];
 const EXEC_ROLE = "Sales Executive";
 const MINE_ROLES = ["Sales Executive", "sales"]; // see their own report in Lead Management > My report
 const CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
@@ -48,7 +49,7 @@ async function access(req, res) {
     return { branchId: null, mine: { id: Number(req.user.id), name: String(me?.name || "Me").trim() } };
   }
   if (!ALLOWED.includes(role)) {
-    res.status(403).json({ error: "Reports are for admin and admin assistant" });
+    res.status(403).json({ error: "This report is for admin" });
     return null;
   }
   if (role === "admin") return { branchId: null };
@@ -109,7 +110,7 @@ router.get("/sales", auth, async (req, res) => {
         WHERE created_at >= ? AND created_at < ? AND sales_employee_id IN (?) GROUP BY sales_employee_id`, R);
     const visits = await countBy(
       `SELECT sales_employee_id AS user_id, COUNT(*) AS n FROM crm_lead_meetings
-        WHERE status = 'COMPLETED' AND updated_at >= ? AND updated_at < ? AND sales_employee_id IN (?) GROUP BY sales_employee_id`, R);
+        WHERE status = 'COMPLETED' AND COALESCE(check_out_at, updated_at) >= ? AND COALESCE(check_out_at, updated_at) < ? AND sales_employee_id IN (?) GROUP BY sales_employee_id`, R);
     const quotes = await countBy(
       `SELECT created_by AS user_id, COUNT(*) AS n, COALESCE(SUM(total_amount), 0) AS v FROM crm_lead_quotations
         WHERE status <> 'CANCELLED' AND sent_at >= ? AND sent_at < ? AND created_by IN (?) GROUP BY created_by`, R);

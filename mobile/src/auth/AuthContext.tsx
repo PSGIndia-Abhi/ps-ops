@@ -31,6 +31,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
+  /** Loads /me again (e.g. after the profile photo changed) - every avatar in the app follows. */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -134,10 +136,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearError = useCallback(() => setError(null), []);
+  const refreshUser = useCallback(async () => {
+    const me = await authApi.fetchCurrentUser();
+    setUser(me);
+  }, []);
 
   const value = useMemo(
-    () => ({ status, user, session, error, login, logout, clearError }),
-    [status, user, session, error, login, logout, clearError],
+    () => ({ status, user, session, error, login, logout, clearError, refreshUser }),
+    [status, user, session, error, login, logout, clearError, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

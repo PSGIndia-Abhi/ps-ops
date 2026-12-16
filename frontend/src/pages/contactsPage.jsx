@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { FiArchive, FiEdit2, FiMail, FiPhone, FiPlus, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { FiEdit2, FiMail, FiPhone, FiPlus, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../api";
 import CreateContactModal from "../components/CreateContactModal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import "./contactsList.css";
+import BrandLoader from "../components/BrandLoader";
 
 /**
  * Contacts (Admin panel and Brigade panel): search, filters (group / company), paged rows,
- * an Edit dialog (also opened by /contacts/:contactId), archive with an in-app confirm, and toasts.
- * Data comes from the existing APIs: GET/PUT/DELETE /api/contacts, GET /api/sites.
+ * an Edit dialog (also opened by /contacts/:contactId), an Active on/off switch on each row
+ * (off asks to confirm), and toasts.
+ * Data: GET /api/contacts?status=all (active + inactive), PUT/DELETE /api/contacts/:id
+ * (DELETE = deactivate), POST /api/contacts/:id/activate, GET /api/sites.
  */
 
 const PAGE_SIZE = 25;
 const AVATAR_TONES = ["#2563eb", "#0f9d74", "#e2711d", "#7b46d8", "#d6406a", "#1f8fbf", "#5b6b7f"];
 const toneOf = (id) => AVATAR_TONES[String(id || "").split("").reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0) % AVATAR_TONES.length];
+const isActive = (c) => Number(c.is_active ?? 1) === 1;
 const initialsOf = (name) =>
   String(name || "?")
     .trim()
@@ -35,9 +39,11 @@ export default function ContactsPage() {
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [company, setCompany] = useState("");
+  const [status, setStatus] = useState(""); // "" all | "active" | "inactive"
   const [page, setPage] = useState(0);
   const [creating, setCreating] = useState(false);
-  const [archiving, setArchiving] = useState(null); // contact being archived
+  const [deactivating, setDeactivating] = useState(null); // contact waiting for the confirm
+  const [busyId, setBusyId] = useState(null); // contact whose switch is saving
   const [toast, setToast] = useState(null); // { text, tone }
 
   const showToast = useCallback((text, tone = "ok") => {
@@ -51,7 +57,7 @@ export default function ContactsPage() {
 
   const loadContacts = useCallback(async () => {
     try {
-      const res = await apiFetch("/api/contacts");
+      const res = await apiFetch("/api/contacts?status=all");
       const data = await safeJson(res);
       if (!res?.ok) throw new Error(data?.error || "Could not load contacts");
       setContacts(Array.isArray(data) ? data : data?.contacts || []);
@@ -64,11 +70,14 @@ export default function ContactsPage() {
 
   useEffect(() => {
     loadContacts();
+  }, [loadContacts]);
+
+  useEffect(() => {
     apiFetch("/api/sites")
       .then(safeJson)
       .then((d) => setCompanies(Array.isArray(d) ? d : []))
       .catch(() => {});
-  }, [loadContacts]);
+  }, []);
 
   // Filter options from the contacts themselves.
   const groupOptions = useMemo(() => [...new Set((contacts || []).map((c) => c.group_name).filter(Boolean))].sort(), [contacts]);
@@ -82,35 +91,59 @@ export default function ContactsPage() {
     return (contacts || [])
       .filter((c) => !group || c.group_name === group)
       .filter((c) => !company || c.company_name === company)
+      .filter((c) => !status || (status === "active") === isActive(c))
       .filter((c) => !q || [c.name, c.phone, c.email, c.company_site, c.company_name].some((v) => v && String(v).toLowerCase().includes(q)))
       .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
-  }, [contacts, search, group, company]);
+  }, [contacts, search, group, company, status]);
 
   // Any filter change goes back to the first page.
-  useEffect(() => setPage(0), [search, group, company]);
+  useEffect(() => setPage(0), [search, group, company, status]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const shown = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-  const filtersOn = !!(search || group || company);
+  const filtersOn = !!(search || group || company || status);
   const clearFilters = () => {
     setSearch("");
     setGroup("");
     setCompany("");
+    setStatus("");
   };
+  const activeCount = (contacts || []).filter(isActive).length;
+  const markActive = (id, on) => setContacts((prev) => (prev || []).map((x) => (x.id === id ? { ...x, is_active: on ? 1 : 0 } : x)));
 
-  async function doArchive() {
-    const c = archiving;
-    setArchiving(null);
+  async function doDeactivate() {
+    const c = deactivating;
+    setDeactivating(null);
     if (!c) return;
+    setBusyId(c.id);
     try {
       const res = await apiFetch(`/api/contacts/${c.id}`, { method: "DELETE" });
       if (!res?.ok) {
         const data = await safeJson(res);
-        throw new Error(data?.error || "Could not archive the contact");
+        throw new Error(data?.error || "Could not deactivate the contact");
       }
-      setContacts((prev) => (prev || []).filter((x) => x.id !== c.id));
-      showToast(`${c.name || "Contact"} archived`);
+      markActive(c.id, false);
+      showToast(`${c.name || "Contact"} deactivated`);
     } catch (err) {
-      showToast(err.message || "Could not archive the contact", "error");
+      showToast(err.message || "Could not deactivate the contact", "error");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function doActivate(c) {
+    setBusyId(c.id);
+    try {
+      const res = await apiFetch(`/api/contacts/${c.id}/activate`, { method: "POST" });
+      if (!res?.ok) {
+        const data = await safeJson(res);
+        throw new Error(data?.error || "Could not activate the contact");
+      }
+      markActive(c.id, true);
+      showToast(`${c.name || "Contact"} is active again`);
+    } catch (err) {
+      showToast(err.message || "Could not activate the contact", "error");
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -121,7 +154,11 @@ export default function ContactsPage() {
       <div className="ct-head">
         <div>
           <h2>Contacts</h2>
-          <p className="ct-sub">{contacts ? `${filtered.length} of ${contacts.length} contact${contacts.length === 1 ? "" : "s"}` : "Loading…"}</p>
+          <p className="ct-sub">
+            {contacts
+              ? `${filtered.length} of ${contacts.length} contact${contacts.length === 1 ? "" : "s"} · ${activeCount} active · ${contacts.length - activeCount} inactive`
+              : "Loading…"}
+          </p>
         </div>
         <button type="button" className="ct-btn primary" onClick={() => setCreating(true)}>
           <FiPlus aria-hidden="true" /> Add contact
@@ -157,6 +194,11 @@ export default function ContactsPage() {
           {companyOptions.map((c) => (
             <option key={c} value={c}>{c}</option>
           ))}
+        </select>
+        <select className="ct-select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+          <option value="">Active &amp; inactive</option>
+          <option value="active">Active only</option>
+          <option value="inactive">Inactive only</option>
         </select>
         {filtersOn && (
           <button type="button" className="ct-btn ghost" onClick={clearFilters}>
@@ -200,9 +242,10 @@ export default function ContactsPage() {
         ) : (
           shown.map((c) => {
             const place = [c.company_site, c.company_name].filter(Boolean).join(" · ");
+            const on = isActive(c);
             return (
-              <div key={c.id} className="ct-row">
-                <span className="ct-avatar" style={{ background: toneOf(c.id) }} aria-hidden="true">
+              <div key={c.id} className={`ct-row${on ? "" : " inactive"}`}>
+                <span className="ct-avatar" style={{ background: on ? toneOf(c.id) : "#9aa3b2" }} aria-hidden="true">
                   {initialsOf(c.name)}
                 </span>
                 <div className="ct-who">
@@ -229,11 +272,30 @@ export default function ContactsPage() {
                   {c.company_name && <span className="ct-muted">{[c.company_name, c.group_name].filter(Boolean).join(" · ")}</span>}
                 </div>
                 <div className="ct-actions">
-                  <button type="button" className="ct-row-btn edit" onClick={() => navigate(`${basePath}/contacts/${c.id}`)} aria-label={`Edit ${c.name}`} title="Edit">
+                  <button
+                    type="button"
+                    className="ct-row-btn edit"
+                    onClick={() => navigate(`${basePath}/contacts/${c.id}`)}
+                    disabled={!on}
+                    aria-label={`Edit ${c.name}`}
+                    title={on ? "Edit" : "Switch on to edit"}
+                  >
                     <FiEdit2 />
                   </button>
-                  <button type="button" className="ct-row-btn archive" onClick={() => setArchiving(c)} aria-label={`Archive ${c.name}`} title="Archive">
-                    <FiArchive />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={on}
+                    className={`ct-toggle${on ? " on" : ""}`}
+                    onClick={() => (on ? setDeactivating(c) : doActivate(c))}
+                    disabled={busyId === c.id}
+                    aria-label={`${c.name}: ${on ? "active" : "inactive"}`}
+                    title={on ? "Active: click to deactivate" : "Inactive: click to activate"}
+                  >
+                    <span className="ct-toggle-track" aria-hidden="true">
+                      <span className="ct-toggle-knob" />
+                    </span>
+                    <span className="ct-toggle-label">{on ? "Active" : "Inactive"}</span>
                   </button>
                 </div>
               </div>
@@ -275,22 +337,26 @@ export default function ContactsPage() {
       {creating && (
         <CreateContactModal
           onClose={() => setCreating(false)}
-          onCreated={() => {
+          onCreated={(created) => {
             setCreating(false);
             loadContacts();
-            showToast("Contact added");
+            showToast(created?.reactivated ? `${created.name || "Contact"} was inactive at this site, now active again` : "Contact added");
           }}
           companies={companies}
         />
       )}
 
       <ConfirmDialog
-        open={!!archiving}
-        title="Archive this contact?"
-        message={archiving ? `${archiving.name || "This contact"} will be removed from the list. Their bookings and history stay as they are.` : ""}
-        confirmLabel="Archive"
-        onConfirm={doArchive}
-        onCancel={() => setArchiving(null)}
+        open={!!deactivating}
+        title="Deactivate this contact?"
+        message={
+          deactivating
+            ? `${deactivating.name || "This contact"} will stop showing in booking and job contact lists. Nothing is deleted — switch them back on any time.`
+            : ""
+        }
+        confirmLabel="Deactivate"
+        onConfirm={doDeactivate}
+        onCancel={() => setDeactivating(null)}
       />
 
       {toast && (
@@ -365,7 +431,7 @@ function EditContactDialog({ contactId, place, onClose, onSaved }) {
         </div>
 
         {!form ? (
-          error ? <div className="ct-form-error">{error}</div> : <div className="ct-dialog-loading">Loading…</div>
+          error ? <div className="ct-form-error">{error}</div> : <BrandLoader variant="compact" label="Loading contact" />
         ) : (
           <>
             {!!place && <p className="ct-dialog-sub">{place}</p>}

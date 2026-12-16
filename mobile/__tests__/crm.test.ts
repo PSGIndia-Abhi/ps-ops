@@ -8,7 +8,7 @@ import { getHouseTypes, getPlans, getPrice, getServices, type ServiceMasterRow }
 import { computeLeadStats } from '../src/crm/stats';
 import { isCommercial, type Lead } from '../src/crm/types';
 import { canSwitchToSales } from '../src/auth/role';
-import { cleanPhoneInput, normalizePhone, parseAmount, phoneError, validateCommercialLead, validateLead, type CommercialLeadFormValues, type LeadFormValues } from '../src/crm/validation';
+import { cleanPhoneInput, normalizePhone, parseAmount, phoneError, pincodeIn, validateCommercialLead, validateLead, type CommercialLeadFormValues, type LeadFormValues } from '../src/crm/validation';
 
 describe('formatINR', () => {
   it('uses Indian digit grouping', () => {
@@ -308,6 +308,7 @@ describe('commercial leads', () => {
     referenceBy: '',
     services: ['gpc', 'rodent_control'],
     amount: '150000',
+    pincode: '560068',
     notes: '',
   };
 
@@ -316,14 +317,21 @@ describe('commercial leads', () => {
     expect(validateCommercialLead({ ...good, alternatePhone: '9988776655', email: 'ramesh@skyline.com' }, true)).toEqual({});
   });
 
-  it('requires industry, company, contact person, phone, source, a service and quote', () => {
+  it('requires industry, company, contact person, phone, pincode, source and a service - not a quote', () => {
     const errors = validateCommercialLead(
-      { ...good, industryType: null, customerName: '', companyName: ' ', phone: '', source: null, services: [], amount: '0' },
+      { ...good, industryType: null, customerName: '', companyName: ' ', phone: '', pincode: '', source: null, services: [], amount: '0' },
       true,
     );
     expect(Object.keys(errors).sort()).toEqual([
-      'amount', 'companyName', 'customerName', 'industryType', 'phone', 'services', 'source',
+      'companyName', 'customerName', 'industryType', 'phone', 'pincode', 'services', 'source',
     ]);
+  });
+
+  it('takes a 6-digit pincode not starting with 0, and finds one in an address', () => {
+    expect(validateCommercialLead({ ...good, pincode: '56006' }, true).pincode).toBeDefined();
+    expect(validateCommercialLead({ ...good, pincode: '060068' }, true).pincode).toBeDefined();
+    expect(pincodeIn('Begur, Bengaluru, Karnataka 560068, India')).toBe('560068');
+    expect(pincodeIn('Phone 9876543210, no pincode')).toBe('');
   });
 
   it('needs a typed address only when the location could not be read', () => {

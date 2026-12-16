@@ -5,9 +5,10 @@
 // POST /api/crm/leads/:id/quotations/:quotationId/send-email.
 //
 // Email clients (Gmail, Outlook) ignore most CSS, SVG and background images, so the layout is
-// tables with inline styles, and the About Us panel and the certificate row are ready-made
-// images (backend/assets/email). Those images are served publicly at EMAIL_ASSET_BASE_URL
-// (index.js mounts /api/public/email-assets) so the client's mail app can load them.
+// tables and blocks with inline styles only - no <style> rules, which Gmail deletes when the
+// email is forwarded (see "the layout" below). The pictures (backend/assets/email) are served
+// publicly at EMAIL_ASSET_BASE_URL (index.js mounts /api/public/email-assets) so the client's
+// mail app can load them.
 
 const crypto = require("crypto");
 
@@ -61,23 +62,175 @@ const esc = (v) =>
     .replace(/'/g, "&#39;");
 const telHref = (phone) => `tel:${String(phone).replace(/[^\d+]/g, "")}`;
 
-/** The client logos as table rows, 8 to a row (4 on a phone, where the mail app allows it). */
-function clientRows() {
-  const rows = [];
-  for (let i = 0; i < CLIENTS.length; i += 8) {
-    const cells = CLIENTS.slice(i, i + 8)
-      .map(
-        ([file, name]) =>
-          `<td class="cl" width="12.5%" align="center" valign="middle" style="padding:4px;">` +
-          `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
-          `<td align="center" valign="middle" height="52" style="height:52px;border:1px solid #ECEEF1;border-radius:6px;background:#FFFFFF;padding:6px;">` +
-          `<img src="${ASSET_BASE}/clients/${file}.png" alt="${esc(name)}" width="70" style="display:block;width:70px;max-width:100%;height:auto;max-height:40px;border:0;outline:none;text-decoration:none;">` +
-          `</td></tr></table></td>`
+// A picture clicked in the email opens the website (otherwise Gmail opens the picture itself).
+const SITE_URL = `https://${"www.bestserve.in"}`;
+const toSite = (html) => `<a href="${SITE_URL}" target="_blank" style="text-decoration:none;border:0;">${html}</a>`;
+
+// ---- the layout --------------------------------------------------------------------------------
+// Gmail deletes an email's <style> block when someone forwards it, so nothing here depends on CSS
+// rules or media queries: every style is inline, and a row that must differ between a laptop and a
+// phone is "fluid" - blocks side by side, each with a max-width, that wrap onto new lines when the
+// screen is narrow. The original and a forwarded copy therefore lay out the same on any screen:
+// the laptop layout on a laptop, the phone layout on a phone. Outlook for Windows ignores
+// max-width, so it gets the same blocks as a fixed table row (the <!--[if mso]> parts).
+
+/**
+ * Blocks side by side that wrap on a narrow screen. `widths`: each block's max width in px (one
+ * number for all). `rtl`: the first block shows on the right on a wide screen but on top on a phone.
+ * Text inside a block must set its own font-size (the wrapper sets 0 to remove gaps between blocks).
+ */
+function fluid(blocks, widths, { align = "center", valign = "top", rtl = false } = {}) {
+  const widthOf = (i) => (Array.isArray(widths) ? widths[i] : widths);
+  const cells = blocks
+    .map(
+      (html, i) =>
+        `<!--[if mso]><td width="${widthOf(i)}" valign="${valign}"><![endif]-->` +
+        `<div${rtl ? ' dir="ltr"' : ""} style="display:inline-block;width:100%;max-width:${widthOf(i)}px;vertical-align:${valign};">${html}</div>` +
+        `<!--[if mso]></td><![endif]-->`
+    )
+    .join("");
+  return (
+    `<div${rtl ? ' dir="rtl"' : ""} style="font-size:0;line-height:0;text-align:${align};">` +
+    `<!--[if mso]><table role="presentation" align="${align}" cellpadding="0" cellspacing="0" border="0"${rtl ? ' dir="rtl"' : ""}><tr><![endif]-->` +
+    cells +
+    `<!--[if mso]></tr></table><![endif]-->` +
+    `</div>`
+  );
+}
+
+/** A full-width table holding one cell, the building block inside a fluid block. */
+const box = (html, style = "", attrs = "") =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td${attrs} style="${style}">${html}</td></tr></table>`;
+
+/** The client logos: 8 to a row on a laptop, 3 on a phone. */
+function clientGrid() {
+  return fluid(
+    CLIENTS.map(([file, name]) =>
+      box(
+        box(
+          toSite(`<img src="${ASSET_BASE}/clients/${file}.png" alt="${esc(name)}" width="66" style="display:block;width:66px;max-width:100%;height:auto;max-height:34px;border:0;outline:none;text-decoration:none;margin:0 auto;">`),
+          "height:50px;border:1px solid #E6EBF2;border-radius:10px;background:#FFFFFF;padding:6px;",
+          ' align="center" valign="middle" height="50"'
+        ),
+        "padding:4px;"
       )
-      .join("");
-    rows.push(`<tr>${cells}</tr>`);
-  }
-  return rows.join("");
+    ),
+    86
+  );
+}
+
+/**
+ * The banner: the logo and tagline on a navy band, then the photo and the headline - side by side
+ * on a laptop (headline left, photo right), stacked on a phone (photo on top).
+ */
+function hero() {
+  const band =
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0F2A4A" style="background:#0F2A4A;"><tr>` +
+    `<td width="46%" valign="middle" style="padding:16px 12px 16px 20px;">${toSite(`<img src="${ASSET_BASE}/logo-tile.png" alt="Bestserve Pest Management Pvt. Ltd." width="240" style="display:block;width:100%;max-width:240px;height:auto;border:0;">`)}</td>` +
+    `<td valign="middle" style="padding:16px 20px 16px 0;"><div style="border-left:1px solid #6F83A0;padding-left:14px;font-size:15px;line-height:1.45;color:#FFFFFF;">Integrated Pest Management for a Safer, Healthier Environment</div></td>` +
+    `</tr></table>` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="6" bgcolor="#D92D20" style="height:6px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</td></tr></table>`;
+  const photo = toSite(`<img src="${ASSET_BASE}/hero-photo.jpg" alt="A Bestserve technician in protective gear" width="378" style="display:block;width:100%;max-width:378px;height:auto;border:0;">`);
+  const headline = box(
+    `<div style="font-size:28px;line-height:1.15;font-weight:800;color:#0E2A47;">Protecting India&#39;s leading businesses <span style="color:#D92D20;">from pests</span></div>` +
+      `<div style="width:60px;height:4px;background:#D92D20;border-radius:2px;margin:16px 0 14px;font-size:0;line-height:0;">&nbsp;</div>` +
+      `<div style="font-size:15px;line-height:1.5;color:#2B3440;">Professionally managed integrated pest management for every kind of facility.</div>`,
+    "padding:24px 24px 26px;text-align:left;"
+  );
+  return (
+    band +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F3F6FA" style="background:#F3F6FA;"><tr><td style="padding:0;">` +
+    fluid([photo, headline], 378, { rtl: true, valign: "middle" }) +
+    `</td></tr></table>`
+  );
+}
+
+/** "Trusted by India's leading businesses" and the three figures: one row on a laptop, title above on a phone. */
+function statsCard() {
+  const stat = (icon, num, label, first) =>
+    `<td width="33.33%" align="center" valign="top" style="padding:4px 6px;${first ? "" : "border-left:1px solid #3D5878;"}">` +
+    `<img src="${ASSET_BASE}/icons/${icon}.png" alt="" width="30" height="30" style="display:block;width:30px;height:30px;border:0;margin:0 auto 6px;">` +
+    `<div style="font-size:28px;line-height:1.1;font-weight:800;color:#FFFFFF;">${num}</div>` +
+    `<div style="font-size:13px;line-height:1.35;color:#C9D8E6;padding-top:4px;">${label}</div></td>`;
+  const title = box(
+    `Trusted by India&#39;s leading <span style="color:#FF6B5E;">businesses</span>`,
+    "padding:10px 12px;font-size:21px;line-height:1.3;font-weight:800;color:#FFFFFF;text-align:center;"
+  );
+  const figures =
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
+    stat("stat-years", "14+", "Years experience", true) +
+    stat("stat-clients", "400+", "Corporate clients") +
+    stat("stat-industries", "7", "Industries served") +
+    `</tr></table>`;
+  return box(fluid([title, figures], [250, 420], { valign: "middle" }), "padding:18px 14px;background:#13325A;border-radius:16px;", ' bgcolor="#13325A"');
+}
+
+/** A short code different in every email (hidden): stops Gmail folding a repeated footer as quoted text. */
+const uniqueRef = () => `${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`;
+
+// The registered office, as printed on the quotation PDF (utils/crmQuotationDocument.js).
+const OFFICE_ADDRESS = "#372/2, Lokesh Building, Hogebandi Garden, DLF New Town, Begur, Bengaluru - 560068";
+
+// "Industries we serve": icon file (assets/email/icons) and label.
+const INDUSTRIES = [
+  ["ind-health", "Healthcare"],
+  ["ind-hospitality", "Hospitality"],
+  ["ind-food", "Food Processing"],
+  ["ind-aviation", "Aviation"],
+  ["ind-retail", "Retail"],
+  ["ind-manufacturing", "Manufacturing"],
+];
+
+/** The industries: 6 in a row on a laptop, 3 to a row on a phone. */
+function industryGrid() {
+  return fluid(
+    INDUSTRIES.map(([file, label]) =>
+      box(
+        toSite(`<img src="${ASSET_BASE}/icons/${file}.png" alt="" width="34" height="34" style="display:block;width:34px;height:34px;border:0;margin:0 auto;">`) +
+          `<div style="font-size:13px;color:#2B3440;padding-top:8px;line-height:1.3;">${label}</div>`,
+        "padding:8px 2px;",
+        ' align="center" valign="top"'
+      )
+    ),
+    92
+  );
+}
+
+/** One contact item in the signature: a small icon and its text. */
+function contact(icon, html) {
+  return box(
+    `<img src="${ASSET_BASE}/icons/${icon}.png" alt="" width="16" height="16" style="display:inline-block;width:16px;height:16px;border:0;vertical-align:-3px;margin-right:8px;">${html}`,
+    "padding:5px 10px 5px 0;font-size:13.5px;line-height:1.45;color:#1B2430;text-align:left;",
+    ' valign="top"'
+  );
+}
+
+// The certifications in the left half of the certificates & clients card.
+const CERTS = [
+  ["iso-9001", "ISO 9001:2015", "Quality Management"],
+  ["iso-14001", "ISO 14001:2015", "Environmental Management"],
+  ["iso-45001", "ISO 45001:2018", "Occupational Health &amp; Safety"],
+  ["ipca", "IPCA Member", "Indian Pest Control Association"],
+  ["envu", "Envu Alliance", "Pest Expert Alliance 2026"],
+];
+
+/** The certifications: 5 in a row on a laptop, 3 to a row on a phone. */
+function certGrid() {
+  return fluid(
+    CERTS.map(([file, title, sub]) => {
+      const img =
+        file === "envu"
+          ? `<img src="${ASSET_BASE}/icons/envu.png" alt="Envu" width="78" style="display:block;width:78px;height:auto;border:0;margin:19px auto;">`
+          : `<img src="${ASSET_BASE}/icons/${file}.png" alt="${esc(title)}" width="58" height="58" style="display:block;width:58px;height:58px;border:0;margin:0 auto;">`;
+      return box(
+        `${toSite(img)}<div style="font-size:12px;font-weight:bold;color:#0E2A47;padding-top:8px;line-height:1.3;">${title}</div>` +
+          `<div style="font-size:11px;color:#5B6472;padding-top:2px;line-height:1.35;">${sub}</div>`,
+        "padding:6px 3px 10px;",
+        ' align="center" valign="top"'
+      );
+    }),
+    92
+  );
 }
 
 /**
@@ -112,26 +265,50 @@ function verifyQuotationLink(quotationId, e, s) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-/** One downloadable file in the email: a PDF badge, its name, and a Download button. */
-function fileRow({ title, caption, href }) {
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #ECEEF1;border-radius:10px;margin-top:12px;">
-<tr>
-<td width="56" valign="middle" style="padding:14px 0 14px 16px;">
-<a href="${esc(href)}" target="_blank" style="text-decoration:none;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="40" height="48" align="center" valign="middle" bgcolor="#BD2727" style="width:40px;height:48px;background:#BD2727;border-radius:4px;color:#FFFFFF;font-size:11px;font-weight:bold;">PDF</td></tr></table></a>
+/**
+ * The quotation as a file card: PDF icon, its file name, "Quotation · PDF Attachment", and a
+ * download icon behind a divider. With no link (a preview) the card shows without the icon.
+ */
+function quotationCard({ fileName, href }) {
+  // Shown as the client's name only: "ABC_Foods_Pvt_Ltd_PROPOSAL_2026.pdf" -> "ABC Foods Pvt Ltd"
+  // (the card already says "Your quotation"). The attachment itself keeps its real file name.
+  const name = esc(
+    String(fileName || "")
+      .replace(/\.pdf$/i, "")
+      .replace(/_\d{4}$/, "")
+      .replace(/_PROPOSAL$/i, "")
+      .replace(/_+/g, " ")
+      .trim()
+  );
+  const open = href ? `<a href="${esc(href)}" target="_blank" style="text-decoration:none;color:#0E2A47;">` : "";
+  const close = href ? "</a>" : "";
+  const file = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="58" valign="middle" style="padding:16px 0 16px 16px;">${open}<img src="${ASSET_BASE}/icons/pdf.png" alt="PDF" width="44" height="44" style="display:block;width:44px;height:44px;border:0;">${close}</td>
+<td valign="middle" style="padding:16px 14px;text-align:left;">
+<div style="font-size:11px;line-height:1.4;font-weight:bold;color:#D92D20;letter-spacing:1px;padding-bottom:3px;">YOUR QUOTATION</div>
+${open}<span style="font-size:16px;font-weight:bold;color:#0E2A47;line-height:1.35;">${name}</span>${close}
+<div style="font-size:12.5px;line-height:1.4;color:#5B6472;padding-top:3px;">PDF &middot; also attached to this email</div>
 </td>
-<td valign="middle" style="padding:14px 12px;">
-<a href="${esc(href)}" target="_blank" style="font-size:14px;font-weight:bold;color:#1B2430;text-decoration:none;">${esc(title)}</a>
-<div style="font-size:12px;color:#5B6472;padding-top:2px;">${caption}</div>
+</tr></table>`;
+  // The Download button sits right of the name on a laptop and wraps under it on a phone.
+  const body = href ? fluid([file, box(downloadButton(href), "padding:8px 16px 16px;")], [460, 200], { valign: "middle" }) : file;
+  return box(body, "background:#FFF6F5;border:1.5px solid #F3C4BE;border-radius:14px;", ' bgcolor="#FFF6F5"');
+}
+
+/** The red Download button for the quotation, as wide as its space. */
+function downloadButton(href) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="#D92D20" style="background:#D92D20;border-radius:10px;">
+<a href="${esc(href)}" target="_blank" style="display:block;padding:12px 16px;font-size:15px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:10px;white-space:nowrap;text-align:center;"><img src="${ASSET_BASE}/icons/dl-white.png" alt="" width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:middle;margin-right:8px;"><span style="vertical-align:middle;">Download</span></a>
+</td></tr></table>`;
+}
+
+/** The company profile: a quieter outlined button under the quotation, centred. */
+function profileButton(href) {
+  return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:16px auto 0;"><tr>
+<td align="center" bgcolor="#FFFFFF" style="background:#FFFFFF;border:1.5px solid #0E2A47;border-radius:10px;">
+<a href="${esc(href)}" target="_blank" style="display:inline-block;padding:10px 22px;font-size:14px;font-weight:bold;color:#0E2A47;text-decoration:none;border-radius:10px;white-space:nowrap;"><img src="${ASSET_BASE}/icons/file-navy.png" alt="" width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:middle;margin-right:8px;"><span style="vertical-align:middle;">Download Company Profile</span></a>
 </td>
-<td width="1" valign="middle" align="right" style="padding:14px 16px 14px 0;white-space:nowrap;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td align="center" bgcolor="#0070A8" style="border-radius:8px;background:#0070A8;">
-<a href="${esc(href)}" target="_blank" style="display:inline-block;padding:10px 16px;font-size:13px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:8px;">Download</a>
-</td>
-</tr></table>
-</td>
-</tr>
-</table>`;
+</tr></table>`;
 }
 
 /**
@@ -157,84 +334,107 @@ function buildQuotationEmail({ quotationId, clientName, fileName, sender }) {
 <style>
   body { margin:0; padding:0; }
   a { color:#0070A8; }
-  @media only screen and (max-width:780px) {
-    .wrap { width:100% !important; }
-    .px { padding-left:20px !important; padding-right:20px !important; }
-    .cl { display:inline-block !important; width:25% !important; box-sizing:border-box; }
-    .btn { display:block !important; width:100% !important; }
-    .btn-gap { display:block !important; height:10px !important; width:auto !important; }
-  }
 </style>
 </head>
 <body style="margin:0;padding:0;background:#F1F3F6;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your pest control proposal from Bestserve Pest Management Pvt. Ltd. is attached.</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F1F3F6;">
-<tr><td align="center" style="padding:24px 10px;">
-<table role="presentation" class="wrap" width="760" cellpadding="0" cellspacing="0" border="0" style="width:760px;max-width:760px;background:#FFFFFF;border:1px solid #E3E6EB;border-radius:10px;font-family:Arial,Helvetica,sans-serif;color:#1B2430;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F1F3F6" style="background:#F1F3F6;">
+<tr><td align="center" style="padding:16px 6px;">
+<!--[if mso]><table role="presentation" width="760" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="width:100%;max-width:760px;margin:0 auto;background:#FFFFFF;border:1px solid #E3E6EB;border-radius:12px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#1B2430;">
 
-<tr><td style="padding:0;font-size:0;line-height:0;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="50%" height="4" bgcolor="#BD2727" style="height:4px;background:#BD2727;font-size:0;line-height:0;">&nbsp;</td>
-<td width="50%" height="4" bgcolor="#008DD2" style="height:4px;background:#008DD2;font-size:0;line-height:0;">&nbsp;</td>
-</tr></table>
+<tr><td style="padding:0;">
+${hero()}
 </td></tr>
 
-<tr><td class="px" style="padding:22px 36px;border-bottom:1px solid #ECEEF1;">
-<img src="${ASSET_BASE}/logo.png" alt="Bestserve Pest Management Pvt. Ltd." width="250" style="display:block;width:250px;max-width:100%;height:auto;border:0;">
-</td></tr>
-
-<tr><td class="px" style="padding:30px 36px 6px;font-size:16px;line-height:1.7;color:#2B3440;">
-<p style="margin:0 0 14px;font-weight:bold;color:#1B2430;">Dear Sir/Madam,</p>
-<p style="margin:0 0 14px;">Greetings from Bestserve Pest Management Pvt. Ltd.</p>
+<tr><td style="padding:28px 20px 6px;font-size:16px;line-height:1.7;color:#2B3440;">
+<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>
+<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
 <p style="margin:0;">Please find attached our <strong>pest control proposal</strong>${forClient}. You can also download it, along with our <strong>company profile</strong>, below.</p>
 </td></tr>
 
-<tr><td class="px" style="padding:12px 36px 30px;">
-${quotationUrl ? fileRow({ title: client ? `Quotation - ${client}` : "Quotation", caption: "PDF &middot; tap to download", href: quotationUrl }) : ""}
-${fileRow({ title: "Company Profile", caption: "PDF &middot; tap to download", href: PROFILE_DOWNLOAD_URL })}
+<tr><td style="padding:16px 20px 30px;">
+${quotationCard({ fileName, href: quotationUrl })}
+${profileButton(PROFILE_DOWNLOAD_URL)}
 </td></tr>
 
-<tr><td class="px" style="padding:0 36px;">
-<img src="${ASSET_BASE}/about.jpg" alt="About Bestserve: 14+ years of experience, 400+ corporate clients, 7 industries served - healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing." width="688" style="display:block;width:100%;max-width:688px;height:auto;border:0;border-radius:12px;">
+<tr><td style="padding:0 20px;">
+${statsCard()}
 </td></tr>
 
-<tr><td class="px" style="padding:28px 36px 0;">
-<div style="font-size:12px;font-weight:bold;color:#5B6472;letter-spacing:1.2px;padding-bottom:12px;border-bottom:1px solid #ECEEF1;">CERTIFIED &amp; ACCREDITED</div>
-<img src="${ASSET_BASE}/certs.png" alt="ISO 9001:2015, ISO 14001:2015, ISO 45001:2018, Member of the Indian Pest Control Association, Envu Pest Expert Alliance 2026" width="688" style="display:block;width:100%;max-width:688px;height:auto;border:0;margin-top:14px;">
+<tr><td style="padding:26px 20px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td valign="middle"><div style="height:2px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</div></td>
+<td width="1" align="center" valign="middle" style="padding:0 14px;white-space:nowrap;font-size:19px;font-weight:bold;color:#0E2A47;">Industries we serve</td>
+<td valign="middle"><div style="height:2px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</div></td>
+</tr></table>
+<div style="padding-top:10px;">${industryGrid()}</div>
 </td></tr>
 
-<tr><td class="px" style="padding:30px 32px 6px;">
-<div style="font-size:12px;font-weight:bold;color:#5B6472;letter-spacing:1.2px;padding:0 4px 12px;margin-bottom:8px;border-bottom:1px solid #ECEEF1;">OUR VALUED CLIENTS</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${clientRows()}</table>
+<tr><td style="padding:24px 20px 6px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F8FC" style="background:#F5F8FC;border:1px solid #E3EAF3;border-radius:16px;">
+<tr><td style="padding:20px 12px;">
+<div style="font-size:17px;font-weight:bold;color:#0E2A47;padding:0 6px 12px;">Certified &amp; Accredited</div>
+${certGrid()}
+<div style="height:1px;background:#D7E0EC;margin:18px 6px;font-size:0;line-height:0;">&nbsp;</div>
+<div style="font-size:17px;font-weight:bold;color:#0E2A47;padding:0 6px 10px;">Our Valued Clients</div>
+${clientGrid()}
 <div style="font-size:12px;color:#5B6472;text-align:center;padding:10px 0 0;">&hellip;and 400+ more organisations across South India</div>
 </td></tr>
+</table>
+</td></tr>
 
-<tr><td class="px" style="padding:26px 36px 0;font-size:16px;line-height:1.6;color:#2B3440;">
-<p style="margin:0 0 14px;">Looking forward to working together.</p>
+<tr><td style="padding:26px 20px 0;font-size:16px;line-height:1.6;color:#2B3440;">
+<p style="margin:0 0 4px;">Looking forward to working together.</p>
 <p style="margin:0;">Best Regards,</p>
 </td></tr>
 
-<tr><td class="px" style="padding:18px 36px 30px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #ECEEF1;"><tr>
-<td style="padding-top:18px;border-left:3px solid #BD2727;padding-left:16px;font-size:13px;line-height:1.7;color:#3A4553;">
-${name ? `<div style="font-size:17px;font-weight:bold;color:#1B2430;">${esc(name)}</div>` : ""}
-${designation ? `<div style="font-size:13px;font-weight:bold;color:#0070A8;">${esc(designation)}</div>` : ""}
-${phone ? `<div>Mobile: <a href="${esc(telHref(phone))}" style="color:#0070A8;text-decoration:none;">${esc(phone)}</a></div>` : ""}
-<div style="font-weight:bold;color:#1B2430;padding-top:8px;">Bestserve Pest Management Pvt. Ltd.</div>
-<div>Call us: ${COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#0070A8;text-decoration:none;">${p}</a>`).join(" / ")}</div>
-<div>Email: <a href="mailto:${COMPANY_EMAIL}" style="color:#0070A8;text-decoration:none;">${COMPANY_EMAIL}</a></div>
-<div>Web: <a href="https://${WEBSITE}" style="color:#0070A8;text-decoration:none;">${WEBSITE}</a></div>
-<div style="font-size:12px;color:#5B6472;">Open Mon&ndash;Sun, 24 hrs</div>
+<tr><td style="padding:14px 20px 26px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="border-left:3px solid #D92D20;padding:2px 0 2px 14px;line-height:1.45;">
+${name ? `<div style="font-size:18px;font-weight:bold;color:#0E2A47;">${esc(name)}</div>` : ""}
+${designation ? `<div style="font-size:14px;font-weight:bold;color:#0B6FB8;">${esc(designation)}</div>` : ""}
+<div style="font-size:14px;font-weight:bold;color:#1B2430;">Bestserve Pest Management Pvt. Ltd.</div>
 </td>
 </tr></table>
+<div style="padding-top:12px;">${fluid(
+    [
+      contact("sig-phone", phone ? `<a href="${esc(telHref(phone))}" style="color:#1B2430;text-decoration:none;">${esc(phone)}</a>` : COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#1B2430;text-decoration:none;">${p}</a>`).join(" / ")),
+      contact("sig-mail", `<a href="mailto:${COMPANY_EMAIL}" style="color:#1B2430;text-decoration:none;">${COMPANY_EMAIL}</a>`),
+      contact("sig-web", `<a href="https://${WEBSITE}" style="color:#1B2430;text-decoration:none;">${WEBSITE}</a>`),
+    ],
+    [250, 240, 220],
+    { align: "left" }
+  )}${contact("sig-pin", esc(OFFICE_ADDRESS))}</div>
 </td></tr>
 
-<tr><td align="center" style="background:#F7F8FA;border-top:1px solid #ECEEF1;padding:16px 36px;font-size:11px;line-height:1.6;color:#6B7480;border-radius:0 0 10px 10px;">
-Bestserve Pest Management Pvt. Ltd. &middot; Bangalore &middot; <a href="https://${WEBSITE}" style="color:#6B7480;">${WEBSITE}</a><br>
+<tr><td bgcolor="#0E2A47" style="background:#0E2A47;padding:8px 20px;">
+${fluid(
+    [
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="130" valign="middle" style="padding:12px 14px 12px 0;">${toSite(`<img src="${ASSET_BASE}/logo-tile.png" alt="Bestserve" width="130" style="display:block;width:130px;height:auto;border:0;">`)}</td>
+<td valign="middle" style="border-left:1px solid #4A6384;padding:2px 0 2px 14px;color:#FFFFFF;font-size:14px;line-height:1.5;text-align:left;">
+<div style="font-weight:bold;">Bestserve Pest Management Pvt. Ltd.</div>
+<div style="color:#C9D8E6;font-size:13px;">Bengaluru, India</div>
+</td>
+</tr></table>`,
+      box(
+        `<div style="color:#C9D8E6;">Call us 24/7</div><div style="font-weight:bold;">${COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#FFFFFF;text-decoration:none;">${p}</a>`).join(" / ")}</div>`,
+        "padding:10px 0 12px;color:#FFFFFF;font-size:13px;line-height:1.6;text-align:left;"
+      ),
+    ],
+    [460, 240],
+    { align: "left", valign: "middle" }
+  )}
+</td></tr>
+<tr><td height="5" bgcolor="#D92D20" style="height:5px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</td></tr>
+<tr><td align="center" style="padding:16px 20px;font-size:12px;line-height:1.6;color:#6B7480;">
 This email and its attachments are intended for the addressee only.
+<span style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">Ref ${uniqueRef()}</span>
 </td></tr>
 
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
 </table>
 </body>

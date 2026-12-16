@@ -213,6 +213,21 @@ async function contractTypesFor(leadIds) {
   return new Map(rows.filter((r) => r.contract_type === "ONE_TIME" || r.contract_type === "AMC").map((r) => [r.id, r.contract_type]));
 }
 
+// The latest standing (not cancelled) quotation's total per lead, for the app's lead list.
+// Map of lead id -> number (leads with no such quotation are left out). Read-only.
+async function latestQuotedFor(leadIds) {
+  if (!leadIds.length) return new Map();
+  const [rows] = await pool.query(
+    `SELECT l.id,
+            (SELECT q.total_amount FROM crm_lead_quotations q
+              WHERE q.lead_id = l.id AND q.status <> 'CANCELLED'
+              ORDER BY q.created_at DESC LIMIT 1) AS latest_quoted_amount
+       FROM crm_leads l WHERE l.id IN (?)`,
+    [leadIds]
+  );
+  return new Map(rows.filter((r) => r.latest_quoted_amount !== null && Number(r.latest_quoted_amount) > 0).map((r) => [r.id, Number(r.latest_quoted_amount)]));
+}
+
 // GET /api/crm/leads -> newest first (capped)
 // Consumer leads only unless ?lead_type=commercial or ?lead_type=all is sent, so app versions
 // from before commercial leads existed keep getting exactly the list they always got.
@@ -249,8 +264,9 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
         params
       );
       const kinds = await contractTypesFor(rows.map((r) => r.id));
+      const quoted = await latestQuotedFor(rows.map((r) => r.id));
       const temps = await leadTemperatures(pool, rows.map((r) => r.id)); // Hot / Warm / Cold
-      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, ...temperatureFields(temps, r.id) })));
+      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, ...temperatureFields(temps, r.id) })));
     }
 
     const where = [];

@@ -46,6 +46,7 @@ function PoList({ onOpen, inBilling }) {
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [property, setProperty] = useState("");
 
   useEffect(() => {
     brigadeRequest("/api/brigade/billing/pos")
@@ -53,31 +54,35 @@ function PoList({ onOpen, inBilling }) {
         setPos((Array.isArray(rows) ? rows : []).map((p) => {
           const billed = p.totals.billed_incl ?? p.totals.billed;
           const invoiced = p.totals.invoiced || 0; // the PO is used up only by invoices
-          return { ...p, billed, invoiced, ready: round2(Math.max(billed - invoiced, 0)), state: poState(p.totals.po_amount, p.totals.balance) };
+          // Ready = completed services not on an invoice yet (per service, incl. GST).
+          const ready = p.totals.ready_incl ?? round2(Math.max(billed - invoiced, 0));
+          return { ...p, billed, invoiced, ready, state: poState(p.totals.po_amount, p.totals.balance) };
         }))
       )
       .catch((err) => setError(err.message || "Failed to load POs"))
       .finally(() => setLoading(false));
   }, []);
 
+  const properties = useMemo(() => [...new Set(pos.flatMap((p) => p.properties))].sort(), [pos]);
+  const inProperty = useMemo(() => (property ? pos.filter((p) => p.properties.includes(property)) : pos), [pos, property]);
   const counts = useMemo(() => {
-    const c = { all: pos.length, ready: pos.filter((p) => p.ready > 0.5).length };
-    for (const p of pos) c[p.state.key] = (c[p.state.key] || 0) + 1;
+    const c = { all: inProperty.length, ready: inProperty.filter((p) => p.ready > 0.5).length };
+    for (const p of inProperty) c[p.state.key] = (c[p.state.key] || 0) + 1;
     return c;
-  }, [pos]);
+  }, [inProperty]);
 
   const term = query.trim().toLowerCase();
   const shown = useMemo(
     () =>
-      pos.filter(
+      inProperty.filter(
         (p) =>
           (filter === "all" || (filter === "ready" ? p.ready > 0.5 : p.state.key === filter)) &&
           (!term || [p.po_number, p.po_source, ...p.properties, ...p.flats].some((v) => String(v || "").toLowerCase().includes(term)))
       ),
-    [pos, term, filter]
+    [inProperty, term, filter]
   );
   // 25 a page; a new filter, search or sort starts again on page 1
-  const pageKey = JSON.stringify([filter, term]);
+  const pageKey = JSON.stringify([filter, term, property]);
   const [pageAt, setPageAt] = useState({ key: pageKey, n: 1 });
   const page = pageAt.key === pageKey ? pageAt.n : 1;
   const setPage = (n) => setPageAt({ key: pageKey, n });
@@ -116,10 +121,9 @@ function PoList({ onOpen, inBilling }) {
           </div>
         </div>
         {loading ? (
-          <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
+          <div className="bdz-hero-kpis bnp-kpis three">{[0, 1, 2].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
-          <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat aqua"><span>Ready to invoice</span><b title={formatInr(summary.ready)}>{shortInr(summary.ready)}</b><em>{counts.ready} PO{counts.ready === 1 ? "" : "s"} with completed work · incl. GST</em></div>
+          <div className="bdz-hero-kpis bnp-kpis three">
             <div className="bdz-hstat blue"><span>Invoiced</span><b title={formatInr(summary.invoiced)}>{shortInr(summary.invoiced)}</b><em>{overallPct}% of PO value</em></div>
             <div className="bdz-hstat"><span>Total PO value</span><b title={formatInr(summary.value)}>{shortInr(summary.value)}</b><em>{pos.length} POs{counts.none ? ` · ${counts.none} without amount` : ""}</em></div>
             <div className={`bdz-hstat ${summary.balance < 0 || summary.over ? "red" : ""}`}><span>Balance</span><b title={formatInr(summary.balance)}>{shortInr(summary.balance)}</b><em>{summary.over ? `${summary.over} PO${summary.over === 1 ? "" : "s"} over the PO amount` : "No PO over its amount"}</em></div>
@@ -136,6 +140,12 @@ function PoList({ onOpen, inBilling }) {
               <button key={k} type="button" role="tab" aria-selected={filter === k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l} <b>{counts[k] || 0}</b></button>
             ))}
           </div>
+          {properties.length > 1 && (
+            <select className="bpo-sort" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
+              <option value="">All properties</option>
+              {properties.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          )}
           <form className="bnp-search" onSubmit={submit} role="search">
             <SearchIcon />
             <input value={query} maxLength={100} placeholder="Search PO, property or flat" aria-label="Search POs" onChange={(e) => setQuery(e.target.value)} autoComplete="off" />

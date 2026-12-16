@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CalendarIcon, UsersIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { Option } from '../../crm/types';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
 import { DateSheet, Sheet } from '../../tasks/ui/sheets';
@@ -21,6 +21,7 @@ import { AchievementCard } from '../AchievementCard';
 import { TargetCard, targetPercent, type ContractKind, type PeriodFigures } from '../TargetCard';
 import { TeamMemberRow, TeamSummary } from '../TeamReportParts';
 import { teamHistory, teamItems, teamPerformance, teamTarget } from '../teamTotals';
+import { BlockSkeleton, ReportSkeleton } from '../skeletons';
 
 const factory = (t: CrmTheme) => ({
   body: { padding: spacing.lg, paddingBottom: spacing.xxl },
@@ -333,7 +334,7 @@ export function PerformanceScreen() {
         )}
         <CrmErrorBanner message={error} onRetry={reload} />
         {loading && !data ? (
-          <CrmSkeleton height={360} radius={radii.lg} />
+          <ReportSkeleton />
         ) : (
           !!data &&
           METRICS.map((row, i) => (
@@ -438,7 +439,7 @@ export function AchievementHistoryScreen() {
       <TopBar title="Achievement history" subtitle={params?.name} onBack={() => navigation.goBack()} />
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
-        {loading && !data ? <CrmSkeleton height={320} radius={radii.lg} /> : !!data && <AchievementCard history={data} initiallyOpen />}
+        {loading && !data ? <BlockSkeleton height={320} radius={radii.lg} /> : !!data && <AchievementCard history={data} initiallyOpen />}
       </CrmScreen>
     </LeadScreen>
   );
@@ -533,14 +534,14 @@ export function TeamScreen() {
                 onPress={() => navigation.navigate('LeadPerformance', { team: data.members, name: 'All team' })}
               />
             ) : loading ? (
-              <CrmSkeleton height={200} radius={radii.xl} style={styles.summarySkeleton} />
+              <BlockSkeleton height={200} radius={radii.xl} style={styles.summarySkeleton} />
             ) : null}
             {ranked.length > 0 && <Text style={styles.teamHeading}>LEADERBOARD · THIS MONTH</Text>}
           </>
         }
         ListEmptyComponent={
           loading ? (
-            <CrmSkeleton height={96} radius={radii.xl} />
+            <BlockSkeleton height={96} radius={radii.xl} />
           ) : error ? undefined : (
             <CrmEmptyState title="No team members" subtitle="People who work leads will be listed here." icon={<UsersIcon size={30} color={theme.textMuted} />} />
           )

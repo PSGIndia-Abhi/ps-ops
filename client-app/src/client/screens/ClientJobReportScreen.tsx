@@ -300,7 +300,7 @@ export function ClientJobReportScreen() {
                             {v.visit_number ? ` · Visit ${v.visit_number}` : ''}
                           </Text>
                           <Text style={styles.nextSub} numberOfLines={1}>
-                            {[v.job_code ? `#${v.job_code}` : null, !outletId && outlets.length > 1 ? v.site_name : null].filter(Boolean).join(' · ') || '—'}
+                            {v.site_name || '—'}
                           </Text>
                         </View>
                         <Text style={styles.nextWhen}>{relativeDay(v.scheduled_date)}</Text>

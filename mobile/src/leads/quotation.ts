@@ -25,12 +25,29 @@ export type TreatmentRow = { defense_area: string; material_used: string; treatm
 export type MasterService = { id: string; name: string; treatments: TreatmentRow[]; prices: { plan_id: string; price: number }[] };
 export type MasterPlan = { id: string; name: string; billing: Billing; visits_per_month: number | null; sort_order: number };
 export type MasterClause = { id: string; kind: 'VALUE_ADDED' | 'TERMS'; text: string; is_default: boolean };
-export type QuoteMaster = { services: MasterService[]; plans: MasterPlan[]; clauses: MasterClause[] };
+export type QuoteMaster = {
+  services: MasterService[];
+  plans: MasterPlan[];
+  clauses: MasterClause[];
+  /** The most a Sales Executive may give as a special discount, in rupees (null = no limit) - set by the sales manager. */
+  maxDiscount: number | null;
+};
+
+/** The title printed on the quotation (the server prints the same). */
+export type ProposalType = 'PEST' | 'GENERAL';
+export const PROPOSAL_TYPES: { key: ProposalType; label: string; hint: string }[] = [
+  { key: 'PEST', label: 'Proposal for Pest Control Services', hint: 'Pest control services' },
+  { key: 'GENERAL', label: 'Proposal for General Services', hint: 'Other services' },
+];
 
 /** The body the preview / generate routes take (see backend utils/crmQuotationDocument.js). */
 export type QuotationContent = {
   customer: { name: string; address: string; attention: string; phone: string };
   subject: string;
+  /** The customer's own specific request (optional) - printed above the services. */
+  specificRequest?: string;
+  /** The title printed on the quotation: Pest Control (default) or General Services. */
+  proposalType?: ProposalType;
   revised: boolean;
   /** The date printed at the top of the PDF, 'YYYY-MM-DD' - chosen in the builder (older quotations: none). */
   quotationDate?: string;
@@ -54,7 +71,8 @@ export type QuotationContent = {
 
 /** GET /api/crm/quote-master - the active services (with rows and prices), plans and clauses. */
 export async function getQuoteMaster(): Promise<QuoteMaster> {
-  const { data } = await httpClient.get<{ services: Row[]; plans: Row[]; clauses: Row[] }>('/api/crm/quote-master');
+  const { data } = await httpClient.get<{ services: Row[]; plans: Row[]; clauses: Row[]; settings?: { max_discount?: unknown } }>('/api/crm/quote-master');
+  const max = data.settings?.max_discount;
   const byOrder = (a: MasterPlan, b: MasterPlan) => a.sort_order - b.sort_order || a.name.localeCompare(b.name);
   return {
     services: data.services.map((s) => ({
@@ -78,6 +96,7 @@ export async function getQuoteMaster(): Promise<QuoteMaster> {
       }))
       .sort(byOrder),
     clauses: data.clauses.map((c) => ({ id: str(c.id), kind: str(c.kind) as MasterClause['kind'], text: str(c.text), is_default: !!c.is_default })),
+    maxDiscount: max === null || max === undefined || max === '' || !Number.isFinite(Number(max)) ? null : Number(max),
   };
 }
 
@@ -112,6 +131,8 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     fileName: proposalFileName(content.customer.name),
     hasContent: true,
     createdBy: str(data.created_by),
+    emailedAt: null, // just made - not emailed yet
+    emailedBy: '',
   };
 }
 
@@ -194,7 +215,7 @@ const { FileSharer } = NativeModules as {
 };
 
 /** Who a quotation email went to: the lead (`to`) and the sender in CC. */
-export type SentQuotationEmail = { to: string[]; cc: string[] };
+export type SentQuotationEmail = { to: string[]; cc: string[]; emailedAt: string | null; emailedBy: string };
 
 /**
  * POST /leads/:id/quotations/:quotationId/send-email - the server emails the quotation to the lead
@@ -202,8 +223,12 @@ export type SentQuotationEmail = { to: string[]; cc: string[] };
  * signed-in user in CC. Nothing opens on the phone.
  */
 export async function sendQuotationEmail(leadId: string, quotationId: string): Promise<SentQuotationEmail> {
-  const { data } = await httpClient.post<SentQuotationEmail>(`/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`, {}, { timeout: 120000 });
-  return { to: data?.to ?? [], cc: data?.cc ?? [] };
+  const { data } = await httpClient.post<{ to?: string[]; cc?: string[]; emailed_at?: string | null; emailed_by?: string }>(
+    `/api/crm/leads/${leadId}/quotations/${quotationId}/send-email`,
+    {},
+    { timeout: 120000 },
+  );
+  return { to: data?.to ?? [], cc: data?.cc ?? [], emailedAt: data?.emailed_at ?? null, emailedBy: data?.emailed_by ?? '' };
 }
 
 /** A Word document's file type (the quotation's Word copy is a .doc). */

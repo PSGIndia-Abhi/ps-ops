@@ -4,7 +4,7 @@ import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navig
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/AuthContext';
 import { useRawRole } from '../../auth/role';
-import { BellIcon, ChevronRightIcon, LockIcon, LogoutIcon, SparkleIcon, UsersIcon } from '../../components/icons';
+import { BellIcon, ChevronRightIcon, LockIcon, LogoutIcon, SparkleIcon } from '../../components/icons';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import type { TaskStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -15,9 +15,10 @@ import { radii, spacing, typography } from '../../theme';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
 import { CountBadge } from '../../helpdesk/ui';
 import { FEEDBACK_ROLE } from '../feedbackApi';
-import { isActive, isOverdue } from '../format';
+import { isActive } from '../format';
 import { useTasks } from '../TasksContext';
-import { Avatar, ScreenHeader } from '../ui/parts';
+import { ScreenHeader } from '../ui/parts';
+import { ProfilePhotoEditor } from '../../components/ProfilePhoto';
 import { Sheet } from '../ui/sheets';
 import { showRole } from '../../utils/roleDisplay';
 
@@ -38,10 +39,6 @@ const factory = (t: CrmTheme) => ({
   },
   name: { ...typography.subtitle, color: t.textPrimary },
   email: { ...typography.caption, color: t.textMuted, marginBottom: 4 },
-  stats: { flexDirection: 'row' as const, gap: spacing.sm, marginBottom: spacing.lg },
-  stat: { flex: 1, alignItems: 'center' as const, borderRadius: radii.lg, paddingVertical: spacing.md },
-  statValue: { ...typography.title, color: t.textPrimary },
-  statLabel: { ...typography.caption, color: t.textMuted },
   group: {
     backgroundColor: t.surface,
     borderRadius: radii.lg,
@@ -52,20 +49,6 @@ const factory = (t: CrmTheme) => ({
   },
   groupHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.xs, padding: spacing.md, paddingBottom: spacing.xs },
   groupTitle: { ...typography.bodyMedium, color: t.textPrimary },
-  member: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  memberName: { ...typography.bodyMedium, color: t.textPrimary },
-  memberRole: { ...typography.caption, color: t.textMuted },
-  count: {
-    minWidth: 30,
-    textAlign: 'center' as const,
-    ...typography.captionMedium,
-    color: t.primary,
-    backgroundColor: t.primarySoftBg,
-    borderRadius: radii.pill,
-    paddingVertical: 3,
-    paddingHorizontal: spacing.xs,
-    overflow: 'hidden' as const,
-  },
   row: { flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 56, paddingHorizontal: spacing.md, gap: spacing.sm },
   rowDivider: { borderTopWidth: 1, borderTopColor: t.border },
   rowIcon: { width: 36, height: 36, borderRadius: radii.md, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
@@ -76,12 +59,11 @@ const factory = (t: CrmTheme) => ({
   rowFeedback: { borderBottomWidth: 1, borderBottomColor: t.border },
   rowHint: { ...typography.caption, color: t.textMuted },
   rowLabelDanger: { color: t.dangerText },
-  memberPad: { paddingBottom: spacing.sm },
   sheetText: { ...typography.body, color: t.textSecondary, marginBottom: spacing.md },
   sheetButtons: { flexDirection: 'row' as const, gap: spacing.sm },
 });
 
-/** Profile (opened from the avatar on Home) - the viewer's own numbers, their team, password and sign out. */
+/** Profile (opened from the avatar on Home) - photo, reminders, password and sign out. */
 export function TaskProfileScreen() {
   const navigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
   const help = useHelpRow('Profile · Task Management');
@@ -99,14 +81,6 @@ export function TaskProfileScreen() {
   );
   const [confirmOut, setConfirmOut] = useState(false);
 
-  const stats = useMemo(() => {
-    const mine = tasks.filter((x) => x.assigned_to === viewer.id);
-    return {
-      active: mine.filter(isActive).length,
-      done: mine.filter((x) => x.status === 'COMPLETED').length,
-      overdue: mine.filter(isOverdue).length,
-    };
-  }, [tasks, viewer.id]);
   // Task reminders still to ring for me (Profile -> My reminders).
   const upcomingReminders = useMemo(
     () =>
@@ -124,7 +98,7 @@ export function TaskProfileScreen() {
       <CrmScreen edges={[]}>
 
       <View style={styles.profile}>
-        <Avatar name={viewer.name} id={viewer.id} size={56} />
+        <ProfilePhotoEditor size={60} />
         <View style={styles.flex}>
           <Text style={styles.name} numberOfLines={1}>
             {viewer.name}
@@ -137,40 +111,6 @@ export function TaskProfileScreen() {
           {!!viewer.role && <StatusBadge label={showRole(viewer.role)} tone="info" dot={false} />}
         </View>
       </View>
-
-      <View style={styles.stats}>
-        {(
-          [
-            ['Active', stats.active, theme.primary],
-            ['Completed', stats.done, theme.success],
-            ['Overdue', stats.overdue, theme.danger],
-          ] as const
-        ).map(([label, value, color]) => (
-          <View key={label} style={[styles.stat, { backgroundColor: `${color}1F` }]}>
-            <Text style={[styles.statValue, { color }]}>{value}</Text>
-            <Text style={styles.statLabel}>{label}</Text>
-          </View>
-        ))}
-      </View>
-
-      {viewer.team.length > 0 && (
-        <View style={[styles.group, styles.memberPad]}>
-          <View style={styles.groupHead}>
-            <UsersIcon size={18} color={theme.primary} />
-            <Text style={styles.groupTitle}>My team · {viewer.team.length}</Text>
-          </View>
-          {viewer.team.map((m) => (
-            <View key={m.id} style={styles.member}>
-              <Avatar name={m.name} id={m.id} size={36} />
-              <View style={styles.flex}>
-                <Text style={styles.memberName}>{m.name}</Text>
-                <Text style={styles.memberRole}>{[m.designation || showRole(m.role), m.is_direct ? 'Direct report' : null].filter(Boolean).join(' · ')}</Text>
-              </View>
-              <Text style={styles.count}>{tasks.filter((x) => x.assigned_to === m.id && isActive(x)).length}</Text>
-            </View>
-          ))}
-        </View>
-      )}
 
       <View style={styles.group}>
         {isMD && (

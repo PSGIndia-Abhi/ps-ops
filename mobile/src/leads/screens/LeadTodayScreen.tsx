@@ -4,7 +4,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BriefcaseIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon, PinIcon, SunIcon, UsersIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { StatusBadge, type Tone } from '../../crm/ui/StatusBadge';
 import { completeTask } from '../../tasks/api';
 import { fmtTime } from '../../tasks/format';
@@ -13,6 +13,7 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import type { LeadTask, Meeting, PipelineLead } from '../types';
 import { errorMessage, MEETING_STATUS_META, useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { RowListSkeleton } from '../skeletons';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -217,7 +218,7 @@ export function LeadTasksScreen() {
           </View>
         </View>
 
-        {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={86} radius={radii.lg} style={{ marginBottom: spacing.sm }} />)}
+        {loading && !data && <RowListSkeleton count={4} />}
 
         {nothing && (
           <View style={styles.clear}>

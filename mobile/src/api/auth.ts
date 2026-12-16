@@ -54,3 +54,20 @@ export async function resetPasswordWithOtp(
 ): Promise<void> {
   await httpClient.post('/api/auth/forgot-password/verify-otp', { email, otp, newPassword });
 }
+
+/** Upload / replace the signed-in user's profile photo (POST /api/auth/me/avatar, field "file"). */
+export async function uploadAvatar(photo: { uri: string; type: string; name: string }): Promise<{ avatar_updated_at: string | null }> {
+  const form = new FormData();
+  // React Native's FormData streams this {uri,name,type} shape from the uri.
+  form.append('file', photo as unknown as Blob);
+  const { data } = await httpClient.post('/api/auth/me/avatar', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
+  });
+  return data;
+}
+
+/** Remove the signed-in user's profile photo. */
+export async function deleteAvatar(): Promise<void> {
+  await httpClient.delete('/api/auth/me/avatar');
+}

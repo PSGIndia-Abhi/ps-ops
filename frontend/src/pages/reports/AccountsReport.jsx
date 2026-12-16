@@ -8,6 +8,7 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { BarList, Card, ExportButton, FilterBar, FilterSelect, PeriodPicker, PersonPicker, Pill, StatTile, Table } from "./reportParts";
 import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Accounts Executive (/admin/reports/accounts-executives).
 // Bills generated in the month and how each reached the customer (mailed, WhatsApp, printed, link,
@@ -116,7 +117,7 @@ export default function AccountsReport({ mine = false }) {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data && tab === "dashboard" ? (
         <AccountsDashboard data={data} single={single} onOpenTab={openTab} />
       ) : data ? (

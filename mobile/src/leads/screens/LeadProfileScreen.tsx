@@ -7,7 +7,7 @@ import { displayRole, useRawRole } from '../../auth/role';
 import { BriefcaseIcon, ChevronRightIcon, EmailIcon, LockIcon, LogoutIcon, PhoneIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
-import { initials } from '../../tasks/format';
+import { ProfilePhotoEditor } from '../../components/ProfilePhoto';
 import { radii, spacing, typography } from '../../theme';
 import { LeadTopBar as TopBar, LeadScreen } from '../ui';
 
@@ -16,18 +16,6 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const factory = (t: CrmTheme) => ({
   scroll: { padding: spacing.lg, paddingBottom: spacing.xxl },
   head: { alignItems: 'center' as const, paddingTop: spacing.sm, paddingBottom: spacing.lg },
-  avatar: {
-    width: 88,
-    height: 88,
-    borderRadius: radii.pill,
-    backgroundColor: t.primary,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    borderWidth: 4,
-    borderColor: t.surface,
-    ...t.raisedShadow,
-  },
-  avatarText: { ...typography.display, fontSize: 32, color: t.textOnPrimary },
   name: { ...typography.title, color: t.textPrimary, marginTop: spacing.md, textAlign: 'center' as const },
   role: {
     marginTop: spacing.xs,
@@ -95,9 +83,8 @@ export function LeadProfileScreen() {
       <TopBar title="Profile" onBack={() => navigation.goBack()} />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.head}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials(name)}</Text>
-          </View>
+          {/* Tap to take / choose / view / remove the profile photo - it shows in every app */}
+          <ProfilePhotoEditor size={88} />
           <Text style={styles.name}>{name}</Text>
           {!!rawRole && (
             <View style={styles.role}>

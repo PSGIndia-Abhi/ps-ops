@@ -4,6 +4,7 @@ import { apiFetch, safeJson } from "../api";
 import { downloadFile } from "./accountant/download";
 import AdminModuleReport from "./AdminModuleReport";
 import "./AdminUserActivity.css";
+import BrandLoader from "../components/BrandLoader";
 
 // Admin-only list of who used the website / apps today (or yesterday).
 // Data: /api/user-activity (backend/src/routes/user-activity.routes.js).
@@ -160,7 +161,7 @@ export default function AdminUserActivity() {
       </div>
 
       {error && <div className="ua-error">{error}</div>}
-      {loading && !data && <div className="ua-empty">Loading…</div>}
+      {loading && !data && <BrandLoader label="Loading activity" />}
 
       {data && (
         <>

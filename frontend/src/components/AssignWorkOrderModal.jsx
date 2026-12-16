@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { apiFetch } from "../api";
 // Shared modal / form styles (bgm-* / bg-*).
 import "../pages/brigade/brigade.css";
+import BrandLoader from "../components/BrandLoader";
 
 function getLoggedInUser() {
   try {
@@ -276,7 +277,7 @@ function handleAssign() {
 
             <div className="awo-tech-list">
               {loadingUsers ? (
-                <div className="bgm-search-empty">Loading technicians…</div>
+                <div className="bgm-search-empty"><BrandLoader variant="inline" label="Loading technicians" /></div>
               ) : visibleTechnicians.length === 0 ? (
                 <div className="bgm-search-empty">
                   {technicians.length ? `No technician matches "${techSearch}"` : "No technicians available"}

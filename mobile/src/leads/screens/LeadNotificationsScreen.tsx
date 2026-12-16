@@ -16,12 +16,13 @@ import {
 } from '../../components/icons';
 import { formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
 import type { AppNotification } from '../../types/notification';
 import type { LeadStackParamList } from '../navigation';
 import { useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { RowListSkeleton } from '../skeletons';
 
 const factory = (t: CrmTheme) => ({
   list: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
@@ -133,11 +134,7 @@ export function LeadNotificationsScreen() {
         ListHeaderComponent={<CrmErrorBanner message={error} onRetry={reload} />}
         ListEmptyComponent={
           loading ? (
-            <>
-              {[0, 1, 2].map((i) => (
-                <CrmSkeleton key={i} height={84} radius={radii.lg} style={{ marginBottom: spacing.sm }} />
-              ))}
-            </>
+            <RowListSkeleton count={5} />
           ) : error ? undefined : (
             <CrmEmptyState
               title="No notifications yet"

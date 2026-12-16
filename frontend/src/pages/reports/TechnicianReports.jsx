@@ -9,6 +9,7 @@ import { apiFetch, safeJson } from "../../api";
 import { BarList, Card, DownloadButtons, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
 import { downloadFile } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 /**
  * Reports > Technicians (admin and admin assistant - the assistant sees its own branch).
@@ -218,7 +219,7 @@ export default function TechnicianReports({ mine = false }) {
       )}
 
       {loading ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : tab === "dashboard" ? (
         selected
           ? <TechDashboard d={detail} onOpenTab={(t) => { setF(NO_F); setSearch(""); setTab(t); }} onOpenJob={(id) => navigate(`${jobBase}/${id}`)} />

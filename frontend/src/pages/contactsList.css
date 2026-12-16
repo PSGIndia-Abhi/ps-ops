@@ -261,6 +261,76 @@
   border-color: #f1b8b4;
 }
 
+/* Active on/off switch on each row (off = deactivated, nothing deleted) */
+.ct-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  min-width: 118px;
+  padding: 0 12px 0 8px;
+  border: 1px solid #d8e0ec;
+  border-radius: 20px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.ct-toggle:hover {
+  background: #f6f8fb;
+}
+.ct-toggle:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.ct-toggle-track {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: #c4cad4;
+  transition: background 0.2s;
+}
+.ct-toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.25);
+  transition: transform 0.2s;
+}
+.ct-toggle.on .ct-toggle-track {
+  background: #1e8e3e;
+}
+.ct-toggle.on .ct-toggle-knob {
+  transform: translateX(18px);
+}
+.ct-toggle-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #6b7280;
+}
+.ct-toggle.on .ct-toggle-label {
+  color: #1e8e3e;
+}
+.ct-toggle.on {
+  border-color: #b7e0c3;
+}
+.ct-row-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Inactive rows: muted */
+.ct-row.inactive .ct-who strong,
+.ct-row.inactive .ct-reach a,
+.ct-row.inactive .ct-place span {
+  color: #8a93a2;
+}
+
 /* loading + empty */
 .ct-skel .sk {
   display: block;

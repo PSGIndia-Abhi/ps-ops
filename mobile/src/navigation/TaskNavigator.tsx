@@ -108,19 +108,15 @@ function TaskTabs() {
     tabBarActiveTintColor: theme.primary,
     tabBarInactiveTintColor: theme.textMuted,
     sceneStyle: { backgroundColor: theme.background },
-    tabBarStyle: {
-      backgroundColor: theme.surface,
-      borderTopColor: theme.border,
-      height: BASE_HEIGHT + insets.bottom,
-      paddingBottom: BASE_PADDING_BOTTOM + insets.bottom,
-      paddingTop: 6,
-    },
+    // No bottom bar: Home is the hub (a tile for each section and a floating "+"); the other tabs
+    // open full screen from it, and Back returns to Home.
+    tabBarStyle: { display: 'none', backgroundColor: theme.surface, borderTopColor: theme.border, height: BASE_HEIGHT + insets.bottom, paddingBottom: BASE_PADDING_BOTTOM + insets.bottom, paddingTop: 6 },
     tabBarLabel: tabLabel,
   };
 
   const tickets = useTicketsTab();
   return (
-    <Tab.Navigator screenOptions={screenOptions}>
+    <Tab.Navigator screenOptions={screenOptions} backBehavior="firstRoute">
       <Tab.Screen name="Home" component={TaskHomeScreen} options={{ tabBarIcon: homeIcon }} />
       <Tab.Screen
         name="Tasks"

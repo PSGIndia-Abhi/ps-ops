@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../../api";
 import { auditsApi } from "./auditsApi";
 import { Modal } from "./shared";
+import BrandLoader from "../../components/BrandLoader";
 
 /**
  * "Mark the photo" on the web, the same tool as the mobile app: circle, arrow, pen and text label.
@@ -161,7 +162,7 @@ export default function MarkPhotoModal({ audit, photo, onClose, onSaved }) {
               )}
             </div>
           ) : (
-            !error && <div className="au-muted">Loading the photo…</div>
+            !error && <BrandLoader variant="compact" label="Loading the photo" />
           )}
         </div>
         {error && <div className="au-error">{error}</div>}

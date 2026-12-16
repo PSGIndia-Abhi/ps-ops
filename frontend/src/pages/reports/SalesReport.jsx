@@ -9,6 +9,7 @@ import { usePetrol } from "./usePetrol";
 import SalesDashboard from "./SalesDashboard";
 import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Sales Executive (/admin/reports/sales-executives).
 // Dashboard + tabs: By executive, Meetings, Quotations, Conversions, Lost. Person picker (all /
@@ -117,7 +118,7 @@ export default function SalesReport({ mine = false }) {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : tab === "petrol" ? (
         <PetrolExpenses petrol={petrol} />
       ) : data && tab === "dashboard" ? (

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch, safeJson } from "../../api";
+import BrandLoader from "../../components/BrandLoader";
 
 function buildPermissionSet(values = []) {
   return new Set(values.map((value) => String(value)));
@@ -327,7 +328,7 @@ export default function RolesTab({
   }
 
   if (loading) {
-    return <div className="team-page">Loading roles...</div>;
+    return <div className="team-page"><BrandLoader variant="page" label="Loading roles" /></div>;
   }
 
   return (

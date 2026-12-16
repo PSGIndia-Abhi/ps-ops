@@ -240,6 +240,8 @@ export function JobsSummary({
   loading,
   periodLabel,
   onActive,
+  onUpcoming,
+  onMissed,
   onReport,
 }: {
   active: number | undefined;
@@ -248,6 +250,8 @@ export function JobsSummary({
   loading: boolean;
   periodLabel: string;
   onActive: () => void;
+  onUpcoming: () => void;
+  onMissed: () => void;
   onReport: () => void;
 }) {
   const { styles, theme } = useCrmStyles(factory);
@@ -257,8 +261,8 @@ export function JobsSummary({
 
   const cells = [
     { key: 'active', label: 'Active jobs', value: active, colors: TILE.amber, Icon: BriefGlyph, onPress: onActive },
-    { key: 'up', label: 'Upcoming', value: upcoming, colors: TILE.blue, Icon: CalendarGlyph, onPress: onReport },
-    { key: 'miss', label: 'Missed', value: missed, colors: TILE.red, Icon: MissGlyph, onPress: onReport },
+    { key: 'up', label: 'Upcoming', value: upcoming, colors: TILE.blue, Icon: CalendarGlyph, onPress: onUpcoming },
+    { key: 'miss', label: 'Missed', value: missed, colors: TILE.red, Icon: MissGlyph, onPress: onMissed },
   ];
 
   return (

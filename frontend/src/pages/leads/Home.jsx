@@ -29,7 +29,6 @@ import { useViewer, visibleLeads, visibleMeetings } from "./viewer";
 
 const QUEUE = ["NEW", "TO_CALL", "NEED_MORE_INFO"];
 const AFTER_QUALIFY = ["QUALIFIED", "MEETING_SCHEDULED", "VISIT_COMPLETED", "QUOTATION_SENT", "WON"];
-const AFTER_MEETING = ["MEETING_SCHEDULED", "VISIT_COMPLETED", "QUOTATION_SENT", "WON"];
 const AFTER_QUOTE = ["QUOTATION_SENT", "WON"];
 /** How many rows a dashboard card lists before "View all". */
 const ROWS = 6;
@@ -528,7 +527,14 @@ function ManagerHome() {
   const total = scoped.length;
   const n = (stages) => scoped.filter((l) => stages.includes(l.stage)).length;
   const awaitingMeeting = n(["QUALIFIED"]);
-  const met = n(AFTER_MEETING) + scoped.filter((l) => l.stage === "LOST").length;
+  // Meetings = the meetings actually booked on these leads (cancelled ones never arrive), the same
+  // count as the Meetings page and the Team Performance column - not a guess from the lead's stage.
+  const scopedMeetings = useMemo(() => {
+    const ids = new Set(scoped.map((l) => l.id));
+    return meetings.filter((m) => ids.has(m.leadId));
+  }, [scoped, meetings]);
+  const met = scopedMeetings.length;
+  const metDone = scopedMeetings.filter((m) => m.status === "COMPLETED").length;
   const quoted = n(AFTER_QUOTE);
   const won = n(["WON"]);
   const wonValue = scoped.filter((l) => l.stage === "WON").reduce((s, l) => s + l.quote, 0);
@@ -606,7 +612,7 @@ function ManagerHome() {
       <div key={`${period}:${date}:${member}`}>
         <div className="lm-grid kpi">
           <Kpi index={0} label="Verified Leads" value={total} icon={<FiInbox />} tone="info" foot={`${awaitingMeeting} awaiting a meeting`} onClick={() => navigate(withMember(`${LEADS_HOME}/all`))} />
-          <Kpi index={1} label="Meetings" value={met} icon={<FiCalendar />} tone="warn" foot={`${pct(met, total)}% of leads`} onClick={() => navigate(withMember(`${LEADS_HOME}/meetings`))} />
+          <Kpi index={1} label="Meetings" value={met} icon={<FiCalendar />} tone="warn" foot={`${metDone} completed · ${met - metDone} not done yet`} onClick={() => navigate(withMember(`${LEADS_HOME}/meetings`))} />
           <Kpi index={2} label="Quotations" value={quoted} icon={<FiFileText />} tone="violet" foot={`${pct(quoted, total)}% of leads`} onClick={() => navigate(withMember(`${LEADS_HOME}/all?tab=progress`))} />
           <Kpi index={3} label="Converted" value={won} icon={<FiAward />} tone="success" foot={`${pct(won, total)}% · ${compactMoney(wonValue)} won`} onClick={() => navigate(withMember(`${LEADS_HOME}/all?tab=closed`))} />
         </div>

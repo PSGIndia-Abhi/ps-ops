@@ -319,6 +319,7 @@ async function listInvoices(req, res) {
     const [rows] = await pool.query(
       `SELECT i.id, i.invoice_number, DATE_FORMAT(i.invoice_date, '%Y-%m-%d') AS invoice_date, i.subtotal, i.cgst, i.sgst, i.total,
               i.created_at, u.name AS created_by_name, TRIM(c.name) AS property,
+              (JSON_UNQUOTE(JSON_EXTRACT(i.content, '$.imported')) = 'true') AS imported,
               (SELECT COUNT(*) FROM billing_invoice_lines l WHERE l.invoice_id = i.id) AS line_count
          FROM billing_invoices i
          JOIN billing_invoice_pos ip ON ip.invoice_id = i.id
@@ -330,7 +331,37 @@ async function listInvoices(req, res) {
       [number]
     );
     // "lines" is a reserved word in MySQL 8, so the column is line_count; the response keeps "lines".
-    res.json(rows.map(({ line_count: lineCount, ...r }) => ({ ...r, subtotal: Number(r.subtotal), cgst: Number(r.cgst), sgst: Number(r.sgst), total: Number(r.total), lines: Number(lineCount) })));
+    // imported: a record from the invoice report (Brigade import) - no PDF in BestServe.
+    res.json(rows.map(({ line_count: lineCount, ...r }) => ({ ...r, imported: Boolean(Number(r.imported)), subtotal: Number(r.subtotal), cgst: Number(r.cgst), sgst: Number(r.sgst), total: Number(r.total), lines: Number(lineCount) })));
+  } catch (err) {
+    sendError(res, err, "Failed to load invoices");
+  }
+}
+
+// GET /api/brigade/billing/invoices/all -> every Brigade invoice (issued and cancelled), newest first, with its
+// POs. imported = a record brought in from the invoice report (no PDF). Payment is not returned (not shown for now).
+async function listAllInvoices(req, res) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT i.id, i.invoice_number, DATE_FORMAT(i.invoice_date, '%Y-%m-%d') AS invoice_date, i.status, i.subtotal, i.cgst, i.sgst, i.total,
+              i.created_at, u.name AS created_by_name, TRIM(c.name) AS property,
+              (JSON_UNQUOTE(JSON_EXTRACT(i.content, '$.imported')) = 'true') AS imported,
+              (SELECT COUNT(*) FROM billing_invoice_lines l WHERE l.invoice_id = i.id) AS line_count,
+              (SELECT GROUP_CONCAT(p.po_number ORDER BY p.po_number SEPARATOR '\n')
+                 FROM billing_invoice_pos ip JOIN customer_pos p ON p.id = ip.po_id WHERE ip.invoice_id = i.id) AS po_list
+         FROM billing_invoices i
+         LEFT JOIN companies c ON c.id = i.company_id
+         LEFT JOIN users u ON u.id = i.created_by
+        WHERE i.source = 'BRIGADE' AND i.status IN ('ISSUED', 'CANCELLED')
+        ORDER BY i.invoice_date DESC, i.created_at DESC`
+    );
+    res.json(rows.map(({ line_count: lineCount, po_list: poList, ...r }) => ({
+      ...r,
+      imported: Boolean(Number(r.imported)),
+      subtotal: Number(r.subtotal), cgst: Number(r.cgst), sgst: Number(r.sgst), total: Number(r.total),
+      lines: Number(lineCount),
+      pos: poList ? String(poList).split("\n") : [],
+    })));
   } catch (err) {
     sendError(res, err, "Failed to load invoices");
   }
@@ -342,10 +373,11 @@ async function invoicePdf(req, res) {
     const [[row]] = await pool.query("SELECT invoice_number, content FROM billing_invoices WHERE id = ? AND source = 'BRIGADE'", [req.params.id]);
     if (!row) throw new HttpError(404, "Invoice not found");
     const content = typeof row.content === "string" ? JSON.parse(row.content) : row.content;
+    if (!content || content.imported) throw new HttpError(404, "This invoice was brought in from the invoice report - there is no PDF of it in BestServe");
     sendPdf(res, content, pdfName(row.invoice_number), false);
   } catch (err) {
     sendError(res, err, "Failed to open the invoice");
   }
 }
 
-module.exports = { checkInvoice, previewInvoice, createInvoice, listInvoices, invoicePdf, financialYear };
+module.exports = { checkInvoice, previewInvoice, createInvoice, listInvoices, listAllInvoices, invoicePdf, financialYear };

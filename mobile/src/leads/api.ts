@@ -62,9 +62,13 @@ function toLead(row: Row): PipelineLead {
     services: Array.isArray(row.services_requested) ? (row.services_requested as unknown[]).map(String) : [],
     createdAt: str(row.created_at),
     contractType: row.contract_type === 'AMC' || row.contract_type === 'ONE_TIME' ? row.contract_type : null,
+    quotedAmount: row.latest_quoted_amount === null || row.latest_quoted_amount === undefined ? null : Number(row.latest_quoted_amount) || null,
     temperature: row.lead_temperature === 'HOT' || row.lead_temperature === 'WARM' || row.lead_temperature === 'COLD' ? row.lead_temperature : null,
     temperatureBy: str(row.temperature_set_by_name),
+    pincode: str(row.pincode),
     temperatureAt: idOrNull(row.temperature_set_at),
+    temperaturePicked: row.temperature_picked === 'HOT' || row.temperature_picked === 'WARM' || row.temperature_picked === 'COLD' ? row.temperature_picked : null,
+    temperatureChangesOn: idOrNull(row.temperature_changes_on),
   };
 }
 
@@ -154,6 +158,8 @@ const toQuotation = (r: Row): Quotation => ({
   fileName: str(r.file_name) || proposalFileName(str(r.client_name)),
   hasContent: !!r.has_content,
   createdBy: str(r.created_by),
+  emailedAt: idOrNull(r.last_emailed_at),
+  emailedBy: str(r.last_emailed_by),
 });
 
 export async function getQuotations(id: string): Promise<Quotation[]> {

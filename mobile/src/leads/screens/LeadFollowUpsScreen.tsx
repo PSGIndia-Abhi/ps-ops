@@ -5,7 +5,7 @@ import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CheckCircleIcon, PhoneIcon, PlayIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { StatusBadge } from '../../crm/ui/StatusBadge';
 import { refreshReminders } from '../../reminders-engine/useReminders';
@@ -17,6 +17,7 @@ import { errorMessage, useLoad, useMe, LeadScreen, LeadTopBar } from '../ui';
 import { RemindersScreen } from './RemindersScreens';
 import { EditIcon, TrashIcon } from '../../tasks/ui/taskIcons';
 import { MeetingsScreen } from './MeetingScreens';
+import { RowListSkeleton } from '../skeletons';
 
 type Tab = 'followups' | 'meetings' | 'reminders';
 const TABS: { value: Tab; label: string }[] = [
@@ -345,7 +346,7 @@ export function LeadFollowUpsScreen() {
             </View>
           )}
 
-          {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={76} radius={radii.lg} style={{ marginBottom: spacing.sm }} />)}
+          {loading && !data && <RowListSkeleton count={4} />}
 
           {!!data && total === 0 && !error && (
             <View style={styles.empty}>

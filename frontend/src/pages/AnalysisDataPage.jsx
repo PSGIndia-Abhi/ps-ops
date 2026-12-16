@@ -4,6 +4,7 @@ import { apiFetch, safeJson } from "../api";
 import { formatDate } from "../utils/date";
 import { DATASETS } from "./analysisDatasets";
 import "./AnalysisDataPage.css";
+import BrandLoader from "../components/BrandLoader";
 
 const PAGE_SIZE = 25;
 
@@ -187,7 +188,7 @@ export default function AnalysisDataPage() {
       {error ? (
         <div className="adp-state adp-state-error">{error}</div>
       ) : loading ? (
-        <div className="adp-state">Loading…</div>
+        <BrandLoader label="Loading data" />
       ) : sortedRows.length === 0 ? (
         <div className="adp-state">{config.emptyMessage}</div>
       ) : (

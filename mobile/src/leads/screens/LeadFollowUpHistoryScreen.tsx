@@ -5,7 +5,7 @@ import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BellIcon, CalendarIcon, CheckCircleIcon, ClockIcon, ExternalLinkIcon, PauseIcon, PhoneIcon, PlayIcon, PlusIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { StatusBadge, type Tone } from '../../crm/ui/StatusBadge';
 import { refreshReminders } from '../../reminders-engine/useReminders';
 import { addDays, fmtDateShort, fmtDateTime, fmtTime, fmtTimestamp, todayStr } from '../../tasks/format';
@@ -16,6 +16,7 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import type { TimelineEntry } from '../types';
 import { errorMessage, useLoad, useMe, LeadButton, LeadScreen, LeadTopBar } from '../ui';
+import { LeadPageSkeleton, RowListSkeleton } from '../skeletons';
 
 const factory = (t: CrmTheme) => ({
   body: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
@@ -411,8 +412,8 @@ export function LeadFollowUpHistoryScreen() {
 
         {loading && !data && (
           <>
-            <CrmSkeleton height={170} radius={radii.xl} />
-            <CrmSkeleton height={140} radius={radii.xl} />
+            <LeadPageSkeleton withActions={false} />
+            <RowListSkeleton count={3} />
           </>
         )}
 

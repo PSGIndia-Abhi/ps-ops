@@ -19,7 +19,8 @@ const { sendReportWorkbook, fmtDate, fmtDateTime, label } = require("../utils/re
 const { reportPeriod } = require("../utils/reportPeriod");
 
 const router = express.Router();
-const ALLOWED = ["admin", "admin_assistant"];
+// Admin only (the admin assistant sees just the Technician and Supervisor reports).
+const ALLOWED = ["admin"];
 
 const todayIst = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -31,7 +32,7 @@ async function access(req, res) {
   if (!ALLOWED.includes(role)) {
     const perms = req.user?.permissions || [];
     if (role === "feedback_collector" || perms.includes("FEEDBACK_COLLECT")) return { branchId: null, mine: req.user.id };
-    res.status(403).json({ error: "This report is for admin, admin assistant and feedback collectors" });
+    res.status(403).json({ error: "This report is for admin and feedback collectors" });
     return null;
   }
   if (role === "admin") return { branchId: null };

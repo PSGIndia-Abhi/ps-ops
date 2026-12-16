@@ -48,12 +48,13 @@ import { showRole } from "../../utils/roleDisplay";
 
 const NAV = [
   { label: "Dashboard", to: TASKPRO_HOME, icon: FiGrid, end: true },
+  // Task lists first (All, My, Team), then the status views (Upcoming, Overdue, Completed), then Requests.
+  { label: "All Tasks", to: `${TASKPRO_HOME}/all-tasks`, icon: FiList },
   { label: "My Tasks", to: `${TASKPRO_HOME}/my-tasks`, icon: FiClipboard },
   // Only for people who manage someone (or admin) — see showNavItem below.
   { label: "Team Tasks", to: `${TASKPRO_HOME}/team-tasks`, icon: FiUsers, needsTeam: true },
-  { label: "All Tasks", to: `${TASKPRO_HOME}/all-tasks`, icon: FiList },
-  { label: "Overdue", to: `${TASKPRO_HOME}/overdue`, icon: FiAlertCircle, badge: "overdue" },
   { label: "Upcoming", to: `${TASKPRO_HOME}/upcoming`, icon: FiCalendar },
+  { label: "Overdue", to: `${TASKPRO_HOME}/overdue`, icon: FiAlertCircle, badge: "overdue" },
   { label: "Completed", to: `${TASKPRO_HOME}/completed`, icon: FiCheckCircle },
   { label: "Requests", to: `${TASKPRO_HOME}/requests`, icon: FiRefreshCw, badge: "requests" },
   // Customer Feedback tickets, for anyone whose feedback permissions include tickets (see showNavItem).

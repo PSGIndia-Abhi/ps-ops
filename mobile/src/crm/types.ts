@@ -74,6 +74,8 @@ export interface Lead {
   amount: number;
   coupon: string;
   location: string;
+  /** Commercial leads: the customer's 6-digit pincode ("" when not given - older leads). */
+  pincode?: string;
   source: LeadSource | null;
   /** Who referred this lead (free text). */
   referenceBy: string;

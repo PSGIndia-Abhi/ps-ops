@@ -3,11 +3,10 @@ import { AppState, Animated, Easing, FlatList, Pressable, Text, View } from 'rea
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlossyBadge } from '../../components/GlossyBadge';
-import { AlertTriangleIcon, CalendarIcon, ChevronRightIcon, ClockIcon, PersonIcon, PinIcon, PlayIcon, PlusIcon, ShieldIcon, StopIcon, UsersIcon } from '../../components/icons';
-import Svg, { Circle, Line } from 'react-native-svg';
+import { AlertTriangleIcon, CalendarIcon, ChevronRightIcon, ClockIcon, PersonIcon, PinIcon, PlusIcon, ShieldIcon, UsersIcon } from '../../components/icons';
 import { formatShiftClock } from '../../screens/technician/shiftTime';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SearchIcon, TrendUpIcon } from '../../crm/ui/crmIcons';
 import { fmtTime, fmtTimestamp, todayStr } from '../../tasks/format';
@@ -22,6 +21,8 @@ import type { FieldShift } from '../fieldApi';
 import type { LeadStackParamList } from '../navigation';
 import type { Coords, PipelineLead, PipelineStage } from '../types';
 import { errorMessage, GradientFill, LeadRow, MeetingRow, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { BlockSkeleton } from '../skeletons';
+import { ThumbScanPad } from '../ThumbScan';
 
 /**
  * Sales Executive field day: Start Shift (from wherever they are - petrol is counted from that
@@ -33,123 +34,44 @@ type Nav = NativeStackNavigationProp<LeadStackParamList>;
 
 const WHITE = '#FFFFFF';
 
-/** The small stopwatch dial on the Field Day card. */
-const DIAL = 66;
-const DIAL_CENTER = DIAL / 2;
-const TICKS = 60;
-
-/**
- * 60 ticks like a stopwatch: while on duty they light up second by second with a dot on the
- * leading edge, starting over every minute; off duty the dial rests, dim. Same idea as the
- * technician's My Shift clock, drawn at card size.
- */
-function ShiftDial({ litSeconds, running, color, rest }: { litSeconds: number; running: boolean; color: string; rest: string }) {
-  const tipAngle = ((-90 + (litSeconds * 360) / TICKS) * Math.PI) / 180;
-  const tipRadius = DIAL_CENTER - 17;
-  return (
-    <Svg width={DIAL} height={DIAL}>
-      {Array.from({ length: TICKS }, (_, i) => {
-        const angle = ((-90 + (i * 360) / TICKS) * Math.PI) / 180;
-        const major = i % 5 === 0;
-        const outer = DIAL_CENTER - 2;
-        const inner = outer - (major ? 8 : 4);
-        const lit = running && i <= litSeconds;
-        return (
-          <Line
-            key={i}
-            x1={DIAL_CENTER + Math.cos(angle) * outer}
-            y1={DIAL_CENTER + Math.sin(angle) * outer}
-            x2={DIAL_CENTER + Math.cos(angle) * inner}
-            y2={DIAL_CENTER + Math.sin(angle) * inner}
-            stroke={lit ? color : rest}
-            strokeOpacity={lit || major ? 1 : 0.6}
-            strokeWidth={major ? 2.2 : 1.3}
-            strokeLinecap="round"
-          />
-        );
-      })}
-      {running && (
-        <Circle cx={DIAL_CENTER + Math.cos(tipAngle) * tipRadius} cy={DIAL_CENTER + Math.sin(tipAngle) * tipRadius} r={3} fill={color} />
-      )}
-    </Svg>
-  );
-}
-
 /** Stages a visit can be recorded for - the server's ACTIVE_MEETING_STAGES (crm-lead-meetings.routes.js). */
 const VISITABLE_STAGES: PipelineStage[] = [
   'NEW', 'TO_CALL', 'QUALIFIED', 'NEED_MORE_INFO', 'MEETING_SCHEDULED', 'VISIT_COMPLETED', 'QUOTATION_SENT',
 ];
 
 const factory = (t: CrmTheme) => ({
-  // Shift card: one compact gradient row - blue off duty, green and "live" on duty: the stopwatch
-  // dial, the status and time, and a small pill button; My Day as a slim link under it.
+  // Shift card: blue off duty, green and "live" on duty. A big thumb-scan pad (press and hold to
+  // start / end), the status and time, and My Day as a slim link under it.
   hero: {
-    borderRadius: 22,
+    borderRadius: 24,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm + 2,
     overflow: 'hidden' as const,
     ...t.raisedShadow,
   },
   bubble: { position: 'absolute' as const, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.08)' },
-  bubbleBig: { width: 150, height: 150, top: -70, right: -40 },
-  bubbleSmall: { width: 90, height: 90, bottom: -50, left: 60 },
-  row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
-  faceWrap: { width: DIAL, height: DIAL, alignItems: 'center' as const, justifyContent: 'center' as const },
-  glow: {
-    position: 'absolute' as const,
-    width: DIAL - 8,
-    height: DIAL - 8,
-    borderRadius: (DIAL - 8) / 2,
-    borderWidth: 3,
-  },
-  faceCenter: {
-    position: 'absolute' as const,
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-  },
-  faceIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-  },
-  faceSec: { fontSize: 15, lineHeight: 18, fontWeight: '800' as const, color: WHITE },
+  bubbleBig: { width: 200, height: 200, top: -100, right: -60 },
+  bubbleSmall: { width: 120, height: 120, bottom: -60, left: -30 },
   side: { flex: 1 },
+  head: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const },
   statusPill: {
-    alignSelf: 'flex-start' as const,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    gap: 5,
+    gap: 6,
     borderRadius: radii.pill,
-    paddingVertical: 2,
-    paddingHorizontal: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
     backgroundColor: 'rgba(255,255,255,0.18)',
   },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: WHITE },
   dotIdle: { opacity: 0.6 },
-  statusText: { ...typography.overline, fontSize: 10, color: WHITE },
-  bigClock: { fontSize: 24, lineHeight: 30, fontWeight: '800' as const, color: WHITE, letterSpacing: 0.5, marginTop: 2 },
-  since: { ...typography.caption, fontSize: 11, color: 'rgba(255,255,255,0.8)' },
-  heroButton: {
-    flexDirection: 'row' as const,
-    gap: 6,
-    height: 40,
-    paddingHorizontal: 16,
-    borderRadius: radii.pill,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-  },
-  startButton: { backgroundColor: WHITE },
-  endButton: { backgroundColor: 'rgba(255,255,255,0.2)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.45)' },
-  heroButtonText: { ...typography.bodyMedium, fontWeight: '800' as const },
-  startText: { color: '#1D4ED8' },
-  endText: { color: WHITE },
+  statusText: { ...typography.overline, fontSize: 10, letterSpacing: 0.8, color: WHITE },
+  date: { ...typography.caption, fontWeight: '700' as const, color: 'rgba(255,255,255,0.85)' },
+  padWrap: { alignItems: 'center' as const, marginTop: 2 },
+  title: { fontSize: 16, lineHeight: 21, fontWeight: '800' as const, color: WHITE, textAlign: 'center' as const, marginTop: 4 },
+  bigClock: { fontSize: 26, lineHeight: 32, fontWeight: '900' as const, color: WHITE, letterSpacing: 0.5, textAlign: 'center' as const, marginTop: 2 },
+  padHint: { ...typography.caption, fontSize: 12, color: 'rgba(255,255,255,0.82)', textAlign: 'center' as const, marginTop: 2 },
   link: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -158,7 +80,7 @@ const factory = (t: CrmTheme) => ({
     paddingHorizontal: spacing.sm,
     borderRadius: radii.md,
     backgroundColor: 'rgba(255,255,255,0.14)',
-    minHeight: 38,
+    minHeight: 34,
   },
   linkText: { ...typography.caption, fontWeight: '700' as const, color: WHITE, flex: 1 },
   pressed: { opacity: 0.85 },
@@ -297,6 +219,15 @@ const factory = (t: CrmTheme) => ({
   convNote: { ...typography.body, color: t.textSecondary },
 });
 
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Sat, 12 Dec". */
+function todayLabel(): string {
+  const d = new Date();
+  return `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
 /** 'YYYY-MM-DD HH:MM:SS' -> "9:02 AM". */
 function clock(at: string): string {
   return fmtTimestamp(at.replace(' ', 'T')).split(', ').pop() ?? at;
@@ -347,10 +278,25 @@ let askedBatteryThisRun = false;
  * Start / End Shift. Shown at the top of the sales executive's Home and on My Day.
  * `onChange` lets the host refresh its own numbers after a start or end.
  */
-export function ShiftCard({ showMyDayLink = false, onChange }: { showMyDayLink?: boolean; onChange?: () => void }) {
+export function ShiftCard({
+  showMyDayLink = false,
+  onChange,
+  holdSkeleton = false,
+  onLoaded,
+}: {
+  showMyDayLink?: boolean;
+  onChange?: () => void;
+  /** Keep showing the skeleton (e.g. until the rest of the home has loaded too), so cards appear together. */
+  holdSkeleton?: boolean;
+  /** Told once the shift has loaded. */
+  onLoaded?: () => void;
+}) {
   const navigation = useNavigation<Nav>();
   const { styles } = useCrmStyles(factory);
   const { shift, setShift, loaded, error, reload } = useCurrentShift();
+  useEffect(() => {
+    if (loaded) onLoaded?.();
+  }, [loaded, onLoaded]);
   const [busy, setBusy] = useState<'start' | 'end' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -399,6 +345,7 @@ export function ShiftCard({ showMyDayLink = false, onChange }: { showMyDayLink?:
     }
   };
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [askBattery, setAskBattery] = useState(false);
   // Already on duty (e.g. the app was updated or reopened mid-shift) with limits still on: ask once
   // per app run as well, not only at Start shift.
@@ -445,13 +392,11 @@ export function ShiftCard({ showMyDayLink = false, onChange }: { showMyDayLink?:
     return () => loop.stop();
   }, [active, isFocused, pulse]);
 
-  if (!loaded) return <CrmSkeleton height={showMyDayLink ? 150 : 98} radius={22} />;
+  if (!loaded || holdSkeleton) return <BlockSkeleton height={showMyDayLink ? 252 : 204} radius={24} />;
 
   // started_at is the server's wall-clock time, read as local time on the phone.
   const elapsed = shift ? Math.max(0, now - new Date(shift.startedAt.replace(' ', 'T')).getTime()) : 0;
   const litSeconds = Math.floor(elapsed / 1000) % 60;
-  const glowScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.06] });
-  const glowOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.15, 0.45] });
   const dotOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] });
 
   return (
@@ -459,49 +404,48 @@ export function ShiftCard({ showMyDayLink = false, onChange }: { showMyDayLink?:
       <CrmErrorBanner message={error} onRetry={reload} />
       <CrmErrorBanner message={actionError} />
       <View style={styles.hero}>
-        <GradientFill from={active ? '#10B981' : '#2563EB'} to={active ? '#047857' : '#1E3A8A'} />
+        <GradientFill from={active ? '#10B981' : '#3B82F6'} to={active ? '#047857' : '#1E40AF'} />
         <View style={[styles.bubble, styles.bubbleBig]} pointerEvents="none" />
         <View style={[styles.bubble, styles.bubbleSmall]} pointerEvents="none" />
 
-        <View style={styles.row}>
-          <View style={styles.faceWrap}>
-            {active && <Animated.View style={[styles.glow, { borderColor: WHITE, opacity: glowOpacity, transform: [{ scale: glowScale }] }]} />}
-            <ShiftDial litSeconds={litSeconds} running={active} color={WHITE} rest="rgba(255,255,255,0.3)" />
-            <View style={styles.faceCenter} pointerEvents="none">
-              {active ? (
-                <Text style={styles.faceSec}>{String(litSeconds).padStart(2, '0')}</Text>
-              ) : (
-                <View style={styles.faceIcon}>
-                  <ClockIcon size={15} color={WHITE} />
-                </View>
-              )}
-            </View>
+        <View style={styles.head}>
+          <View style={styles.statusPill}>
+            {active ? <Animated.View style={[styles.dot, { opacity: dotOpacity }]} /> : <View style={[styles.dot, styles.dotIdle]} />}
+            <Text style={styles.statusText}>{active ? 'ON DUTY · LIVE' : 'OFF DUTY'}</Text>
           </View>
-
-          <View style={styles.side}>
-            <View style={styles.statusPill}>
-              {active ? <Animated.View style={[styles.dot, { opacity: dotOpacity }]} /> : <View style={[styles.dot, styles.dotIdle]} />}
-              <Text style={styles.statusText}>{active ? 'ON DUTY · LIVE' : 'OFF DUTY'}</Text>
-            </View>
-            <Text style={styles.bigClock} accessibilityLabel={shift ? `Time on duty ${formatShiftClock(elapsed)}` : 'Not on duty'} numberOfLines={1} adjustsFontSizeToFit>
-              {shift ? formatShiftClock(elapsed) : '--:--'}
-            </Text>
-            {!!shift && <Text style={styles.since}>Since {clock(shift.startedAt)}</Text>}
-          </View>
-
-          <Pressable
-            onPress={active ? () => setConfirmEnd(true) : onStart}
-            disabled={busy !== null}
-            accessibilityRole="button"
-            accessibilityLabel={active ? 'End shift' : 'Start shift'}
-            style={({ pressed }) => [styles.heroButton, active ? styles.endButton : styles.startButton, (pressed || busy !== null) && styles.pressed]}
-          >
-            {active ? <StopIcon size={14} color={WHITE} /> : <PlayIcon size={14} color="#1D4ED8" />}
-            <Text style={[styles.heroButtonText, active ? styles.endText : styles.startText]}>
-              {busy === 'start' ? 'Starting' : busy === 'end' ? 'Ending' : active ? 'End' : 'Start'}
-            </Text>
-          </Pressable>
+          <Text style={styles.date} numberOfLines={1}>
+            {todayLabel()}
+          </Text>
         </View>
+
+        {/* The thumb pad in the middle of the card, easy to reach and hold. */}
+        <View style={styles.padWrap}>
+          <ThumbScanPad
+            mode={active ? 'end' : 'start'}
+            busy={busy !== null}
+            animate={isFocused}
+            litSeconds={litSeconds}
+            onHoldChange={setHolding}
+            onComplete={active ? () => setConfirmEnd(true) : onStart}
+          />
+        </View>
+
+        {shift ? (
+          <>
+            <Text style={styles.bigClock} accessibilityLabel={`Time on duty ${formatShiftClock(elapsed)}`} numberOfLines={1} adjustsFontSizeToFit>
+              {formatShiftClock(elapsed)}
+            </Text>
+            <Text style={styles.padHint} numberOfLines={1}>
+              {busy === 'end' ? 'Ending your shift…' : holding ? 'Keep holding to end your shift…' : `Since ${clock(shift.startedAt)} · hold the pad to end`}
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.title} numberOfLines={1}>
+              {busy === 'start' ? 'Starting your shift…' : holding ? 'Scanning… keep holding' : 'Hold to start your shift'}
+            </Text>
+          </>
+        )}
 
         {showMyDayLink && (
           <Pressable
@@ -534,7 +478,6 @@ export function ShiftCard({ showMyDayLink = false, onChange }: { showMyDayLink?:
         tone="danger"
         icon={ClockIcon}
         title="End your shift?"
-        message="Your location will be recorded and your field day will be closed and sent to your manager."
         onClose={() => setConfirmEnd(false)}
         actions={[
           {
@@ -595,7 +538,7 @@ export function MyDayScreen() {
         <CrmErrorBanner message={error} onRetry={reload} />
 
         {loading && !data ? (
-          <CrmSkeleton height={118} radius={radii.lg} />
+          <BlockSkeleton height={118} radius={radii.lg} />
         ) : (
           data && (
             <View style={styles.stats}>
@@ -630,7 +573,7 @@ export function MyDayScreen() {
           <Text style={styles.hint}>Tap a visit to punch in / out</Text>
         </View>
 
-        {loading && !data && [0, 1].map((i) => <CrmSkeleton key={i} height={96} radius={radii.lg} />)}
+        {loading && !data && [0, 1].map((i) => <BlockSkeleton key={i} height={96} radius={radii.lg} />)}
         {!!data && data.meetings.length === 0 && (
           <CrmEmptyState
             title="No visits today"
@@ -772,7 +715,7 @@ export function UnplannedVisitScreen() {
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           loading ? (
-            <CrmSkeleton height={92} radius={radii.lg} />
+            <BlockSkeleton height={92} radius={radii.lg} />
           ) : error ? undefined : (
             <CrmEmptyState
               title={query ? 'No matching client' : 'No leads to visit'}

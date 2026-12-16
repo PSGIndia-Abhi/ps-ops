@@ -7,7 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import { BrandMark } from '../../components/BrandMark';
 import { brandRefreshControl, RefreshOverlay } from '../../components/BrandRefresh';
-import { ChevronRightIcon, PinIcon } from '../../components/icons';
+import { ChevronRightIcon } from '../../components/icons';
+import { PinMark } from '../ui/JobArt';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
 import { shadows, spacing, typography } from '../../theme';
@@ -211,18 +212,25 @@ export function ClientDashboardScreen() {
 
   const outletTitle = multi ? (outletId ? outletName(outletId) : `All ${outlets.length} outlets`) : [single?.name, single?.city].filter(Boolean).join(', ') || 'Your outlet';
   const openOutlet = () => (multi ? setOutletSheet(true) : single ? navigation.navigate('ClientOutletDetail', { siteId: single.id }) : navigation.navigate('ClientOutlets'));
+  // Overview "View all": the full page for what is in view - that outlet's detail, or every outlet.
+  const viewAll = () => {
+    const siteId = multi ? outletId : single?.id;
+    if (siteId) navigation.navigate('ClientOutletDetail', { siteId });
+    else navigation.navigate('ClientOutlets');
+  };
 
+  // Order the client asked for: Jobs, Photos, Audit reports, Complaints, Book a service, Documents, Invoices, Support.
   const actions: { key: string; label: string; Icon: Art; onPress: () => void; badge?: number }[] = [
-    { key: 'request', label: 'Book a\nservice', Icon: BookServiceArt, onPress: () => navigation.navigate('ClientRequestService') },
-    { key: 'complaint', label: 'Complaints', Icon: ComplaintArt, onPress: () => navigation.navigate('Complaints'), badge: fresh?.complaints },
     { key: 'jobs', label: 'Jobs', Icon: JobsArt, onPress: () => navigation.navigate('Jobs') },
-    { key: 'docs', label: 'Documents', Icon: DocumentsArt, onPress: () => navigation.navigate('ClientDocuments'), badge: fresh?.docs },
+    { key: 'photos', label: 'Service\nphotos', Icon: PhotosArt, onPress: () => navigation.navigate('ClientPhotos'), badge: fresh?.photos },
     { key: 'audits', label: 'Audit\nreports', Icon: AuditArt, onPress: () => navigation.navigate('ClientAudits'), badge: fresh?.audits },
+    { key: 'complaint', label: 'Complaints', Icon: ComplaintArt, onPress: () => navigation.navigate('Complaints'), badge: fresh?.complaints },
+    { key: 'request', label: 'Book a\nservice', Icon: BookServiceArt, onPress: () => navigation.navigate('ClientRequestService') },
+    { key: 'docs', label: 'Documents', Icon: DocumentsArt, onPress: () => navigation.navigate('ClientDocuments'), badge: fresh?.docs },
     // Head office: Invoices (with a "new" badge); outlet logins (no invoices): the Job report.
     isCompanyAdmin
       ? { key: 'invoices', label: 'Invoices', Icon: InvoiceArt, onPress: () => navigation.navigate('ClientDocuments', { kind: 'invoice' }), badge: newInvoices }
       : { key: 'report', label: 'Job\nreport', Icon: VisitsArt, onPress: () => navigation.navigate('ClientJobReport', { from: '', to: '', label: '' }) },
-    { key: 'photos', label: 'Photos', Icon: PhotosArt, onPress: () => navigation.navigate('ClientPhotos'), badge: fresh?.photos },
     { key: 'support', label: 'Support', Icon: SupportArt, onPress: () => Linking.openURL(`tel:${SUPPORT_CONTACT.phone}`) },
   ];
 
@@ -320,7 +328,7 @@ export function ClientDashboardScreen() {
                 {companyName}
               </Text>
               <View style={styles.outletRow}>
-                <PinIcon size={15} color={theme.isDark ? '#A8C7FA' : ICON_DEEP} />
+                <PinMark size={20} />
                 <Text style={styles.outlet} numberOfLines={1}>
                   {outletTitle}
                 </Text>
@@ -382,7 +390,7 @@ export function ClientDashboardScreen() {
               missedVisits={k.visits_missed}
               onMissed={() => navigation.navigate('Jobs')}
               nextVisit={nextVisit}
-              onViewAll={openOutlet}
+              onViewAll={viewAll}
               onComplaints={() => navigation.navigate('Complaints')}
               onAudits={() => navigation.navigate('ClientAudits')}
               onInvoices={() => navigation.navigate('ClientDocuments', { kind: 'invoice' })}

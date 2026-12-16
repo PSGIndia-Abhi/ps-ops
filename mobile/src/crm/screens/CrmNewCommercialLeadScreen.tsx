@@ -39,7 +39,9 @@ import type { Person } from '../../leads/types';
 import { formatINR } from '../format';
 import { useLeads } from '../LeadsContext';
 import { industryLabel, industryOptions, isActiveIndustry, useIndustryTypes } from '../industryTypes';
-import { cachedLeadSources, matchLeadSource, useLeadSources } from '../leadSources';
+import { cachedLeadSources, matchLeadSource, sourceOptionsFor, sourceTeamForPersona, useLeadSources } from '../leadSources';
+import { useRawRole } from '../../auth/role';
+import { leadPersonaForRole } from '../../leads/stage';
 import { useQuoteServices } from '../quoteServices';
 import type { CrmStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../theme';
@@ -62,6 +64,7 @@ import {
   cleanPhoneInput,
   normalizePhone,
   parseAmount,
+  pincodeIn,
   validateCommercialLead,
   type CommercialLeadFormErrors,
   type CommercialLeadFormValues,
@@ -253,6 +256,7 @@ const INITIAL_VALUES: CommercialLeadFormValues = {
   referenceBy: '',
   services: [],
   amount: '',
+  pincode: '',
   notes: '',
 };
 
@@ -274,6 +278,8 @@ function valuesOf(lead: Lead): CommercialLeadFormValues {
     referenceBy: lead.referenceBy ?? '',
     services: lead.servicesRequested ?? [],
     amount: Number.isFinite(lead.amount) && lead.amount >= 0 ? String(Math.round(lead.amount)) : '',
+    // An older lead without one takes the pincode written in its address, if there is one.
+    pincode: lead.pincode || pincodeIn(lead.location),
     notes: lead.notes ?? '',
   };
 }
@@ -393,11 +399,15 @@ export function CrmNewCommercialLeadScreen({
   useIndustryTypes();
   // The type the lead had when the form opened - still offered if it has since been switched off.
   const initialIndustry = useRef<string | null>(values.industryType ?? null);
+  // By team, as on the web: a sales executive gets the Field Sales sources, a telecaller the Inside
+  // Sales ones, the managers all of them. The lead's own source stays in the list when editing.
+  const sourceTeam = sourceTeamForPersona(leadPersonaForRole(useRawRole()));
   const sourceOptions = useMemo(() => {
     const names = leadSources.sources ?? [];
-    const all = values.source && !names.includes(values.source) ? [...names, values.source] : names;
-    return all.map(name => ({ value: name as LeadSource, label: name }));
-  }, [leadSources.sources, values.source]);
+    const offered = sourceOptionsFor(names, sourceTeam);
+    const own = values.source && !offered.some(o => o.value === values.source) ? [{ value: values.source, label: values.source }] : [];
+    return [...offered, ...own].map(o => ({ value: o.value as LeadSource, label: o.label }));
+  }, [leadSources.sources, values.source, sourceTeam]);
   latest.current = values;
   const [errors, setErrors] = useState<CommercialLeadFormErrors>({});
   const [leadStatus, setLeadStatus] = useState<LeadStatus>(editLead?.leadStatus ?? 'new');
@@ -415,6 +425,8 @@ export function CrmNewCommercialLeadScreen({
    * unless the rep has changed it by hand.
    */
   const filledAddress = useRef(editLead?.location?.trim() ?? '');
+  /** True while the pincode came from the address (so a new address may replace it); false once typed. */
+  const pinAuto = useRef(!!initialValues.pincode && pincodeIn(initialValues.address) === initialValues.pincode);
   /** Editing only: the photos already on the server (minus any marked for removal), null until loaded. */
   const [savedPhotos, setSavedPhotos] = useState<LeadPhoto[] | null>(editing ? null : []);
   const [removedPhotoIds, setRemovedPhotoIds] = useState<string[]>([]);
@@ -470,6 +482,23 @@ export function CrmNewCommercialLeadScreen({
   const assignLabel = assignOptions.find(o => o.value === assignTo)?.label ?? '';
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  // A missing required field is scrolled to (not the top of the form): each field registers here.
+  const anchors = useRef<Partial<Record<keyof CommercialLeadFormValues, React.ComponentRef<typeof View> | null>>>({});
+  const anchor = (key: keyof CommercialLeadFormValues) => (v: React.ComponentRef<typeof View> | null) => {
+    anchors.current[key] = v;
+  };
+  const scrollY = useRef(0);
+  const FIELD_ORDER: (keyof CommercialLeadFormValues)[] = ['industryType', 'companyName', 'address', 'pincode', 'customerName', 'phone', 'alternatePhone', 'email', 'source', 'services'];
+  /** Scrolls to the first field with a problem, a little below the top bar. */
+  const scrollToFirstError = (found: CommercialLeadFormErrors) => {
+    const key = FIELD_ORDER.find(k => found[k]);
+    const view = key ? anchors.current[key] : null;
+    // after the errors have rendered (and, coming back from the review step, the form has laid out)
+    setTimeout(() => {
+      if (!view) return scrollRef.current?.scrollTo({ y: 0, animated: true });
+      view.measureInWindow((_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, scrollY.current + y - 170), animated: true }));
+    }, 120);
+  };
   const designationRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const phoneRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const alternateRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -515,6 +544,7 @@ export function CrmNewCommercialLeadScreen({
         filledAddress.current = address;
         latest.current = { ...latest.current, address };
         setValues(prev => ({ ...prev, address }));
+        pincodeFromAddress(address);
       }
     } catch {
       // Permission refused, location switched off, or no fix indoors: the rep types the address instead.
@@ -592,6 +622,26 @@ export function CrmNewCommercialLeadScreen({
     latest.current = { ...latest.current, [key]: value };
     setValues(prev => ({ ...prev, [key]: value }));
     setErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev));
+    if (key === 'address') pincodeFromAddress(String(value));
+    if (key === 'pincode') pinAuto.current = false; // typed by hand: an address change never overwrites it
+  }
+
+  /**
+   * The pincode fills in from the address (the location lookup or a pincode written in it), as on
+   * the web. It stays editable; one typed by hand is kept when the address has none.
+   */
+  function pincodeFromAddress(address: string) {
+    const pin = pincodeIn(address);
+    if (pin) {
+      pinAuto.current = true;
+      latest.current = { ...latest.current, pincode: pin };
+      setValues(prev => ({ ...prev, pincode: pin }));
+      setErrors(prev => (prev.pincode ? { ...prev, pincode: undefined } : prev));
+    } else if (pinAuto.current) {
+      pinAuto.current = false;
+      latest.current = { ...latest.current, pincode: '' };
+      setValues(prev => ({ ...prev, pincode: '' }));
+    }
   }
 
   /** Checks a field as the user leaves it: the error appears right there, not only on Next. */
@@ -637,7 +687,7 @@ export function CrmNewCommercialLeadScreen({
     const found = validateCommercialLead(values, location.status !== 'failed');
     setErrors(found);
     if (Object.keys(found).length > 0) {
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      scrollToFirstError(found);
       return;
     }
     setStep('review');
@@ -655,6 +705,7 @@ export function CrmNewCommercialLeadScreen({
     if (Object.keys(found).length > 0) {
       setErrors(found);
       setStep('details');
+      scrollToFirstError(found);
       return;
     }
     const input: NewLeadInput = {
@@ -672,7 +723,9 @@ export function CrmNewCommercialLeadScreen({
       source: values.source as LeadSource,
       referenceBy: values.referenceBy.trim(),
       servicesRequested: values.services as CommercialService[],
-      amount: amountNumber,
+      // The approximate quote is no longer asked (as on the web): a new lead saves 0, an edit keeps its own.
+      amount: editing && Number.isFinite(amountNumber) && amountNumber >= 0 ? amountNumber : 0,
+      pincode: values.pincode.trim(),
       notes: values.notes.trim(),
       // A commercial lead has no house type / plan and no payment; these stay empty / unused.
       houseType: '',
@@ -752,8 +805,6 @@ export function CrmNewCommercialLeadScreen({
       ? hasTriedLocation
         ? 'Could not read your location - type the address, or tap Refresh.'
         : undefined
-      : !!values.address && values.address === filledAddress.current
-      ? 'Filled in from your location - correct it if needed.'
       : undefined;
 
   return (
@@ -773,6 +824,10 @@ export function CrmNewCommercialLeadScreen({
 
       <ScrollView
         ref={scrollRef}
+        onScroll={e => {
+          scrollY.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -803,6 +858,7 @@ export function CrmNewCommercialLeadScreen({
               />
               <ReviewRow label="Company / Business Name" value={values.companyName.trim()} />
               <ReviewRow label="Address" value={values.address.trim()} />
+              <ReviewRow label="Pincode" value={values.pincode.trim()} />
             </ReviewSection>
 
             <ReviewSection title="CONTACT" onEdit={() => setStep('details')}>
@@ -831,7 +887,6 @@ export function CrmNewCommercialLeadScreen({
                 label="Service Requested"
                 value={servicesLabel(values.services as CommercialService[])}
               />
-              <ReviewRow label="Approximate Quote" value={formatINR(amountNumber)} strong />
               {!!assign && !editing && <ReviewRow label="Assigned To" value={assignLabel} />}
               {askLeadDate && (
                 <ReviewRow label="Lead Date" value={`${fmtDateShort(leadDate)}${leadDate === today ? ' (today)' : ''}`} />
@@ -893,6 +948,7 @@ export function CrmNewCommercialLeadScreen({
                 icon={<BriefcaseIcon size={20} color={theme.primary} />}
                 title="Business"
               />
+              <View ref={anchor('industryType')} collapsable={false}>
               <SelectField
                 label="Industry Type *"
                 sheetTitle="Industry Type"
@@ -903,6 +959,8 @@ export function CrmNewCommercialLeadScreen({
                 onChange={value => setField('industryType', value)}
                 error={errors.industryType}
               />
+              </View>
+              <View ref={anchor('companyName')} collapsable={false}>
               <CrmTextField
                 label="Company / Business Name *"
                 placeholder="e.g. Skyline Builders"
@@ -916,8 +974,10 @@ export function CrmNewCommercialLeadScreen({
                 returnKeyType="done"
                 testID="commercial-company"
               />
+              </View>
 
               <View style={styles.addressWrap}>
+                <View ref={anchor('address')} collapsable={false}>
                 <CrmTextField
                   label={hasLocation ? 'Address' : 'Address *'}
                   placeholder={location.status === 'locating' || findingAddress ? 'Reading your location...' : 'Building, area, city'}
@@ -962,6 +1022,22 @@ export function CrmNewCommercialLeadScreen({
                     </View>
                   }
                 />
+                </View>
+              </View>
+              <View ref={anchor('pincode')} collapsable={false}>
+              <CrmTextField
+                label="Pincode *"
+                placeholder="6-digit pincode"
+                value={values.pincode}
+                onChangeText={text => setField('pincode', text.replace(/\D/g, '').slice(0, 6))}
+                onBlur={() => checkField('pincode')}
+                error={errors.pincode}
+                icon={<PinIcon size={18} color={theme.textMuted} />}
+                keyboardType="number-pad"
+                maxLength={6}
+                returnKeyType="done"
+                testID="commercial-pincode"
+              />
               </View>
             </View>
 
@@ -970,6 +1046,7 @@ export function CrmNewCommercialLeadScreen({
                 icon={<PhoneIcon size={20} color={theme.success} />}
                 title="Contact"
               />
+              <View ref={anchor('customerName')} collapsable={false}>
               <CrmTextField
                 label="Contact Person Name *"
                 placeholder="Who you spoke to"
@@ -984,6 +1061,7 @@ export function CrmNewCommercialLeadScreen({
                 onSubmitEditing={() => designationRef.current?.focus()}
                 testID="commercial-name"
               />
+              </View>
               <CrmTextField
                 ref={designationRef}
                 label="Designation"
@@ -997,6 +1075,7 @@ export function CrmNewCommercialLeadScreen({
                 onSubmitEditing={() => phoneRef.current?.focus()}
                 testID="commercial-designation"
               />
+              <View ref={anchor('phone')} collapsable={false}>
               <CrmTextField
                 ref={phoneRef}
                 label="Phone Number *"
@@ -1029,6 +1108,8 @@ export function CrmNewCommercialLeadScreen({
                   </Pressable>
                 }
               />
+              </View>
+              <View ref={anchor('alternatePhone')} collapsable={false}>
               <CrmTextField
                 ref={alternateRef}
                 label="Alternate Number"
@@ -1043,6 +1124,8 @@ export function CrmNewCommercialLeadScreen({
                 onSubmitEditing={() => emailRef.current?.focus()}
                 testID="commercial-alternate"
               />
+              </View>
+              <View ref={anchor('email')} collapsable={false}>
               <CrmTextField
                 ref={emailRef}
                 label="Email"
@@ -1059,6 +1142,7 @@ export function CrmNewCommercialLeadScreen({
                 returnKeyType="done"
                 testID="commercial-email"
               />
+              </View>
             </View>
 
             <View style={styles.section}>
@@ -1109,6 +1193,7 @@ export function CrmNewCommercialLeadScreen({
               {!!leadSources.error && !leadSources.sources && (
                 <CrmErrorBanner message={leadSources.error} onRetry={leadSources.retry} />
               )}
+              <View ref={anchor('source')} collapsable={false}>
               <SelectField
                 label="Source of Lead *"
                 sheetTitle="Source of Lead"
@@ -1119,6 +1204,7 @@ export function CrmNewCommercialLeadScreen({
                 onChange={value => setField('source', value)}
                 error={errors.source}
               />
+              </View>
               <CrmTextField
                 label="Referred By"
                 placeholder="Who referred this lead? (optional)"
@@ -1142,7 +1228,9 @@ export function CrmNewCommercialLeadScreen({
                 />
               )}
 
-              <Text style={styles.fieldLabel}>Service Requested *</Text>
+              <View ref={anchor('services')} collapsable={false}>
+                <Text style={styles.fieldLabel}>Service Requested *</Text>
+              </View>
               <View style={styles.chipsWrap}>
                 {quoteServices.error && !quoteServices.services ? (
                   <CrmErrorBanner message={quoteServices.error} onRetry={quoteServices.retry} />
@@ -1178,21 +1266,6 @@ export function CrmNewCommercialLeadScreen({
                 )}
               </View>
 
-              <CrmTextField
-                label="Approximate Quote (₹) *"
-                placeholder="0"
-                value={values.amount}
-                onChangeText={text => setField('amount', text.replace(/[^0-9]/g, ''))}
-                onBlur={() => checkField('amount')}
-                error={errors.amount}
-                hint="A rough figure is fine - no payment is collected for a commercial lead."
-                icon={<RupeeIcon size={20} color={theme.textPrimary} />}
-                keyboardType="number-pad"
-                style={styles.amountInput}
-                maxLength={8}
-                returnKeyType="done"
-                testID="commercial-quote"
-              />
               <CrmTextField
                 label="Notes"
                 icon={<DocumentIcon size={18} color={theme.textMuted} />}

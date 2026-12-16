@@ -3,7 +3,6 @@ import {
   HiOutlineUserGroup,
   HiOutlinePlus,
   HiOutlinePencilSquare,
-  HiOutlineTrash,
   HiOutlineMagnifyingGlass,
   HiOutlinePhone,
   HiOutlineEnvelope,
@@ -17,9 +16,11 @@ import "./brigade.css";
 
 // Master Settings → Contacts. People at a Brigade property location (site).
 // Uses the existing /api/contacts and /api/sites APIs; the backend limits a
-// Brigade Executive to Brigade Group sites and contacts.
+// Brigade Executive to Brigade Group sites and contacts. Each card has an Active on/off
+// switch: off = DELETE /api/contacts/:id (deactivate, nothing deleted), on = POST .../activate.
 const EMPTY = { name: "", phone: "", email: "", role: "", site_id: "" };
 const PHONE_RE = /^\+?\d{7,15}$/;
+const isActive = (c) => Number(c.is_active ?? 1) === 1;
 
 export default function BrigadeContacts() {
   const [contacts, setContacts] = useState([]);
@@ -29,14 +30,19 @@ export default function BrigadeContacts() {
   const [status, setStatus] = useState(null);
   const [search, setSearch] = useState("");
   const [property, setProperty] = useState("");
+  const [onlyStatus, setOnlyStatus] = useState(""); // "" all | "active" | "inactive"
   const [form, setForm] = useState(null); // null | { id?, ...EMPTY, is_primary }
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [busyId, setBusyId] = useState(null); // contact whose switch is saving
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [c, s] = await Promise.all([brigadeRequest("/api/contacts"), brigadeRequest("/api/sites")]);
+      const [c, s] = await Promise.all([
+        brigadeRequest("/api/contacts?status=all"),
+        brigadeRequest("/api/sites"),
+      ]);
       setContacts(Array.isArray(c) ? c : []);
       setSites(Array.isArray(s) ? s : []);
       setError("");
@@ -57,9 +63,13 @@ export default function BrigadeContacts() {
   const q = search.trim().toLowerCase();
   const rows = contacts.filter((c) => {
     if (property && c.company_name !== property) return false;
+    if (onlyStatus && (onlyStatus === "active") !== isActive(c)) return false;
     if (!q) return true;
     return [c.name, c.phone, c.email, c.company_site, c.company_name].some((v) => String(v || "").toLowerCase().includes(q));
   });
+
+  const activeCount = contacts.filter(isActive).length;
+  const markActive = (id, on) => setContacts((prev) => prev.map((x) => (x.id === id ? { ...x, is_active: on ? 1 : 0 } : x)));
 
   async function openEdit(c) {
     try {
@@ -93,12 +103,17 @@ export default function BrigadeContacts() {
     setSaving(true);
     try {
       const body = { name, phone, email: form.email.trim() || null, role: form.role.trim() || null, is_primary: Boolean(form.is_primary) };
+      let reactivated = false;
       if (form.id) {
         await brigadeRequest(`/api/contacts/${form.id}`, { method: "PUT", body: JSON.stringify(body) });
       } else {
-        await brigadeRequest("/api/contacts", { method: "POST", body: JSON.stringify({ ...body, company_id: form.site_id }) });
+        const created = await brigadeRequest("/api/contacts", { method: "POST", body: JSON.stringify({ ...body, company_id: form.site_id }) });
+        reactivated = Boolean(created?.contact?.reactivated);
       }
-      setStatus({ type: "success", message: form.id ? "Contact updated" : `${name} added` });
+      setStatus({
+        type: "success",
+        message: form.id ? "Contact updated" : reactivated ? `${name} was inactive at this location — now active again` : `${name} added`,
+      });
       setForm(null);
       await load();
     } catch (err) {
@@ -111,12 +126,28 @@ export default function BrigadeContacts() {
   async function doDelete() {
     const c = confirmDelete;
     setConfirmDelete(null);
+    setBusyId(c.id);
     try {
       await brigadeRequest(`/api/contacts/${c.id}`, { method: "DELETE" });
-      setStatus({ type: "success", message: `${c.name} removed` });
-      await load();
+      markActive(c.id, false);
+      setStatus({ type: "success", message: `${c.name} deactivated` });
     } catch (err) {
       setStatus({ type: "error", message: err.message });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function doActivate(c) {
+    setBusyId(c.id);
+    try {
+      await brigadeRequest(`/api/contacts/${c.id}/activate`, { method: "POST" });
+      markActive(c.id, true);
+      setStatus({ type: "success", message: `${c.name} is active again` });
+    } catch (err) {
+      setStatus({ type: "error", message: err.message });
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -134,7 +165,8 @@ export default function BrigadeContacts() {
           </button>
         </div>
         <div className="bms-hero-stats">
-          <div><span>Contacts</span><b>{contacts.length}</b></div>
+          <div><span>Active contacts</span><b>{activeCount}</b></div>
+          <div><span>Inactive</span><b>{contacts.length - activeCount}</b></div>
           <div><span>Locations</span><b>{sites.length}</b></div>
           <div><span>Properties</span><b>{properties.length}</b></div>
         </div>
@@ -154,6 +186,11 @@ export default function BrigadeContacts() {
               {properties.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           )}
+          <select className="bms-select" value={onlyStatus} onChange={(e) => setOnlyStatus(e.target.value)} aria-label="Status">
+            <option value="">Active &amp; inactive</option>
+            <option value="active">Active only</option>
+            <option value="inactive">Inactive only</option>
+          </select>
         </div>
 
         {loading && !contacts.length ? (
@@ -171,8 +208,10 @@ export default function BrigadeContacts() {
           </div>
         ) : (
           <div className="bms-cards">
-            {rows.map((c) => (
-              <article key={c.id} className={`bms-card`}>
+            {rows.map((c) => {
+              const on = isActive(c);
+              return (
+              <article key={c.id} className={`bms-card${on ? "" : " inactive"}`}>
                 <div className="bms-card-top">
                   <span className="bms-avatar" aria-hidden="true">{initials(c.name)}</span>
                   <div className="bms-card-name">
@@ -180,16 +219,28 @@ export default function BrigadeContacts() {
                     <small><HiOutlineMapPin aria-hidden="true" /> {[c.company_site, c.company_name].filter(Boolean).join(" · ") || "—"}</small>
                   </div>
                   <div className="bms-card-acts">
-                    <button type="button" onClick={() => openEdit(c)} aria-label={`Edit ${c.name}`} title="Edit"><HiOutlinePencilSquare /></button>
-                    <button type="button" className="danger" onClick={() => setConfirmDelete(c)} aria-label={`Remove ${c.name}`} title="Remove"><HiOutlineTrash /></button>
+                    <button type="button" onClick={() => openEdit(c)} disabled={!on} aria-label={`Edit ${c.name}`} title={on ? "Edit" : "Switch on to edit"}><HiOutlinePencilSquare /></button>
                   </div>
                 </div>
                 <div className="bms-card-lines">
                   <a href={`tel:${c.phone}`}><HiOutlinePhone aria-hidden="true" /> {c.phone}</a>
                   {c.email ? <a href={`mailto:${c.email}`}><HiOutlineEnvelope aria-hidden="true" /> {c.email}</a> : <span className="muted"><HiOutlineEnvelope aria-hidden="true" /> No email</span>}
                 </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  className={`bms-toggle${on ? " on" : ""}`}
+                  onClick={() => (on ? setConfirmDelete(c) : doActivate(c))}
+                  disabled={busyId === c.id}
+                  aria-label={`${c.name}: ${on ? "active" : "inactive"}`}
+                >
+                  <span>{on ? "Active" : "Inactive"}</span>
+                  <span className="bms-toggle-track" aria-hidden="true"><span className="bms-toggle-knob" /></span>
+                </button>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -244,9 +295,13 @@ export default function BrigadeContacts() {
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
-        title="Remove contact?"
-        message={confirmDelete ? `${confirmDelete.name} will no longer appear in contact lists. Past bookings keep their contact.` : ""}
-        confirmLabel="Remove"
+        title="Deactivate contact?"
+        message={
+          confirmDelete
+            ? `${confirmDelete.name} will stop showing in booking contact lists. Nothing is deleted — past bookings keep their contact, and you can switch them back on any time.`
+            : ""
+        }
+        confirmLabel="Deactivate"
         onConfirm={doDelete}
         onCancel={() => setConfirmDelete(null)}
       />

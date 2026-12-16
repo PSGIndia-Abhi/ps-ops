@@ -315,11 +315,11 @@ export function ClientRequestDetailScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.jobTitle} numberOfLines={1}>
-                      Job #{j.code || j.id}
+                      {j.sub_service || serviceLabel(r.service_type)}
                     </Text>
                     {!!j.sub_service && (
                       <Text style={styles.jobSub} numberOfLines={1}>
-                        {j.sub_service}
+                        {serviceLabel(r.service_type)}
                       </Text>
                     )}
                   </View>

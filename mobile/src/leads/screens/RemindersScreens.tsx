@@ -3,10 +3,9 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { appAlert } from '../AppDialog';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { AlertTriangleIcon, BellIcon, BriefcaseIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon, PhoneIcon, PlusIcon } from '../../components/icons';
-import { GlossyBadge } from '../../components/GlossyBadge';
-import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { AlarmClockIcon, AlertTriangleIcon, BellIcon, BriefcaseIcon, CalendarIcon, CheckCircleIcon, ClockIcon, PhoneIcon, PlusIcon } from '../../components/icons';
+import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
+import { CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import type { ReminderItem, ReminderKind } from '../../reminders-engine/engine';
@@ -27,6 +26,8 @@ import { radii, spacing, typography } from '../../theme';
 import type { LeadStackParamList } from '../navigation';
 import { errorMessage, FieldRow, PickField, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import * as api from '../api';
+import { RowListSkeleton } from '../skeletons';
+import { LeadBanner } from '../LeadBanner';
 
 type Nav = NativeStackNavigationProp<LeadStackParamList>;
 
@@ -79,34 +80,22 @@ const factory = (t: CrmTheme) => ({
     alignItems: 'center' as const,
     gap: spacing.md,
     backgroundColor: t.surface,
-    borderRadius: radii.xl,
-    padding: spacing.lg,
-    ...t.raisedShadow,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: t.border,
+    padding: spacing.md,
+    ...t.cardShadow,
   },
+  heroIcon: { width: 58, height: 58, borderRadius: 18, backgroundColor: softTint(t, '#F59E0B', '#FEF3C7'), borderWidth: 1, borderColor: t.isDark ? 'rgba(245,158,11,0.35)' : '#FDE68A', alignItems: 'center' as const, justifyContent: 'center' as const },
   heroBody: { flex: 1 },
   heroLabel: { ...typography.overline, color: t.textMuted },
   heroTime: { ...typography.display, color: t.textPrimary },
   heroDate: { ...typography.bodyMedium, color: t.primary },
-  leadChip: {
-    position: 'absolute' as const,
-    top: spacing.md,
-    right: spacing.md,
-    maxWidth: 150,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: 4,
-    backgroundColor: t.primarySoftBg,
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-  },
-  leadChipText: { ...typography.captionMedium, color: t.primary, flexShrink: 1 },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm, flexWrap: 'wrap' as const },
   quick: { minHeight: 38, paddingHorizontal: spacing.md, borderRadius: radii.pill, justifyContent: 'center' as const, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
   quickOn: { backgroundColor: t.primary, borderColor: t.primary },
   quickText: { ...typography.captionMedium, color: t.textSecondary },
   quickTextOn: { color: '#fff' },
-  howText: { ...typography.caption, color: t.textMuted, textAlign: 'center' as const },
   notes: { minHeight: 90, textAlignVertical: 'top' as const },
   rowButtons: { flexDirection: 'row' as const, gap: spacing.sm },
   flex1: { flex: 1 },
@@ -297,7 +286,7 @@ export function RemindersScreen({ embedded = false }: { embedded?: boolean } = {
           !!data &&
           shownCount > 0 && <Text style={styles.intro}>Your reminders, meetings, follow-ups and task reminders ring at their time.</Text>
         )}
-        {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={76} radius={radii.lg} style={{ marginBottom: spacing.sm }} />)}
+        {loading && !data && <RowListSkeleton count={4} />}
 
         {!!data && shownCount === 0 && !error && (
           <View style={styles.empty}>
@@ -494,6 +483,19 @@ export function ReminderEditScreen() {
   }, [taskId]);
 
   const linkedLead = leadId ?? task?.source_id ?? null;
+  // A reminder opened for editing carries only the lead's id: its name is read once.
+  const [linkedName, setLinkedName] = useState('');
+  useEffect(() => {
+    if (leadName || !linkedLead) return;
+    let alive = true;
+    api
+      .getLead(linkedLead)
+      .then((l) => alive && setLinkedName(l.companyName || l.contactPerson || ''))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [leadName, linkedLead]);
   const clashes = useClashes(myId, date, time, taskId ? `task:${taskId}` : undefined);
 
   const save = async () => {
@@ -545,23 +547,17 @@ export function ReminderEditScreen() {
       <TopBar title={editing ? 'Edit reminder' : 'New reminder'} onBack={() => navigation.goBack()} icon="close" />
       <CrmScreen edges={[]} transparent contentStyle={styles.formBody}>
         <CrmErrorBanner message={error} />
-        {/* When it rings, big - the first thing on the page. */}
+        {/* The lead it is for (opens it), then when it rings - big. */}
+        {!!linkedLead && <LeadBanner name={leadName || linkedName || 'Lead'} onPress={() => navigation.navigate('LeadDetail', { leadId: linkedLead })} />}
         <View style={styles.hero}>
-          <GlossyBadge color={theme.primary} size={52} icon={<BellIcon size={24} color="#fff" />} />
+          <View style={styles.heroIcon}>
+            <AlarmClockIcon size={28} color="#D97706" />
+          </View>
           <View style={styles.heroBody}>
             <Text style={styles.heroLabel}>RINGS AT</Text>
             <Text style={styles.heroTime}>{fmtTime(time)}</Text>
             <Text style={styles.heroDate}>{fmtDateShort(date)}</Text>
           </View>
-          {!!linkedLead && (
-            <Pressable onPress={() => navigation.navigate('LeadDetail', { leadId: linkedLead })} style={styles.leadChip} accessibilityRole="button">
-              <BriefcaseIcon size={14} color={theme.primary} />
-              <Text style={styles.leadChipText} numberOfLines={1}>
-                {leadName || 'Lead'}
-              </Text>
-              <ChevronRightIcon size={13} color={theme.primary} />
-            </Pressable>
-          )}
         </View>
         <CrmTextField label="Remind me to" value={title} onChangeText={setTitle} placeholder="e.g. Call Ravi about the quotation" maxLength={200} />
         <View style={styles.quickRow}>
@@ -580,8 +576,6 @@ export function ReminderEditScreen() {
         </FieldRow>
         <ClashNotice clashes={clashes} date={date} time={time} />
         <CrmTextField label="Note (optional)" value={note} onChangeText={setNote} placeholder="Anything to remember" multiline maxLength={1000} style={styles.notes} />
-
-        <Text style={styles.howText}>Rings like an alarm, even with the app closed.</Text>
 
         <PrimaryButton label={editing ? 'Save changes' : 'Set reminder'} onPress={save} loading={saving} />
         {editing && <PrimaryButton label="Delete reminder" variant="secondary" onPress={remove} disabled={saving} />}

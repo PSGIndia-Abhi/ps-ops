@@ -5,6 +5,7 @@ import { ExportButton, FilterBar, FilterSelect, People, PeriodPicker, PersonPick
 import FeedbackDashboard from "./FeedbackDashboard";
 import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Feedback Module (/admin/reports/feedback), and a collector's own report
 // (Feedback Desk > My report, mine): the server limits it to their calls and tickets.
@@ -125,7 +126,7 @@ export default function FeedbackReport({ mine = false }) {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data ? (
         <>
           <div className="rp-tiles six">

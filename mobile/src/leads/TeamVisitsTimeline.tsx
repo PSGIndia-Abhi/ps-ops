@@ -3,9 +3,10 @@ import { Pressable, Text, View } from 'react-native';
 import { ChevronRightIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { CheckIcon } from '../crm/ui/crmIcons';
-import { CrmSkeleton } from '../crm/ui/CrmScreen';
+import { } from '../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../theme';
 import type { TeamVisit } from './api';
+import { BlockSkeleton } from './skeletons';
 
 // The sales manager's "Team visits today" card: the working day as a line (9 AM - 7 PM, wider when
 // a visit falls outside it) with a dot for every visit at its time, coloured by how it is going,
@@ -92,7 +93,7 @@ export function TeamVisitsTimeline({ visits, onPress }: { visits: TeamVisit[] | 
       </View>
 
       {visits === null ? (
-        <CrmSkeleton height={70} radius={radii.md} />
+        <BlockSkeleton height={70} radius={radii.md} />
       ) : (
         <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
           {/* the day line, the dots on it and the "Now" marker */}

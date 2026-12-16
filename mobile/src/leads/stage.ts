@@ -90,9 +90,15 @@ export type LeadAction =
  *   (they hold no CONVERT_LEAD), nor before the lead is verified.
  */
 export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: string): LeadAction[] {
-  // A customer can still get a (revised) quotation from the heads of sales - the sales manager, and the
+  // A customer still gets follow-ups (renewals, add-on services) from whoever owns the lead or the
+  // sales manager, and a (revised) quotation from the heads of sales - the sales manager, and the
   // Managing Director / Personal Assistant who work leads as one. The server checks the same.
-  if (isConvertedStage(lead.stage)) return persona === 'sales_manager' ? ['quote'] : [];
+  if (isConvertedStage(lead.stage)) {
+    const customerActions: LeadAction[] = [];
+    if (persona === 'sales_manager' || isOwnLead(lead, myId)) customerActions.push('followUp');
+    if (persona === 'sales_manager') customerActions.push('quote');
+    return customerActions;
+  }
   if (isTerminal(lead.stage)) return [];
   const canManage = persona === 'sales_manager' || isOwnLead(lead, myId);
   const actions: LeadAction[] = [];

@@ -8,6 +8,8 @@ import useMe from "../../hooks/useMe";
 import { AuthImage, Modal, RiskBadge, StatusPill } from "./shared";
 import { AREA_STATUS, AUDIT_TYPE_LABEL, categoryNames, fmtDate, fmtDateTime, titleCase, useAuditBase } from "./format";
 import "./audits.css";
+import BrandLoader from "../../components/BrandLoader";
+import { SkeletonDetail } from "../../components/Skeleton";
 
 /**
  * The audit's PDF report: made by the server a few seconds after Submit.
@@ -121,7 +123,7 @@ export default function AuditDetail() {
       </div>
     );
   }
-  if (!audit) return <div className="au-page"><div className="au-muted">Loading audit…</div></div>;
+  if (!audit) return <div className="au-page"><SkeletonDetail label="Loading audit" /></div>;
 
   const editable = ["IN_PROGRESS", "AMENDING"].includes(audit.status);
   const c = audit.counts;
@@ -385,7 +387,7 @@ function HistoryPanel({ auditId }) {
     auditsApi.history(auditId).then((r) => setItems(r.items)).catch((e) => setError(e.message));
   }, [auditId]);
   if (error) return <div className="au-error">{error}</div>;
-  if (!items) return <div className="au-muted">Loading history…</div>;
+  if (!items) return <BrandLoader variant="compact" label="Loading history" />;
   return (
     <div className="au-card">
       <table className="au-table">
