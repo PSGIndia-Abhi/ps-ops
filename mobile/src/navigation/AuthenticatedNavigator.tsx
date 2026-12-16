@@ -17,6 +17,8 @@ import { HelpdeskTicketScreen } from '../helpdesk/screens/HelpdeskTicketScreen';
 import { HelpdeskDeskScreen } from '../helpdesk/screens/HelpdeskDeskScreen';
 import { HelpdeskPushBridge } from '../helpdesk/HelpdeskPushBridge';
 import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
+import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
+import { ServiceCardReminder } from '../screens/technician/ServiceCardReminder';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
 
@@ -28,6 +30,8 @@ function TabsRoot() {
     <>
       <RoleTabs />
       <HelpdeskPushBridge />
+      {/* Technicians: pending monthly service cards (shows nothing for other roles). */}
+      <ServiceCardReminder />
     </>
   );
 }
@@ -91,6 +95,8 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="HelpdeskNew" component={HelpdeskNewTicketScreen} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
       <Stack.Screen name="HelpdeskTicket" component={HelpdeskTicketScreen} options={{ headerShown: false }} />
       <Stack.Screen name="HelpdeskDesk" component={HelpdeskDeskScreen} options={{ headerShown: false }} />
+      {/* Technician: level / badges (opened from More and Home's Quick Access). */}
+      <Stack.Screen name="MyPerformance" component={MyPerformanceScreen} options={{ title: 'Performance' }} />
     </Stack.Navigator>
   );
 }

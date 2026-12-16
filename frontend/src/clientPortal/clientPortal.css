@@ -2845,6 +2845,16 @@ button.cp-welcome-status.issue:focus-visible { outline: 3px solid #fff; outline-
 .cp-ph-shared-actions { flex-shrink: 0; }
 .cp-ph-shared-actions .cp-btn:first-child { flex: none; }
 
+/* Service Photos: approved monthly service cards, same list layout as the shared photos. */
+.cp-sc .cp-alert { margin-bottom: 10px; }
+.cp-sc-thumb { position: relative; width: 72px; height: 72px; flex-shrink: 0; }
+.cp-sc-thumb > .cp-photo { width: 100%; height: 100%; aspect-ratio: auto; }
+.cp-sc-count {
+  position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 999px;
+  background: rgba(15, 23, 42, .72); color: #fff; font-size: 10.5px; font-weight: 700; pointer-events: none;
+}
+.cp-sc .cp-loadmore { margin-top: 12px; }
+
 /* ---------- Services dropdown, finishing: opens inside the card, one compact bar, square ticks ---------- */
 .cp-ms.open .cp-ms-field { border-width: 1.5px; border-color: #93b4fb; box-shadow: none; }
 .cp-ms-panel {

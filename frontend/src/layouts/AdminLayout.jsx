@@ -7,6 +7,7 @@ import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
 import AuditsNav from "../pages/audits/AuditsNav";
 import useServiceRequestCount from "../pages/serviceRequests/useServiceRequestCount";
+import useServiceCardCount from "../pages/serviceCards/useServiceCardCount";
 import {
   getPendingGroupManagementCounts,
   getPendingGroupManagementTotal,
@@ -51,6 +52,8 @@ export default function AdminLayout() {
 
   /* ---------------- CLIENT SERVICE REQUESTS BADGE ---------------- */
   const serviceRequestCount = useServiceRequestCount(location.pathname);
+  /* ---------------- SERVICE CARDS WAITING FOR APPROVAL BADGE (admin only) ---------------- */
+  const serviceCardCount = useServiceCardCount(location.pathname, role?.trim() === "admin");
 
   /* ---------------- MOBILE DETECTION ---------------- */
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -228,6 +231,17 @@ export default function AdminLayout() {
                   onClick={() => navigate("/admin/client-accounts")}
                 >
                   Client Accounts
+                </button>
+              )}
+
+              {/* Technicians' monthly signed service cards - approve / reject (admin only). */}
+              {role?.trim() === "admin" && (
+                <button
+                  className={`nav-btn ${isActive("/admin/service-cards") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/service-cards")}
+                >
+                  Service Cards
+                  {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
                 </button>
               )}
 
@@ -434,6 +448,17 @@ export default function AdminLayout() {
               }}
             >
               Client Accounts
+            </button>
+          )}
+          {role?.trim() === "admin" && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/service-cards");
+              }}
+            >
+              Service Cards
+              {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
             </button>
           )}
           <button

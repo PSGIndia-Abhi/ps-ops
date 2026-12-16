@@ -7,6 +7,7 @@ import { RichActionTile } from '../../components/RichActionTile';
 import { Banner } from '../../components/Banner';
 import {
   AvatarIcon,
+  ChartIcon,
   EmailIcon,
   LockIcon,
   LogoutIcon,
@@ -106,6 +107,25 @@ export function ProfileScreen() {
             accentColor={colors.danger}
             style={styles.accountTile}
             onPress={() => navigation.navigate('FeedbackTickets')}
+          />
+        </>
+      )}
+
+      {/* Technicians: level and badges (Service cards has its own bottom tab). */}
+      {role === 'technician' && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <ChartIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle}>Work</Text>
+          </View>
+          <RichActionTile
+            title="Performance"
+            description="Your level, badges and progress"
+            icon={<ChartIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<ChartIcon size={56} color={colors.accent} />}
+            accentColor={colors.accent}
+            style={styles.accountTile}
+            onPress={() => navigation.navigate('MyPerformance')}
           />
         </>
       )}

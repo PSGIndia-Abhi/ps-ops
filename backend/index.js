@@ -183,6 +183,10 @@ app.use("/api/public/feedback", feedbackPublicRoutes); // customer's form (no lo
 app.use("/api/helpdesk", helpdeskRoutes);
 // Client Portal: admin manages company/outlet logins; clients see only their company's data.
 app.use("/api/client-accounts", clientAccountsRoutes);
+// Monthly service cards: technician upload + admin review (staff), approved cards for clients.
+// The client route is mounted before /api/client-portal so it is matched first.
+app.use("/api/service-cards", require("./src/routes/service-cards.routes"));
+app.use("/api/client-portal/service-cards", require("./src/routes/service-cards.client.routes"));
 app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/complaint-desk", complaintDeskRoutes);
 app.use("/api/service-requests", serviceRequestsRoutes);

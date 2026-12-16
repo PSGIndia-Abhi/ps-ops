@@ -70,6 +70,7 @@ import UpcomingCalendarPage from "./pages/UpcomingCalendarPage";
 import AdminUserManagement from "./pages/AdminUserManagement";
 import AdminGroupManagement from "./pages/AdminGroupManagement";
 import ClientAccounts from "./pages/clientAccounts/ClientAccounts";
+import ServiceCards from "./pages/serviceCards/ServiceCards";
 import ServiceRequests from "./pages/serviceRequests/ServiceRequests";
 import TechnicianReports from "./pages/reports/TechnicianReports";
 import ReportsHub from "./pages/reports/ReportsHub";
@@ -232,6 +233,7 @@ const router = createBrowserRouter([
       { path: "group-management", element: <AdminGroupManagement /> },
       { path: "companies", element: <AdminCompanies /> },
       { path: "client-accounts", element: <ClientAccounts /> },
+      { path: "service-cards", element: <ServiceCards /> }, // technicians' monthly signed service cards (review)
       { path: "service-requests", element: <ServiceRequests /> },
       // Reports hub: one card per role; Technician is live, the others are being built.
       { path: "reports", element: <ReportsHub /> },

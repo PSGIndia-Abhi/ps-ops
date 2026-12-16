@@ -1,3 +1,5 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
+
 export type RootStackParamList = {
   Login: undefined;
   ForgotPassword: undefined;
@@ -10,7 +12,8 @@ export type RootStackParamList = {
  * role needing its own parallel stack.
  */
 export type AuthenticatedStackParamList = {
-  Tabs: undefined;
+  /** The role's tabs; a screen may be named to open a technician tab, e.g. { screen: 'ServiceCards' }. */
+  Tabs: NavigatorScreenParams<TechnicianTabParamList> | undefined;
   JobDetail: { jobId: string };
   TeamOverview: undefined;
   Companies: undefined;
@@ -31,6 +34,8 @@ export type AuthenticatedStackParamList = {
   HelpdeskDesk: undefined;
   /** Customer Feedback tickets as a page, opened from "More" (supervisor). */
   FeedbackTickets: undefined;
+  /** Technician's level / badges - was a bottom tab, now opened from More and Home's Quick Access. */
+  MyPerformance: undefined;
 };
 
 /**
@@ -88,7 +93,7 @@ export type TechnicianTabParamList = {
   MyJobs: { filter?: TechnicianWorkQueueFilter } | undefined;
   /** Start / end the working day (GET|POST /api/shifts/*). Replaced the old "Schedule" tab - tomorrow's jobs are still one tap away on the "Tomorrow" tile inside My Jobs. */
   Shift: undefined;
-  /** Was reached only via the More menu and Home's Quick Access tile; now a first-class tab (see TechnicianTabNavigator) - Home's tile still links here directly, More's now-redundant row was removed. */
-  Performance: undefined;
+  /** Monthly signed service cards (took Performance's tab; Performance is now under More). `month` = YYYY-MM to open on. */
+  ServiceCards: { month?: string } | undefined;
   More: undefined;
 };

@@ -333,7 +333,7 @@ export function TechnicianDashboardScreen() {
             label="Performance"
             icon={<ChartIcon size={20} color={colors.textOnPrimary} />}
             accentColor={colors.accent}
-            onPress={() => navigation.navigate('Performance')}
+            onPress={() => navigation.navigate('MyPerformance')}
           />
           <QuickAccessTile
             label="Completed"

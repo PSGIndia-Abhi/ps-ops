@@ -3,11 +3,11 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { createBottomTabNavigator, type BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { TechnicianDashboardScreen } from '../screens/technician/TechnicianDashboardScreen';
 import { MyJobsScreen } from '../screens/technician/MyJobsScreen';
-import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
+import { ServiceCardsScreen } from '../screens/technician/ServiceCardsScreen';
 import { ShiftScreen } from '../screens/technician/ShiftScreen';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { BriefcaseIcon } from '../components/icons';
-import { homeTabIcon, moreTabIcon, performanceTabIcon, shiftTabIcon } from './tabIcons';
+import { homeTabIcon, moreTabIcon, serviceCardsTabIcon, shiftTabIcon } from './tabIcons';
 import { useSharedTabScreenOptions } from './tabBarOptions';
 import { colors, radii, shadows } from '../theme';
 import type { TechnicianTabParamList } from './types';
@@ -101,10 +101,11 @@ export function TechnicianTabNavigator() {
           tabPress: () => navigation.setParams({ filter: 'today' }),
         })}
       />
+      {/* Monthly signed service cards (Performance moved to More and Home's Quick Access). */}
       <Tab.Screen
-        name="Performance"
-        component={MyPerformanceScreen}
-        options={{ tabBarIcon: performanceTabIcon }}
+        name="ServiceCards"
+        component={ServiceCardsScreen}
+        options={{ title: 'Service Cards', tabBarIcon: serviceCardsTabIcon }}
       />
       {/* Renders the same Profile screen the header avatar pushes onto the
           stack, not the old secondary-options menu (MoreScreen) - tapping
