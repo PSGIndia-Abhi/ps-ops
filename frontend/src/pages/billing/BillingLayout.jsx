@@ -3,7 +3,6 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   FiBarChart2,
   FiCheckSquare,
-  FiClipboard,
   FiEdit3,
   FiFileText,
   FiGrid,
@@ -11,7 +10,6 @@ import {
   FiLayers,
   FiLogOut,
   FiMenu,
-  FiMessageSquare,
   FiPlayCircle,
   FiZap,
 } from "react-icons/fi";
@@ -20,8 +18,7 @@ import useMe from "../../hooks/useMe";
 import useStackedTables from "../../hooks/useStackedTables";
 import NotificationsMenu from "../../components/NotificationsMenu";
 import UserMenu from "../../components/UserMenu";
-import useHasFeedbackAccess from "../feedback/useHasFeedbackAccess";
-import { FEEDBACK_HOME } from "../feedback/access";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import { TASKPRO_HOME, TASKPRO_ROLES } from "../taskpro/access";
 import { billingGet } from "./billingApi";
 import { BILLING_HOME, useBillingMe } from "./access";
@@ -108,7 +105,8 @@ export default function BillingLayout() {
   const location = useLocation();
   const { user } = useMe();
   const me = useBillingMe();
-  const hasFeedback = useHasFeedbackAccess();
+  // The other areas this user can open, at the bottom of the menu (components/areaSwitch.js).
+  const switches = useAreaSwitches("billing");
   const role = localStorage.getItem("role") || "";
   const mainRef = useRef(null);
   useStackedTables(mainRef);
@@ -195,24 +193,16 @@ export default function BillingLayout() {
         </div>
       ))}
       <div className="acc-foot">
-        {role === "admin" && (
-          <button type="button" className="acc-item" onClick={() => go("/admin")}>
-            <FiGrid className="acc-icon" />
-            <span className="acc-label">Admin Panel</span>
-          </button>
-        )}
-        {TASKPRO_ROLES.includes(role) && (
-          <button type="button" className="acc-item" onClick={() => go(TASKPRO_HOME)}>
-            <FiClipboard className="acc-icon" />
-            <span className="acc-label">Task Management</span>
-          </button>
-        )}
-        {hasFeedback && (
-          <button type="button" className="acc-item" onClick={() => go(FEEDBACK_HOME)}>
-            <FiMessageSquare className="acc-icon" />
-            <span className="acc-label">Customer Feedback</span>
-          </button>
-        )}
+        {/* The user's other areas (components/areaSwitch.js). */}
+        {switches.map((area) => {
+          const Icon = area.Icon;
+          return (
+            <button key={area.key} type="button" className="acc-item" onClick={() => go(area.path)}>
+              <Icon className="acc-icon" />
+              <span className="acc-label">{area.label}</span>
+            </button>
+          );
+        })}
         <button type="button" className="acc-item" onClick={logout}>
           <FiLogOut className="acc-icon" />
           <span className="acc-label">Logout</span>

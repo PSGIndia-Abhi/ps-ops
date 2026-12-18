@@ -187,6 +187,7 @@ app.use("/api/client-accounts", clientAccountsRoutes);
 // The client route is mounted before /api/client-portal so it is matched first.
 app.use("/api/service-cards", require("./src/routes/service-cards.routes"));
 app.use("/api/client-portal/service-cards", require("./src/routes/service-cards.client.routes"));
+app.use("/api/return-copies", require("./src/routes/return-copies.routes"));
 app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/complaint-desk", complaintDeskRoutes);
 app.use("/api/service-requests", serviceRequestsRoutes);

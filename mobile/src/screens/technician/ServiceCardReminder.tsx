@@ -71,7 +71,7 @@ export function ServiceCardReminder() {
   function uploadNow() {
     const oldest = reminder?.months[0]?.month;
     setReminder(null);
-    navigation.navigate('Tabs', { screen: 'ServiceCards', params: oldest ? { month: oldest } : undefined });
+    navigation.navigate('ServiceCards', oldest ? { month: oldest } : undefined);
   }
 
   return (

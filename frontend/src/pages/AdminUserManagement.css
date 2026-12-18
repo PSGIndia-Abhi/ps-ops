@@ -65,28 +65,44 @@
   flex-wrap: wrap;
 }
 
+/* Search box (name, email or role); the Role and Sort dropdowns are components/FilterSelect. */
 .user-mgmt-search {
-  flex: 1;
+  flex: 1 1 280px;
   min-width: 220px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid #e6eaf2;
   background: #fff;
+  color: #94a3b8;
+  font-size: 18px;
+  box-sizing: border-box;
+  cursor: text;
 }
 
-.user-mgmt-toolbar select {
-  min-width: 170px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  font-size: 14px;
-  background: #fff;
-  color: #111827;
+.user-mgmt-search:focus-within {
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 3px #dbeafe;
 }
 
-.user-mgmt-toolbar select.role-filter {
-  text-transform: capitalize;
+.user-mgmt-search svg {
+  display: block;
+  flex: none;
+}
+
+.user-mgmt-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  color: #0f172a;
 }
 
 .user-mgmt-card {

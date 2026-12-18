@@ -61,13 +61,12 @@ export interface LocalPhoto {
   type: string;
 }
 
-/** Most photos one card can have (MAX_PHOTOS on the backend). */
-export const MAX_CARD_PHOTOS = 4;
+// A card can have any number of photos (no limit on the backend either).
 /** Longest note (the backend's parseNote limit). */
 export const MAX_NOTE_LENGTH = 300;
 
-// Uploads send up to 4 photos; give them more time than the default request timeout.
-const UPLOAD_TIMEOUT_MS = 120000;
+// Uploads can carry many photos: 2 minutes, plus 20 seconds for every photo past the 4th.
+const uploadTimeout = (photos: number) => 120000 + Math.max(0, photos - 4) * 20000;
 
 /** GET /api/service-cards/months - months (newest first) with outlets served, and their counts. */
 export async function listMonths(): Promise<ServiceCardMonth[]> {
@@ -93,7 +92,7 @@ function photoForm(photos: LocalPhoto[], fields: Record<string, string>): FormDa
   return form;
 }
 
-/** POST /api/service-cards - upload a new card (1-4 photos) for one outlet and month. */
+/** POST /api/service-cards - upload a new card (any number of photos) for one outlet and month. */
 export async function uploadCard(input: {
   month: string;
   siteId: string;
@@ -104,7 +103,7 @@ export async function uploadCard(input: {
   if (input.note?.trim()) fields.note = input.note.trim();
   await httpClient.post('/api/service-cards', photoForm(input.photos, fields), {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: UPLOAD_TIMEOUT_MS,
+    timeout: uploadTimeout(input.photos.length),
   });
 }
 
@@ -114,7 +113,7 @@ export async function replaceCard(cardId: string, input: { note?: string; photos
   if (input.note?.trim()) fields.note = input.note.trim();
   await httpClient.put(`/api/service-cards/${encodeURIComponent(cardId)}`, photoForm(input.photos, fields), {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: UPLOAD_TIMEOUT_MS,
+    timeout: uploadTimeout(input.photos.length),
   });
 }
 

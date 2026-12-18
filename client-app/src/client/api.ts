@@ -493,7 +493,7 @@ export async function getOutlet(siteId: string): Promise<OutletDetail> {
 // ---------- Documents & audit reports ----------
 
 /** Documents tabs (shared files split by type), plus audit / photos for their own pages. */
-export type DocKind = 'agreement' | 'bestserve' | 'quotation' | 'invoice' | 'msds' | 'audit' | 'photos';
+export type DocKind = 'agreement' | 'bestserve' | 'quotation' | 'invoice' | 'msds' | 'audit' | 'photos' | 'return_copy';
 
 export interface ClientDocument {
   key: string;
@@ -520,6 +520,9 @@ export interface ClientDocument {
   paid?: number;
   pending?: number;
   due_date?: string | null;
+  invoice_number?: string | null;
+  /** The customer's signed / stamped copy BestServe's accountant attached, or null. */
+  return_copy?: { received_on: string; photos: { id: string; file_name: string | null; file_type: string | null; path: string }[] } | null;
   // audit
   risk?: string | null;
   audit_type?: string | null;
@@ -598,6 +601,35 @@ export async function listPhotos(p: { page?: number; siteId?: string; search?: s
     params: clean({ page: p.page ?? 1, page_size: 12, site_id: p.siteId, search: p.search, from: p.from, to: p.to }),
   });
   return data;
+}
+
+// ---------- Service cards (GET /api/client-portal/service-cards) ----------
+// The monthly card each outlet signed for the technician, once BestServe approved it.
+
+export interface ServiceCardPhoto {
+  id: string;
+  file_name: string | null;
+  file_type: string | null;
+  /** Streams only with the login token. */
+  path: string;
+}
+
+export interface ServiceCard {
+  id: string;
+  month: string; // YYYY-MM
+  label: string; // "December 2026"
+  site_id: string;
+  site_name: string | null;
+  city: string | null;
+  approved_at: string | null;
+  photos: ServiceCardPhoto[];
+}
+
+export async function listServiceCards(p: { page?: number; siteId?: string; search?: string; from?: string; to?: string }): Promise<{ total: number; cards: ServiceCard[] }> {
+  const { data } = await httpClient.get<{ total: number; cards: ServiceCard[] }>('/api/client-portal/service-cards', {
+    params: clean({ page: p.page ?? 1, page_size: 12, site_id: p.siteId, search: p.search, from: p.from, to: p.to }),
+  });
+  return { total: Number(data?.total) || 0, cards: data?.cards || [] };
 }
 
 // ---------- Notifications (GET/PATCH/POST /api/notifications) ----------

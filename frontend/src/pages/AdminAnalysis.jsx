@@ -122,6 +122,7 @@ const STATUS_OPTIONS = [
 const TILES = [
   {
     key: "scheduled",
+    dataset: "tile-scheduled",
     label: "Scheduled",
     dynamicSub: true,
     color: "#2f6fed",
@@ -130,6 +131,7 @@ const TILES = [
   },
   {
     key: "completed",
+    dataset: "tile-completed",
     label: "Completed",
     dynamicSub: true,
     color: "#16a34a",
@@ -138,6 +140,7 @@ const TILES = [
   },
   {
     key: "pending",
+    dataset: "tile-pending",
     label: "Pending",
     dynamicSub: true,
     color: "#f59e0b",
@@ -146,6 +149,7 @@ const TILES = [
   },
   {
     key: "overdue",
+    dataset: "tile-overdue",
     label: "Overdue",
     sub: "Services Overdue",
     color: "#ef4444",
@@ -154,6 +158,7 @@ const TILES = [
   },
   {
     key: "completionPct",
+    dataset: "tile-completion",
     label: "Completion %",
     sub: "Completed / Scheduled",
     color: "#7c3aed",
@@ -162,6 +167,7 @@ const TILES = [
   },
   {
     key: "onTimePct",
+    dataset: "tile-on-time",
     label: "On-time %",
     sub: "On-time Completion",
     color: "#0d9488",
@@ -627,10 +633,15 @@ export default function AdminAnalysis() {
       {/* ---------- TOP KPI TILES ---------- */}
       <div className="analysis-tiles">
         {TILES.map((tile) => (
-          <div
-            className="analysis-tile"
+          // Each tile opens the jobs behind its number (analysisDatasets.jsx, tile-*),
+          // with the same filters as the dashboard.
+          <button
+            type="button"
+            className="analysis-tile analysis-tile-link"
             key={tile.key}
             style={{ background: tile.color }}
+            title={`View ${tile.label.toLowerCase()} details`}
+            onClick={() => navigate(`/admin/analysis/${tile.dataset}?${queryString}`)}
           >
             <div className="analysis-tile-icon">
               {ICONS[tile.icon]}
@@ -644,7 +655,7 @@ export default function AdminAnalysis() {
                 {tile.dynamicSub ? rangeLabel : tile.sub}
               </div>
             </div>
-          </div>
+          </button>
         ))}
       </div>
 

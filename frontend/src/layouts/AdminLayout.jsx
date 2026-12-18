@@ -6,17 +6,16 @@ import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
 import AuditsNav from "../pages/audits/AuditsNav";
+import { useAreaSwitches } from "../components/areaSwitch";
 import {
   HiOutlineBriefcase,
   HiOutlineBuildingOffice2,
   HiOutlineBuildingStorefront,
   HiOutlineCalendarDays,
-  HiOutlineChatBubbleLeftRight,
   HiOutlineClipboardDocumentCheck,
   HiOutlineClock,
   HiOutlineCog6Tooth,
   HiOutlineDocumentChartBar,
-  HiOutlineFunnel,
   HiOutlineIdentification,
   HiOutlineInboxArrowDown,
   HiOutlineMap,
@@ -54,6 +53,7 @@ const ASSISTANT_PATHS = [
   /^\/admin\/contacts(\/|$)/,
   /^\/admin\/sites\/[^/]+\/contacts/,
   /^\/admin\/group-management(\/|$)/,
+  /^\/admin\/service-cards(\/|$)/, // own branch only (the backend limits it)
   /^\/admin\/profile(\/|$)/,
   /^\/admin\/tracking\/history\//,
 ];
@@ -64,6 +64,8 @@ export default function AdminLayout() {
   const location = useLocation();
   const { user } = useMe();
   const role = localStorage.getItem("role");
+  // The other areas this login can open (Lead Management, Billing, Customer Feedback, ...).
+  const switches = useAreaSwitches("admin");
   const isAssistant = role === "admin_assistant";
 
   /* ---------------- GROUP MANAGEMENT NOTIFICATION BADGE ---------------- */
@@ -79,8 +81,9 @@ export default function AdminLayout() {
 
   /* ---------------- CLIENT SERVICE REQUESTS BADGE ---------------- */
   const serviceRequestCount = useServiceRequestCount(location.pathname);
-  /* ---------------- SERVICE CARDS WAITING FOR APPROVAL BADGE (admin only) ---------------- */
-  const serviceCardCount = useServiceCardCount(location.pathname, role?.trim() === "admin");
+
+  /* ---------------- SERVICE CARDS WAITING FOR APPROVAL BADGE (admin; admin assistant: own branch) ---------------- */
+  const serviceCardCount = useServiceCardCount(location.pathname, role?.trim() === "admin" || isAssistant);
 
   /* ---------------- MOBILE DETECTION ---------------- */
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -194,7 +197,7 @@ export default function AdminLayout() {
           onClick={() => navigate(isAssistant ? "/admin" : "/admin/analysis")}
         >
           <img src={logo} alt="BestServe" className="logo" />
-          <span className="header-title">Admin Panel</span>
+          <span className="header-title">{isAssistant ? "Booking Panel" : "Admin Panel"}</span>
         </button>
 
         <div className="header-right">
@@ -279,24 +282,13 @@ export default function AdminLayout() {
                 </button>
               )}
 
-              {/* Technicians' monthly signed service cards - approve / reject (admin only). */}
-              {role?.trim() === "admin" && (
+              {/* Technicians' monthly signed service cards - approve / reject (admin; admin assistant for its own branch). */}
+              {(isAdmin || isAssistant) && (
                 <button
                   className={`nav-btn ${isActive("/admin/service-cards") ? "active" : ""}`}
                   onClick={() => navigate("/admin/service-cards")}
                 >
-                  Service Cards
-                  {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
-                </button>
-              )}
-
-              {/* Technicians' monthly signed service cards - approve / reject (admin only). */}
-              {role?.trim() === "admin" && (
-                <button
-                  className={`nav-btn ${isActive("/admin/service-cards") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/service-cards")}
-                >
-                  Service Cards
+                  <span className="nav-ico"><HiOutlineClipboardDocumentCheck aria-hidden="true" /></span>Service Cards
                   {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
                 </button>
               )}
@@ -435,21 +427,21 @@ export default function AdminLayout() {
                 </button>
               )}
 
-              {/* Lead Management is its own area (pages/leads); admin can look at every dashboard there. */}
-              {role === "admin" && (
-                <button className="nav-btn" onClick={() => navigate("/leads")}>
-                  <span className="nav-ico"><HiOutlineFunnel aria-hidden="true" /></span>Lead Management
-                </button>
-              )}
-
-              {/* Customer Feedback desk is its own area (pages/feedback). */}
-              {role === "admin" && (
-                <button className="nav-btn" onClick={() => navigate("/feedback-desk")}>
-                  <span className="nav-ico"><HiOutlineChatBubbleLeftRight aria-hidden="true" /></span>Customer Feedback
-                </button>
-              )}
-
             </nav>
+
+            {/* The other areas this login can open, at the bottom (components/areaSwitch.js). */}
+            {switches.length > 0 && (
+              <nav className="nav nav-iconed nav-switch" aria-label="Switch area">
+                {switches.map((area) => {
+                  const Icon = area.Icon;
+                  return (
+                    <button key={area.key} className="nav-btn" onClick={() => navigate(area.path)}>
+                      <span className="nav-ico"><Icon aria-hidden="true" /></span>{area.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
           </aside>
         )}
 
@@ -535,7 +527,7 @@ export default function AdminLayout() {
               Client Accounts
             </button>
           )}
-          {role?.trim() === "admin" && (
+          {(isAdmin || isAssistant) && (
             <button
               onClick={() => {
                 setMobilePanel(null);
@@ -653,17 +645,6 @@ export default function AdminLayout() {
             </button>
           )}
 
-          {role === "admin" && (
-            <button
-              onClick={() => {
-                setMobilePanel(null);
-                navigate("/feedback-desk");
-              }}
-            >
-              Customer Feedback
-            </button>
-          )}
-
           {isAdmin && (
             <button
               onClick={() => {
@@ -674,6 +655,18 @@ export default function AdminLayout() {
               Audit Log
             </button>
           )}
+
+          {switches.map((area) => (
+            <button
+              key={area.key}
+              onClick={() => {
+                setMobilePanel(null);
+                navigate(area.path);
+              }}
+            >
+              {area.label}
+            </button>
+          ))}
 
           <button
             onClick={() => {

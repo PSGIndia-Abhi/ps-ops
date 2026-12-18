@@ -380,7 +380,7 @@ export function MyJobsScreen() {
                       <FilterIcon filter={f} color={selected ? '#FFFFFF' : color} />
                     </View>
                     <Text style={[styles.tileCount, selected ? styles.tileTextOn : { color }]}>{count ?? '-'}</Text>
-                    <Text style={[styles.tileLabel, selected && styles.tileTextOn]} numberOfLines={1}>
+                    <Text style={[styles.tileLabel, selected && styles.tileTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                       {FILTER_LABEL[f]}
                     </Text>
                   </Pressable>
@@ -425,7 +425,7 @@ export function MyJobsScreen() {
                 ) : (
                   <View style={styles.tileCountSpacer} />
                 )}
-                <Text style={[styles.tileLabel, inMoreFilters && styles.tileTextOn]} numberOfLines={1}>
+                <Text style={[styles.tileLabel, inMoreFilters && styles.tileTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                   {moreLabel}
                 </Text>
               </Pressable>

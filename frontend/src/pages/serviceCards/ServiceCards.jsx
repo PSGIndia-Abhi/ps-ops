@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   HiOutlineClipboardDocumentCheck, HiOutlineMagnifyingGlass, HiOutlineCheckCircle, HiOutlineXCircle,
   HiOutlineClock, HiOutlineExclamationTriangle, HiOutlineXMark, HiOutlineChevronLeft, HiOutlineChevronRight,
   HiOutlinePhoto, HiOutlineArrowUturnLeft, HiOutlineMagnifyingGlassPlus, HiOutlineMagnifyingGlassMinus,
-  HiOutlineArrowPath,
+  HiOutlineArrowPath, HiOutlineArrowDownTray, HiOutlineChevronDown, HiOutlineCheck, HiOutlineArrowUpTray,
 } from "react-icons/hi2";
 import { apiFetch, safeJson } from "../../api";
 import StatusAlertModal from "../../components/StatusAlertModal";
@@ -86,6 +86,165 @@ function AuthImage({ path, alt, className, onClick }) {
   return <img src={src} alt={alt} className={className} onClick={onClick} />;
 }
 
+// The last 12 months, newest first ("YYYY-MM").
+function recentMonths(count = 12) {
+  const [y, m] = thisMonth().split("-").map(Number);
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  });
+}
+
+// A filter dropdown in the page's own style: the list opens under the field, at most ~8 rows
+// tall, with a search box for long lists. ↑ ↓ Enter pick, Esc or a click outside closes.
+function FilterSelect({ label, value, options, onChange, searchable = false, searchPlaceholder = "Search…" }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const wrapRef = useRef(null);
+  const listRef = useRef(null);
+  const searchRef = useRef(null);
+  const buttonRef = useRef(null);
+
+  const q = query.trim().toLowerCase();
+  const shown = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const current = options.find((o) => o.value === value) || options[0];
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => wrapRef.current && !wrapRef.current.contains(e.target) && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  // Keep the highlighted row in view while moving with the arrow keys.
+  useEffect(() => {
+    if (open) listRef.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  function openList() {
+    setQuery("");
+    setActive(Math.max(0, options.findIndex((o) => o.value === value)));
+    setOpen(true);
+    if (searchable) setTimeout(() => searchRef.current?.focus(), 0);
+  }
+
+  function pick(o) {
+    onChange(o.value);
+    setOpen(false);
+    buttonRef.current?.focus();
+  }
+
+  function onKey(e) {
+    if (!open) {
+      if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openList();
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((i) => Math.min(i + 1, shown.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (shown[active]) pick(shown[active]);
+    }
+  }
+
+  return (
+    <div className={`scd-select ${open ? "open" : ""}`} ref={wrapRef} onKeyDown={onKey}>
+      <button
+        type="button"
+        ref={buttonRef}
+        className="scd-field scd-select-btn"
+        onClick={() => (open ? setOpen(false) : openList())}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span>{label}</span>
+        <b title={current?.label}>{current?.label}</b>
+        <HiOutlineChevronDown className="scd-select-caret" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="scd-select-pop">
+          {searchable && (
+            <div className="scd-select-search">
+              <HiOutlineMagnifyingGlass aria-hidden="true" />
+              <input
+                ref={searchRef}
+                value={query}
+                placeholder={searchPlaceholder}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setActive(0);
+                }}
+              />
+            </div>
+          )}
+          <ul className="scd-select-list" role="listbox" ref={listRef}>
+            {shown.length === 0 && <li className="scd-select-empty">Nothing matches “{query.trim()}”.</li>}
+            {shown.map((o, i) => (
+              <li
+                key={o.value || "__all"}
+                role="option"
+                aria-selected={o.value === value}
+                className={`${o.value === value ? "selected" : ""} ${i === active ? "active" : ""}`}
+                onMouseEnter={() => setActive(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(o)}
+              >
+                <span>{o.label}</span>
+                {o.value === value && <HiOutlineCheck aria-hidden="true" />}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Download every photo of a card, one file each: "ClientCradle1-Jayanagar-Dec2026-card-1.jpg".
+const fileSlug = (s) => String(s || "").replace(/[^A-Za-z0-9]+/g, "").slice(0, 40);
+const shortMonth = (m) => {
+  const [y, mo] = String(m || "").split("-");
+  return y && mo ? `${MONTHS[Number(mo) - 1]?.slice(0, 3) || ""}${y}` : "";
+};
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function downloadCardPhotos(id) {
+  const res = await apiFetch(`/api/service-cards/admin/${encodeURIComponent(id)}`);
+  if (!res?.ok) throw new Error(await errorText(res, "Could not load the card"));
+  const { card } = (await safeJson(res)) || {};
+  const photos = card?.photos || [];
+  if (!photos.length) throw new Error("This card has no photos to download.");
+  const base = [fileSlug(card.company_name), fileSlug(card.site_name), shortMonth(card.month)].filter(Boolean).join("-") || "service-card";
+  for (let i = 0; i < photos.length; i += 1) {
+    const p = photos[i];
+    const r = await apiFetch(p.path);
+    if (!r?.ok) throw new Error(`Could not download photo ${i + 1} of ${photos.length}.`);
+    const url = URL.createObjectURL(await r.blob());
+    const ext = (p.file_name || "").match(/\.[A-Za-z0-9]{2,5}$/)?.[0] || ".jpg";
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${base}-card-${i + 1}${ext.toLowerCase()}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    if (i < photos.length - 1) await pause(300); // browsers drop downloads started at the same instant
+  }
+}
+
 export default function ServiceCards() {
   const [tab, setTab] = useState("PENDING");
   const [month, setMonth] = useState("");
@@ -102,6 +261,8 @@ export default function ServiceCards() {
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
   const [openId, setOpenId] = useState(null);
+  const [downloadingId, setDownloadingId] = useState(null);
+  const [dlProgress, setDlProgress] = useState(null); // { done, total } while "Download selected" runs
   const [status, setStatus] = useState(null);
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -126,6 +287,10 @@ export default function ServiceCards() {
     setPage(1);
     setSelected(new Set());
   }, [tab, month, companyId, technicianId, search]);
+  // Ticks are for the page shown: a new page starts with none.
+  useEffect(() => {
+    setSelected(new Set());
+  }, [page]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -169,6 +334,11 @@ export default function ServiceCards() {
   }, [load, reloadKey]);
 
   const pages = Math.max(1, Math.ceil((data.total || 0) / PAGE_SIZE));
+  // Tick boxes: Waiting (approve selected) and Approved (download selected).
+  const checkable = tab === "PENDING" || tab === "APPROVED";
+  // Approved / Rejected: who approved, rejected or withdrew it, and when.
+  const reviewedCol = tab === "APPROVED" || tab === "REJECTED";
+  const cols = 7 + (checkable ? 1 : 0) + (reviewedCol ? 1 : 0);
   const pageIds = useMemo(() => data.cards.map((c) => c.id), [data.cards]);
   const allTicked = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
 
@@ -179,6 +349,43 @@ export default function ServiceCards() {
     return next;
   });
   const toggleAll = () => setSelected(allTicked ? new Set() : new Set(pageIds.slice(0, 50)));
+
+  async function downloadRow(id) {
+    if (downloadingId) return;
+    setDownloadingId(id);
+    try {
+      await downloadCardPhotos(id);
+    } catch (err) {
+      setStatus({ type: "error", message: err.message || "Could not download the card." });
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  // Approved tab: every photo of every ticked card, card after card (in the table's order).
+  async function downloadSelected() {
+    const ids = pageIds.filter((id) => selected.has(id));
+    if (!ids.length || dlProgress) return;
+    const failed = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      setDlProgress({ done: i + 1, total: ids.length });
+      try {
+        await downloadCardPhotos(ids[i]);
+      } catch {
+        failed.push(data.cards.find((c) => c.id === ids[i]));
+      }
+      if (i < ids.length - 1) await pause(400);
+    }
+    setDlProgress(null);
+    if (failed.length) {
+      setStatus({
+        type: "error",
+        message: `${ids.length - failed.length} of ${ids.length} cards downloaded. Could not download: ${failed.map((c) => `${c?.company_name} · ${c?.site_name}`).join(", ")}.`,
+      });
+    } else {
+      setSelected(new Set());
+    }
+  }
 
   async function approveSelected() {
     const ids = [...selected].slice(0, 50);
@@ -238,28 +445,35 @@ export default function ServiceCards() {
           <HiOutlineMagnifyingGlass aria-hidden="true" />
           <input type="search" placeholder="Search customer, outlet, city or technician" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
         </label>
-        <label className="scd-field">
-          <span>Month</span>
-          <input type="month" value={tab === "MISSING" ? missingMonth : month} max={thisMonth()} onChange={(e) => setMonth(e.target.value)} />
-          {month && <button type="button" className="scd-clear" onClick={() => setMonth("")} aria-label="Clear month"><HiOutlineXMark /></button>}
-        </label>
+        {/* The Missing tab always needs one month (last month by default), so no "All months" there. */}
+        <FilterSelect
+          label="Month"
+          value={tab === "MISSING" ? missingMonth : month}
+          options={[
+            ...(tab === "MISSING" ? [] : [{ value: "", label: "All months" }]),
+            ...recentMonths().map((m) => ({ value: m, label: monthLabel(m) })),
+          ]}
+          onChange={setMonth}
+        />
         {companies.length > 0 && (
-          <label className="scd-field">
-            <span>Customer</span>
-            <select value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
-              <option value="">All customers</option>
-              {companies.map((c) => <option key={c.id} value={c.id}>{companyLabel(c)}</option>)}
-            </select>
-          </label>
+          <FilterSelect
+            label="Customer"
+            value={companyId}
+            options={[{ value: "", label: "All customers" }, ...companies.map((c) => ({ value: String(c.id), label: companyLabel(c) }))]}
+            onChange={setCompanyId}
+            searchable
+            searchPlaceholder="Search customer"
+          />
         )}
         {technicians.length > 0 && (
-          <label className="scd-field">
-            <span>Technician</span>
-            <select value={technicianId} onChange={(e) => setTechnicianId(e.target.value)}>
-              <option value="">All technicians</option>
-              {technicians.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </label>
+          <FilterSelect
+            label="Technician"
+            value={technicianId}
+            options={[{ value: "", label: "All technicians" }, ...technicians.map((t) => ({ value: String(t.id), label: t.name }))]}
+            onChange={setTechnicianId}
+            searchable
+            searchPlaceholder="Search technician"
+          />
         )}
         <button type="button" className="scd-btn scd-btn-ghost" onClick={() => setReloadKey((n) => n + 1)} disabled={loading}>
           <HiOutlineArrowPath aria-hidden="true" /> Refresh
@@ -275,6 +489,16 @@ export default function ServiceCards() {
           </button>
         </div>
       )}
+      {tab === "APPROVED" && selected.size > 0 && (
+        <div className="scd-bulkbar">
+          <span>{selected.size} card{selected.size === 1 ? "" : "s"} selected</span>
+          <button type="button" className="scd-btn scd-btn-ghost" disabled={!!dlProgress} onClick={() => setSelected(new Set())}>Clear</button>
+          <button type="button" className="scd-btn scd-btn-primary" disabled={!!dlProgress} onClick={downloadSelected}>
+            {dlProgress ? <span className="scd-spin scd-spin-light" /> : <HiOutlineArrowDownTray aria-hidden="true" />}
+            {dlProgress ? `Downloading ${dlProgress.done} of ${dlProgress.total}…` : `Download selected (${selected.size})`}
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="scd-error">{error}<button type="button" className="scd-btn scd-btn-ghost" onClick={() => setReloadKey((n) => n + 1)}>Retry</button></div>
@@ -282,14 +506,22 @@ export default function ServiceCards() {
 
       <section className="scd-card">
         {tab === "MISSING" ? (
-          <MissingTable rows={missing.rows} loading={loading} month={missingMonth} />
+          <MissingTable
+            rows={missing.rows}
+            loading={loading}
+            month={missingMonth}
+            onUploaded={(message) => {
+              setStatus({ type: "success", message });
+              setReloadKey((n) => n + 1);
+            }}
+          />
         ) : (
           <>
             <div className="scd-table-wrap">
               <table className="scd-table">
                 <thead>
                   <tr>
-                    {tab === "PENDING" && (
+                    {checkable && (
                       <th className="scd-check"><input type="checkbox" checked={allTicked} onChange={toggleAll} aria-label="Select all on this page" /></th>
                     )}
                     <th>Month</th>
@@ -298,18 +530,20 @@ export default function ServiceCards() {
                     <th>Uploaded on</th>
                     <th>Photos</th>
                     <th>Status</th>
+                    {reviewedCol && <th>{tab === "APPROVED" ? "Approved by" : "Rejected by"}</th>}
+                    <th className="scd-dl-col">Download</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading && data.cards.length === 0 && Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={`s${i}`}><td colSpan={7}><div className="scd-skel" /></td></tr>
+                    <tr key={`s${i}`}><td colSpan={cols}><div className="scd-skel" /></td></tr>
                   ))}
                   {!loading && !error && data.cards.length === 0 && (
-                    <tr><td colSpan={7} className="scd-empty">{filtered ? "No cards match these filters." : tab === "PENDING" ? "Nothing waiting for approval." : "No cards here yet."}</td></tr>
+                    <tr><td colSpan={cols} className="scd-empty">{filtered ? "No cards match these filters." : tab === "PENDING" ? "Nothing waiting for approval." : "No cards here yet."}</td></tr>
                   )}
                   {data.cards.map((c) => (
                     <tr key={c.id} className={openId === c.id ? "active" : ""} onClick={() => setOpenId(c.id)}>
-                      {tab === "PENDING" && (
+                      {checkable && (
                         <td className="scd-check" onClick={(e) => e.stopPropagation()}>
                           <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} aria-label="Select card" />
                         </td>
@@ -330,6 +564,28 @@ export default function ServiceCards() {
                       <td>
                         <span className={`scd-pill scd-pill-${c.status.toLowerCase()}`}>{STATUS_LABEL[c.status]}</span>
                         {c.status === "REJECTED" && c.reject_reason && <small className="scd-cell-sub scd-reason" title={c.reject_reason}>{c.reject_reason}</small>}
+                      </td>
+                      {reviewedCol && (
+                        <td className="scd-nowrap">
+                          {c.reviewed_by ? (
+                            <>
+                              <strong className="scd-cell-title">{c.reviewed_by}</strong>
+                              <small className="scd-cell-sub">{formatWhen(c.reviewed_at)}</small>
+                            </>
+                          ) : "—"}
+                        </td>
+                      )}
+                      <td className="scd-dl-col" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="scd-dl-btn"
+                          disabled={!!downloadingId || !c.photo_count}
+                          onClick={() => downloadRow(c.id)}
+                          title={c.photo_count ? `Download ${c.photo_count} photo${c.photo_count === 1 ? "" : "s"}` : "No photos"}
+                          aria-label="Download the card photos"
+                        >
+                          {downloadingId === c.id ? <span className="scd-spin" /> : <HiOutlineArrowDownTray />}
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -373,20 +629,22 @@ export default function ServiceCards() {
   );
 }
 
-function MissingTable({ rows, loading, month }) {
+function MissingTable({ rows, loading, month, onUploaded }) {
+  const [uploadRow, setUploadRow] = useState(null);
   return (
     <>
       <p className="scd-missing-note">
         Technicians with completed visits in <b>{monthLabel(month)}</b> who have not uploaded the outlet's card, or whose card was rejected.
+        {" "}Use <b>Upload</b> to add the card yourself; it is approved straight away.
       </p>
       <div className="scd-table-wrap">
         <table className="scd-table">
           <thead>
-            <tr><th>Technician</th><th>Customer · Outlet</th><th>Visits</th><th>Card</th></tr>
+            <tr><th>Technician</th><th>Customer · Outlet</th><th>Visits</th><th>Card</th><th className="scd-upload-col" aria-label="Upload" /></tr>
           </thead>
           <tbody>
-            {loading && rows.length === 0 && Array.from({ length: 5 }).map((_, i) => <tr key={`s${i}`}><td colSpan={4}><div className="scd-skel" /></td></tr>)}
-            {!loading && rows.length === 0 && <tr><td colSpan={4} className="scd-empty">Every card for {monthLabel(month)} is in.</td></tr>}
+            {loading && rows.length === 0 && Array.from({ length: 5 }).map((_, i) => <tr key={`s${i}`}><td colSpan={5}><div className="scd-skel" /></td></tr>)}
+            {!loading && rows.length === 0 && <tr><td colSpan={5} className="scd-empty">Every card for {monthLabel(month)} is in.</td></tr>}
             {rows.map((r) => (
               <tr key={`${r.technician.id}-${r.site_id}`} className="scd-static">
                 <td>{r.technician.name}</td>
@@ -400,16 +658,172 @@ function MissingTable({ rows, loading, month }) {
                     ? <span className="scd-pill scd-pill-rejected">Rejected</span>
                     : <span className="scd-pill scd-pill-missing">Not uploaded</span>}
                 </td>
+                <td className="scd-upload-col">
+                  <button type="button" className="scd-btn scd-btn-upload" onClick={() => setUploadRow(r)}>
+                    <HiOutlineArrowUpTray /> Upload
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {uploadRow && (
+        <UploadDialog
+          row={uploadRow}
+          month={month}
+          onClose={() => setUploadRow(null)}
+          onDone={() => {
+            const r = uploadRow;
+            setUploadRow(null);
+            onUploaded(`Service card uploaded and approved for ${r.company_name} · ${r.site_name} (${r.technician.name}).`);
+          }}
+        />
+      )}
     </>
   );
 }
 
-// Side panel: photos full size (zoom, previous / next), note, that month's visits at the outlet,
+const PHOTO_TYPES = /^image\/(jpeg|png|webp)$/;
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+// Upload dialog (Missing tab): an admin adds the card for one technician x outlet x month.
+// Any number of photos; the card is approved at once (POST /api/service-cards/admin/upload).
+function UploadDialog({ row, month, onClose, onDone }) {
+  const [files, setFiles] = useState([]); // [{ file, url }]
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const input = useRef(null);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
+  // Previews are freed when the dialog closes.
+  useEffect(() => () => filesRef.current.forEach((f) => URL.revokeObjectURL(f.url)), []);
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && !saving && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [saving, onClose]);
+
+  function add(list) {
+    setError("");
+    const chosen = [...(list || [])];
+    if (input.current) input.current.value = "";
+    if (!chosen.length) return;
+    const bad = chosen.find((f) => !PHOTO_TYPES.test(f.type));
+    if (bad) return setError(`${bad.name}: only JPEG, PNG or WebP photos can be uploaded.`);
+    const big = chosen.find((f) => f.size > MAX_PHOTO_BYTES);
+    if (big) return setError(`${big.name} is larger than 10 MB.`);
+    setFiles((prev) => [...prev, ...chosen.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  }
+
+  function removeAt(i) {
+    setFiles((prev) => {
+      URL.revokeObjectURL(prev[i].url);
+      return prev.filter((_, j) => j !== i);
+    });
+  }
+
+  async function save() {
+    if (!files.length) return setError("Add at least one photo of the service card.");
+    setError("");
+    setSaving(true);
+    try {
+      const form = new FormData();
+      form.append("month", month);
+      form.append("technician_id", String(row.technician.id));
+      form.append("site_id", row.site_id);
+      if (note.trim()) form.append("note", note.trim());
+      files.forEach((f) => form.append("photos", f.file));
+      const res = await apiFetch("/api/service-cards/admin/upload", { method: "POST", body: form });
+      if (!res?.ok) throw new Error(await errorText(res, "Could not upload the card"));
+      onDone();
+    } catch (err) {
+      setError(err.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="scd-overlay" onClick={() => !saving && onClose()}>
+      <div className="scd-dialog scd-upload-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Upload service card">
+        <header className="scd-panel-head">
+          <div>
+            <h3>Upload service card</h3>
+            <small>{row.company_name} · {row.site_name}{row.city ? `, ${row.city}` : ""}</small>
+          </div>
+          <button type="button" className="scd-icon-btn" onClick={onClose} disabled={saving} aria-label="Close"><HiOutlineXMark /></button>
+        </header>
+
+        <div className="scd-panel-body">
+          <div className="scd-upload-facts">
+            <div><small>Technician</small><b>{row.technician.name}</b></div>
+            <div><small>Month</small><b>{monthLabel(month)}</b></div>
+            <div><small>Visits</small><b>{row.visits}</b></div>
+            <div>
+              <small>Card now</small>
+              {row.card_status === "REJECTED"
+                ? <span className="scd-pill scd-pill-rejected">Rejected</span>
+                : <span className="scd-pill scd-pill-missing">Not uploaded</span>}
+            </div>
+          </div>
+
+          <div
+            className={`scd-drop${dragging ? " over" : ""}`}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); if (!saving) add(e.dataTransfer.files); }}
+          >
+            <div className="scd-upload-grid">
+              {files.map((f, i) => (
+                <div key={f.url} className="scd-upload-thumb">
+                  <img src={f.url} alt={f.file.name} />
+                  <span className="scd-upload-no">{i + 1}</span>
+                  {!saving && (
+                    <button type="button" className="scd-upload-remove" onClick={() => removeAt(i)} aria-label={`Remove ${f.file.name}`}><HiOutlineXMark /></button>
+                  )}
+                </div>
+              ))}
+              {!saving && (
+                <button type="button" className="scd-upload-add" onClick={() => input.current?.click()}>
+                  <HiOutlinePhoto />
+                  <span>{files.length ? "Add more" : "Add photos"}</span>
+                </button>
+              )}
+            </div>
+            <small className="scd-muted">
+              {files.length ? `${files.length} photo${files.length === 1 ? "" : "s"} · ` : ""}
+              Any number of photos · JPEG, PNG or WebP up to 10 MB each · or drop them here
+            </small>
+            <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => add(e.target.files)} />
+          </div>
+
+          <div className="scd-reason-form">
+            <label htmlFor="scd-upload-note">Note <span className="scd-muted">(optional)</span></label>
+            <textarea id="scd-upload-note" rows={2} maxLength={MAX_REASON} value={note} disabled={saving}
+              placeholder="e.g. Card received from the outlet by email" onChange={(e) => setNote(e.target.value)} />
+          </div>
+          {row.card_status === "REJECTED" && (
+            <div className="scd-upload-info">The rejected card's photos are replaced by these (the old ones stay in its history).</div>
+          )}
+          {error && <div className="scd-error">{error}</div>}
+        </div>
+
+        <footer className="scd-panel-foot">
+          <button type="button" className="scd-btn scd-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="button" className="scd-btn scd-btn-approve" onClick={save} disabled={saving || !files.length}>
+            {saving ? <span className="scd-spin scd-spin-light" /> : <HiOutlineCheckCircle />}
+            {saving ? `Uploading ${files.length} photo${files.length === 1 ? "" : "s"}…` : "Upload & approve"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+// Card dialog: photos full size on the left (zoom, previous / next, download); note, that month's visits at the outlet,
 // history, and the review actions.
 function CardPanel({ id, onClose, onChanged, onError }) {
   const [card, setCard] = useState(null);
@@ -419,6 +833,26 @@ function CardPanel({ id, onClose, onChanged, onError }) {
   const [mode, setMode] = useState(null); // null | "reject" | "withdraw"
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  // History is closed by default, and again for each card opened (kept per card id).
+  const [historyFor, setHistoryFor] = useState(null);
+  const historyOpen = historyFor === id;
+  const historyRef = useRef(null);
+  // Opening History slides the right-hand panel down to it.
+  useEffect(() => {
+    if (historyOpen) historyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [historyOpen]);
+
+  async function download() {
+    setDownloading(true);
+    try {
+      await downloadCardPhotos(id);
+    } catch (err) {
+      onError(err.message || "Could not download the card.");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -477,26 +911,29 @@ function CardPanel({ id, onClose, onChanged, onError }) {
 
   return (
     <div className="scd-overlay" onClick={onClose}>
-      <aside className="scd-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Service card">
+      <div className="scd-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Service card">
         <header className="scd-panel-head">
           <div>
             <h3>{card ? `${card.company_name} · ${card.site_name}` : "Service card"}</h3>
             {card && <small>{card.label} · {card.technician?.name}{card.city ? ` · ${card.city}` : ""}</small>}
           </div>
-          <button type="button" className="scd-icon-btn" onClick={onClose} aria-label="Close"><HiOutlineXMark /></button>
+          <div className="scd-head-actions">
+            {photos.length > 0 && (
+              <button type="button" className="scd-btn scd-btn-ghost" disabled={downloading} onClick={download}>
+                {downloading ? <span className="scd-spin" /> : <HiOutlineArrowDownTray />} Download
+              </button>
+            )}
+            <button type="button" className="scd-icon-btn" onClick={onClose} aria-label="Close"><HiOutlineXMark /></button>
+          </div>
         </header>
 
         {loadError && <div className="scd-error">{loadError}</div>}
-        {!card && !loadError && <div className="scd-panel-body"><div className="scd-skel scd-skel-tall" /></div>}
+        {!card && !loadError && <div className="scd-dialog-loading"><div className="scd-skel scd-skel-tall" /></div>}
 
         {card && (
-          <div className="scd-panel-body">
-            <div className="scd-status-row">
-              <span className={`scd-pill scd-pill-${card.status.toLowerCase()}`}>{STATUS_LABEL[card.status]}</span>
-              <span className="scd-muted">Uploaded {formatWhen(card.uploaded_at)}</span>
-            </div>
-            {card.reject_reason && <div className="scd-reason-box"><b>Reason:</b> {card.reject_reason}</div>}
-
+          <div className="scd-dialog-body">
+            {/* Left: the photos */}
+            <div className="scd-dialog-media">
             <div className={`scd-viewer ${zoom ? "zoomed" : ""}`}>
               {photo ? (
                 <AuthImage path={photo.path} alt={photo.file_name} className="scd-viewer-img" onClick={() => setZoom((z) => !z)} />
@@ -525,6 +962,17 @@ function CardPanel({ id, onClose, onChanged, onError }) {
               </div>
             )}
             {photo && <p className="scd-muted scd-center">Photo {index + 1} of {photos.length} · {photo.file_name}</p>}
+            </div>
+
+            {/* Right: status, note, visits, history */}
+            <div className="scd-dialog-info">
+            <section className="scd-info-block">
+              <div className="scd-status-row">
+                <span className={`scd-pill scd-pill-${card.status.toLowerCase()}`}>{STATUS_LABEL[card.status]}</span>
+                <span className="scd-muted">Uploaded {formatWhen(card.uploaded_at)}</span>
+              </div>
+              {card.reject_reason && <div className="scd-reason-box"><b>Reason:</b> {card.reject_reason}</div>}
+            </section>
 
             <section className="scd-section">
               <h4>Technician's note</h4>
@@ -552,17 +1000,29 @@ function CardPanel({ id, onClose, onChanged, onError }) {
               )}
             </section>
 
-            <section className="scd-section">
-              <h4>History</h4>
-              <ol className="scd-history">
-                {card.history.map((h, i) => (
-                  <li key={i}>
-                    <b>{HISTORY_LABEL[h.action] || h.action}</b> by {h.by || "—"} · {formatWhen(h.at)}
-                    {h.reason && <div className="scd-muted">“{h.reason}”</div>}
-                  </li>
-                ))}
-              </ol>
+            {/* History: closed until its arrow is clicked; opening it slides the panel down to it. */}
+            <section className="scd-section" ref={historyRef}>
+              <button
+                type="button"
+                className="scd-history-toggle"
+                onClick={() => setHistoryFor(historyOpen ? null : id)}
+                aria-expanded={historyOpen}
+              >
+                <h4>History <span className="scd-history-count">{card.history.length}</span></h4>
+                <HiOutlineChevronDown className={`scd-history-caret${historyOpen ? " open" : ""}`} aria-hidden="true" />
+              </button>
+              {historyOpen && (
+                <ol className="scd-history">
+                  {card.history.map((h, i) => (
+                    <li key={i}>
+                      <b>{HISTORY_LABEL[h.action] || h.action}</b> by {h.by || "—"} · {formatWhen(h.at)}
+                      {h.reason && <div className="scd-muted">“{h.reason}”</div>}
+                    </li>
+                  ))}
+                </ol>
+              )}
             </section>
+            </div>
           </div>
         )}
 
@@ -596,7 +1056,7 @@ function CardPanel({ id, onClose, onChanged, onError }) {
             )}
           </footer>
         )}
-      </aside>
+      </div>
     </div>
   );
 }

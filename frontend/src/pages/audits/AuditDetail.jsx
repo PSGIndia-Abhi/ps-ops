@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { auditsApi, downloadAuditPdf, reportFileName } from "./auditsApi";
 import { apiFetch } from "../../api";
 import AreaEditorModal from "./AreaEditorModal";
@@ -9,6 +9,7 @@ import { AuthImage, Modal, RiskBadge, StatusPill } from "./shared";
 import { AREA_STATUS, AUDIT_TYPE_LABEL, categoryNames, fmtDate, fmtDateTime, titleCase, useAuditBase } from "./format";
 import "./audits.css";
 import BrandLoader from "../../components/BrandLoader";
+import BackButton from "../../components/BackButton";
 import { SkeletonDetail } from "../../components/Skeleton";
 
 /**
@@ -93,7 +94,6 @@ const TABS = ["Summary", "Areas & Findings", "Photos & Evidence", "Actions", "Si
 
 export default function AuditDetail() {
   const { auditId } = useParams();
-  const navigate = useNavigate();
   const base = useAuditBase();
   const [audit, setAudit] = useState(null);
   const [lookups, setLookups] = useState(null);
@@ -118,7 +118,7 @@ export default function AuditDetail() {
   if (error && !audit) {
     return (
       <div className="au-page">
-        <button type="button" className="au-back" onClick={() => navigate(base)}>← Audits</button>
+        <BackButton fallback={base} label="Back to Audits" />
         <div className="au-error">{error}</div>
       </div>
     );
@@ -131,7 +131,7 @@ export default function AuditDetail() {
 
   return (
     <div className="au-page">
-      <button type="button" className="au-back" onClick={() => navigate(base)}>← Audits</button>
+      <BackButton fallback={base} label="Back to Audits" />
 
       <div className="au-card au-detail-card">
         <div className="au-detail-head">

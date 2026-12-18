@@ -81,7 +81,7 @@ export function CompletedTable({ data, onView }) {
                     <span className="fb-pill fb-pill-ok">Completed</span>
                   </td>
                   <td className="fb-right" onClick={(e) => e.stopPropagation()}>
-                    <button type="button" className="fb-btn fb-btn-sm fb-btn-primary" onClick={() => onView(row)}>
+                    <button type="button" className="fb-act fb-act-green" onClick={() => onView(row)}>
                       <FiEye aria-hidden="true" /> View details
                     </button>
                   </td>
@@ -99,7 +99,7 @@ export function CompletedTable({ data, onView }) {
  * Every completed feedback of one site in the Dashboard's period and filters (filters = the same
  * query as the list), newest first. onOpenTicket(ticketId) opens the ticket page.
  */
-export function CompletedFeedbackPanel({ siteId, filters, onOpenTicket, onClose }) {
+export function CompletedFeedbackPanel({ siteId, filters, onOpenTicket, onOpenCall, onClose }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
 
@@ -242,6 +242,12 @@ export function CompletedFeedbackPanel({ siteId, filters, onOpenTicket, onClose 
             <span className="fb-small fb-muted" style={{ marginRight: "auto", display: "inline-flex", alignItems: "center", gap: 6 }}>
               <FiAlertTriangle aria-hidden="true" /> Click a ticket to open it
             </span>
+          )}
+          {/* The newest feedback's full call page (steps, result, history, customer and services). */}
+          {calls[0]?.request_id && onOpenCall && (
+            <button type="button" className="fb-btn fb-btn-primary" onClick={() => onOpenCall(calls[0].request_id)}>
+              <FiEye aria-hidden="true" /> View in detail
+            </button>
           )}
           <button type="button" className="fb-btn" onClick={onClose}>
             Close

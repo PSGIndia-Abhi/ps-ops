@@ -7,14 +7,16 @@ import { RichActionTile } from '../../components/RichActionTile';
 import { Banner } from '../../components/Banner';
 import {
   AvatarIcon,
-  ChartIcon,
+  DocumentIcon,
   EmailIcon,
   LockIcon,
   LogoutIcon,
   PersonIcon,
   PhoneIcon,
   SettingsIcon,
+  UsersIcon,
 } from '../../components/icons';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 import { useAuth } from '../../auth/AuthContext';
 import { canSwitchToTenders, isTenderExecutiveRole, useUserRole, normalizeRole, roleLabel } from '../../auth/role';
 import { showRole } from '../../utils/roleDisplay';
@@ -52,6 +54,7 @@ export function ProfileScreen() {
   const tickets = useTicketsTab();
   const name = user?.name ?? 'BestServe user';
   const help = useHelpRow('More menu');
+  const staffForms = useStaffFormRows();
 
   return (
     <ScreenContainer edges={['top', 'bottom']}>
@@ -75,7 +78,7 @@ export function ProfileScreen() {
 
       <View style={styles.sectionHeaderRow}>
         <PersonIcon size={14} color={colors.textMuted} />
-        <Text style={styles.sectionTitle}>Contact</Text>
+        <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>CONTACT</Text>
       </View>
       <View style={styles.contactCard}>
         <ContactRow
@@ -97,7 +100,7 @@ export function ProfileScreen() {
         <>
           <View style={styles.sectionHeaderRow}>
             <ClipboardListIcon size={14} color={colors.textMuted} />
-            <Text style={styles.sectionTitle}>Customer feedback</Text>
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>CUSTOMER FEEDBACK</Text>
           </View>
           <RichActionTile
             title="Tickets"
@@ -111,28 +114,53 @@ export function ProfileScreen() {
         </>
       )}
 
-      {/* Technicians: level and badges (Service cards has its own bottom tab). */}
+      {/* Technicians: monthly signed service cards (Performance has its own bottom tab). */}
       {role === 'technician' && (
         <>
           <View style={styles.sectionHeaderRow}>
-            <ChartIcon size={14} color={colors.textMuted} />
-            <Text style={styles.sectionTitle}>Work</Text>
+            <DocumentIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>WORK</Text>
           </View>
           <RichActionTile
-            title="Performance"
-            description="Your level, badges and progress"
-            icon={<ChartIcon size={20} color={colors.textOnPrimary} />}
-            ghostIcon={<ChartIcon size={56} color={colors.accent} />}
+            title="Service cards"
+            description="Upload each customer's signed card"
+            icon={<DocumentIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<DocumentIcon size={56} color={colors.accent} />}
             accentColor={colors.accent}
             style={styles.accountTile}
-            onPress={() => navigation.navigate('MyPerformance')}
+            onPress={() => navigation.navigate('ServiceCards')}
           />
+        </>
+      )}
+
+      {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
+      {staffForms.length > 0 && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <UsersIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>REFER</Text>
+          </View>
+          {staffForms.map((row) => {
+            const accent = row.key === 'reference' ? colors.success : colors.warning;
+            return (
+              <RichActionTile
+                key={row.key}
+                title={row.label}
+                description={row.hint}
+                icon={<row.Icon size={20} color={colors.textOnPrimary} />}
+                ghostIcon={<row.Icon size={56} color={accent} />}
+                accentColor={accent}
+                style={styles.accountTile}
+                onPress={row.open}
+              />
+            );
+          })}
         </>
       )}
 
       <View style={styles.sectionHeaderRow}>
         <help.Icon size={14} color={colors.textMuted} />
-        <Text style={styles.sectionTitle}>Support</Text>
+        <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>SUPPORT</Text>
       </View>
       <RichActionTile
         title={help.label}
@@ -146,7 +174,7 @@ export function ProfileScreen() {
 
       <View style={styles.sectionHeaderRow}>
         <SettingsIcon size={14} color={colors.textMuted} />
-        <Text style={styles.sectionTitle}>Account</Text>
+        <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>ACCOUNT</Text>
       </View>
       <RichActionTile
         title="Change password"
@@ -244,8 +272,9 @@ const styles = StyleSheet.create({
   sectionTitle: {
     ...typography.captionMedium,
     color: colors.textMuted,
-    textTransform: 'uppercase',
     letterSpacing: 0.4,
+    // Android measures letter-spaced text a little short; without this a short word like WORK wraps.
+    paddingRight: 2,
   },
   contactCard: {
     backgroundColor: colors.surface,

@@ -23,9 +23,9 @@ const PERMISSIONS = require("../access/permissions");
 // First month the feature covers ("YYYY-MM"). Months before it are never offered or reminded.
 const START_MONTH = /^\d{4}-\d{2}$/.test(process.env.SERVICE_CARDS_START_MONTH || "")
   ? process.env.SERVICE_CARDS_START_MONTH
-  : "2026-12";
+  : "2026-11";
 const MONTHS_BACK = 6; // the current month and the 6 before it can be uploaded
-const MAX_PHOTOS = 4;
+// No limit on the number of photos per card; each photo is checked for size and type.
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT = 300; // note and reasons
 const SERVED_STATUSES = ["COMPLETED", "AWAITING_APPROVAL"];
@@ -59,7 +59,21 @@ function sendError(res, err, label) {
 function can(req, permission) {
   if (!req.user) return false;
   if (req.user.role === "admin") return true;
+  // The Admin Assistant has the admin Service cards page (view and review), for its own branch only
+  // (see branchScope); by role, like the Technician and Supervisor reports.
+  if (isAssistant(req) && (permission === PERMISSIONS.VIEW_SERVICE_CARD || permission === PERMISSIONS.APPROVE_SERVICE_CARD)) return true;
   return Array.isArray(req.user.permissions) && req.user.permissions.includes(permission);
+}
+
+const isAssistant = (req) => req.user?.role_name === "admin_assistant";
+
+// The branch an admin-page user is limited to: the Admin Assistant's own branch; null = every
+// branch (admin and the others). Throws NO_BRANCH when the assistant has no branch set.
+async function branchScope(req) {
+  if (!isAssistant(req)) return null;
+  const [[me]] = await pool.query("SELECT branch_id FROM users WHERE id = ?", [req.user.id]);
+  if (!me?.branch_id) throw new CardError(403, "NO_BRANCH", "Your user has no branch set. Ask an admin to set it.");
+  return me.branch_id;
 }
 
 function need(...permissions) {
@@ -175,12 +189,11 @@ async function wasServed(technicianId, siteId, month) {
 
 // ---------- files ----------
 
-// Checks count, size and real type (from the content, with sharp). Returns
-// [{ buffer, mime, ext, fileName, size }]. Throws NO_PHOTOS / TOO_MANY_PHOTOS / FILE_TOO_LARGE / BAD_FILE_TYPE.
+// Checks there is at least one photo, and each one's size and real type (from the content, with sharp). Returns
+// [{ buffer, mime, ext, fileName, size }]. Throws NO_PHOTOS / FILE_TOO_LARGE / BAD_FILE_TYPE.
 async function checkPhotos(files) {
   const list = Array.isArray(files) ? files : [];
   if (!list.length) throw new CardError(400, "NO_PHOTOS", "Add at least one photo of the service card");
-  if (list.length > MAX_PHOTOS) throw new CardError(400, "TOO_MANY_PHOTOS", `Up to ${MAX_PHOTOS} photos per card`);
   const out = [];
   for (const f of list) {
     if (f.size > MAX_FILE_BYTES) throw new CardError(413, "FILE_TOO_LARGE", "Each photo must be 10 MB or less");
@@ -230,10 +243,11 @@ async function removeObjects(keys) {
 async function insertPhotos(conn, cardId, stored, userId) {
   let order = 1;
   for (const p of stored) {
+    // sort_order is TINYINT UNSIGNED: photos past the 255th keep 255 (still listed, after the others).
     await conn.query(
       `INSERT INTO service_card_photos (id, card_id, object_key, file_name, file_type, size_bytes, sort_order, is_active, uploaded_by, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-      [p.id, cardId, p.key, p.fileName, p.mime, p.size, order, userId, istNow()]
+      [p.id, cardId, p.key, p.fileName, p.mime, p.size, Math.min(order, 255), userId, istNow()]
     );
     order += 1;
   }
@@ -306,7 +320,6 @@ const placeholders = (list) => list.map(() => "?").join(",");
 
 module.exports = {
   START_MONTH,
-  MAX_PHOTOS,
   MAX_FILE_BYTES,
   SERVED_FROM,
   SERVED_WHERE,
@@ -316,6 +329,8 @@ module.exports = {
   can,
   need,
   needTechnician,
+  isAssistant,
+  branchScope,
   istNow,
   currentMonth,
   addMonths,

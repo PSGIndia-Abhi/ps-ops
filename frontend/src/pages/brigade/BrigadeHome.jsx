@@ -174,14 +174,14 @@ export default function BrigadeHome() {
         <div className={`bdz-grid ${loading ? "busy" : ""}`} aria-busy={loading}>
           {/* action tiles (one flat = one project; a PO can cover several flats) */}
           <div className="span-12 bdz-tiles">
-          <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)}
+          <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)} open={() => navigate("/brigade?view=flats")}
             sub={`1 flat = 1 project · ${num(t.completed_flats)} completed · ${num(Math.max(0, t.flats - t.completed_flats))} in work${t.pending_flats ? ` · ${num(t.pending_flats)} pending` : ""}`} />
-          <Tile tone="orange" icon="clock" label="Waiting for a PO" value={num(t.no_po_flats)}
+          <Tile tone="orange" icon="clock" label="Waiting for a PO" value={num(t.no_po_flats)} open={() => navigate("/brigade/no-po")}
             sub={`flat${t.no_po_flats === 1 ? "" : "s"} · ${num(t.no_po_completed_flats)} completed${t.no_po_completed_value ? ` (${money(t.no_po_completed_value)})` : ""}`}
             action={t.no_po_flats ? ["Add to a PO", () => navigate("/brigade/no-po")] : null} />
-          <Tile tone="blue" icon="file" label="Purchase orders" value={num(ps.count)} sub={`${money(ps.invoiced)} invoiced · ${pct(ps.invoiced, ps.po_amount)}% used`}
+          <Tile tone="blue" icon="file" label="Purchase orders" value={num(ps.count)} open={() => navigate("/brigade/pos")} sub={`${money(ps.invoiced)} invoiced · ${pct(ps.invoiced, ps.po_amount)}% used`}
             action={["Open POs", () => navigate("/brigade/pos")]} />
-          <Tile tone="violet" icon="building" label="Properties" value={num(data.properties.length)} sub={`${num(t.projects)} project${t.projects === 1 ? "" : "s"} across them`} />
+          <Tile tone="violet" icon="building" label="Properties" value={num(data.properties.length)} open={() => navigate("/brigade?view=flats")} sub={`${num(t.projects)} project${t.projects === 1 ? "" : "s"} across them`} />
           </div>
 
           {/* trend */}
@@ -315,16 +315,18 @@ function HeroStat({ label, value, sub, title, accent = "" }) {
   );
 }
 
-function Tile({ tone, icon, label, value, sub, action = null }) {
+// `open`: the whole tile opens the page behind its number.
+function Tile({ tone, icon, label, value, sub, action = null, open = null }) {
   return (
-    <div className={`bdz-tile ${tone}`}>
+    <div className={`bdz-tile ${tone}${open ? " bdz-tile-link" : ""}`}
+      {...(open ? { role: "link", tabIndex: 0, title: `Open ${label.toLowerCase()}`, onClick: open, onKeyDown: (e) => e.key === "Enter" && open() } : {})}>
       <div className="bdz-tile-top">
         <span className="bdz-tile-icon"><Icon name={icon} /></span>
         <span className="bdz-tile-label">{label}</span>
       </div>
       <b>{value}</b>
       <span className="bdz-tile-sub">{sub}</span>
-      {action && <button type="button" className="bdz-tile-act" onClick={action[1]}>{action[0]} <span aria-hidden="true">→</span></button>}
+      {action && <button type="button" className="bdz-tile-act" onClick={(e) => { e.stopPropagation(); action[1](); }}>{action[0]} <span aria-hidden="true">→</span></button>}
     </div>
   );
 }

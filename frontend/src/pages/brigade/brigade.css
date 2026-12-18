@@ -4732,7 +4732,7 @@
 .bgl-chev { flex: none; font-size: 15px; color: #94a3b8; transition: transform .2s; }
 .bgl-group.open .bgl-chev { transform: rotate(180deg); }
 .bgl-subs { display: flex; flex-direction: column; gap: 2px; margin: 3px 0 6px 25px; padding-left: 10px; border-left: 2px solid #e2e8f0; }
-.bgl .nav-btn.bgl-item.bgl-sub { padding: 6px 8px; font-size: 13.5px; }
+.bgl .nav-btn.bgl-item.bgl-sub { padding: 6px 8px; font-size: 14px; }
 .bgl .nav-btn.bgl-sub .bgl-ico { width: 26px; height: 26px; border-radius: 7px; font-size: 15px; background: #ecebfc; color: #4f46e5; }
 .bgl .nav-btn.bgl-sub.active { background: #e8effd; color: #0f2a55; box-shadow: none; }
 .bgl .nav-btn.bgl-sub.active .bgl-ico { background: linear-gradient(135deg, #1d4ed8, #4f46e5); color: #fff; }
@@ -5247,7 +5247,7 @@
 /* Tablets: a slimmer sidebar leaves more room for the page. */
 @media (min-width: 769px) and (max-width: 1100px) {
   .bgl .bgl-sidebar { width: 216px; padding: 12px 8px; }
-  .bgl .nav-btn.bgl-item { gap: 10px; font-size: 13.5px; }
+  .bgl .nav-btn.bgl-item { gap: 10px; font-size: 14px; }
   .bgl-subs { margin-left: 18px; }
 }
 
@@ -5567,3 +5567,11 @@
 .binv-chip.off { background: #f1f5f9; color: #64748b; }
 .binv-cancelled td { color: #94a3b8; }
 .binv-cancelled .binv-no { color: #94a3b8; text-decoration: line-through; }
+
+/* Hero numbers open what they count (BrigadeDashboard.jsx). */
+.bdz-hstat.bdz-hstat-link { display: block; width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: transform .15s ease, background .15s ease, border-color .15s ease; }
+.bdz-hstat.bdz-hstat-link:hover { transform: translateY(-2px); background: rgba(255, 255, 255, .11); border-color: rgba(255, 255, 255, .24); }
+.bdz-hstat.bdz-hstat-link:focus-visible { outline: 3px solid rgba(255, 255, 255, .6); outline-offset: 2px; }
+.bdz-tile.bdz-tile-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.bdz-tile.bdz-tile-link:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -18px rgba(15, 23, 42, .45); }
+.bdz-tile.bdz-tile-link:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }

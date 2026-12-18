@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Modal, Pressable, ScrollView, StatusBar, Text
 import { useNavigation } from '@react-navigation/native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getToken } from '../../auth/tokenStorage';
-import { CheckCircleIcon, ChevronLeftIcon, CloseIcon, DocumentIcon, DownloadIcon, GalleryIcon } from '../../components/icons';
+import { CheckCircleIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, DocumentIcon, DownloadIcon, GalleryIcon } from '../../components/icons';
 import { API_BASE_URL } from '../../config/env';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmSkeleton } from '../../crm/ui/CrmScreen';
@@ -73,6 +73,12 @@ const factory = (t: CrmTheme) => ({
   viewerNote: { position: 'absolute' as const, alignSelf: 'center' as const, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.18)' },
   viewerNoteText: { fontSize: 14, fontWeight: '600' as const, color: '#FFFFFF' },
   viewerCaption: { ...typography.bodyMedium, color: '#FFFFFF', marginTop: spacing.md },
+  viewerNav: { position: 'absolute' as const, top: '50%' as const, marginTop: -24, width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center' as const, justifyContent: 'center' as const },
+  viewerNavLeft: { left: spacing.md },
+  viewerNavRight: { right: spacing.md },
+  viewerNavOff: { opacity: 0.3 },
+  viewerCounter: { position: 'absolute' as const, left: spacing.md, height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.16)', justifyContent: 'center' as const },
+  viewerCounterText: { fontSize: 14, fontWeight: '700' as const, color: '#FFFFFF' },
 });
 
 /** White page with either a big title or a back header (title + optional subtitle) for pushed screens. */
@@ -214,7 +220,7 @@ export function PortalImage({
   }
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [box, pressed && styles.pressed]} accessibilityRole="imagebutton">
-      <Image source={{ uri: `${API_BASE_URL}${path}`, headers: { Authorization: auth } }} style={{ width: size, height: size }} resizeMode="cover" onError={() => setFailed(true)} />
+      <Image source={{ uri: `${API_BASE_URL}${path}`, headers: { Authorization: auth } }} style={{ width: size, height: size }} resizeMode="cover" resizeMethod="resize" onError={() => setFailed(true)} />
     </Pressable>
   );
 }
@@ -228,11 +234,19 @@ export function PhotoViewer({
   caption,
   onClose,
   onDownload,
+  onPrev,
+  onNext,
+  counter,
 }: {
   path: string | null;
   caption?: string;
   onClose: () => void;
   onDownload?: () => Promise<boolean>;
+  /** Optional gallery controls: arrows show when given; undefined at an end disables that arrow. */
+  onPrev?: () => void;
+  onNext?: () => void;
+  /** e.g. "1 / 3", shown top-left. */
+  counter?: string;
 }) {
   const { styles } = useCrmStyles(factory);
   const insets = useSafeAreaInsets();
@@ -269,6 +283,31 @@ export function PhotoViewer({
           </View>
         )}
         {!!caption && <Text style={styles.viewerCaption}>{caption}</Text>}
+        {!!counter && (
+          <>
+            <Pressable
+              onPress={onPrev}
+              disabled={!onPrev}
+              style={({ pressed }) => [styles.viewerNav, styles.viewerNavLeft, !onPrev && styles.viewerNavOff, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Previous photo"
+            >
+              <ChevronLeftIcon size={24} color="#FFFFFF" />
+            </Pressable>
+            <Pressable
+              onPress={onNext}
+              disabled={!onNext}
+              style={({ pressed }) => [styles.viewerNav, styles.viewerNavRight, !onNext && styles.viewerNavOff, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Next photo"
+            >
+              <ChevronRightIcon size={24} color="#FFFFFF" />
+            </Pressable>
+            <View style={[styles.viewerCounter, { top: insets.top + spacing.sm }]}>
+              <Text style={styles.viewerCounterText}>{counter}</Text>
+            </View>
+          </>
+        )}
         {!!onDownload && !broken && (
           <Pressable
             onPress={download}

@@ -31,14 +31,16 @@ export default function PetrolExpenses({ petrol: p }) {
   }
   if (p.error) return <div className="rp-error">{p.error}</div>;
   if (p.loading || !p.data) return <div className="rp-loading">Loading petrol expenses…</div>;
+  // The tiles sum up the day-wise table: they bring it into view.
+  const toDays = () => document.getElementById("rp-petrol-days")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const screen = { km, money: (v) => (v === null ? "—" : inr.format(v)), date: showDate };
   return (
     <div className="rp-petrol">
       <div className="rp-tiles">
-        <StatTile tone="blue" icon={FiNavigation} label="Petrol km" value={km(p.totalKm)} note={p.pending ? `${p.pending} day${p.pending === 1 ? "" : "s"} still without road km` : "all days worked out"} />
-        <StatTile tone="green" icon={FiDroplet} label="Petrol amount" value={p.perKm ? inr.format(p.amount(p.totalKm)) : "—"} note={p.perKm ? `at ₹${p.perKm} per km` : "type the rate per km above"} />
-        <StatTile tone="violet" icon={FiCalendar} label="Field days" value={p.days.length} note={`${p.execs.length} executive${p.execs.length === 1 ? "" : "s"}`} />
-        <StatTile tone="amber" icon={FiMapPin} label="Client visits" value={p.days.reduce((s, d) => s + (d.visits || 0), 0)} note="checked in on field days" />
+        <StatTile onClick={toDays} tone="blue" icon={FiNavigation} label="Petrol km" value={km(p.totalKm)} note={p.pending ? `${p.pending} day${p.pending === 1 ? "" : "s"} still without road km` : "all days worked out"} />
+        <StatTile onClick={toDays} tone="green" icon={FiDroplet} label="Petrol amount" value={p.perKm ? inr.format(p.amount(p.totalKm)) : "—"} note={p.perKm ? `at ₹${p.perKm} per km` : "type the rate per km above"} />
+        <StatTile onClick={toDays} tone="violet" icon={FiCalendar} label="Field days" value={p.days.length} note={`${p.execs.length} executive${p.execs.length === 1 ? "" : "s"}`} />
+        <StatTile onClick={toDays} tone="amber" icon={FiMapPin} label="Client visits" value={p.days.reduce((s, d) => s + (d.visits || 0), 0)} note="checked in on field days" />
       </div>
       {!p.userId && (
         <>
@@ -46,7 +48,7 @@ export default function PetrolExpenses({ petrol: p }) {
           <Table head={p.execCols} num={[1, 2, 3, 4, 5]} rows={p.execs.map((e) => p.execRow(e, screen))} empty="No field days in this period" />
         </>
       )}
-      <h3 className="rp-petrol-h">Day-wise</h3>
+      <h3 className="rp-petrol-h" id="rp-petrol-days">Day-wise</h3>
       <Table head={p.dayCols} num={[2, 6, 7, 8, ...(p.perKm ? [9] : [])]} rows={p.days.map((d) => p.dayRow(d, screen))} empty="No field days in this period" />
     </div>
   );

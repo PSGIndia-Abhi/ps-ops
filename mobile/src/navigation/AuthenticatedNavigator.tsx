@@ -18,6 +18,8 @@ import { HelpdeskDeskScreen } from '../helpdesk/screens/HelpdeskDeskScreen';
 import { HelpdeskPushBridge } from '../helpdesk/HelpdeskPushBridge';
 import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
 import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
+import { ServiceCardsScreen } from '../screens/technician/ServiceCardsScreen';
+import { EmployeeReferenceScreen, NewLeadScreen } from '../staffForms/StaffFormScreens';
 import { ServiceCardReminder } from '../screens/technician/ServiceCardReminder';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
@@ -95,8 +97,13 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="HelpdeskNew" component={HelpdeskNewTicketScreen} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
       <Stack.Screen name="HelpdeskTicket" component={HelpdeskTicketScreen} options={{ headerShown: false }} />
       <Stack.Screen name="HelpdeskDesk" component={HelpdeskDeskScreen} options={{ headerShown: false }} />
-      {/* Technician: level / badges (opened from More and Home's Quick Access). */}
+      {/* Technician: level / badges (also the Performance tab). */}
       <Stack.Screen name="MyPerformance" component={MyPerformanceScreen} options={{ title: 'Performance' }} />
+      {/* Technician: monthly signed service cards (opened from More and the pending-cards reminder). */}
+      <Stack.Screen name="ServiceCards" component={ServiceCardsScreen} options={{ title: 'Service cards' }} />
+      {/* Every staff login's More: refer someone for work / bring a new customer (app-only forms for now). */}
+      <Stack.Screen name="StaffEmployeeReference" component={EmployeeReferenceScreen} options={{ title: 'Employee reference' }} />
+      <Stack.Screen name="StaffNewLead" component={NewLeadScreen} options={{ title: 'New lead' }} />
     </Stack.Navigator>
   );
 }

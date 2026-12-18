@@ -9,6 +9,7 @@ import { BUCKETS, bucketKeyOf, byDue, customerGroups, daysOverdue, groupByCustom
 import { showDue } from "./followups";
 import { exportCsv } from "./exportCsv";
 import { downloadCustomerStatement } from "./customerStatement";
+import { fetchReturnCopyStatus } from "./returnCopies";
 
 const SORTS = [
   ["OUTSTANDING", "Highest outstanding"],
@@ -104,6 +105,22 @@ export default function CustomerOutstanding() {
   const rowInvoices = (c) => c.ids.flatMap((id) => invoicesByCustomer.get(id) || [])
     .filter((i) => !bucketInvoiceIds || bucketInvoiceIds.has(i.id))
     .sort((a, b) => (a.due_date || "").localeCompare(b.due_date || ""));
+  // Return copies (the customer's signed/stamped invoice copy) of the open invoices.
+  // null until loaded, or if it could not be loaded: the count is then not shown.
+  const [rcStatus, setRcStatus] = useState(null);
+  const openIds = invoices.filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0).map((i) => i.id).join(",");
+  useEffect(() => {
+    if (!openIds) return undefined;
+    let live = true;
+    fetchReturnCopyStatus(openIds.split(","))
+      .then((s) => live && setRcStatus(s))
+      .catch(() => live && setRcStatus(null));
+    return () => { live = false; };
+  }, [openIds]);
+  // How many of a row's open invoices (within the bucket filter, like the other counts) have no return copy.
+  const noCopyCount = (c) => (rcStatus
+    ? rowInvoices(c).filter((i) => i.pending_amount > 0 && !rcStatus[i.id]?.added).length
+    : null);
   // The statement a customer asks for before paying: every unpaid invoice of all the row's
   // customer records (ignores the bucket filter -- the customer rechecks everything they owe).
   const downloadStatement = (c) => downloadCustomerStatement(c.name, c.ids.flatMap((id) => invoicesByCustomer.get(id) || []));
@@ -157,6 +174,7 @@ export default function CustomerOutstanding() {
       { header: "Overdue", value: (c) => c.overdue_amount },
       { header: "Oldest Due", value: (c) => c.oldest_due },
       { header: "Unpaid Invoices", value: (c) => c.unpaid_count },
+      ...(rcStatus ? [{ header: "Unpaid Without Return Copy", value: (c) => noCopyCount(c) }] : []),
       { header: "Last Payment", value: (c) => c.last_payment_date },
       { header: "Next Reminder", value: (c) => { const f = nextFollowUp(c); return f ? `${f.due_date} ${f.due_time}`.trim() : ""; } },
     ], rows);
@@ -236,7 +254,10 @@ export default function CustomerOutstanding() {
                         {showDate(c.oldest_due) || "—"}
                         {d != null && d > 0 && <div className="ac-due-late">{d} day{d > 1 ? "s" : ""} overdue</div>}
                       </td>
-                      <td className="ac-num">{c.unpaid_count}</td>
+                      <td className="ac-num">
+                        {c.unpaid_count}
+                        {noCopyCount(c) > 0 && <div className="rc-nocopy" title="Unpaid invoices with no return copy added">{noCopyCount(c)} without copy</div>}
+                      </td>
                       <td>{showDate(c.last_payment_date) || "—"}</td>
                       <td>
                         <ReminderCell followUp={nextFollowUp(c)} customerName={c.name} onOpen={() => setPanel({ id: c.id, mode: "reminder" })} />

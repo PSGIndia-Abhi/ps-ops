@@ -157,12 +157,13 @@ export function Bar({ done, planned, status }) {
   );
 }
 
-/** Back arrow at the top of a page (same square button as the SOS page): goes to `to`. */
+/** Back button at the top of a page ("← Back to Masters"): goes to `to`. Same look as components/BackButton. */
 export function BackButton({ to, label }) {
   const navigate = useNavigate();
   return (
-    <button type="button" className="sos-back bl-back" onClick={() => navigate(to)} aria-label={`Back to ${label}`} title={`Back to ${label}`}>
-      <FiArrowLeft />
+    <button type="button" className="page-back" onClick={() => navigate(to)} title={`Back to ${label}`}>
+      <FiArrowLeft aria-hidden="true" />
+      Back to {label}
     </button>
   );
 }

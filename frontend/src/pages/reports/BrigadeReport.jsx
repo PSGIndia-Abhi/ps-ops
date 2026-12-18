@@ -4,6 +4,7 @@ import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClock, FiDroplet, FiEdit3,
 import { Cell, Pie, PieChart, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
 import { BarList, Card, DownloadButtons, FilterSelect, PeriodPicker, Pill, StatTile, Table } from "./reportParts";
+import { kpiLink } from "./kpiLink";
 import { downloadFile, showDate, usePeriod } from "./reportUtils";
 import "./ReportsHub.css";
 import BrandLoader from "../../components/BrandLoader";
@@ -278,10 +279,10 @@ function BrigadeDashboard({ data, onOpenTab }) {
           <span className="fd-hero-label">Brigade requests in this period</span>
           <b>{s.requests.total}<small> request{s.requests.total === 1 ? "" : "s"} · {s.completed.services} completed</small></b>
           <div className="sd-kpis">
-            <div className="green"><i aria-hidden="true"><FiCheckCircle /></i><b>{s.completed.flats}</b><span>flats completed</span></div>
-            <div className="amber"><i aria-hidden="true"><FiClock /></i><b>{s.requests.pending ?? status.pending}</b><span>pending</span></div>
-            <div className="blue"><i aria-hidden="true"><FiFileText /></i><b>{s.requests.with_po}</b><span>with PO · {s.requests.without_po} without</span></div>
-            <div className="violet"><i aria-hidden="true"><FiLayers /></i><b>{s.floor_guards}</b><span>floor guards installed</span></div>
+            <div className="green sd-kpi-link" {...kpiLink(() => onOpenTab("completed"), "completed flats")}><i aria-hidden="true"><FiCheckCircle /></i><b>{s.completed.flats}</b><span>flats completed</span></div>
+            <div className="amber sd-kpi-link" {...kpiLink(() => onOpenTab("requests"), "requests")}><i aria-hidden="true"><FiClock /></i><b>{s.requests.pending ?? status.pending}</b><span>pending</span></div>
+            <div className="blue sd-kpi-link" {...kpiLink(() => onOpenTab("requests"), "requests")}><i aria-hidden="true"><FiFileText /></i><b>{s.requests.with_po}</b><span>with PO · {s.requests.without_po} without</span></div>
+            <div className="violet sd-kpi-link" {...kpiLink(() => onOpenTab("floor"), "floor guards")}><i aria-hidden="true"><FiLayers /></i><b>{s.floor_guards}</b><span>floor guards installed</span></div>
           </div>
         </div>
       </section>

@@ -19,6 +19,7 @@ import { ClipboardListIcon } from '../ui/crmIcons';
 import { useAppSwitch, type AppKind } from '../../navigation/AppSwitchContext';
 import { useTicketsTab } from '../../feedback/ticketsTabContext';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 
 // The "More" tab of the sales apps (Commercial, Residential and CRM): who is signed in, in a
 // coloured header, then the options in sections - each with its own colour icon and a one-line
@@ -179,6 +180,7 @@ export function CrmMoreScreen() {
   const openProfile = () => leadNavigation.navigate('LeadProfile');
   const tickets = useTicketsTab();
   const help = useHelpRow(`More menu · ${APP_NAMES[current] ?? 'Sales'}`);
+  const staffForms = useStaffFormRows();
 
   // The Work section, in order; dividers go between the rows that are shown.
   const work: Omit<MenuRowProps, 'divider'>[] = [];
@@ -279,6 +281,18 @@ export function CrmMoreScreen() {
           <View style={styles.group}>
             {work.map((row, i) => (
               <MenuRow key={row.label} {...row} divider={i > 0} />
+            ))}
+          </View>
+        </>
+      )}
+
+      {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
+      {staffForms.length > 0 && (
+        <>
+          <Text style={styles.section}>REFER</Text>
+          <View style={styles.group}>
+            {staffForms.map((row, i) => (
+              <MenuRow key={row.key} icon={row.Icon} tone={row.key === 'reference' ? 'success' : 'warning'} label={row.label} hint={row.hint} divider={i > 0} onPress={row.open} />
             ))}
           </View>
         </>

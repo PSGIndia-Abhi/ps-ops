@@ -36,7 +36,8 @@
 .fb-crumb a, .fb-crumb button { color: var(--fb-muted); background: none; border: 0; padding: 0; cursor: pointer; font: inherit; text-decoration: none; }
 .fb-crumb a:hover, .fb-crumb button:hover { color: var(--fb-primary); }
 .fb-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.fb-back-btn { width: 36px; height: 36px; padding: 0; border-radius: 10px; border: 1px solid var(--fb-line, #e5e7eb); background: #fff; color: var(--fb-strong); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 18px; flex: 0 0 auto; }
+/* The shared labelled Back button (.page-back), here sitting in a row with the title. */
+.fb-back-btn { margin-bottom: 0; flex: 0 0 auto; }
 .fb-back-btn:hover { border-color: var(--fb-primary); color: var(--fb-primary); }
 .fb-back-btn:focus-visible { outline: 2px solid var(--fb-primary); outline-offset: 2px; }
 .fb-book-btn { margin-right: 10px; }
@@ -1490,3 +1491,25 @@ button.cs-stat:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba
   .fb-sched-modal .fb-sched-sec { padding-left: 0; }
   .fb-sched-modal .fb-sched-sec > .fb-sched-label { margin-left: 0; }
 }
+
+/* Dashboard: the Status filter (shared FilterSelect) sized to sit with the search box. */
+.fb-filters .fb-status-select .fsel-btn { height: 38px; border-radius: 10px; border-color: #d1d5db; }
+
+/* Dashboard rows: one action button look (same size and shape), coloured by the call's status. */
+.fb-act {
+  --act: #0284c7; --act-bg: #e0f2fe; --act-line: #bae6fd;
+  height: 32px; min-width: 112px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--act-line);
+  background: var(--act-bg); color: var(--act); font: inherit; font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.fb-act:hover:not(:disabled), .fb-act.is-due { background: var(--act); border-color: var(--act); color: #fff; }
+.fb-act:focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+.fb-act:disabled { opacity: .6; cursor: default; }
+.fb-act-blue { --act: #0284c7; --act-bg: #e0f2fe; --act-line: #bae6fd; }
+.fb-act-amber { --act: #b45309; --act-bg: #fef3c7; --act-line: #fde68a; }
+.fb-act-rose { --act: #be123c; --act-bg: #ffe4e6; --act-line: #fecdd3; }
+.fb-act-indigo { --act: #4338ca; --act-bg: #e0e7ff; --act-line: #c7d2fe; }
+.fb-act-violet { --act: #6d28d9; --act-bg: #ede9fe; --act-line: #ddd6fe; }
+.fb-act-red { --act: #b91c1c; --act-bg: #fee2e2; --act-line: #fecaca; }
+.fb-act-green { --act: #15803d; --act-bg: #dcfce7; --act-line: #bbf7d0; }

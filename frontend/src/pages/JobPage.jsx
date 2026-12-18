@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useOutletContext, useParams } from "react-router-dom";
+import { useLocation, useOutletContext, useParams } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import JobHeader from "../components/JobHeader";
 import JobUpdateComposer from "../components/JobUpdateComposer";
 import JobTimeline from "../components/JobTimeline";
@@ -37,6 +38,10 @@ const VISIT_STATUS_LABEL = {
 
 export default function JobPage() {
   const { jobId } = useParams();
+  // Back goes to the page the job was opened from, else this area's home (/admin, /supervisor, ...).
+  const routeLocation = useLocation();
+  const areaHome = routeLocation.pathname.replace(/\/jobs\/[^/]+.*$/, "");
+  const backTo = /^\/(brigade|temp)\b/.test(routeLocation.pathname) ? "" : areaHome || "/";
   const { activeVisit, setActiveVisit } =
     useOutletContext() || {};
   const [isAssignOpen, setIsAssignOpen] = useState(false);
@@ -1069,6 +1074,8 @@ console.log(
 console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
   return (
     <div className="job-page">
+      {/* Brigade's layout has its own Back; the temporary worker's page is opened from a link. */}
+      {backTo && <BackButton fallback={backTo} />}
       <div className="job-page-layout">
 
 
