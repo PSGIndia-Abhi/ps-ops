@@ -63,6 +63,10 @@ export interface PipelineLead {
   temperaturePicked?: LeadTemperature | null;
   /** 'YYYY-MM-DD' it cools next if not converted (null once Cold). */
   temperatureChangesOn?: string | null;
+  /** Commercial / Residential as the lead provider marked it (a hint - the telecaller decides). */
+  propertyType?: 'COMMERCIAL' | 'RESIDENTIAL' | null;
+  /** Set once the lead was sent to the residential team: the residential lead it became. */
+  residentialLeadId?: string | null;
 }
 
 export type LeadTemperature = 'HOT' | 'WARM' | 'COLD';

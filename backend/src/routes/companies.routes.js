@@ -17,6 +17,17 @@ const upload = multer({
 const buildLogoUrl = (companyId) => `/api/companies/${companyId}/logo`;
 
 // GET /api/companies (legal entities)
+// A company's phone (companies.phone): 10 digits, used to spot a lead provider's lead for a customer
+// we already have. "" / null clears it. +91 / leading 0 are dropped. false = not a valid number.
+function readCompanyPhone(value) {
+  if (value === null || value === undefined) return null;
+  let digits = String(value).replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  return digits.length === 10 ? digits : false;
+}
+
 router.get("/", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, res) => {
   let { group_id } = req.query;
 
@@ -36,6 +47,7 @@ router.get("/", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, r
         c.display_name,
         c.code,
         c.gst_number,
+        c.phone,
         c.type,
         c.is_active,
         c.group_id,
@@ -104,6 +116,8 @@ router.get("/", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, r
 // POST /api/companies (legal entity)
 router.post("/", auth, requirePermission(PERMISSIONS.CREATE_CONTACT), async (req, res) => {
   const { group_id, name, display_name, code, gst_number, type } = req.body || {};
+  const phone = readCompanyPhone(req.body?.phone);
+  if (phone === false) return res.status(400).json({ error: "Phone number must be 10 digits" });
 
   const trimmedName = typeof name === "string" ? name.trim() : "";
   // Display name is optional -- left blank, it defaults to the company name.
@@ -169,6 +183,7 @@ router.post("/", auth, requirePermission(PERMISSIONS.CREATE_CONTACT), async (req
         normalizedType || null
       ]
     );
+    if (phone) await pool.query("UPDATE companies SET phone = ? WHERE id = ?", [phone, id]);
 
     let created = null;
     try {
@@ -180,6 +195,7 @@ router.post("/", auth, requirePermission(PERMISSIONS.CREATE_CONTACT), async (req
           c.display_name,
           c.code,
           c.gst_number,
+          c.phone,
           c.type,
           c.is_active,
           c.group_id,
@@ -235,6 +251,10 @@ router.post("/", auth, requirePermission(PERMISSIONS.CREATE_CONTACT), async (req
 router.put("/:id", auth, requirePermission(PERMISSIONS.UPDATE_CONTACT), async (req, res) => {
   const { id } = req.params;
   const { group_id, name, display_name, code, gst_number, type } = req.body || {};
+  // Phone is changed only when the request sends it, so an older caller never clears it.
+  const phoneSent = Object.prototype.hasOwnProperty.call(req.body || {}, "phone");
+  const phone = phoneSent ? readCompanyPhone(req.body.phone) : null;
+  if (phone === false) return res.status(400).json({ error: "Phone number must be 10 digits" });
 
   const trimmedName = typeof name === "string" ? name.trim() : "";
   // Display name is optional -- left blank, it defaults to the company name.
@@ -288,13 +308,14 @@ router.put("/:id", auth, requirePermission(PERMISSIONS.UPDATE_CONTACT), async (r
        WHERE id = ?`,
       [resolvedGroupId, trimmedName, trimmedDisplayName, trimmedCode || null, trimmedGst || null, normalizedType || null, id]
     );
+    if (phoneSent) await pool.query("UPDATE companies SET phone = ? WHERE id = ?", [phone, id]);
 
     let updated = null;
     try {
       const [[row]] = await pool.query(
         `
         SELECT
-          c.id, c.name, c.display_name, c.code, c.gst_number, c.type, c.is_active,
+          c.id, c.name, c.display_name, c.code, c.gst_number, c.phone, c.type, c.is_active,
           c.group_id, g.name AS group_name, c.created_at,
           c.logo_object_key, c.logo_file_name, c.logo_file_type
         FROM companies c

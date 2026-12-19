@@ -75,7 +75,8 @@ export type LeadAction =
   | 'quote'
   | 'lost'
   | 'convert'
-  | 'feedback';
+  | 'feedback'
+  | 'residential';
 
 /**
  * What to offer on a lead, in display order.
@@ -113,7 +114,11 @@ export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: stri
     if (lead.stage === 'TO_CALL') actions.push('needInfo');
     actions.push('followUp', 'reject');
   } else {
-    actions.push('meeting', 'call', 'followUp');
+    actions.push('meeting');
+    // A verified lead that is a home customer: the telecaller / sales manager send it to the
+    // residential team instead of booking a meeting (the server allows the same).
+    if (lead.stage === 'QUALIFIED' && persona !== 'sales' && !lead.residentialLeadId) actions.push('residential');
+    actions.push('call', 'followUp');
     if (persona === 'telecaller') actions.push('reject');
     else actions.push('quote', 'convert', 'lost');
   }

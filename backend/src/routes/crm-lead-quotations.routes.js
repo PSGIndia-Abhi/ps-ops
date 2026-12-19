@@ -812,6 +812,12 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
         "INSERT INTO companies (id, name, type, is_active, created_at) VALUES (?, ?, 'CORPORATE', 1, NOW())",
         [newCompanyId, companyName]
       );
+      // The customer's phone, so a lead provider's later lead for them is flagged as an existing
+      // customer (companies.phone, migration 20261217). Last 10 digits only.
+      const customerPhone = String(lead.phone || "").replace(/\D/g, "").slice(-10);
+      if (customerPhone.length === 10) {
+        await conn.query("UPDATE companies SET phone = ? WHERE id = ?", [customerPhone, newCompanyId]);
+      }
       if (convertedOn) {
         await conn.query(
           "INSERT INTO crm_lead_conversions (id, lead_id, company_id, converted_by, converted_at, notes, contract_type) VALUES (?, ?, ?, ?, ?, ?, ?)",

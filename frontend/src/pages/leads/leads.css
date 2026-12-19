@@ -708,6 +708,57 @@
   /* ================= toolbar / tabs / filters ================= */
   .lm-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 16px 20px; border-bottom: 1px solid var(--lm-line); }
   .lm-tools .lm-search { max-width: 340px; background: #f6f8fc; }
+  /* The provider's custom From / To dates sit inline with the other filters. */
+  .lm-tools .lm-date-filter { width: auto; min-width: 150px; height: 42px; }
+  /* A filter dropdown with a leading icon (the provider's date and area filters). */
+  .lm-filter {
+    position: relative; display: inline-flex; align-items: center;
+    > svg { position: absolute; left: 14px; color: var(--lm-primary); font-size: 15px; pointer-events: none; }
+    .lm-select { padding-left: 40px; min-width: 170px; }
+  }
+  /* The provider's status on the lead page banner: keeps its own colour on a white pill. */
+  .lm-hero .lm-hero-status .lm-badge { background: #fff; color: var(--tone); backdrop-filter: none; }
+  /* Existing-customer check on a provider's lead (staff lead page). */
+  .lm-exist-banner {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 18px 0 0; padding: 14px 18px;
+    border-radius: 16px; border: 1px solid var(--tone-soft); background: var(--tone-soft);
+    &.pending { --tone: #d97706; --tone-soft: #fef3e2; }
+    &.existing { --tone: #dc2626; --tone-soft: #fdecec; }
+    &.new { --tone: #16a34a; --tone-soft: #e6f6ec; }
+    .lm-exist-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #fff; color: var(--tone); font-size: 19px; }
+    .lm-exist-text { flex: 1; min-width: 220px; display: grid; gap: 3px; }
+    .lm-exist-text b { color: var(--tone); font-size: 14.5px; }
+    .lm-exist-text span { color: var(--lm-text); font-size: 13.5px; line-height: 1.5; }
+    .lm-exist-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  }
+  /* Sent to the residential team (staff lead page): same layout as the existing-customer banner. */
+  .lm-moved-banner {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 18px 0 0; padding: 14px 18px;
+    border-radius: 16px; background: #f1eaff; --tone: #7c3aed;
+    .lm-exist-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #fff; color: var(--tone); font-size: 19px; }
+    .lm-exist-text { flex: 1; min-width: 220px; display: grid; gap: 3px; }
+    .lm-exist-text b { color: var(--tone); font-size: 14.5px; }
+    .lm-exist-text span { color: var(--lm-text); font-size: 13.5px; line-height: 1.5; }
+  }
+  /* The provider's Commercial / Residential pick, shown to staff as a hint. */
+  .lm-type-hint { margin: 14px 0 0; font-size: 13.5px; color: var(--lm-muted); b { color: var(--lm-text); } }
+  /* A small Commercial / Residential tag next to the company on the provider's list. */
+  .lm-type-tag {
+    display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: 1px;
+    font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .02em;
+    &.com { background: #e8f0ff; color: #1d4ed8; }
+    &.res { background: #e7f8ef; color: #15803d; }
+  }
+  /* The provider's leads table: two-line cells with small icons. */
+  .lm-provider-table {
+    .lm-cell-stack { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .lm-cell-stack > b { font-weight: 700; color: var(--lm-text); }
+    .lm-cell-stack > span, .lm-cell-stack > small { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lm-cell-stack > small { color: var(--lm-muted); font-size: 12.5px; }
+    .lm-cell-stack svg { flex: none; color: var(--lm-soft); font-size: 13px; }
+    .lm-cell-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 320px; font-size: 13.5px; line-height: 1.45; color: var(--lm-text); }
+    .lm-cell-clamp.muted { color: var(--lm-soft); }
+  }
   .lm-select {
     height: 42px; padding: 0 34px 0 14px; border-radius: 12px; border: 1px solid var(--lm-border); background: #fff
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")

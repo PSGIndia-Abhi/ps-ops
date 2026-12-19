@@ -101,9 +101,9 @@ function navFor(persona, counts) {
   switch (persona) {
     case "lead_provider":
       // No dashboard: the provider's home is their list of leads.
+      // Submitting is the "Submit Lead" button on My Leads, so no sidebar link for it.
       return [
-        { to: `${LEADS_HOME}/submit`, label: "Submit New Lead", icon: <FiPlusCircle /> },
-        { to: `${LEADS_HOME}/all`, label: "My Leads", icon: <FiList />, count: counts.leads },
+        { to: `${LEADS_HOME}/all`, label: "My Leads", icon: <FiList /> },
       ];
     case "telecaller":
       return [
@@ -442,10 +442,13 @@ export default function LeadsLayout() {
               <button type="button" className="lm-burger" aria-label={collapsed ? "Expand menu" : "Collapse menu"} aria-expanded={!collapsed} onClick={toggleSidebar}>
                 <FiMenu />
               </button>
-              <form className="lm-search" onSubmit={search} role="search">
-                <FiSearch />
-                <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={residential ? "Search residential leads, phone, area..." : "Search leads, company, phone..."} aria-label="Search leads" />
-              </form>
+              {/* No header search for the provider: My Leads has its own search. */}
+              {persona !== "lead_provider" && (
+                <form className="lm-search" onSubmit={search} role="search">
+                  <FiSearch />
+                  <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={residential ? "Search residential leads, phone, area..." : "Search leads, company, phone..."} aria-label="Search leads" />
+                </form>
+              )}
               <span className="lm-top-space" />
               {/* No bell for the provider: every update on their lead would tell them its status. */}
               {persona !== "lead_provider" && (

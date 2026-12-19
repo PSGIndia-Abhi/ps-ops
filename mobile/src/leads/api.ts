@@ -69,6 +69,8 @@ function toLead(row: Row): PipelineLead {
     temperatureAt: idOrNull(row.temperature_set_at),
     temperaturePicked: row.temperature_picked === 'HOT' || row.temperature_picked === 'WARM' || row.temperature_picked === 'COLD' ? row.temperature_picked : null,
     temperatureChangesOn: idOrNull(row.temperature_changes_on),
+    propertyType: row.property_type === 'COMMERCIAL' || row.property_type === 'RESIDENTIAL' ? row.property_type : null,
+    residentialLeadId: idOrNull(row.residential_lead_id),
   };
 }
 
@@ -819,6 +821,30 @@ export const isManagerRole = (role?: string) => ['sales_manager', 'Managing Dire
 export async function salesEmployees(): Promise<Person[]> {
   const { data } = await httpClient.get<Row[]>('/api/crm/sales-employees');
   return data.map((r) => ({ id: Number(r.id), name: str(r.name), role: str(r.role) }));
+}
+
+/**
+ * POST /api/crm/leads/:id/send-to-residential - a verified lead that is a home customer becomes a
+ * residential lead for the chosen sales executive; this lead closes as "Moved to Residential".
+ * Contact edits are saved on this lead too.
+ */
+export async function sendToResidential(
+  leadId: string,
+  body: { name: string; phone: string; email: string; address: string; houseType: string; service: string; plan: string; amount: number; salesUserId: number },
+): Promise<{ residentialLeadId: string; ownerName: string }> {
+  const { data } = await httpClient.post<Row>(`/api/crm/leads/${leadId}/send-to-residential`, {
+    customer_name: body.name,
+    phone: body.phone,
+    email: body.email,
+    location: body.address,
+    house_type: body.houseType,
+    service_name: body.service,
+    plan_type: body.plan,
+    amount: body.amount,
+    sales_user_id: body.salesUserId,
+  });
+  const owner = (data.owner ?? {}) as Row;
+  return { residentialLeadId: str(data.residential_lead_id), ownerName: str(owner.name) };
 }
 
 export async function lossReasons(): Promise<NamedOption[]> {

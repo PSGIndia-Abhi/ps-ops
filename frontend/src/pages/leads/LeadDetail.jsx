@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   FiAlertTriangle,
+  FiCheckCircle,
+  FiHome,
   FiArrowLeft,
   FiAward,
   FiBell,
@@ -41,8 +43,10 @@ import {
   MeetingChangeModal,
   ProviderUpdateModal,
   ScheduleMeetingModal,
+  SendToResidentialModal,
   VisitModal,
 } from "./dialogs";
+import { canCheckExistingCustomer, canSendToResidential, setExistingCustomer } from "./leadsApi";
 import { canSetConversionDate, canSetTemperature, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
@@ -50,11 +54,72 @@ import { AgreementsTab } from "./Agreements";
 import { useToast } from "./hooks";
 import { TemperaturePicker } from "./temperature";
 import { dateTime, dayLabel, money, stageOf } from "./format";
-import { Alert, Badge, Button, Card, Empty, StageBadge, Tabs, Who } from "./ui";
+import { Alert, Badge, Button, Card, Empty, ExistingCheckChip, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
 import { ReminderPopup } from "./Reminders";
 import { SiteVisitsTab } from "./visits";
 import BrandLoader from "../../components/BrandLoader";
+
+/**
+ * Staff view of the existing-customer check: a lead provider's lead whose phone matched a customer's.
+ * The telecaller / sales manager confirm Existing or New (and can change it); everyone else sees it.
+ */
+function ExistingCustomerBanner({ lead, canConfirm }) {
+  const toast = useToast();
+  const [saving, setSaving] = useState("");
+  if (!lead.existingCheck) return null;
+  const pending = lead.existingCheck === "PENDING";
+  async function pick(result) {
+    if (saving) return;
+    setSaving(result);
+    try {
+      await setExistingCustomer(lead.id, result);
+      toast(result === "EXISTING" ? "Marked as an existing customer" : "Marked as a new customer");
+    } catch (err) {
+      toast(err.message || "Could not save the check.", true);
+    } finally {
+      setSaving("");
+    }
+  }
+  return (
+    <div className={`lm-exist-banner ${pending ? "pending" : lead.existingCheck === "EXISTING" ? "existing" : "new"}`}>
+      <span className="lm-exist-icon">{pending ? <FiAlertTriangle /> : lead.existingCheck === "EXISTING" ? <FiXCircle /> : <FiCheckCircle />}</span>
+      <div className="lm-exist-text">
+        <b>{pending ? "Existing customer check" : lead.existingCheck === "EXISTING" ? "Existing customer" : "New customer - confirmed"}</b>
+        <span>
+          This lead&apos;s phone number matches the customer <strong>{lead.existingCompany || "on record"}</strong>.
+          {pending
+            ? " Check whether it is the same customer - the lead provider sees the result (no commission for an existing customer)."
+            : ` Confirmed${lead.existingCheckedBy ? ` by ${lead.existingCheckedBy}` : ""}${lead.existingCheckedAt ? `, ${dateTime(lead.existingCheckedAt)}` : ""}.`}
+        </span>
+      </div>
+      {canConfirm && (
+        <div className="lm-exist-actions">
+          {lead.existingCheck !== "EXISTING" && (
+            <Button size="sm" variant={pending ? undefined : "ghost"} busy={saving === "EXISTING"} onClick={() => pick("EXISTING")}>
+              Existing customer
+            </Button>
+          )}
+          {lead.existingCheck !== "NEW" && (
+            <Button size="sm" variant="ghost" busy={saving === "NEW"} onClick={() => pick("NEW")}>
+              New customer
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The stage, or "Moved to Residential" for a lead sent to the residential team (closed as Cancelled). */
+function LeadStageBadge({ lead }) {
+  return lead.residentialLeadId ? <Badge tone="violet">Moved to Residential</Badge> : <StageBadge stage={lead.stage} />;
+}
+
+/** What the provider sees as their lead's status: the existing-customer check, else "Submitted". */
+function ProviderStatus({ lead }) {
+  return lead.existingCheck ? <ExistingCheckChip value={lead.existingCheck} /> : <Badge tone="info">Submitted</Badge>;
+}
 
 const EVENT = {
   CREATED: { icon: <FiPlus />, tone: "info" },
@@ -577,8 +642,9 @@ function DetailsPanel({ lead, provider, onCall }) {
 
       <InfoSection icon={<FiBriefcase />} title="Requirement">
         <Info label="Source of lead">{lead.source || "Not added"}</Info>
-        <Info label="Industry type">{industryLabel(lead.industry) || "Not added"}</Info>
-        <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
+        {lead.propertyType && <Info label="Lead type">{lead.propertyType === "RESIDENTIAL" ? "Residential" : "Commercial"}</Info>}
+        {(!provider || lead.industry) && <Info label="Industry type">{industryLabel(lead.industry) || "Not added"}</Info>}
+        {!provider && <Info label="Services">{(lead.serviceNames || []).join(", ") || "Not added"}</Info>}
         <Info label="Address">{lead.address}</Info>
         <Info label="Pincode">{lead.pincode || "Not added"}</Info>
         <Info label="Requirement">
@@ -600,8 +666,10 @@ function DetailsPanel({ lead, provider, onCall }) {
       {provider ? (
         // The provider sees what they sent, never how the lead is progressing.
         <InfoSection icon={<FiClock />} title="Submission">
-          <Info label="Lead number">{lead.number}</Info>
           <Info label="Submitted">{dateTime(lead.createdAt)}</Info>
+          <Info label="Status">
+            <ProviderStatus lead={lead} />
+          </Info>
         </InfoSection>
       ) : (
         <>
@@ -620,7 +688,7 @@ function DetailsPanel({ lead, provider, onCall }) {
 
           <InfoSection icon={<FiClock />} title="Status & Dates">
             <Info label="Stage">
-              <StageBadge stage={lead.stage} />
+              <LeadStageBadge lead={lead} />
             </Info>
             <Info label="Priority">
               <Badge tone={lead.priority === "HIGH" ? "danger" : "neutral"} plain>
@@ -720,12 +788,20 @@ export default function LeadDetail() {
         )}
         <div className="lm-hero-top">
           <div>
-            {!provider && <StageBadge stage={lead.stage} />}
-            <h1 style={{ marginTop: provider ? 0 : 10 }}>{lead.company}</h1>
-            <div className="lm-hero-meta">
-              <span>
-                <FiHash /> {lead.number}
+            {provider ? (
+              <span className="lm-hero-status">
+                <ProviderStatus lead={lead} />
               </span>
+            ) : (
+              <LeadStageBadge lead={lead} />
+            )}
+            <h1 style={{ marginTop: 10 }}>{lead.company}</h1>
+            <div className="lm-hero-meta">
+              {!provider && (
+                <span>
+                  <FiHash /> {lead.number}
+                </span>
+              )}
               <span>
                 <FiPhone /> {lead.contact} · {lead.phone}
               </span>
@@ -765,7 +841,7 @@ export default function LeadDetail() {
         {/* The provider never learns how their lead is progressing. */}
         {!provider && <Journey lead={lead} timeline={timeline} showWho />}
 
-        {stopped && !provider && (
+        {stopped && !provider && !lead.residentialLeadId && (
           <div className="lm-stop">
             <FiXCircle />
             {lead.stage === "NOT_GENUINE" ? "Not genuine" : "Lost"}
@@ -776,6 +852,35 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !provider && <ConversionCard lead={lead} isAdmin={viewer.canPick} canPerson={isHead} />}
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
+
+      {!provider && <ExistingCustomerBanner lead={lead} canConfirm={canCheckExistingCustomer(persona)} />}
+
+      {/* Sent to the residential team: who has it now, and a way there for whoever can open it. */}
+      {!provider && lead.residentialLeadId && (
+        <div className="lm-moved-banner">
+          <span className="lm-exist-icon">
+            <FiHome />
+          </span>
+          <div className="lm-exist-text">
+            <b>Moved to Residential</b>
+            <span>
+              This lead is now a residential lead{lead.residentialOwner ? ` with ${lead.residentialOwner}` : ""}. It is worked in the Residential area.
+            </span>
+          </div>
+          {(viewer.canPick || (lead.residentialOwnerId && String(lead.residentialOwnerId) === String(myId))) && (
+            <Link className="lm-btn ghost sm" to={`${LEADS_HOME}/residential/${lead.residentialLeadId}`}>
+              Open residential lead
+            </Link>
+          )}
+        </div>
+      )}
+
+      {/* What the lead provider said it is - only a hint; the telecaller decides after the call. */}
+      {!provider && !closed && lead.propertyType && ["NEW", "TO_CALL", "NEED_MORE_INFO", "QUALIFIED"].includes(lead.stage) && (
+        <p className="lm-type-hint">
+          Lead provider marked this as <b>{lead.propertyType === "RESIDENTIAL" ? "Residential" : "Commercial"}</b> - confirm on the call.
+        </p>
+      )}
 
       {/* Hot / Warm / Cold: picked by sales executives (own leads) and the heads of sales, then cools by itself. */}
       {!provider && (
@@ -795,6 +900,12 @@ export default function LeadDetail() {
             // The second case: the only meeting was cancelled, so the lead needs a new one.
             <Button icon={<FiCalendar />} onClick={() => setDialog("meeting")}>
               Schedule Meeting
+            </Button>
+          )}
+          {/* A verified lead that is a home customer goes to the residential team instead. */}
+          {canSendToResidential(persona) && lead.stage === "QUALIFIED" && !lead.residentialLeadId && (
+            <Button variant="ghost" icon={<FiHome />} onClick={() => setDialog("residential")}>
+              Send to Residential
             </Button>
           )}
           {canSell && myOpenMeeting && (
@@ -925,6 +1036,7 @@ export default function LeadDetail() {
 
       {dialog === "call" && <CallVerifyModal lead={lead} onClose={() => setDialog(null)} onScheduleMeeting={() => setDialog("meeting")} />}
       {dialog === "meeting" && <ScheduleMeetingModal lead={lead} onClose={() => setDialog(null)} />}
+      {dialog === "residential" && <SendToResidentialModal lead={lead} onClose={() => setDialog(null)} />}
       {dialog?.buildQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
       {dialog === "won" && <CloseLeadModal lead={lead} won onClose={() => setDialog(null)} />}
       {dialog === "lost" && <CloseLeadModal lead={lead} won={false} onClose={() => setDialog(null)} />}

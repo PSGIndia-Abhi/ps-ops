@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { FiCheckSquare, FiChevronRight, FiPlus, FiSearch, FiX } from "react-icons/fi";
+import { FiCalendar, FiCheckSquare, FiChevronRight, FiMail, FiMapPin, FiPhone, FiPlus, FiSearch, FiUser, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
 import { AddLeadModal, CallVerifyModal, ScheduleMeetingModal } from "./dialogs";
 import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, providerName, providerSources, useLeadData, userName } from "./leadsApi";
 import { NeedsQuotationChip, TemperatureChip } from "./temperature";
-import { compactMoney, dayLabel, nextAction } from "./format";
+import { compactMoney, dayLabel, nextAction, timeLabel } from "./format";
+import { industryLabel } from "./constants";
 import { useLoaded, usePaged } from "./hooks";
-import { Button, Card, Empty, Pager, SkeletonRows, StageBadge, Tabs } from "./ui";
+import { Badge, Button, Card, Empty, ExistingCheckChip, Pager, SkeletonRows, StageBadge, Tabs } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
 
 const QUEUE = ["NEW", "TO_CALL", "NEED_MORE_INFO"];
@@ -43,6 +44,87 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
   const full = !provider && !compact;
   const open = (lead) => navigate(`${LEADS_HOME}/${lead.id}`);
 
+  // The provider's own table: what they submitted, laid out to scan - never the status.
+  if (provider) {
+    return (
+      <div className="lm-table-wrap">
+        <table className="lm-table lm-provider-table">
+          <thead>
+            <tr>
+              <th>Submitted</th>
+              <th>Company</th>
+              <th>Contact</th>
+              <th>Location</th>
+              <th>Requirement</th>
+              <th>Status</th>
+              <th aria-label="Open" />
+            </tr>
+          </thead>
+          <tbody>
+            {leads.map((lead, i) => (
+              <tr key={lead.id} style={{ "--i": i }} onClick={() => open(lead)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && open(lead)}>
+                <td>
+                  <span className="lm-cell-stack">
+                    <b className="num">{dayLabel(lead.createdAt)}</b>
+                    <small className="num">{timeLabel(lead.createdAt)}</small>
+                  </span>
+                </td>
+                <td>
+                  <span className="lm-cell-stack">
+                    <b>
+                      {lead.company}
+                      {lead.propertyType && <i className={`lm-type-tag ${lead.propertyType === "RESIDENTIAL" ? "res" : "com"}`}>{lead.propertyType === "RESIDENTIAL" ? "Residential" : "Commercial"}</i>}
+                    </b>
+                    <small>
+                      <FiUser /> {lead.contact || "-"}
+                      {lead.industry && industryLabel(lead.industry) ? ` · ${industryLabel(lead.industry)}` : ""}
+                    </small>
+                  </span>
+                </td>
+                <td>
+                  <span className="lm-cell-stack">
+                    <span className="num">
+                      <FiPhone /> {lead.phone}
+                    </span>
+                    {lead.email ? (
+                      <small title={lead.email}>
+                        <FiMail /> {lead.email}
+                      </small>
+                    ) : lead.altPhone ? (
+                      <small className="num">
+                        <FiPhone /> {lead.altPhone}
+                      </small>
+                    ) : null}
+                  </span>
+                </td>
+                <td>
+                  <span className="lm-cell-stack">
+                    <span title={lead.address}>
+                      <FiMapPin /> {lead.area || lead.address || "-"}
+                    </span>
+                    {lead.pincode && <small className="num">{lead.pincode}</small>}
+                  </span>
+                </td>
+                <td>
+                  <span className={`lm-cell-clamp${lead.requirement ? "" : " muted"}`} title={lead.requirement}>
+                    {lead.requirement || "Not added"}
+                  </span>
+                </td>
+                {/* Only the existing-customer check - the provider never sees how the lead is progressing. */}
+                <td>{lead.existingCheck ? <ExistingCheckChip value={lead.existingCheck} /> : <Badge tone="info">Submitted</Badge>}</td>
+                <td onClick={(e) => e.stopPropagation()}>
+                  <button type="button" className="lm-row-go" aria-label={`Open ${lead.company}`} onClick={() => open(lead)}>
+                    <FiChevronRight />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
   return (
     <div className="lm-table-wrap">
       <table className="lm-table">
@@ -65,10 +147,12 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               <td className="num muted">{dayLabel(lead.createdAt)}</td>
               <td>
                 <span className="lm-who-text">
-                  <strong>{lead.company}</strong>
-                  <small>
-                    {lead.contact} · {lead.number}
-                  </small>
+                  <strong>
+                    {lead.company}
+                    {!provider && lead.propertyType === "RESIDENTIAL" && <i className="lm-type-tag res">Residential</i>}
+                  </strong>
+                  {/* The provider is not shown lead numbers - just who to speak to. */}
+                  <small>{provider ? lead.contact : `${lead.contact} · ${lead.number}`}</small>
                 </span>
               </td>
               <td className="num">{lead.phone}</td>
@@ -77,9 +161,10 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               {!provider && (
                 <td>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <StageBadge stage={lead.stage} />
+                    {lead.residentialLeadId ? <Badge tone="violet">Moved to Residential</Badge> : <StageBadge stage={lead.stage} />}
                     <TemperatureChip value={lead.temperature} />
                     <NeedsQuotationChip lead={lead} />
+                    <ExistingCheckChip value={lead.existingCheck} short />
                   </span>
                 </td>
               )}
@@ -118,9 +203,19 @@ const CREATED_RANGES = [
   { key: "month", label: "This month" },
 ];
 
-function createdIn(range, createdAt) {
+/** The provider's date choices: the same, plus a custom From / To range. */
+const PROVIDER_RANGES = [...CREATED_RANGES.map((r) => (r.key === "today" ? { ...r, label: "Today" } : r)), { key: "custom", label: "Custom range" }];
+
+/** "YYYY-MM-DD" of a date in local time. */
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function createdIn(range, createdAt, from = "", to = "") {
   if (!range) return true;
   const d = new Date(String(createdAt).replace(" ", "T"));
+  if (range === "custom") {
+    const key = dayKey(d);
+    return (!from || key >= from) && (!to || key <= to);
+  }
   const now = new Date();
   if (range === "today") return d.toDateString() === now.toDateString();
   if (range === "week") return now - d <= 7 * 86400000;
@@ -150,6 +245,12 @@ export default function LeadsList() {
   // Pre-set when opened from a card on the sales manager's dashboard with a person picked (?sales=<id>).
   const [salesPerson, setSalesPerson] = useState(params.get("sales") || "");
   const [created, setCreated] = useState("");
+  // The provider's custom date range ("YYYY-MM-DD") and area filter.
+  const [fromDay, setFromDay] = useState("");
+  const [toDay, setToDay] = useState("");
+  const [area, setArea] = useState("");
+  // Staff: Commercial / Residential, as marked by the provider or set when sent to the residential team.
+  const [leadKind, setLeadKind] = useState("");
   // Hot / Warm / Cold ("" = any, "NONE" = not marked, "NEEDS_QUOTE" = Hot with no quotation yet).
   const [temperature, setTemperature] = useState("");
   const [adding, setAdding] = useState(false);
@@ -166,8 +267,14 @@ export default function LeadsList() {
     () => (manager ? { creators: peopleIn(mine, "createdBy"), telecallers: peopleIn(mine, "telecallerId"), sales: peopleIn(mine, "salesId") } : null),
     [manager, mine],
   );
-  const filtered = !!(source || creator || telecaller || salesPerson || created || temperature);
+  const provider = persona === "lead_provider";
+  const areaOptions = useMemo(() => (provider ? [...new Set(mine.map((l) => l.area).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : []), [provider, mine]);
+  const filtered = !!(source || creator || telecaller || salesPerson || created || temperature || area || leadKind);
   const clearFilters = () => {
+    setLeadKind("");
+    setFromDay("");
+    setToDay("");
+    setArea("");
     setSource("");
     setCreator("");
     setTelecaller("");
@@ -185,11 +292,13 @@ export default function LeadsList() {
       .filter((l) => !creator || String(l.createdBy) === creator)
       .filter((l) => !telecaller || String(l.telecallerId) === telecaller)
       .filter((l) => !salesPerson || String(l.salesId) === salesPerson)
-      .filter((l) => createdIn(created, l.createdAt))
+      .filter((l) => createdIn(created, l.createdAt, fromDay, toDay))
+      .filter((l) => !area || l.area === area)
+      .filter((l) => !leadKind || (leadKind === "RESIDENTIAL" ? l.propertyType === "RESIDENTIAL" : l.propertyType !== "RESIDENTIAL"))
       .filter((l) => !temperature || (temperature === "NONE" ? !l.temperature : temperature === "NEEDS_QUOTE" ? needsQuotation(l) : l.temperature === temperature))
-      .filter((l) => !q || [l.company, l.contact, l.phone, l.number, l.area, l.pincode].some((v) => String(v).toLowerCase().includes(q)))
+      .filter((l) => !q || (provider ? [l.company, l.contact, l.phone] : [l.company, l.contact, l.phone, l.number, l.area, l.pincode]).some((v) => String(v).toLowerCase().includes(q)))
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  }, [mine, active, source, creator, telecaller, salesPerson, created, temperature, query]);
+  }, [mine, active, source, creator, telecaller, salesPerson, created, fromDay, toDay, area, leadKind, temperature, query, provider]);
 
   const paged = usePaged(shown, 8);
   const staff = persona !== "lead_provider";
@@ -216,7 +325,7 @@ export default function LeadsList() {
         {persona !== "telecaller" && (
           <div className="lm-head-actions">
             <Button icon={<FiPlus />} onClick={() => setAdding(true)}>
-              {persona === "lead_provider" ? "Submit Lead" : "Add Lead"}
+              {persona === "lead_provider" ? "New Lead" : "Add Lead"}
             </Button>
           </div>
         )}
@@ -239,10 +348,25 @@ export default function LeadsList() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by company, phone, lead number..."
+              placeholder={provider ? "Search by company, contact or phone..." : "Search by company, phone, lead number..."}
               aria-label="Search leads"
             />
           </label>
+          {staff && (
+            <select
+              className="lm-select"
+              value={leadKind}
+              onChange={(e) => {
+                setLeadKind(e.target.value);
+                paged.onPage(1);
+              }}
+              aria-label="Filter by commercial or residential"
+            >
+              <option value="">Commercial &amp; Residential</option>
+              <option value="COMMERCIAL">Commercial</option>
+              <option value="RESIDENTIAL">Residential</option>
+            </select>
+          )}
           {staff && (
             <select className="lm-select" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source">
               <option value="">All sources</option>
@@ -300,6 +424,74 @@ export default function LeadsList() {
                   </option>
                 ))}
               </select>
+            </>
+          )}
+          {provider && (
+            <>
+              <label className="lm-filter">
+                <FiCalendar />
+                <select
+                  className="lm-select"
+                  value={created}
+                  onChange={(e) => {
+                    setCreated(e.target.value);
+                    paged.onPage(1);
+                  }}
+                  aria-label="Filter by date submitted"
+                >
+                  {PROVIDER_RANGES.map((r) => (
+                    <option key={r.key} value={r.key}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {created === "custom" && (
+                <>
+                  <input
+                    className="lm-input lm-date-filter"
+                    type="date"
+                    value={fromDay}
+                    max={toDay || undefined}
+                    onChange={(e) => {
+                      setFromDay(e.target.value);
+                      paged.onPage(1);
+                    }}
+                    aria-label="From date"
+                  />
+                  <span className="muted">to</span>
+                  <input
+                    className="lm-input lm-date-filter"
+                    type="date"
+                    value={toDay}
+                    min={fromDay || undefined}
+                    onChange={(e) => {
+                      setToDay(e.target.value);
+                      paged.onPage(1);
+                    }}
+                    aria-label="To date"
+                  />
+                </>
+              )}
+              {areaOptions.length > 0 && (
+                <label className="lm-filter">
+                  <FiMapPin />
+                  <select
+                    className="lm-select"
+                    value={area}
+                    onChange={(e) => {
+                      setArea(e.target.value);
+                      paged.onPage(1);
+                    }}
+                    aria-label="Filter by area"
+                  >
+                    <option value="">All areas</option>
+                    {areaOptions.map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </>
           )}
           {filtered && (

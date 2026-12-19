@@ -2,7 +2,7 @@
 // a meeting, record a visit, upload a quotation, edit the lead and close it.
 
 import { useEffect, useMemo, useState } from "react";
-import { FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiXCircle } from "react-icons/fi";
+import { FiBriefcase, FiCalendar, FiHome, FiCheck, FiChevronDown, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiXCircle } from "react-icons/fi";
 import {
   addFollowUp,
   cancelMeeting,
@@ -31,9 +31,11 @@ import { clashesAt, kindLabel, myReminders, openFollowUpsFor, showReminderCard }
 import { useToast } from "./hooks";
 import { Button, Field, Modal, Note, StageBadge } from "./ui";
 import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
+import { getResidentialPriceList, sendToResidential } from "./leadsApi";
 import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
 import BrandLoader from "../../components/BrandLoader";
+import ConfirmDialog from "../../components/ConfirmDialog";
 
 /** The reasons offered when a lead is closed: the server's list, or ours if it could not be read. */
 const reasonChoices = (kind) => {
@@ -129,7 +131,7 @@ function PincodeField({ value, auto, error, onChange, onEdited }) {
 
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
-  industry: "", services: [],
+  industry: "", services: [], propertyType: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
 
@@ -271,6 +273,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   // fixed codes if the master could not be read.
   const groups = sourceGroupsFor(viewer.persona);
   const sources = groups.length > 0 || viewer.persona === "lead_provider" ? null : FORM_SOURCES;
+  const providerForm = viewer.persona === "lead_provider";
 
   function validate() {
     const found = {};
@@ -281,7 +284,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (values.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) found.email = "That email looks incomplete.";
     if (!values.address.trim()) found.address = "Enter the address.";
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
-    if (!values.source) found.source = "Choose the source of this lead.";
+    // The lead provider is not asked for a source: their leads are "Lead Provider" leads.
+    if (viewer.persona !== "lead_provider" && !values.source) found.source = "Choose the source of this lead.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     setErrors(found);
     return Object.keys(found).length === 0;
@@ -291,23 +295,33 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   // ordinary staff lead under the admin, and would never reach any provider's list.
   const providerPreview = viewer.persona === "lead_provider" && !viewer.me.providerId;
 
+  // Set while the provider is asked about a phone that matches an existing customer:
+  // { confirmDuplicate } - what was already said yes to, sent again with "Continue".
+  const [existingAsk, setExistingAsk] = useState(null);
+
   async function save(e) {
     e.preventDefault();
     if (providerPreview) return;
     if (busy || !validate()) return;
+    await send();
+  }
+
+  async function send(confirmed = {}) {
     setBusy(true);
     try {
       const lead = await submitLead(
-        { ...values, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
+        { ...values, ...confirmed, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
         viewer.me
       );
-      toast(`Lead ${lead.number} submitted`);
+      // The provider is not shown lead numbers.
+      toast(providerForm ? "Lead submitted" : `Lead ${lead.number} submitted`);
       setValues({ ...BLANK_LEAD, source: fixedSource || "" });
       pin.reset();
       setLeadDate(today);
       onSaved?.(lead);
     } catch (err) {
-      toast(err.message || "Could not submit the lead.", true);
+      if (err.existingCustomer) setExistingAsk({ confirmDuplicate: err.confirmDuplicate });
+      else toast(err.message || "Could not submit the lead.", true);
     } finally {
       setBusy(false);
     }
@@ -359,6 +373,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           />
         </Field>
         <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
+        {viewer.persona !== "lead_provider" && (
         <Field label="Source of Lead" required error={errors.source}>
           <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
             <option value="">Select source</option>
@@ -388,7 +403,32 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
                 )}
           </select>
         </Field>
-        {viewer.persona !== "lead_provider" && <IndustryServiceFields values={values} setValues={setValues} />}
+        )}
+        {providerForm && (
+          // A hint for the telecaller, who decides Commercial or Residential after the call.
+          <Field label="Lead Type">
+            <select className="lm-select" value={values.propertyType} onChange={set("propertyType")}>
+              <option value="">Not sure</option>
+              <option value="COMMERCIAL">Commercial - office, shop, factory, hotel...</option>
+              <option value="RESIDENTIAL">Residential - house, flat, villa...</option>
+            </select>
+          </Field>
+        )}
+        {providerForm ? (
+          // The provider picks only the industry (optional), never the services.
+          <Field label="Industry Type">
+            <select className="lm-select" value={values.industry} onChange={(e) => setValues((v) => ({ ...v, industry: e.target.value }))}>
+              <option value="">Select industry (optional)</option>
+              {industryOptions(values.industry).map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <IndustryServiceFields values={values} setValues={setValues} />
+        )}
         {canAssign && (
           <Field label="Assign To" required hint="Only this person (and the managers) will see the lead.">
             <select className="lm-select" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
@@ -423,16 +463,32 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           {submitLabel}
         </Button>
       </div>
+      {existingAsk && (
+        <ConfirmDialog
+          title="This may be an existing customer"
+          message="This phone number matches one of our existing customers. You can still submit the lead - our team will check it, and you will see the result on this lead in My Leads."
+          confirmText="Continue"
+          cancelText="Go back"
+          onAnswer={(yes) => {
+            const asked = existingAsk;
+            setExistingAsk(null);
+            if (yes) send({ confirmDuplicate: asked.confirmDuplicate, confirmExistingCustomer: true });
+          }}
+        />
+      )}
     </form>
   );
 }
 
 export function AddLeadModal({ onClose }) {
   const { persona } = useViewer();
+  // No line under the title for the lead provider.
   const sub =
-    persona === "sales"
-      ? "Your own commercial lead - it is verified and assigned to you straight away"
-      : "Commercial lead - it joins the telecaller queue for verification";
+    persona === "lead_provider"
+      ? undefined
+      : persona === "sales"
+        ? "Your own commercial lead - it is verified and assigned to you straight away"
+        : "Commercial lead - it joins the telecaller queue for verification";
   return (
     <Modal title="Add New Lead" sub={sub} onClose={onClose} wide>
       {(close) => <LeadForm submitLabel="Add Lead" onSaved={close} onCancel={close} />}
@@ -531,6 +587,200 @@ export function CallVerifyModal({ lead, onClose, onScheduleMeeting }) {
 }
 
 /* ------------------------------------------------------------ schedule meeting */
+
+/* ------------------------------------------------------------ send to residential */
+
+/** The list price of a house type / service / plan in the residential price list, as a whole number. */
+function residentialPrice(services, v) {
+  const svc = services.find((s) => s.name === v.service);
+  const row = svc?.prices.find((p) => p.house_type === v.houseType && p.plan_type === v.plan);
+  return row ? String(Math.round(row.price)) : "";
+}
+
+/**
+ * A verified lead that is a home customer: the telecaller (or sales manager) fills in house type,
+ * service and plan from the call, corrects the contact if needed, and picks the Sales Executive.
+ * It becomes a residential lead for them; this lead closes as "Moved to Residential".
+ */
+export function SendToResidentialModal({ lead, onClose }) {
+  const toast = useToast();
+  const team = salesTeam();
+  const [services, setServices] = useState(null); // null while loading
+  const [loadError, setLoadError] = useState("");
+  const [values, setValues] = useState({
+    name: lead.contact || lead.company || "",
+    phone: lead.phone || "",
+    email: lead.email || "",
+    address: lead.address || "",
+    houseType: "",
+    service: "",
+    plan: "",
+    amount: "",
+    salesId: lead.salesId ? String(lead.salesId) : "",
+  });
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    getResidentialPriceList()
+      .then((rows) => alive && setServices(rows))
+      .catch((err) => {
+        if (!alive) return;
+        setServices([]);
+        setLoadError(err.message || "Could not load the residential price list.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const list = useMemo(() => services || [], [services]);
+  const houseTypes = useMemo(() => [...new Set(list.flatMap((s) => s.prices.map((p) => p.house_type)))], [list]);
+  const service = list.find((s) => s.name === values.service);
+  const plans = useMemo(
+    () => [...new Set((service?.prices || []).filter((p) => !values.houseType || p.house_type === values.houseType).map((p) => p.plan_type))],
+    [service, values.houseType],
+  );
+  const listPrice = residentialPrice(list, values);
+
+  const set = (key) => (e) => {
+    let value = e.target.value;
+    if (key === "phone") value = value.replace(/\D/g, "").slice(-10);
+    if (key === "amount") value = value.replace(/\D/g, "").slice(0, 8);
+    setValues((v) => {
+      const next = { ...v, [key]: value };
+      if (key === "service" && !list.find((s) => s.name === value)?.prices.some((p) => p.plan_type === next.plan)) next.plan = "";
+      // A new house type / service / plan sets the amount to its list price (it can still be changed).
+      if (["houseType", "service", "plan"].includes(key)) next.amount = residentialPrice(list, next);
+      return next;
+    });
+    setErrors((er) => ({ ...er, [key]: "" }));
+  };
+
+  function validate() {
+    const found = {};
+    if (values.name.trim().length < 2) found.name = "Enter the customer's name.";
+    if (values.phone.length !== 10) found.phone = "Enter a 10-digit mobile number.";
+    if (values.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) found.email = "That email looks incomplete.";
+    if (!values.address.trim()) found.address = "Enter the address.";
+    if (!values.houseType) found.houseType = "Choose the house type.";
+    if (!values.service) found.service = "Choose the service.";
+    if (!values.plan) found.plan = "Choose the plan.";
+    if (!(Number(values.amount) > 0)) found.amount = "Enter the amount (more than 0).";
+    if (!values.salesId) found.salesId = "Choose the sales executive.";
+    setErrors(found);
+    return Object.keys(found).length === 0;
+  }
+
+  async function save(close) {
+    if (busy || !validate()) return;
+    setBusy(true);
+    try {
+      const res = await sendToResidential(lead.id, values);
+      toast(`Sent to the residential team - ${res?.owner?.name || "sales executive"}`);
+      close();
+    } catch (err) {
+      toast(err.message || "Could not send the lead.", true);
+      setBusy(false);
+    }
+  }
+
+  const cls = (key) => `lm-input${errors[key] ? " bad" : ""}`;
+  const sel = (key) => `lm-select${errors[key] ? " bad" : ""}`;
+
+  return (
+    <Modal
+      title="Send to Residential"
+      sub="A home customer - the residential team takes it from here"
+      onClose={onClose}
+      footer={(close) => (
+        <>
+          <Button variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+          <Button busy={busy} disabled={!services} icon={<FiHome />} onClick={() => save(close)}>
+            Send to Residential
+          </Button>
+        </>
+      )}
+    >
+      <LeadBar lead={lead} />
+      <Note tone="info">
+        This creates a residential lead for the sales executive you pick, and closes this lead as <b>Moved to Residential</b>. Changes to the name,
+        phone, email or address are saved on this lead too.
+      </Note>
+      {loadError && <Note tone="warn">{loadError}</Note>}
+
+      <h3 className="lm-form-title">Customer</h3>
+      <div className="lm-form">
+        <Field label="Customer Name" required error={errors.name}>
+          <input className={cls("name")} value={values.name} onChange={set("name")} maxLength={150} />
+        </Field>
+        <Field label="Phone Number" required error={errors.phone}>
+          <input className={cls("phone")} value={values.phone} onChange={set("phone")} inputMode="numeric" placeholder="10-digit mobile number" />
+        </Field>
+        <Field label="Email" error={errors.email}>
+          <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="Optional" />
+        </Field>
+        <Field label="Address" required error={errors.address}>
+          <input className={cls("address")} value={values.address} onChange={set("address")} maxLength={255} />
+        </Field>
+      </div>
+
+      <h3 className="lm-form-title">Property &amp; Service</h3>
+      <div className="lm-form">
+        <Field label="House Type" required error={errors.houseType}>
+          <select className={sel("houseType")} value={values.houseType} onChange={set("houseType")} disabled={!services}>
+            <option value="">{services ? "Select house type" : "Loading..."}</option>
+            {houseTypes.map((h) => (
+              <option key={h} value={h}>
+                {h}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Service" required error={errors.service}>
+          <select className={sel("service")} value={values.service} onChange={set("service")} disabled={!services}>
+            <option value="">{services ? "Select service" : "Loading..."}</option>
+            {list.map((s) => (
+              <option key={s.id} value={s.name}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Plan" required error={errors.plan}>
+          <select className={sel("plan")} value={values.plan} onChange={set("plan")} disabled={!values.service}>
+            <option value="">{values.service ? "Select plan" : "Select a service first"}</option>
+            {plans.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Amount (₹)" required error={errors.amount} hint={listPrice ? `List price ₹${Number(listPrice).toLocaleString("en-IN")}` : undefined}>
+          <input className={cls("amount")} value={values.amount} onChange={set("amount")} inputMode="numeric" placeholder="0" />
+        </Field>
+      </div>
+
+      <h3 className="lm-form-title">Sales Executive</h3>
+      <div className="lm-form">
+        <Field label="Who takes this lead" required wide error={errors.salesId}>
+          <select className={sel("salesId")} value={values.salesId} onChange={set("salesId")}>
+            <option value="">Select sales executive</option>
+            {team.map((p) => (
+              <option key={p.id} value={String(p.id)}>
+                {p.name} ({p.title})
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
 
 export function ScheduleMeetingModal({ lead, onClose }) {
   const viewer = useViewer();

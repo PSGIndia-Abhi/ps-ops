@@ -38,6 +38,8 @@ import { refreshReminders } from '../../reminders-engine/useReminders';
 import type { WorkTask } from '../../tasks/types';
 import { ClashNotice, confirmClash, loadAllReminderItems, useClashes } from './RemindersScreens';
 import * as api from '../api';
+import { listServiceMaster } from '../../api/crm';
+import { getHouseTypes, getPlans, getPrice, getServices, type ServiceMasterRow } from '../../crm/serviceMaster';
 import type { LeadStackParamList } from '../navigation';
 import type { CallOutcome, LocalFile, MeetingType, NamedOption, Person, PipelineLead, Qualification } from '../types';
 import { Card, errorMessage, FieldLabel, FieldRow, InfoLine, personTone, PickField, RadioRow, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
@@ -1064,6 +1066,136 @@ export function LeadMeetingNewScreen() {
       <PeopleSheet visible={sheet === 'person'} onClose={() => setSheet(null)} people={people} selectedId={personId} meId={myIdNum} title="Sales person" onPick={(p) => { setPersonId(p.id); setSheet(null); }} />
       <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} onPick={(d) => { setDate(d); setSheet(null); }} />
       <TimeSheet visible={sheet === 'time'} onClose={() => setSheet(null)} value={time} allowNone={false} onPick={(t) => { setTime(t); setSheet(null); }} />
+    </FormShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Send to Residential
+// ---------------------------------------------------------------------------
+
+/**
+ * A verified lead that is a home customer: the telecaller (or sales manager) fills in house type,
+ * service and plan from the call, corrects the contact if needed and picks the sales executive.
+ * It becomes a residential lead for them; this lead closes as "Moved to Residential".
+ */
+export function LeadSendResidentialScreen() {
+  const p = useRoute<RouteProp<LeadStackParamList, 'LeadSendResidential'>>().params;
+  const { theme, styles } = useCrmStyles(factory);
+  const { myIdNum } = useMe();
+  const { saving, error, setError, submit } = useSubmit();
+  const [rows, setRows] = useState<ServiceMasterRow[] | null>(null); // null while loading
+  const [people, setPeople] = useState<Person[]>([]);
+  const [name, setName] = useState(p.contact || p.name);
+  const [phone, setPhone] = useState(p.phone);
+  const [email, setEmail] = useState(p.email);
+  const [address, setAddress] = useState(p.address);
+  const [houseType, setHouseType] = useState<string | null>(null);
+  const [service, setService] = useState<string | null>(null);
+  const [plan, setPlan] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [personId, setPersonId] = useState<number | null>(p.salesId ? Number(p.salesId) : null);
+  const [sheet, setSheet] = useState<'person' | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    listServiceMaster()
+      .then((list) => alive && setRows(list))
+      .catch((err) => {
+        if (!alive) return;
+        setRows([]);
+        setError(errorMessage(err, 'Could not load the residential price list.'));
+      });
+    api
+      .salesEmployees()
+      .then((list) => alive && setPeople(list))
+      .catch((err) => alive && setError(errorMessage(err, 'Could not load the sales team.')));
+    return () => {
+      alive = false;
+    };
+  }, [setError]);
+
+  const list = rows ?? [];
+  const plans = getPlans(list, service).filter((pl) => !houseType || list.some((r) => r.service === service && r.houseType === houseType && r.plan === pl));
+  const listPrice = getPrice(list, service, houseType, plan);
+  // A new house type / service / plan sets the amount to its list price (it can still be changed).
+  const choose = (next: { houseType?: string | null; service?: string | null; plan?: string | null }) => {
+    const h = next.houseType !== undefined ? next.houseType : houseType;
+    const s = next.service !== undefined ? next.service : service;
+    let pl = next.plan !== undefined ? next.plan : plan;
+    if (next.service !== undefined && pl && !getPlans(list, s).includes(pl)) pl = null;
+    setHouseType(h);
+    setService(s);
+    setPlan(pl);
+    const price = getPrice(list, s, h, pl);
+    setAmount(price === null ? '' : String(Math.round(price)));
+  };
+  const person = people.find((x) => x.id === personId);
+
+  const onSave = () => {
+    const digits = phone.replace(/\D/g, '');
+    if (name.trim().length < 2) return setError("Enter the customer's name.");
+    if (digits.length !== 10) return setError('Enter a 10-digit mobile number.');
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setError('That email looks incomplete.');
+    if (!address.trim()) return setError('Enter the address.');
+    if (!houseType || !service || !plan) return setError('Choose the house type, service and plan.');
+    if (!(Number(amount) > 0)) return setError('Enter the amount (more than 0).');
+    if (!personId) return setError('Choose the sales executive who takes this lead.');
+    submit(() =>
+      api
+        .sendToResidential(p.leadId, { name: name.trim(), phone: digits, email: email.trim(), address: address.trim(), houseType, service, plan, amount: Number(amount), salesUserId: personId })
+        .then(() => undefined),
+    );
+  };
+
+  return (
+    <FormShell title="Send to Residential" subtitle={p.name} error={error} submitLabel="Send to Residential" onSubmit={onSave} saving={saving}>
+      <Text style={styles.help}>
+        This creates a residential lead for the sales executive you pick and closes this lead as Moved to Residential. Changes to the name, phone,
+        email or address are saved on this lead too.
+      </Text>
+      <FieldLabel>Customer</FieldLabel>
+      <CrmTextField label="Customer name" value={name} onChangeText={setName} maxLength={150} />
+      <CrmTextField label="Phone number" value={phone} onChangeText={(v) => setPhone(v.replace(/\D/g, '').slice(-10))} keyboardType="phone-pad" maxLength={10} />
+      <CrmTextField label="Email (optional)" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" maxLength={150} />
+      <CrmTextField label="Address" value={address} onChangeText={setAddress} maxLength={255} multiline />
+
+      <FieldLabel>Property & service</FieldLabel>
+      <SelectField
+        label="House type"
+        placeholder={rows ? 'Choose house type' : 'Loading…'}
+        options={getHouseTypes(list).map((h) => ({ value: h, label: h }))}
+        value={houseType}
+        onChange={(v) => choose({ houseType: v })}
+        disabled={!rows}
+      />
+      <SelectField
+        label="Service"
+        placeholder={rows ? 'Choose service' : 'Loading…'}
+        options={getServices(list).map((s) => ({ value: s, label: s }))}
+        value={service}
+        onChange={(v) => choose({ service: v })}
+        disabled={!rows}
+      />
+      <SelectField
+        label="Plan"
+        placeholder={service ? 'Choose plan' : 'Choose a service first'}
+        options={plans.map((pl) => ({ value: pl, label: pl }))}
+        value={plan}
+        onChange={(v) => choose({ plan: v })}
+        disabled={!service}
+      />
+      <CrmTextField
+        label="Amount (₹)"
+        value={amount}
+        onChangeText={(v) => setAmount(v.replace(/\D/g, '').slice(0, 8))}
+        keyboardType="number-pad"
+        hint={listPrice !== null ? `List price ${formatINR(listPrice)}` : undefined}
+      />
+
+      <FieldLabel>Sales executive</FieldLabel>
+      <PickField label="Who takes this lead" value={person?.name ?? null} placeholder="Choose a sales executive" icon={<PersonIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('person')} />
+      <PeopleSheet visible={sheet === 'person'} onClose={() => setSheet(null)} people={people} selectedId={personId} meId={myIdNum} title="Sales executive" onPick={(x) => { setPersonId(x.id); setSheet(null); }} />
     </FormShell>
   );
 }

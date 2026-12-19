@@ -110,6 +110,17 @@ function toLead(row, closingNote) {
     competitorEnd: row.competitor_contract_end ? String(row.competitor_contract_end).slice(0, 10) : "",
     competitorNotes: row.competitor_notes || "",
     industry: row.industry_type || "",
+    propertyType: row.property_type || null, // "COMMERCIAL" | "RESIDENTIAL", as a lead provider marked it
+    // Existing-customer check on a provider's lead: null | "PENDING" | "EXISTING" | "NEW", the company
+    // its phone matched, and who confirmed it.
+    existingCheck: row.existing_customer_check || null,
+    existingCompany: row.existing_company_name || "",
+    existingCheckedBy: row.existing_checked_by_name || "",
+    existingCheckedAt: wall(row.existing_checked_at),
+    // Sent to the residential team: the residential lead it became and its Sales Executive.
+    residentialLeadId: row.residential_lead_id || null,
+    residentialOwner: row.residential_owner_name || "",
+    residentialOwnerId: row.residential_owner_id || null,
     services: Array.isArray(row.services_requested) ? row.services_requested : [], // Quotation Master service ids
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
@@ -242,6 +253,8 @@ function toActivity(row) {
       return { ...base, type: "WON", text: `${note || "Conversion updated"}${who}` };
     case "AGREEMENT_SIGNED":
       return { ...base, type: "AGREEMENT", text: `Signed agreement ${note.split(":")[0]} uploaded${who}` };
+    case "EXISTING_CUSTOMER_CHECK":
+      return { ...base, type: "STATUS", text: `${note || "Existing-customer check updated"}${who}` };
     default:
       return { ...base, type: "STATUS", text: String(row.action || "Updated").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()), note };
   }
@@ -319,11 +332,14 @@ const PROVIDER_STAGE = { under_review: "NEW", qualified: "QUALIFIED", rejected: 
 const toMilestones = (m = {}) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, wall(v)]));
 
 async function loadProvider() {
-  const [meRow, rows, sources] = await Promise.all([
+  const [meRow, rows, sources, industryTypes] = await Promise.all([
     request("/api/auth/me"),
     request("/api/crm/provider/leads"),
     request("/api/crm/provider/lead-sources").catch(() => []),
+    // The Industry Type picker on the provider's form; falls back to its own list if unreadable.
+    request("/api/crm/industry-types").catch(() => []),
   ]);
+  setIndustryTypes(industryTypes);
   const myId = String(meRow.id);
 
   // Only what staff chose to publish to this provider - never internal notes.
@@ -364,6 +380,12 @@ async function loadProvider() {
       source: row.lead_source || PROVIDER_SOURCE,
       quote,
       requirement: row.requirement || "",
+      industry: row.industry_type || "",
+      propertyType: row.property_type || null,
+      existingCheck: row.existing_customer_check || null, // never the matched company
+      // The provider API does not send services; empty so the lead screens can read them safely.
+      services: [],
+      serviceNames: [],
       stage: PROVIDER_PROGRESS[row.progress] || PROVIDER_STAGE[row.status] || "NEW",
       milestones: { submitted: createdAt, ...toMilestones(row.milestones) },
       providerId: myId,
@@ -454,6 +476,44 @@ export async function setLeadTemperature(leadId, temperature) {
   await request(`/api/crm/leads/${leadId}/temperature`, { method: "POST", body: { temperature } });
   await loadWorkspace();
 }
+
+/** POST /leads/{id}/existing-customer - "EXISTING" | "NEW", confirmed by a telecaller or a manager; the lists reload. */
+export async function setExistingCustomer(leadId, result) {
+  await request(`/api/crm/leads/${leadId}/existing-customer`, { method: "POST", body: { result } });
+  await loadWorkspace();
+}
+
+/** GET /services - the residential price list: [{ id, name, prices: [{ house_type, plan_type, price }] }]. */
+export const getResidentialPriceList = () => request("/api/crm/services").then((list) => (Array.isArray(list) ? list : []));
+
+/**
+ * POST /leads/{id}/send-to-residential - a verified lead becomes a residential lead for the chosen
+ * Sales Executive; the original is closed as "Moved to Residential". The lists reload.
+ */
+export async function sendToResidential(leadId, v) {
+  const res = await request(`/api/crm/leads/${leadId}/send-to-residential`, {
+    method: "POST",
+    body: {
+      customer_name: v.name.trim(),
+      phone: v.phone,
+      email: v.email.trim(),
+      location: v.address.trim(),
+      house_type: v.houseType,
+      service_name: v.service,
+      plan_type: v.plan,
+      amount: Number(v.amount),
+      sales_user_id: v.salesId,
+    },
+  });
+  await loadWorkspace();
+  return res;
+}
+
+/** Who may send a verified lead to the residential team (the server checks the same). */
+export const canSendToResidential = (persona) => persona === "telecaller" || persona === "sales_manager";
+
+/** Who may confirm the existing-customer check (the server checks the same). */
+export const canCheckExistingCustomer = (persona) => persona === "telecaller" || persona === "sales_manager";
 
 /** A Hot lead that has no quotation yet: the salesperson should send one. */
 export const needsQuotation = (lead) => lead?.temperature === "HOT" && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
@@ -642,6 +702,7 @@ export async function submitLead(input, actor) {
       companyName: input.company.trim(),
       contactPerson: input.contact.trim(),
       phoneNumber: input.phone,
+      alternatePhone: input.altPhone || "",
       email: input.email?.trim() || "",
       address: input.address.trim(),
       pincode: input.pincode || "",
@@ -649,18 +710,31 @@ export async function submitLead(input, actor) {
       leadSourceId: state.leadSources.find((s) => s.name === input.source)?.id,
       approxQuoteAmount: 0, // the approximate quote is no longer asked for
       requirement: input.requirement.trim(),
+      propertyType: input.propertyType || undefined,
+      industryType: input.industry || undefined,
+      confirmDuplicate: !!input.confirmDuplicate || undefined,
+      confirmExistingCustomer: !!input.confirmExistingCustomer || undefined,
     };
-    try {
-      created = await request("/api/crm/provider/leads", { method: "POST", body });
-    } catch (err) {
-      // The server found an open lead with this phone number and wants a deliberate yes.
-      if (err.status !== 409 || !err.data?.possible_duplicate) throw err;
-      const existing = err.data.existing_lead;
-      const ok = window.confirm(
-        `${existing?.company_name || "A lead"} (${existing?.lead_number || "existing lead"}) already uses this phone number.\n\nSubmit this as a separate enquiry anyway?`,
-      );
-      if (!ok) throw new Error("Not submitted - a lead with this phone number already exists.");
-      created = await request("/api/crm/provider/leads", { method: "POST", body: { ...body, confirmDuplicate: true } });
+    for (;;) {
+      try {
+        created = await request("/api/crm/provider/leads", { method: "POST", body });
+        break;
+      } catch (err) {
+        if (err.status !== 409) throw err;
+        // The phone matches one of our customers: the form asks the provider, then sends again with
+        // confirmExistingCustomer (and confirmDuplicate, if that was already said yes to).
+        if (err.data?.possible_existing_customer) {
+          throw Object.assign(new Error(err.message), { existingCustomer: true, confirmDuplicate: !!body.confirmDuplicate });
+        }
+        // The server found an open lead with this phone number and wants a deliberate yes.
+        if (!err.data?.possible_duplicate) throw err;
+        const existing = err.data.existing_lead;
+        const ok = window.confirm(
+          `${existing?.company_name || "A lead"} (${existing?.lead_number || "existing lead"}) already uses this phone number.\n\nSubmit this as a separate enquiry anyway?`,
+        );
+        if (!ok) throw new Error("Not submitted - a lead with this phone number already exists.");
+        body.confirmDuplicate = true;
+      }
     }
   } else {
     created = await request("/api/crm/leads", {

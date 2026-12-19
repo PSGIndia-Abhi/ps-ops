@@ -132,6 +132,11 @@ function toLead(row) {
     assigned_sales_employee_id: row.assigned_sales_employee_id === null || row.assigned_sales_employee_id === undefined ? null : String(row.assigned_sales_employee_id),
     loss_reason_id: row.loss_reason_id || null,
     row_version: row.row_version === undefined ? null : Number(row.row_version),
+    // Commercial leads: Commercial / Residential as marked (house_type is '' otherwise - migration-free),
+    // the existing-customer check (20261217) and the residential lead it was sent on as (20261217b).
+    property_type: row.lead_type === "commercial" && ["COMMERCIAL", "RESIDENTIAL"].includes(row.house_type) ? row.house_type : null,
+    existing_customer_check: ["PENDING", "EXISTING", "NEW"].includes(row.existing_customer_check) ? row.existing_customer_check : null,
+    residential_lead_id: row.residential_lead_id || null,
   };
 }
 

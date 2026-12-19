@@ -35,7 +35,7 @@ function sortRows(rows, sortOrder, sortKey) {
   return sorted;
 }
 
-const emptyCompanyForm = { name: "", display_name: "", group_id: "", code: "", gst_number: "", type: "" };
+const emptyCompanyForm = { name: "", display_name: "", group_id: "", code: "", gst_number: "", phone: "", type: "" };
 const emptySiteForm = { company_id: "", name: "", address: "", city: "", state: "" };
 
 export default function AdminGroupManagement() {
@@ -233,6 +233,7 @@ export default function AdminGroupManagement() {
       group_id: company.group_id || "",
       code: company.code || "",
       gst_number: company.gst_number || "",
+      phone: company.phone || "",
       type: company.type || "",
     });
     setCompanyFormError(null);
@@ -254,6 +255,12 @@ export default function AdminGroupManagement() {
       setCompanyFormError("Company name is required.");
       return;
     }
+    // The customer's phone: lets the lead app spot a lead provider's lead for an existing customer.
+    const phone = companyForm.phone.replace(/\D/g, "");
+    if (phone && phone.length !== 10) {
+      setCompanyFormError("Phone number must be 10 digits.");
+      return;
+    }
 
     try {
       setCompanySaving(true);
@@ -265,6 +272,7 @@ export default function AdminGroupManagement() {
           group_id: companyForm.group_id || null,
           code: companyForm.code.trim() || null,
           gst_number: companyForm.gst_number.trim() || null,
+          phone: phone || null,
           type: companyForm.type || null,
         }),
       });
@@ -837,6 +845,16 @@ export default function AdminGroupManagement() {
                 value={companyForm.gst_number}
                 onChange={(e) => updateCompanyField("gst_number", e.target.value)}
                 placeholder="Optional"
+              />
+            </label>
+
+            <label className="group-mgmt-field">
+              <span>Phone Number</span>
+              <input
+                value={companyForm.phone}
+                onChange={(e) => updateCompanyField("phone", e.target.value.replace(/[^\d]/g, "").slice(0, 10))}
+                inputMode="numeric"
+                placeholder="10-digit number (optional)"
               />
             </label>
 

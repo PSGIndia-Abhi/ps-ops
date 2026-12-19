@@ -625,6 +625,130 @@ router.post("/leads/:id/reject", auth, requirePermission("CRM_VIEW_LEAD"), async
 });
 
 // ---------------------------------------------------------------------------
+// POST /api/crm/leads/:id/send-to-residential
+//   { customer_name, phone, email, location, house_type, service_name, plan_type, amount, sales_user_id }
+// A verified (QUALIFIED) lead in the commercial pipeline that the telecaller finds is a home
+// customer goes to the residential team: a residential lead (lead_type 'consumer', owned by the
+// chosen Sales Executive - created_by_user_id, as residential leads are) is made from it, and the
+// original is closed as CANCELLED with the "Moved to Residential" reason and linked to it
+// (residential_lead_id, migration 20261217b). Contact edits made on the form are saved to the
+// original too. House type / service / plan must be in the residential price list; the list price
+// comes from there, the amount charged is the form's. Telecaller, heads of sales or admin.
+// ---------------------------------------------------------------------------
+router.post("/leads/:id/send-to-residential", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    if (!(req.user.role === "admin" || req.user.role === "telecaller" || isLeadHead(req))) {
+      throw new HttpError(403, "Only a telecaller or a sales manager can send a lead to the residential team");
+    }
+    if (lead.residential_lead_id) throw new HttpError(400, "This lead was already sent to the residential team");
+    if (lead.pipeline_stage !== "QUALIFIED") throw new HttpError(400, "Only a verified lead can be sent to the residential team");
+
+    const body = req.body || {};
+    const customerName = optionalText(body.customer_name, 150);
+    if (!customerName || customerName.length < 2) throw new HttpError(400, "Customer name is required");
+    const phone = typeof body.phone === "string" ? body.phone.replace(/\D/g, "") : "";
+    if (phone.length !== 10) throw new HttpError(400, "A valid 10-digit phone number is required");
+    const email = optionalText(body.email, 150);
+    if (email === false || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new HttpError(400, "Enter a valid email address");
+    const location = optionalText(body.location, 255);
+    if (!location) throw new HttpError(400, "Address is required");
+    const houseType = optionalText(body.house_type, 50);
+    const serviceName = optionalText(body.service_name, 100);
+    const planType = optionalText(body.plan_type, 50);
+    if (!houseType || !serviceName || !planType) throw new HttpError(400, "House type, service and plan are required");
+    const amount = body.amount === "" || body.amount === null || body.amount === undefined ? NaN : Number(body.amount);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 99999999) throw new HttpError(400, "A valid amount is required");
+
+    const [[price]] = await pool.query(
+      `SELECT p.price FROM crm_service_prices p JOIN crm_services s ON s.id = p.service_id
+        WHERE s.name = ? AND p.house_type = ? AND p.plan_type = ? AND s.is_active = 1 AND p.is_active = 1 LIMIT 1`,
+      [serviceName, houseType, planType]
+    );
+    if (!price) throw new HttpError(400, "That service, house type and plan combination is not in the price list");
+    const owner = await findLeadAssignee(pool, body.sales_user_id);
+    if (!owner) throw new HttpError(400, "Choose the sales executive who gets this lead");
+    const [[reason]] = await pool.query("SELECT id FROM crm_lead_loss_reasons WHERE name = 'Moved to Residential' LIMIT 1");
+    if (!reason) throw new HttpError(500, "The 'Moved to Residential' reason is missing - run migration 20261217b");
+
+    const [[me]] = await pool.query("SELECT name FROM users WHERE id = ?", [req.user.id]);
+    const myName = me?.name || "the telecaller";
+    const residentialId = uuid();
+    const notes = [
+      lead.notes ? String(lead.notes).trim() : "",
+      `From commercial lead ${lead.lead_number || ""}${lead.company_name ? ` (${lead.company_name})` : ""}, sent to residential by ${myName}.`,
+    ].filter(Boolean).join("\n\n").slice(0, 2000);
+
+    await inTransaction(async (conn) => {
+      await conn.query(
+        `INSERT INTO crm_leads
+          (id, lead_type, customer_name, phone, customer_email, house_type, service_name, plan_type,
+           standard_amount, amount, location, lead_source, notes, payment_method, payment_status,
+           lead_status, provider_id, created_by_user_id)
+         VALUES (?, 'consumer', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'other', ?, 'cash', 'pending', 'new', ?, ?)`,
+        [residentialId, customerName, phone, email || null, houseType, serviceName, planType, price.price, amount, location, notes, lead.provider_id || null, owner.id]
+      );
+      // The original: the contact as corrected on the form, marked Residential, closed and linked.
+      const [upd] = await conn.query(
+        `UPDATE crm_leads
+            SET customer_name = ?, phone = ?, customer_email = ?, location = ?, house_type = 'RESIDENTIAL',
+                pipeline_stage = 'CANCELLED', loss_reason_id = ?, residential_lead_id = ?, row_version = row_version + 1
+          WHERE id = ? AND row_version = ?`,
+        [customerName, phone, email || null, location, reason.id, residentialId, lead.id, lead.row_version]
+      );
+      if (!upd.affectedRows) throw new HttpError(409, "This lead was just changed by someone else. Reload and try again.");
+      await logLeadHistory(conn, lead.id, "MOVED_TO_RESIDENTIAL", { note: `Sent to the residential team - ${owner.name}`, changedBy: req.user.id });
+    });
+
+    if (String(owner.id) !== String(req.user.id)) {
+      notifyUsers([owner.id], {
+        type: "LEAD_ASSIGNED",
+        title: `New residential lead: ${customerName}`,
+        message: `${myName} sent you a residential lead (${serviceName}, ${houseType}).`,
+        entityType: "lead",
+        entityId: residentialId,
+      }).catch(() => {});
+    }
+    res.status(201).json({ residential_lead_id: residentialId, owner: { id: String(owner.id), name: owner.name } });
+  } catch (err) {
+    sendError(res, err, "Failed to send the lead to the residential team");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/crm/leads/:id/existing-customer { result: "EXISTING" | "NEW" }
+// A lead provider's lead whose phone matched a company's phone (companies.phone) waits as
+// existing_customer_check = 'PENDING'. A telecaller, the heads of sales or admin confirm whether it
+// really is an existing customer; the provider then sees the result on their lead. It can be
+// changed again later. Does not move the lead's stage or bump row_version. Logged to the timeline.
+// ---------------------------------------------------------------------------
+router.post("/leads/:id/existing-customer", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    if (!(req.user.role === "admin" || req.user.role === "telecaller" || isLeadHead(req))) {
+      throw new HttpError(403, "Only a telecaller or a sales manager can confirm this");
+    }
+    if (!lead.existing_customer_check) throw new HttpError(400, "This lead has no existing-customer check");
+    const result = String(req.body?.result || "").toUpperCase();
+    if (!["EXISTING", "NEW"].includes(result)) throw new HttpError(400, "result must be EXISTING or NEW");
+
+    await inTransaction(async (conn) => {
+      await conn.query(
+        "UPDATE crm_leads SET existing_customer_check = ?, existing_checked_by = ?, existing_checked_at = ? WHERE id = ?",
+        [result, req.user.id, istNowSql(), lead.id]
+      );
+      await logLeadHistory(conn, lead.id, "EXISTING_CUSTOMER_CHECK", {
+        note: result === "EXISTING" ? "Confirmed: existing customer" : "Confirmed: new customer",
+        changedBy: req.user.id,
+      });
+    });
+    res.json({ existing_customer_check: result });
+  } catch (err) {
+    sendError(res, err, "Failed to save the existing-customer check");
+  }
+});
+
+// ---------------------------------------------------------------------------
 // POST /api/crm/leads/:id/temperature { temperature: "HOT" | "WARM" | "COLD" | null }
 //   -> { lead_temperature, temperature_picked, temperature_changes_on, temperature_set_by,
 //        temperature_set_by_name, temperature_set_at }

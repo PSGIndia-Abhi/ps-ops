@@ -37,6 +37,22 @@ export function Badge({ tone = "neutral", children, plain = false }) {
   return <span className={`lm-badge tone-${tone}${plain ? " plain" : ""}`}>{children}</span>;
 }
 
+/**
+ * The existing-customer check on a lead provider's lead (its phone matched a customer's):
+ * PENDING while a telecaller checks, then EXISTING or NEW. Nothing when no check was needed.
+ * `short` is the list version.
+ */
+const EXISTING_CHECK = {
+  PENDING: { tone: "warn", label: "Checking - possible existing customer", short: "Checking" },
+  EXISTING: { tone: "danger", label: "Existing customer", short: "Existing customer" },
+  NEW: { tone: "success", label: "New customer - confirmed", short: "New customer" },
+};
+export function ExistingCheckChip({ value, short = false }) {
+  const c = EXISTING_CHECK[value];
+  if (!c) return null;
+  return <Badge tone={c.tone}>{short ? c.short : c.label}</Badge>;
+}
+
 /** How a stage reads to the lead provider who sent the lead: where it is, in their words. */
 const PROVIDER_LABEL = {
   NEW: "Submitted",

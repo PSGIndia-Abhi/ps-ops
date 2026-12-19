@@ -62,7 +62,16 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
               l.provider_id, l.created_by_user_id, l.assigned_telecaller_id, l.assigned_sales_employee_id,
               l.created_at, l.updated_at, lr.name AS loss_reason,
               l.competitor_name, l.competitor_amount, DATE_FORMAT(l.competitor_contract_end, '%Y-%m-%d') AS competitor_contract_end,
-              l.competitor_notes, l.industry_type, l.services_requested,
+              l.competitor_notes, l.industry_type, l.services_requested, l.house_type,
+              -- Existing-customer check (migration 20261217): the matched company and who confirmed it.
+              l.existing_customer_check, l.existing_company_id,
+              (SELECT co.name FROM companies co WHERE co.id = l.existing_company_id) AS existing_company_name,
+              (SELECT u.name FROM users u WHERE u.id = l.existing_checked_by) AS existing_checked_by_name,
+              DATE_FORMAT(l.existing_checked_at, '%Y-%m-%d %H:%i:%s') AS existing_checked_at,
+              -- Sent to the residential team (migration 20261217b): the residential lead and its owner.
+              l.residential_lead_id,
+              (SELECT u.name FROM crm_leads rl JOIN users u ON u.id = rl.created_by_user_id WHERE rl.id = l.residential_lead_id) AS residential_owner_name,
+              (SELECT rl.created_by_user_id FROM crm_leads rl WHERE rl.id = l.residential_lead_id) AS residential_owner_id,
               -- One-time or AMC: chosen at conversion; for leads converted earlier (or not yet), the
               -- latest quotation that still stands (where it used to be chosen)
               COALESCE((SELECT c.contract_type FROM crm_lead_conversions c WHERE c.lead_id = l.id),
@@ -152,6 +161,16 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       competitor_contract_end: l.competitor_contract_end || null,
       competitor_notes: l.competitor_notes || "",
       industry_type: l.industry_type || null,
+      // Commercial / Residential, as a lead provider marked it (house_type is '' on other commercial leads).
+      property_type: ["COMMERCIAL", "RESIDENTIAL"].includes(l.house_type) ? l.house_type : null,
+      existing_customer_check: ["PENDING", "EXISTING", "NEW"].includes(l.existing_customer_check) ? l.existing_customer_check : null,
+      existing_company_id: l.existing_company_id || null,
+      existing_company_name: l.existing_company_name || null,
+      existing_checked_by_name: l.existing_checked_by_name || null,
+      existing_checked_at: l.existing_checked_at || null,
+      residential_lead_id: l.residential_lead_id || null,
+      residential_owner_name: l.residential_owner_name || null,
+      residential_owner_id: l.residential_owner_id === null || l.residential_owner_id === undefined ? null : String(l.residential_owner_id),
       services_requested: l.services_requested ? String(l.services_requested).split(",").filter(Boolean) : [],
       services_requested_names: l.services_requested ? quoteServiceNames(String(l.services_requested).split(",")) : [],
       contract_type: l.contract_type || null,

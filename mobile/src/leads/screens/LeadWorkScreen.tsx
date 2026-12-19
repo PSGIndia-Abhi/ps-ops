@@ -16,6 +16,7 @@ import {
   CloseIcon,
   DocumentIcon,
   EmailIcon,
+  HomeIcon,
   PersonIcon,
   PhoneIcon,
   PinIcon,
@@ -302,6 +303,7 @@ const ACTION_META: Record<LeadAction, { title: string; hint: string; tone: Tone;
   lost: { title: 'Mark as Lost', hint: 'Close with a reason', tone: 'danger', icon: (c) => <CloseIcon size={20} color={c} /> },
   reject: { title: 'Reject Lead', hint: 'Not genuine - a reason is required', tone: 'danger', icon: (c) => <CloseIcon size={20} color={c} /> },
   feedback: { title: 'Feedback to Provider', hint: 'Visible to the lead provider', tone: 'neutral', icon: (c) => <SendIcon size={20} color={c} /> },
+  residential: { title: 'Send to Residential', hint: 'A home customer - hand it to a sales executive', tone: 'accent', icon: (c) => <HomeIcon size={20} color={c} /> },
 };
 
 /** Each step tile's own light colour: background, border and icon. */
@@ -315,6 +317,7 @@ const TILE_TINT: Partial<Record<LeadAction, { bg: string; line: string; fg: stri
   genuine: { bg: '#ECFDF5', line: '#C9F0DE', fg: '#059669' },
   needInfo: { bg: '#FFF7E6', line: '#FCE3B0', fg: '#D97706' },
   feedback: { bg: '#EEF0FF', line: '#D9DCFD', fg: '#4F46E5' },
+  residential: { bg: '#F4EFFF', line: '#E2D6FD', fg: '#7C3AED' },
 };
 const DEFAULT_TINT = { bg: '#EEF4FF', line: '#D6E4FF', fg: '#2563EB' };
 
@@ -358,6 +361,8 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   CONVERTED: { title: 'Converted to customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_CREATED: { title: 'Agreement created', tone: 'accent', icon: (c) => <DocumentIcon size={15} color={c} /> },
   CONTRACT_TYPE_SET: { title: 'One-time / AMC set', tone: 'success', icon: (c) => <TagIcon size={15} color={c} /> },
+  MOVED_TO_RESIDENTIAL: { title: 'Sent to the residential team', tone: 'accent', icon: (c) => <HomeIcon size={15} color={c} /> },
+  EXISTING_CUSTOMER_CHECK: { title: 'Existing-customer check', tone: 'warning', icon: (c) => <UsersIcon size={15} color={c} /> },
   CONVERSION_DATE_CHANGED: { title: 'Conversion date changed', tone: 'success', icon: (c) => <CalendarIcon size={15} color={c} /> },
   CONVERSION_CREDIT_CHANGED: { title: 'Conversion counted for someone else', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_SIGNED: { title: 'Signed agreement uploaded', tone: 'success', icon: (c) => <UploadIcon size={15} color={c} /> },
@@ -521,6 +526,16 @@ export function LeadWorkScreen() {
         return navigation.navigate('LeadClose', { leadId: l.id, name, mode: 'reject' });
       case 'feedback':
         return navigation.navigate('LeadFeedback', { leadId: l.id, name });
+      case 'residential':
+        return navigation.navigate('LeadSendResidential', {
+          leadId: l.id,
+          name,
+          contact: l.contactPerson,
+          phone: l.phone,
+          email: l.email,
+          address: l.address,
+          salesId: l.salesEmployeeId,
+        });
     }
   };
 
@@ -644,7 +659,9 @@ export function LeadWorkScreen() {
   const closed = isTerminal(lead.stage);
   // A customer already: no "next step" block on the page.
   const isCustomer = isConvertedStage(lead.stage);
-  const stageTone = toneColors(theme, STAGE_META[lead.stage]?.tone ?? 'neutral');
+  // Sent to the residential team: closed as Cancelled on the server, shown as what it is.
+  const moved = !!lead.residentialLeadId;
+  const stageTone = toneColors(theme, moved ? 'accent' : STAGE_META[lead.stage]?.tone ?? 'neutral');
 
   // Who has it (sales managers).
   const holderId = lead.salesEmployeeId || lead.telecallerId;
@@ -696,7 +713,7 @@ export function LeadWorkScreen() {
           <View style={styles.journeyTop}>
             <View style={styles.statusRow}>
               <View style={[styles.statusDot, { backgroundColor: stageTone.fg }]} />
-              <Text style={[styles.statusText, { color: stageTone.fg }]}>{STAGE_META[lead.stage]?.label ?? lead.stage}</Text>
+              <Text style={[styles.statusText, { color: stageTone.fg }]}>{moved ? 'Moved to Residential' : STAGE_META[lead.stage]?.label ?? lead.stage}</Text>
             </View>
           </View>
           <View style={styles.bar}>
@@ -742,6 +759,25 @@ export function LeadWorkScreen() {
             </View>
           )}
         </View>
+
+        {/* Sent to the residential team, or the provider's Commercial / Residential pick as a hint. */}
+        {(moved || (!closed && !!lead.propertyType && ['NEW', 'TO_CALL', 'NEED_MORE_INFO', 'QUALIFIED'].includes(lead.stage))) && (
+          <View style={styles.card}>
+            <View style={styles.row}>
+              <View style={styles.rowIcon}>
+                <HomeIcon size={19} color={theme.primary} />
+              </View>
+              <View style={styles.flex1}>
+                <Text style={styles.rowTitle}>
+                  {moved ? 'Moved to Residential' : `Provider marked: ${lead.propertyType === 'RESIDENTIAL' ? 'Residential' : 'Commercial'}`}
+                </Text>
+                <Text style={styles.rowHint} numberOfLines={2}>
+                  {moved ? 'Now a residential lead with the sales executive - worked in the Residential app.' : 'Only a hint - confirm on the call. A home customer goes to Send to Residential.'}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
 
         {/* The customer's papers: conversion, agreements, quotations - one card */}
         {(showConversion || (!!page?.agreements && lead.stage === 'CONVERTED') || (page?.quotations.length ?? 0) > 0) && (

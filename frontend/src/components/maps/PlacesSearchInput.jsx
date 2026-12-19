@@ -14,7 +14,10 @@ import { useMapsLibrary } from "@vis.gl/react-google-maps";
 //   trigger a request - only real typing does,
 // - one session token covers every keystroke of a search plus the final
 //   details lookup, so Google bills the search as a single session,
-// - the details lookup asks only for the fields the app stores.
+// - the details lookup asks only for the fields the app stores,
+// - an area picked without a pincode (Google gives none for a locality or a
+//   sublocality - it can span several) gets one geocoding lookup at its point,
+//   and only then (Geocoding is within Google's monthly free requests).
 
 const MIN_CHARS = 3;
 const DEBOUNCE_MS = 350;
@@ -40,6 +43,24 @@ function toResult(place, prediction) {
   };
 }
 
+const POSTCODE_TIMEOUT_MS = 4000;
+
+/** The pincode at a point, from one reverse-geocoding lookup - "" when there is none or it fails. */
+function postalCodeAt(geocoding, lat, lng) {
+  const lookup = new geocoding.Geocoder()
+    .geocode({ location: { lat, lng } })
+    .then(({ results }) => {
+      for (const r of results || []) {
+        const pin = (r.address_components || []).find((c) => c.types.includes("postal_code"))?.long_name;
+        if (pin) return pin;
+      }
+      return "";
+    })
+    .catch(() => "");
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(""), POSTCODE_TIMEOUT_MS));
+  return Promise.race([lookup, timeout]);
+}
+
 export default function PlacesSearchInput({
   value,
   onInput,
@@ -47,6 +68,7 @@ export default function PlacesSearchInput({
   inputProps,
 }) {
   const places = useMapsLibrary("places");
+  const geocoding = useMapsLibrary("geocoding");
 
   const [text, setText] = useState(value || "");
   const [prevValue, setPrevValue] = useState(value);
@@ -148,6 +170,10 @@ export default function PlacesSearchInput({
       const place = prediction.toPlace();
       await place.fetchFields({ fields: DETAIL_FIELDS });
       const result = toResult(place, prediction);
+      // An area (e.g. "JP Nagar 7th Phase, Bengaluru") has no pincode of its own: take the one at its point.
+      if (!result.postalCode && geocoding && result.latitude !== null && result.longitude !== null) {
+        result.postalCode = await postalCodeAt(geocoding, result.latitude, result.longitude);
+      }
       setText(result.address);
       onSelect?.(result);
     } catch (err) {

@@ -5,8 +5,14 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, logLeadHistory, hasPerm, nextLeadNumber, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
-  readPincode, saveLeadPincode,
+  readPincode, saveLeadPincode, isAllowedIndustryType,
 } = require("../utils/crmLeadManagement");
+
+// What a provider says the lead is: a business or a home. Saved in crm_leads.house_type, which
+// commercial leads otherwise leave empty (it is the old residential CRM's flat size there).
+const PROPERTY_TYPES = ["COMMERCIAL", "RESIDENTIAL"];
+const EXISTING_CHECKS = ["PENDING", "EXISTING", "NEW"];
+const propertyTypeOf = (row) => (PROPERTY_TYPES.includes(row.house_type) ? row.house_type : null);
 const { notifyLead } = require("../utils/crmLeadNotifications");
 
 class HttpError extends Error {
@@ -109,6 +115,10 @@ function toProviderLead(row, milestones = {}) {
     address: row.location,
     pincode: row.pincode || null,
     lead_source: row.lead_source,
+    property_type: propertyTypeOf(row),
+    // Existing-customer check: null (none needed), PENDING, EXISTING or NEW. Never the company.
+    existing_customer_check: EXISTING_CHECKS.includes(row.existing_customer_check) ? row.existing_customer_check : null,
+    industry_type: row.industry_type || null,
     approx_quote_amount: row.amount === null ? null : Number(row.amount),
     requirement: row.notes,
     status: providerBucket(row.pipeline_stage),
@@ -153,6 +163,9 @@ router.post("/provider/leads", auth, requireProvider, async (req, res) => {
     if (!contactPerson) throw new HttpError(400, "contactPerson is required");
     const phone = typeof body.phoneNumber === "string" ? body.phoneNumber.replace(/\D/g, "") : "";
     if (phone.length !== 10) throw new HttpError(400, "A valid 10-digit phoneNumber is required");
+    // Optional second number (crm_leads.alternate_phone), 10 digits when given.
+    const altPhone = typeof body.alternatePhone === "string" ? body.alternatePhone.replace(/\D/g, "") : "";
+    if (altPhone && altPhone.length !== 10) throw new HttpError(400, "Alternate phone must be 10 digits");
     const email = optionalText(body.email, 150);
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Enter a valid email address");
     const address = optionalText(body.address, 255);
@@ -178,6 +191,13 @@ router.post("/provider/leads", auth, requireProvider, async (req, res) => {
     }
     const pincode = readPincode(body.pincode); // optional here; the web form asks for it
     if (pincode === false) throw new HttpError(400, "Pincode must be 6 digits");
+    // Commercial or Residential: asked on the web form. Optional here so older clients
+    // (the Android app) that do not send it keep working; saved as '' as before.
+    const propertyType = body.propertyType ? String(body.propertyType).toUpperCase() : "";
+    if (propertyType && !PROPERTY_TYPES.includes(propertyType)) throw new HttpError(400, "propertyType must be COMMERCIAL or RESIDENTIAL");
+    // Optional, from the Industry Types master (only an active type).
+    const industryType = body.industryType ? String(body.industryType) : null;
+    if (!(await isAllowedIndustryType(pool, industryType))) throw new HttpError(400, "Invalid industry type");
 
     // Duplicate detection: an active lead already using this phone number gets
     // a warning instead of a silent duplicate, unless the caller confirms it.
@@ -200,18 +220,32 @@ router.post("/provider/leads", auth, requireProvider, async (req, res) => {
       }
     }
 
+    // Existing customer: a company with this phone (companies.phone). The provider is told and may
+    // still submit; the lead is then marked PENDING for a telecaller to confirm. The company is
+    // never named to the provider.
+    const [[customer]] = await pool.query("SELECT id FROM companies WHERE phone = ? AND is_active = 1 LIMIT 1", [phone]);
+    if (customer && !body.confirmExistingCustomer) {
+      return res.status(409).json({
+        error: "This phone number matches one of our existing customers",
+        possible_existing_customer: true,
+      });
+    }
+
     const leadId = uuid();
     await inTransaction(async (conn) => {
       const leadNumber = await nextLeadNumber(conn);
       await conn.query(
         `INSERT INTO crm_leads
-          (id, lead_number, lead_type, customer_name, company_name, phone, customer_email,
+          (id, lead_number, lead_type, customer_name, company_name, industry_type, phone, alternate_phone, customer_email,
            house_type, service_name, plan_type, amount, location, lead_source, notes,
            payment_method, payment_status, lead_status, pipeline_stage, provider_id, created_by_user_id)
-         VALUES (?, ?, 'commercial', ?, ?, ?, ?, '', '', '', ?, ?, ?, ?, 'none', 'na', 'new', 'NEW', ?, ?)`,
-        [leadId, leadNumber, contactPerson, companyName, phone, email, approxQuoteAmount, fullAddress, leadSourceName, requirement, req.user.id, req.user.id]
+         VALUES (?, ?, 'commercial', ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, 'none', 'na', 'new', 'NEW', ?, ?)`,
+        [leadId, leadNumber, contactPerson, companyName, industryType, phone, altPhone || null, email, propertyType, approxQuoteAmount, fullAddress, leadSourceName, requirement, req.user.id, req.user.id]
       );
       if (pincode) await saveLeadPincode(conn, leadId, pincode);
+      if (customer) {
+        await conn.query("UPDATE crm_leads SET existing_customer_check = 'PENDING', existing_company_id = ? WHERE id = ?", [customer.id, leadId]);
+      }
       await logLeadHistory(conn, leadId, "CREATE", { note: "Submitted via the provider portal", changedBy: req.user.id });
     });
 

@@ -21,6 +21,8 @@ export type LeadStackParamList = {
   /** `canQualify`: the lead is at a stage where the call can also mark it genuine / not genuine. */
   LeadCall: { leadId: string; name: string; contact: string; stage: PipelineStage; canQualify: boolean };
   LeadMeetingNew: { leadId: string; name: string; address: string };
+  /** Hand a verified lead to the residential team: contact, house type / service / plan, sales executive. */
+  LeadSendResidential: { leadId: string; name: string; contact: string; phone: string; email: string; address: string; salesId: string | null };
   /** Move a meeting to a new date and time (with a reason and an optional reminder). */
   LeadMeetingReschedule: { meetingId: string; title: string; date: string; time: string };
   /** `taskId`: change that one follow-up (date, time, note) - else the lead's follow-ups + add a new one. */
