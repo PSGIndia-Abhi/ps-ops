@@ -1,6 +1,6 @@
 // Hot / Warm / Cold - picked by hand by the people who own leads, then it cools by itself while the
-// lead is not converted (the server works it out), counted from when it was marked: Hot days 0-4,
-// Warm days 4-10, Cold after 10 days.
+// lead is not converted (the server works it out), counted in working days (Sundays do not count)
+// from the day it was marked, that day being day 1: Hot working days 1-4, Warm 5-10, Cold from 11.
 // Picking again starts the count again. Closed leads (converted, lost, not genuine) show none.
 // Also here: the "Send quotation" flag on a Hot lead that has no quotation yet.
 import { useEffect, useRef, useState } from "react";
@@ -23,9 +23,9 @@ const Snow = () => (
 const ICON = { HOT: <Flame />, WARM: <FiSun />, COLD: <Snow /> };
 
 const MEANING = {
-  HOT: { title: "Convert within 4 days", text: "Ready to take the service: wants to start soon, asked for the quotation or the price is agreed.", next: "Days 0 - 4 · then turns Warm" },
-  WARM: { title: "Convert in 4 to 10 days", text: "Interested, not yet ready: comparing prices or asked to call back later.", next: "Days 4 - 10 · then turns Cold" },
-  COLD: { title: "After 10 days", text: "Not interested right now: not needed now, no response, or only asking for prices.", next: "After 10 days · stays Cold" },
+  HOT: { title: "Convert within 4 working days", text: "Ready to take the service: wants to start soon, asked for the quotation or the price is agreed.", next: "Working days 1 - 4 · then turns Warm" },
+  WARM: { title: "Convert in 5 to 10 working days", text: "Interested, not yet ready: comparing prices or asked to call back later.", next: "Working days 5 - 10 · then turns Cold" },
+  COLD: { title: "After 10 working days", text: "Not interested right now: not needed now, no response, or only asking for prices.", next: "From working day 11 · stays Cold" },
 };
 
 const day = (ymd) => dayLabel(`${ymd}T12:00:00`);
@@ -68,7 +68,7 @@ function TemperatureHelp({ onClose }) {
           </button>
           <small>CUSTOMER INTEREST</small>
           <h3>Hot, Warm or Cold?</h3>
-          <p>Mark how ready the customer is. If the lead is not converted, it changes by itself, counted from the day it was marked: Hot days 0 - 4, Warm days 4 - 10, Cold after 10 days.</p>
+          <p>Mark how ready the customer is. If the lead is not converted, it changes by itself, counted in working days from the day it was marked (day 1): Hot days 1 - 4, Warm days 5 - 10, Cold from day 11. Sundays are not counted.</p>
         </div>
         <div className="lm-temp-help-body">
           {TEMPERATURE_KEYS.map((k) => (

@@ -41,8 +41,8 @@ const RANGES = [
 const METRICS = [
   { key: "leadsGenerated", label: "Leads Added", icon: <FiInbox />, tone: "info", foot: "Created by them" },
   { key: "genuineLeads", label: "Marked Genuine", icon: <FiUserCheck />, tone: "success", foot: "Verified on a call" },
-  { key: "followUpsDue", label: "Follow-ups Due", icon: <FiPhoneCall />, tone: "warn", foot: "Calls planned in the period" },
-  { key: "meetingsScheduled", label: "Meetings Assigned", icon: <FiCalendar />, tone: "info", foot: "Visits given to them" },
+  { key: "followUpsDue", label: "Call Backs Due", icon: <FiPhoneCall />, tone: "warn", foot: "Calls planned in the period" },
+  { key: "meetingsScheduled", label: "Follow-ups Assigned", icon: <FiCalendar />, tone: "info", foot: "Visits given to them" },
   { key: "visitsCompleted", label: "Visits Completed", icon: <FiMapPin />, tone: "teal", foot: "Outcome recorded" },
   { key: "quotationsSent", label: "Quotations Sent", icon: <FiFileText />, tone: "violet", foot: "Uploaded by them" },
   { key: "leadsConverted", label: "Converted", icon: <FiAward />, tone: "success", foot: "Became customers" },
@@ -219,7 +219,7 @@ export default function Performance() {
                     <th>Person</th>
                     <th>Added</th>
                     <th>Genuine</th>
-                    <th>Meetings</th>
+                    <th>Follow-ups</th>
                     <th>Visits</th>
                     <th>Quotes</th>
                     <th>Converted</th>

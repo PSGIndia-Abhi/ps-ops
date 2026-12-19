@@ -206,7 +206,7 @@ router.get("/reports/sales-performance", auth, requirePermission("CRM_VIEW_LEAD"
 // The records behind one number of the report above, by the same rules, so a list always matches
 // its number. Same period and permission rules as the report. Newest first, at most 500.
 // ---------------------------------------------------------------------------
-const MEETING_TYPES = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office meeting", OFFICE: "Office meeting", CALL: "Call" };
+const MEETING_TYPES = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office follow-up", OFFICE: "Office follow-up", CALL: "Call" };
 const pretty = (code) => String(code || "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const PERFORMANCE_ITEMS = {
   leadsGenerated: `SELECT l.id AS lead_id, l.created_at AS at, NULL AS a, NULL AS b, l.amount AS amount

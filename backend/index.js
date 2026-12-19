@@ -34,6 +34,7 @@ const { startCollectionMonthEndCron } = require("./src/jobs/collectionMonthEnd.c
 const { startShiftAutoEndCron } = require("./src/jobs/shiftAutoEnd.cron");
 const { startPaymentReminderCron } = require("./src/jobs/paymentReminder.cron");
 const { startLeadReminderCron } = require("./src/jobs/leadReminder.cron");
+const { startLeadTemperatureCron } = require("./src/jobs/leadTemperature.cron");
 const { startTaskReminderCron } = require("./src/jobs/taskReminder.cron");
 const { startAuditQueueCron } = require("./src/jobs/auditQueue.cron");
 const { startUserActivityCleanupCron } = require("./src/jobs/userActivityCleanup.cron");
@@ -209,6 +210,7 @@ const PORT = process.env.PORT || 3000;
     startShiftAutoEndCron();
     startPaymentReminderCron();
     startLeadReminderCron();
+    startLeadTemperatureCron(); // Hot / Warm / Cold: "turns Warm tomorrow", "is now Cold" (9:30 AM)
     startTaskReminderCron();
     startSalesShiftAutoEndCron();
     startSalesFieldAlertsCron();

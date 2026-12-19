@@ -74,7 +74,7 @@ async function notifyLead(leadId, event, { actorId = null, extra = {} } = {}) {
         break;
       case "VERIFIED":
         await send([...(await leadManagers()), staffCreator], "LEAD_VERIFIED", `Lead verified: ${name}`,
-          `${lead.lead_number || "The lead"} was marked genuine and is ready for a sales meeting.`);
+          `${lead.lead_number || "The lead"} was marked genuine and is ready for a sales follow-up.`);
         await toProvider("Your lead was verified", `${name}${ref} was verified as genuine and has moved to our sales team.`);
         break;
       case "NOT_GENUINE":
@@ -82,19 +82,19 @@ async function notifyLead(leadId, event, { actorId = null, extra = {} } = {}) {
         await toProvider("Update on your lead", `${name}${ref} will not be taken forward after verification.`);
         break;
       case "MEETING_SCHEDULED":
-        await send([extra.salesId], "LEAD_MEETING_ASSIGNED", `New meeting: ${name}`,
-          `You have a meeting with ${name}${extra.scheduledAt ? ` on ${when(extra.scheduledAt)}` : ""}.`);
-        await send(await leadManagers(), "LEAD_MEETING_SCHEDULED", `Meeting scheduled: ${name}`,
+        await send([extra.salesId], "LEAD_MEETING_ASSIGNED", `New follow-up: ${name}`,
+          `You have a follow-up with ${name}${extra.scheduledAt ? ` on ${when(extra.scheduledAt)}` : ""}.`);
+        await send(await leadManagers(), "LEAD_MEETING_SCHEDULED", `Follow-up scheduled: ${name}`,
           `${lead.lead_number || "The lead"}${extra.scheduledAt ? ` - ${when(extra.scheduledAt)}` : ""}.`);
-        await toProvider("Meeting scheduled", `Our sales team will meet the customer for ${name}${ref}.`);
+        await toProvider("Follow-up scheduled", `Our sales team will meet the customer for ${name}${ref}.`);
         break;
       case "MEETING_RESCHEDULED":
-        await send([lead.assigned_sales_employee_id], "LEAD_MEETING_MOVED", `Meeting moved: ${name}`,
-          `Your meeting is now on ${when(extra.scheduledAt)}${extra.reason ? `. Reason: ${extra.reason}` : "."}`);
+        await send([lead.assigned_sales_employee_id], "LEAD_MEETING_MOVED", `Follow-up moved: ${name}`,
+          `Your follow-up is now on ${when(extra.scheduledAt)}${extra.reason ? `. Reason: ${extra.reason}` : "."}`);
         break;
       case "MEETING_CANCELLED":
-        await send([lead.assigned_sales_employee_id, ...(await leadManagers())], "LEAD_MEETING_CANCELLED", `Meeting cancelled: ${name}`,
-          extra.reason ? `Reason: ${extra.reason}` : "The meeting was cancelled.");
+        await send([lead.assigned_sales_employee_id, ...(await leadManagers())], "LEAD_MEETING_CANCELLED", `Follow-up cancelled: ${name}`,
+          extra.reason ? `Reason: ${extra.reason}` : "The follow-up was cancelled.");
         break;
       case "VISIT_COMPLETED":
         await send([...(await leadManagers()), lead.assigned_telecaller_id, staffCreator], "LEAD_VISIT_DONE", `Site visit completed: ${name}`,

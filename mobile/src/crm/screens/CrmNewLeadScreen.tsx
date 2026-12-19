@@ -305,7 +305,16 @@ function valuesOf(lead: Lead): LeadFormValues {
 export function CrmNewLeadScreen({
   onSaved,
   onCommercial,
+  header,
+  beforeSave,
 }: {
+  /**
+   * Shown at the top in place of the Residential / Commercial tabs: the new-lead form puts its
+   * Segment card here when Industry Type is "Residential", so the details continue on one page.
+   */
+  header?: React.ReactNode;
+  /** Checked first when Save is tapped (the header's own required fields); false stops the save. */
+  beforeSave?: () => boolean;
   /** The Lead Management app: where to go once a new lead is saved (instead of the CRM's "Saved" screen). */
   onSaved?: (leadId: string, note?: string) => void;
   /** The Lead Management app: its own commercial form for the Commercial tab. */
@@ -617,6 +626,11 @@ export function CrmNewLeadScreen({
   async function submit(payNow: boolean) {
     if (saving) return;
     setSaveError(null);
+    // The new-lead form's own checks for its header (Hot / Warm / Cold): shown at the top.
+    if (beforeSave && !beforeSave()) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
     const found = validateLead(values);
     setErrors(found);
     const invalid = Object.keys(found);
@@ -752,7 +766,7 @@ export function CrmNewLeadScreen({
     <CrmScreen scroll={false} edges={['top', 'bottom']}>
       <TopBar
         title={editing ? 'Edit Lead' : 'New Lead'}
-        subtitle={editing ? 'Change what you need, then save' : 'Add a customer and their service'}
+        subtitle={editing ? 'Change what you need, then save' : header ? undefined : 'Add a customer and their service'}
         icon="close"
         onBack={() => navigation.goBack()}
       />
@@ -763,8 +777,10 @@ export function CrmNewLeadScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {/* Inside the new-lead form (Industry Type "Residential"): its Segment card, no tabs. */}
+        {header}
         {/* Residential sales roles only add residential leads, so they get no Commercial tab. */}
-        {!editing && !residential && (
+        {!editing && !residential && !header && (
         <View style={styles.typeSwitch}>
           <SegmentedControl
             options={LEAD_TYPES}
@@ -931,6 +947,7 @@ export function CrmNewLeadScreen({
             title="Property & Service"
           />
           <SelectField
+            inline
             label="House Type"
             icon={<HomeIcon size={18} color={theme.textMuted} />}
             placeholder={
@@ -943,6 +960,7 @@ export function CrmNewLeadScreen({
             error={errors.houseType}
           />
           <SelectField
+            inline
             label="Service"
             icon={
               <PestIcon
@@ -961,6 +979,7 @@ export function CrmNewLeadScreen({
             error={errors.service}
           />
           <SelectField
+            inline
             label="Plan"
             icon={<TagIcon size={18} color={theme.textMuted} />}
             placeholder={
@@ -1029,6 +1048,7 @@ export function CrmNewLeadScreen({
             onSubmitEditing={() => referenceRef.current?.focus()}
           />
           <SelectField
+            inline
             label="Lead Source"
             icon={<ExternalLinkIcon size={18} color={theme.textMuted} />}
             placeholder="Select lead source"
@@ -1065,6 +1085,7 @@ export function CrmNewLeadScreen({
             </View>
           )}
           <SelectField
+            inline
             label="Lead Status"
             icon={<SparkleIcon size={18} color={theme.textMuted} />}
             placeholder="Select lead status"

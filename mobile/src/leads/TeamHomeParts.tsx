@@ -362,7 +362,7 @@ export function MyPulseCard({
                 </View>
                 <View style={styles.flex1}>
             <Text style={styles.statValue}>{s.value}</Text>
-            <Text style={styles.statLabel} numberOfLines={1}>{s.label}</Text>
+            <Text style={styles.statLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{s.label}</Text>
           </View>
     </Pressable>
   );

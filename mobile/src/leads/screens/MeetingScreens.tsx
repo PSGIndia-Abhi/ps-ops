@@ -173,6 +173,8 @@ const factory = (t: CrmTheme) => ({
   outcomeIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center' as const, justifyContent: 'center' as const },
   outcomeLabel: { ...typography.captionMedium, color: t.textPrimary, flex: 1 },
   outcomeLabelOn: { color: t.primary },
+  outcomeMissing: { borderColor: t.danger },
+  outcomeError: { ...typography.caption, color: t.danger, marginTop: -spacing.xs, marginBottom: spacing.sm },
 
   linkBtn: { alignSelf: 'center' as const, padding: spacing.sm, marginTop: spacing.xs },
   link: { ...typography.bodyMedium, color: t.primary },
@@ -225,7 +227,7 @@ export function MeetingsScreen({ embedded = false }: { embedded?: boolean } = {}
     const names = new Map(leads.map((l) => [l.id, l.companyName]));
     return { today, upcoming, names };
   }, []);
-  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your meetings.');
+  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your follow-ups.');
 
   // "Upcoming" is everything still ahead; today's own are already on the Today tab.
   const rows = !data ? [] : tab === 'today' ? data.today : data.upcoming.filter((m) => m.date !== todayStr());
@@ -246,8 +248,8 @@ export function MeetingsScreen({ embedded = false }: { embedded?: boolean } = {}
             <RowListSkeleton count={4} />
           ) : error ? undefined : (
             <CrmEmptyState
-              title={tab === 'today' ? 'No meetings today' : 'No upcoming meetings'}
-              subtitle="Meetings scheduled for you will appear here."
+              title={tab === 'today' ? 'No follow-ups today' : 'No upcoming follow-ups'}
+              subtitle="Follow-ups scheduled for you will appear here."
               icon={<CalendarIcon size={30} color={theme.textMuted} />}
             />
           )
@@ -255,7 +257,7 @@ export function MeetingsScreen({ embedded = false }: { embedded?: boolean } = {}
         renderItem={({ item }) => (
           <MeetingRow
             meeting={item}
-            title={data?.names.get(item.leadId) || item.address || 'Meeting'}
+            title={data?.names.get(item.leadId) || item.address || 'Follow-up'}
             onPress={() => navigation.navigate('LeadMeeting', { meetingId: item.id })}
           />
         )}
@@ -265,7 +267,7 @@ export function MeetingsScreen({ embedded = false }: { embedded?: boolean } = {}
   if (embedded) return <View style={{ flex: 1 }}>{content}</View>;
   return (
     <LeadScreen edges={['top']}>
-      <TopBar title="My meetings" onBack={() => navigation.goBack()} />
+      <TopBar title="My follow-ups" onBack={() => navigation.goBack()} />
       {content}
     </LeadScreen>
   );
@@ -318,6 +320,8 @@ export function MeetingScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [outcomeKey, setOutcomeKey] = useState<string | null>(null);
   const [outcome, setOutcome] = useState('');
+  // Shown in red at the outcome choices when End visit / Save outcome is tapped with none picked.
+  const [outcomeMissing, setOutcomeMissing] = useState(false);
   // Before the visit starts, the outcome form opens only on request ("Could not visit?").
   const [endingEarly, setEndingEarly] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -328,7 +332,7 @@ export function MeetingScreen() {
     const lead = await api.getLead(meeting.leadId).catch(() => null);
     return { meeting, lead };
   }, [meetingId]);
-  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load this meeting.');
+  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load this follow-up.');
   // Back from Reschedule: show the meeting's new time.
   useFocusEffect(
     useCallback(() => {
@@ -373,14 +377,15 @@ export function MeetingScreen() {
     if (!next || !lead) return;
     const base = { leadId: lead.id, name: lead.companyName };
     if (next === 'quote') navigation.navigate('LeadQuoteBuild', base);
-    if (next === 'followUp') navigation.navigate('LeadFollowUp', base);
+    // "Need follow-up": book the next follow-up (the visit) straight away.
+    if (next === 'followUp') navigation.navigate('LeadMeetingNew', { ...base, address: lead.address ?? '' });
     if (next === 'convert') navigation.navigate('LeadConvert', base);
     if (next === 'lost') navigation.navigate('LeadClose', { ...base, mode: 'lost' });
   };
 
   const onComplete = async () => {
     const picked = VISIT_OUTCOMES.find((o) => o.key === outcomeKey);
-    if (!picked) return setActionError('Choose how the visit went.');
+    if (!picked) return setOutcomeMissing(true);
     const currentLead = data?.lead ?? null;
     const saved = await run(
       'complete',
@@ -427,7 +432,7 @@ export function MeetingScreen() {
 
   return (
     <LeadScreen edges={['top', 'bottom']}>
-      <TopBar title={office ? 'Office meeting' : 'Site visit'} subtitle={lead?.companyName} onBack={() => navigation.goBack()} />
+      <TopBar title={office ? 'Office follow-up' : 'Site visit'} subtitle={lead?.companyName} onBack={() => navigation.goBack()} />
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
         <CrmErrorBanner message={actionError} />
@@ -450,9 +455,9 @@ export function MeetingScreen() {
                   {office ? <UsersIcon size={26} color={theme.primary} /> : <PinIcon size={26} color={theme.primary} />}
                 </View>
                 <View style={styles.heroText}>
-                  <Text style={styles.kind}>{office ? 'OFFICE MEETING' : 'SITE VISIT'}</Text>
+                  <Text style={styles.kind}>{office ? 'OFFICE FOLLOW-UP' : 'SITE VISIT'}</Text>
                   <Text style={styles.company} numberOfLines={2}>
-                    {lead?.companyName || 'Meeting'}
+                    {lead?.companyName || 'Follow-up'}
                   </Text>
                   {!!lead?.contactPerson && (
                     <View style={styles.metaRow}>
@@ -508,7 +513,7 @@ export function MeetingScreen() {
                 <View style={styles.addrIcon}>
                   <PinIcon size={20} color={theme.danger} />
                 </View>
-                <Text style={[styles.addrText, !address && styles.addrEmpty]}>{address || 'No address on this meeting'}</Text>
+                <Text style={[styles.addrText, !address && styles.addrEmpty]}>{address || 'No address on this follow-up'}</Text>
               </View>
               {!!meeting.notes && <Text style={styles.meetingNotes}>{meeting.notes}</Text>}
               <View style={styles.quickRow}>
@@ -564,6 +569,7 @@ export function MeetingScreen() {
             {showOutcome && (
               <View style={styles.card}>
                 <Text style={styles.cardTitle}>{checkedIn ? 'HOW DID THE VISIT GO?' : 'COULD NOT VISIT - RECORD THE OUTCOME'}</Text>
+                {outcomeMissing && <Text style={styles.outcomeError}>Choose how the visit went</Text>}
                 <View style={styles.outcomeGrid}>
                   {VISIT_OUTCOMES.map((o) => {
                     const on = outcomeKey === o.key;
@@ -572,10 +578,13 @@ export function MeetingScreen() {
                     return (
                       <Pressable
                         key={o.key}
-                        onPress={() => setOutcomeKey(o.key)}
+                        onPress={() => {
+                          setOutcomeKey(o.key);
+                          setOutcomeMissing(false);
+                        }}
                         accessibilityRole="radio"
                         accessibilityState={{ selected: on }}
-                        style={[styles.outcome, on && styles.outcomeOn]}
+                        style={[styles.outcome, outcomeMissing && styles.outcomeMissing, on && styles.outcomeOn]}
                       >
                         <View style={[styles.outcomeIcon, { backgroundColor: c.bg }]}>{look.icon(c.fg)}</View>
                         <Text style={[styles.outcomeLabel, on && styles.outcomeLabelOn]}>{o.label}</Text>
@@ -605,16 +614,16 @@ export function MeetingScreen() {
                   disabled={busy !== null}
                   style={styles.flex1}
                 />
-                <PrimaryButton label="Cancel meeting" variant="secondary" onPress={() => setCancelling(true)} disabled={busy !== null} style={styles.flex1} />
+                <PrimaryButton label="Cancel follow-up" variant="secondary" onPress={() => setCancelling(true)} disabled={busy !== null} style={styles.flex1} />
               </View>
             )}
 
             {canArrange && cancelling && (
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>CANCEL THIS MEETING</Text>
+                <Text style={styles.cardTitle}>CANCEL THIS FOLLOW-UP</Text>
                 <CrmTextField label="Reason for cancelling" value={cancelReason} onChangeText={setCancelReason} placeholder="e.g. Customer unavailable" maxLength={500} />
                 <View style={styles.rowButtons}>
-                  <PrimaryButton label="Keep meeting" variant="secondary" onPress={() => setCancelling(false)} disabled={busy !== null} style={styles.flex1} />
+                  <PrimaryButton label="Keep follow-up" variant="secondary" onPress={() => setCancelling(false)} disabled={busy !== null} style={styles.flex1} />
                   <PrimaryButton label="Confirm cancel" variant="brand" onPress={onCancel} loading={busy === 'cancel'} disabled={busy !== null} style={styles.flex1} />
                 </View>
               </View>

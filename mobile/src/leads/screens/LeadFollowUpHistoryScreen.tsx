@@ -200,6 +200,9 @@ export function LeadFollowUpHistoryScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
   const { leadId, name, number, phone, leadType } = useRoute<RouteProp<LeadStackParamList, 'LeadFollowUpHistory'>>().params;
   const residential = leadType === 'consumer';
+  // A commercial lead's work-task follow-ups are "call backs" (its follow-ups are the visits); residential keep the name.
+  const one = residential ? 'follow-up' : 'call back';
+  const One = residential ? 'Follow-up' : 'Call back';
   const { styles, theme } = useCrmStyles(factory);
   const { myId } = useMe();
   const [busy, setBusy] = useState<string | null>(null);
@@ -222,7 +225,7 @@ export function LeadFollowUpHistoryScreen() {
       ]).then(([tasks, timeline]) => ({ tasks, timeline })),
     [leadId, residential],
   );
-  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load the follow-ups.');
+  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, `Could not load the ${one}s.`);
   useFocusEffect(
     useCallback(() => {
       reload();
@@ -281,7 +284,7 @@ export function LeadFollowUpHistoryScreen() {
   };
 
   const remove = (t: api.LeadFollowUpTask) =>
-    appAlert('Delete this follow-up?', `${name} · ${fmtDateTime(t.dueDate, t.dueTime)}`, [
+    appAlert(`Delete this ${one}?`, `${name} · ${fmtDateTime(t.dueDate, t.dueTime)}`, [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Delete',
@@ -294,7 +297,7 @@ export function LeadFollowUpHistoryScreen() {
             refreshReminders();
             reload();
           } catch (err) {
-            setActionError(errorMessage(err, 'Could not delete the follow-up.'));
+            setActionError(errorMessage(err, `Could not delete the ${one}.`));
           } finally {
             setBusy(null);
           }
@@ -381,13 +384,13 @@ export function LeadFollowUpHistoryScreen() {
         ...(menu.status === 'IN_PROGRESS'
           ? [{ key: 'pause', label: 'Pause', icon: <PauseIcon size={18} color={theme.primary} />, onPress: () => afterMenu(() => askPause(menu)) }]
           : []),
-        { key: 'delete', label: 'Delete follow-up', danger: true, icon: <TrashIcon size={18} color={theme.danger} />, iconBg: theme.dangerBg, onPress: () => afterMenu(() => remove(menu)) },
+        { key: 'delete', label: `Delete ${one}`, danger: true, icon: <TrashIcon size={18} color={theme.danger} />, iconBg: theme.dangerBg, onPress: () => afterMenu(() => remove(menu)) },
       ]
     : [];
 
   return (
     <LeadScreen edges={['top', 'bottom']}>
-      <LeadTopBar title="Follow-ups" subtitle={name} onBack={() => navigation.goBack()} />
+      <LeadTopBar title={`${One}s`} subtitle={name} onBack={() => navigation.goBack()} />
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
         <CrmErrorBanner message={actionError} />
@@ -422,9 +425,9 @@ export function LeadFollowUpHistoryScreen() {
             {/* Next follow-up - the one to work on now */}
             <View style={[styles.card, !!next && styles.hero, !!next && isLate(next) && styles.heroLate]}>
               <View style={styles.cardHead}>
-                <Text style={styles.overline}>NEXT FOLLOW-UP</Text>
+                <Text style={styles.overline}>{`NEXT ${one.toUpperCase()}`}</Text>
                 {!!next && mine(next) && (
-                  <Pressable onPress={() => edit(next)} accessibilityRole="button" accessibilityLabel="Change this follow-up" hitSlop={6} style={styles.change}>
+                  <Pressable onPress={() => edit(next)} accessibilityRole="button" accessibilityLabel={`Change this ${one}`} hitSlop={6} style={styles.change}>
                     <EditIcon size={14} color={theme.primary} />
                     <Text style={styles.changeText}>Change</Text>
                   </Pressable>
@@ -464,9 +467,9 @@ export function LeadFollowUpHistoryScreen() {
                 </>
               ) : (
                 <>
-                  <Text style={styles.none}>No follow-up is open on this lead.</Text>
+                  <Text style={styles.none}>No {one} is open on this lead.</Text>
                   <View style={styles.buttons}>
-                    <LeadButton label={residential ? 'Log call' : 'Add follow-up'} onPress={add} icon={<CalendarIcon size={18} color={theme.textOnPrimary} />} style={styles.button} />
+                    <LeadButton label={residential ? 'Log call' : 'Add call back'} onPress={add} icon={<CalendarIcon size={18} color={theme.textOnPrimary} />} style={styles.button} />
                   </View>
                 </>
               )}
@@ -476,7 +479,7 @@ export function LeadFollowUpHistoryScreen() {
             {!!next && (
               <View style={styles.card}>
                 <View style={styles.cardHead}>
-                  <Text style={styles.cardTitle}>Later follow-ups</Text>
+                  <Text style={styles.cardTitle}>Later {one}s</Text>
                   {later.length > 0 && <Text style={styles.meta}>{later.length}</Text>}
                 </View>
                 {later.length === 0 && <Text style={styles.none}>Nothing else is planned for this lead.</Text>}
@@ -538,7 +541,7 @@ export function LeadFollowUpHistoryScreen() {
                 })}
                 <Pressable onPress={add} accessibilityRole="button" style={({ pressed }) => [styles.add, pressed && { opacity: 0.7 }]}>
                   <PlusIcon size={16} color={theme.primary} />
-                  <Text style={styles.addText}>{residential ? 'Log call & set next call' : 'Add follow-up'}</Text>
+                  <Text style={styles.addText}>{residential ? 'Log call & set next call' : 'Add call back'}</Text>
                 </Pressable>
               </View>
             )}
@@ -551,7 +554,7 @@ export function LeadFollowUpHistoryScreen() {
                   {story.length} {story.length === 1 ? 'entry' : 'entries'}
                 </Text>
               </View>
-              {story.length === 0 && <Text style={styles.none}>Follow-ups set on this lead appear here.</Text>}
+              {story.length === 0 && <Text style={styles.none}>{One}s set on this lead appear here.</Text>}
               {story.map((e) => {
                 const badge = e.kind === 'set' && e.status ? STORY_STATUS[e.status] : null;
                 return (
@@ -573,9 +576,9 @@ export function LeadFollowUpHistoryScreen() {
                           {e.kind === 'call'
                             ? 'Call logged'
                             : e.kind === 'done'
-                              ? 'Follow-up done'
+                              ? `${One} done`
                               : e.kind === 'start'
-                                ? 'Follow-up started'
+                                ? `${One} started`
                                 : `${residential ? 'Next call' : 'Call due'} ${e.due || '-'}`}
                         </Text>
                         {badge && <StatusBadge label={badge.label} tone={badge.tone} />}
@@ -598,7 +601,7 @@ export function LeadFollowUpHistoryScreen() {
 
       <ActionSheet visible={!!menu} onClose={() => setMenu(null)} title={menu ? fmtDateTime(menu.dueDate, menu.dueTime) : undefined} actions={menuActions} />
 
-      <Sheet visible={!!pausing} onClose={() => setPausing(null)} title="Pause this follow-up?">
+      <Sheet visible={!!pausing} onClose={() => setPausing(null)} title={`Pause this ${one}?`}>
         <Text style={styles.sheetText}>The timer stops until you resume. The due date doesn't change.</Text>
         <TextInput
           value={reason}
@@ -609,7 +612,7 @@ export function LeadFollowUpHistoryScreen() {
           multiline
           maxLength={500}
         />
-        <LeadButton label="Pause follow-up" onPress={pause} disabled={!reason.trim()} icon={<PauseIcon size={18} color={theme.textOnPrimary} />} />
+        <LeadButton label={`Pause ${one}`} onPress={pause} disabled={!reason.trim()} icon={<PauseIcon size={18} color={theme.textOnPrimary} />} />
       </Sheet>
     </LeadScreen>
   );

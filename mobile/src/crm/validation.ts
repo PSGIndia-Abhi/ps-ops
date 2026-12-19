@@ -82,12 +82,20 @@ export interface CommercialLeadFormValues {
   address: string;
   /** The contact person. */
   customerName: string;
+  /** One of DESIGNATIONS' labels, 'Other', or a lead's own older text. */
   designation: string;
+  /** Typed when the designation is 'Other'. */
+  designationOther: string;
   phone: string;
   alternatePhone: string;
   email: string;
+  /** Cold call / Referral / Telecall / Other (see the form's source options). */
   source: string | null;
+  /** Typed when the source is 'Other' - saved at the start of the remarks (the server has no field). */
+  sourceOther: string;
   referenceBy: string;
+  /** Hot / Warm / Cold - asked first on a new lead, for the roles that may set it. */
+  temperature: 'HOT' | 'WARM' | 'COLD' | null;
   /** One or more of the commercial services. */
   services: string[];
   /** Approximate quote - no longer asked (as on the web); kept so an edit saves the lead's own amount. */
@@ -108,20 +116,53 @@ export function pincodeError(pin: string): string | null {
   return /^[1-9]\d{5}$/.test(pin) ? null : 'A pincode has 6 digits.';
 }
 
-export type CommercialLeadFormErrors = Partial<Record<keyof CommercialLeadFormValues, string>>;
+/** A further contact person on a commercial lead (saved in the remarks - the server keeps one contact). */
+export interface ExtraContact {
+  name: string;
+  designation: string;
+  designationOther: string;
+  phone: string;
+  alternatePhone: string;
+  email: string;
+}
+
+export type ExtraContactErrors = Partial<Record<keyof ExtraContact, string>>;
+
+/** Name and phone are needed; email is optional for an extra contact. */
+export function validateExtraContact(c: ExtraContact): ExtraContactErrors {
+  const errors: ExtraContactErrors = {};
+  if (c.name.trim().length < 2) errors.name = "Enter the contact person's name.";
+  const phone = phoneError(c.phone);
+  if (phone) errors.phone = phone;
+  if (normalizePhone(c.alternatePhone)) {
+    const alternate = phoneError(c.alternatePhone);
+    if (alternate) errors.alternatePhone = alternate;
+  }
+  if (c.designation === 'Other' && !c.designationOther.trim()) errors.designationOther = 'Type the designation.';
+  const email = c.email.trim();
+  if (email && !EMAIL_PATTERN.test(email)) errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
+  return errors;
+}
+
+/** Form-level keys that are not plain values: the competitor's contract end date. */
+export type CommercialErrorKey = keyof CommercialLeadFormValues | 'competitorEnd';
+export type CommercialLeadFormErrors = Partial<Record<CommercialErrorKey, string>>;
 
 /**
- * Required: industry type, company, contact person, phone, pincode, source and at least one service
- * - plus where the business is: the phone's location (`hasLocation`) or, when that could not be
- * read, a typed address.
+ * Required: industry type, company, contact person, phone, email, pincode, source and at least one
+ * service - plus where the business is: the phone's location (`hasLocation`) or, when that could not
+ * be read, a typed address. `extra`: Hot / Warm / Cold when the person may set it, and the
+ * competitor's contract end date once a service provider is named.
  */
 export function validateCommercialLead(
   values: CommercialLeadFormValues,
   hasLocation = false,
+  extra: { askTemperature?: boolean; basic?: boolean; competitorName?: string; competitorEnd?: string | null } = {},
 ): CommercialLeadFormErrors {
   const errors: CommercialLeadFormErrors = {};
 
-  if (!values.industryType) errors.industryType = 'Select the industry type.';
+  if (extra.askTemperature && !values.temperature) errors.temperature = 'Select Hot, Warm or Cold.';
+  if (!values.industryType) errors.industryType = 'Select the segment.';
   if (values.companyName.trim().length < 2) errors.companyName = 'Enter the company / business name.';
   if (!hasLocation && !values.address.trim()) {
     errors.address = 'Your location could not be read - type the address, or try again.';
@@ -139,16 +180,28 @@ export function validateCommercialLead(
     }
   }
 
+  if (values.designation === 'Other' && !values.designationOther.trim()) {
+    errors.designationOther = 'Type the designation.';
+  }
+
   const email = values.email.trim();
-  if (email && !EMAIL_PATTERN.test(email)) {
+  if (!email) errors.email = 'Enter the email.';
+  else if (!EMAIL_PATTERN.test(email)) {
     errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
   }
 
   const pincode = pincodeError(values.pincode.trim());
   if (pincode) errors.pincode = pincode;
 
-  if (!values.source) errors.source = 'Select where this lead came from.';
-  if (values.services.length === 0) errors.services = 'Select at least one service.';
+  // A Cold lead keeps the basics only (segment, contact, competitor): no source or services asked.
+  if (!extra.basic) {
+    if (!values.source) errors.source = 'Select where this lead came from.';
+    else if (values.source === 'other' && !values.sourceOther.trim()) errors.sourceOther = 'Type where this lead came from.';
+    if (values.services.length === 0) errors.services = 'Select at least one service.';
+  }
+  if (extra.competitorName?.trim() && !extra.competitorEnd) {
+    errors.competitorEnd = 'Pick the date their contract ends.';
+  }
   // The approximate quote is no longer asked for (as on the web).
 
   return errors;

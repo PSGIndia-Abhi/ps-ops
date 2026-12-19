@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAuth } from '../../auth/AuthContext';
 import { displayRole, roleLabel, useRawRole, useUserRole } from '../../auth/role';
-import { ChartIcon, ChevronRightIcon, ClockIcon, LogoutIcon, PersonIcon, SettingsIcon } from '../../components/icons';
+import { BellIcon, ChartIcon, ChevronRightIcon, ClockIcon, LogoutIcon, PersonIcon, SettingsIcon } from '../../components/icons';
 import type { LeadStackParamList } from '../../leads/navigation';
 import { leadPersonaForRole } from '../../leads/stage';
 import { GradientFill } from '../../leads/ui';
@@ -191,7 +191,16 @@ export function CrmMoreScreen() {
       hint: 'Calls and reminders that are due',
       onPress: () => leadNavigation.navigate('LeadFollowUpsList', { leadType: 'consumer' }),
     });
-  } /* Commercial: follow-ups and reminders are in the Follow-ups tab. */
+  } else {
+    // Commercial: follow-ups are in the Follow-ups tab; reminders live here.
+    work.push({
+      icon: BellIcon,
+      tone: 'accent',
+      label: 'Reminders',
+      hint: 'Your reminders and alarms',
+      onPress: () => leadNavigation.navigate('LeadReminders'),
+    });
+  }
   if (manager) {
     work.push({
       icon: ChartIcon,
@@ -216,7 +225,7 @@ export function CrmMoreScreen() {
       icon: ChartIcon,
       tone: 'success',
       label: 'My performance',
-      hint: 'Your leads, meetings and wins',
+      hint: 'Your leads, follow-ups and wins',
       onPress: () => leadNavigation.navigate('LeadPerformance'),
     });
   }

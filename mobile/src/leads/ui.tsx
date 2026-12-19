@@ -339,17 +339,17 @@ const TILE_ICONS: Record<string, IconType> = {
   'To call': PhoneIcon,
   Qualified: CheckCircleIcon,
   Closed: CloseIcon,
-  Meetings: CalendarIcon,
+  'Follow-ups': CalendarIcon,
   Quoted: DocumentIcon,
   'Leads generated': ClipboardListIcon,
   'Genuine leads': CheckCircleIcon,
-  'Meetings scheduled': CalendarIcon,
+  'Follow-ups scheduled': CalendarIcon,
   'Visits completed': PinIcon,
   'Hot leads': FlameIcon,
   'Warm leads': SunIcon,
   'Cold leads': SnowIcon,
   'Quotations sent': DocumentIcon,
-  'Follow-ups due': ClockIcon,
+  'Call backs due': ClockIcon,
   Lost: CloseIcon,
 };
 
@@ -555,7 +555,7 @@ export function FieldRow({ children }: { children: [React.ReactNode, React.React
 }
 
 /** "Site visit" / "Meeting" with its icon: a briefcase for going to the customer, people for a meeting at the office. */
-function MeetingKind({ type, office = 'Meeting' }: { type: Meeting['type']; office?: string }) {
+function MeetingKind({ type, office = 'Follow-up' }: { type: Meeting['type']; office?: string }) {
   const { styles, theme } = useCrmStyles(factory);
   const Icon = type === 'OFFICE' ? UsersIcon : BriefcaseIcon;
   return (
@@ -624,7 +624,7 @@ export function MeetingRow({ meeting, title, onPress }: { meeting: Meeting; titl
           <Text style={styles.rowTitle} numberOfLines={1}>
             {title}
           </Text>
-          <MeetingKind type={meeting.type} office="Office meeting" />
+          <MeetingKind type={meeting.type} office="Office follow-up" />
         </View>
         {meta && <StatusBadge label={meta.label} tone={meta.tone} />}
       </View>

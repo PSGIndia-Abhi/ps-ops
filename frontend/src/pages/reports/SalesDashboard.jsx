@@ -78,7 +78,7 @@ function LeadJourney({ f }) {
   const steps = [
     ["Leads", f.leads, <FiUsers key="i" />, "blue", "new in this period"],
     ["Genuine", f.genuine, <FiCheckCircle key="i" />, "teal", "marked genuine"],
-    ["Meetings", f.met, <FiMapPin key="i" />, "violet", "had a meeting"],
+    ["Follow-ups", f.met, <FiMapPin key="i" />, "violet", "had a follow-up"],
     ["Quotations", f.quoted, <FiFileText key="i" />, "amber", "got a quotation"],
     ["Won", f.won, <FiAward key="i" />, "green", "converted"],
   ];
@@ -158,16 +158,16 @@ function ActivityCards({ s }) {
   const quality = s.genuine + s.lost;
   const cards = [
     {
-      tone: "violet", color: "#7c3aed", icon: <FiMapPin key="i" />, title: "Meetings",
+      tone: "violet", color: "#7c3aed", icon: <FiMapPin key="i" />, title: "Follow-ups",
       ring: pct(s.visits_completed, meetBase), ringText: s.visits_completed,
       figs: [["scheduled", s.meetings_scheduled], ["visits done", s.visits_completed]],
-      note: "Visits done include meetings booked earlier",
+      note: "Visits done include follow-ups booked earlier",
     },
     {
-      tone: "blue", color: "#2563eb", icon: <FiClipboard key="i" />, title: "Follow-ups",
+      tone: "blue", color: "#2563eb", icon: <FiClipboard key="i" />, title: "Call Backs",
       ring: pct(s.followups_done, s.followups_due), ringText: s.followups_due ? `${pct(s.followups_done, s.followups_due)}%` : "—",
       figs: [["done", `${s.followups_done}/${s.followups_due}`], ["overdue", s.followups_overdue, s.followups_overdue > 0]],
-      note: s.followups_due ? "Lead follow-ups due in this period" : "No follow-ups due in this period",
+      note: s.followups_due ? "Lead call backs due in this period" : "No call backs due in this period",
     },
     {
       tone: "teal", color: "#0d9488", icon: <FiUsers key="i" />, title: "Lead quality",
@@ -204,7 +204,7 @@ const NAME_TINT = ["#6366f1", "#ec4899", "#0ea5e9", "#f59e0b", "#10b981", "#8b5c
 // [field, label, light, dark, icon] - each series is drawn with a light -> dark gradient.
 const ACT_SERIES = [
   ["leads_generated", "Leads", "#a5b4fc", "#6366f1", <FiUsers key="i" />],
-  ["meetings_scheduled", "Meetings", "#67e8f9", "#0891b2", <FiMapPin key="i" />],
+  ["meetings_scheduled", "Follow-ups", "#67e8f9", "#0891b2", <FiMapPin key="i" />],
   ["quotations", "Quotes", "#fcd34d", "#f59e0b", <FiFileText key="i" />],
   ["converted", "Won", "#86efac", "#16a34a", <FiAward key="i" />],
 ];
@@ -339,7 +339,7 @@ export default function SalesDashboard({ data, single, onOpenTab = () => {} }) {
 
       {/* Pipeline (today) + activity (this month), side by side in one card - no empty space */}
       <Card title="Pipeline & activity" sub="Open leads today · work done in this period" icon={FiClipboard} tone="violet" className="wide"
-        actions={[s.meetings_scheduled > 0 && { label: "View meetings", onClick: () => onOpenTab("meetings") }, s.lost > 0 && { label: "View lost leads", onClick: () => onOpenTab("lost") }]}>
+        actions={[s.meetings_scheduled > 0 && { label: "View follow-ups", onClick: () => onOpenTab("meetings") }, s.lost > 0 && { label: "View lost leads", onClick: () => onOpenTab("lost") }]}>
         <div className="sl-pa sl-pa2">
           <div className="fd-ov-block">
             <h4>Open pipeline <small>leads still in progress today</small></h4>
@@ -353,7 +353,7 @@ export default function SalesDashboard({ data, single, onOpenTab = () => {} }) {
       </Card>
 
       {!single && (
-        <Card title="Sales executives" sub="Leads, meetings, quotes and won in this period" icon={FiAward} tone="amber" className="wide"
+        <Card title="Sales executives" sub="Leads, follow-ups, quotes and won in this period" icon={FiAward} tone="amber" className="wide"
           actions={[
             execs.length > EXECS_SHOWN + 2 && { label: allExecs ? "Show fewer" : `View all ${execs.length} executives`, onClick: () => setAllExecs((v) => !v), expanded: allExecs, primary: true },
             execs.length > 0 && { label: "Open executive table", onClick: () => onOpenTab("executives") },

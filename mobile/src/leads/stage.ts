@@ -13,7 +13,7 @@ export const STAGE_META: Record<PipelineStage, { label: string; tone: Tone }> = 
   TO_CALL: { label: 'To call', tone: 'warning' },
   NEED_MORE_INFO: { label: 'Need more info', tone: 'warning' },
   QUALIFIED: { label: 'Qualified', tone: 'success' },
-  MEETING_SCHEDULED: { label: 'Meeting scheduled', tone: 'accent' },
+  MEETING_SCHEDULED: { label: 'Follow-up scheduled', tone: 'accent' },
   VISIT_COMPLETED: { label: 'Visit completed', tone: 'accent' },
   QUOTATION_SENT: { label: 'Quotation sent', tone: 'accent' },
   WON: { label: 'Won', tone: 'success' },
@@ -36,7 +36,7 @@ export const STAGE_GROUPS: Record<StageGroup, { label: string; stages: PipelineS
   new: { label: 'New', stages: ['NEW'] },
   to_call: { label: 'To call', stages: ['TO_CALL', 'NEED_MORE_INFO'] },
   qualified: { label: 'Qualified', stages: ['QUALIFIED'] },
-  meeting: { label: 'Meetings', stages: ['MEETING_SCHEDULED', 'VISIT_COMPLETED'] },
+  meeting: { label: 'Follow-ups', stages: ['MEETING_SCHEDULED', 'VISIT_COMPLETED'] },
   quoted: { label: 'Quoted', stages: ['QUOTATION_SENT'] },
   won: { label: 'Converted', stages: ['WON', 'CONVERTED'] },
   closed: { label: 'Deal Lost', stages: ['NOT_GENUINE', 'LOST', 'CANCELLED'] },
@@ -162,7 +162,7 @@ export function nextStepLabel(stage: PipelineStage): string {
     case 'NEED_MORE_INFO':
       return 'Call again';
     case 'QUALIFIED':
-      return 'Schedule meeting';
+      return 'Schedule follow-up';
     case 'MEETING_SCHEDULED':
       return 'Visit customer';
     case 'VISIT_COMPLETED':

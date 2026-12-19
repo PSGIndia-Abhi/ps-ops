@@ -106,6 +106,7 @@ import { FollowUps, LeadFollowUps, Meetings, Providers, SubmitLead } from "./pag
 import LeadsPerformance, { TargetsPage as LeadsTargets } from "./pages/leads/Performance";
 import LeadSources from "./pages/leads/LeadSources";
 import IndustryTypes from "./pages/leads/IndustryTypes";
+import ContactDesignations from "./pages/leads/ContactDesignations";
 import MySignature from "./pages/leads/MySignature";
 import QuoteMaster from "./pages/leads/QuoteMaster";
 import TeamVisits from "./pages/leads/TeamVisits";
@@ -466,6 +467,7 @@ const router = createBrowserRouter([
       { path: "targets", element: <LeadsTargets /> },
       { path: "sources", element: <LeadSources /> },
       { path: "industry-types", element: <IndustryTypes /> },
+      { path: "contact-designations", element: <ContactDesignations /> },
       { path: "my-signature", element: <MySignature /> },
       // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
       { path: "my-report", element: <SalesReport mine /> },

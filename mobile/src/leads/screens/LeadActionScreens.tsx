@@ -126,6 +126,8 @@ const factory = (t: CrmTheme) => ({
   switchLabel: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
   gap: { height: spacing.md },
   notes: { minHeight: 96, textAlignVertical: 'top' as const },
+  // White and bordered like the date / time boxes, so the note box shows on the tinted page.
+  notesBox: { backgroundColor: t.surface, borderColor: t.border },
   busyCard: { alignItems: 'center' as const, paddingVertical: spacing.lg },
   busyIcon: {
     width: 64,
@@ -232,6 +234,7 @@ function NotesField({ label, value, onChangeText, placeholder }: { label: string
       multiline
       maxLength={2000}
       style={styles.notes}
+      boxStyle={styles.notesBox}
     />
   );
 }
@@ -402,7 +405,7 @@ export function LeadCallScreen() {
   };
 
   return (
-    <FormShell title="Log a call" error={error} submitLabel={followUp && !rejecting ? 'Save follow-up' : 'Save call'} onSubmit={onSave} saving={saving} danger={rejecting}>
+    <FormShell title="Log a call" error={error} submitLabel={followUp && !rejecting ? 'Save call back' : 'Save call'} onSubmit={onSave} saving={saving} danger={rejecting}>
       {/* Who was called */}
       <LeadBanner name={name} contact={contact} style={styles.bannerGap} />
 
@@ -433,7 +436,7 @@ export function LeadCallScreen() {
               <CalendarIcon size={19} color={theme.primary} />
             </View>
             <View style={styles.pickBody}>
-              <Text style={styles.callFuTitle}>Schedule a follow-up</Text>
+              <Text style={styles.callFuTitle}>Schedule a call back</Text>
               <Text style={styles.callHeadSub}>{followUp ? 'Pick when to get back to them' : 'Off'}</Text>
             </View>
             <Switch value={followUp} onValueChange={setFollowUp} trackColor={{ true: theme.primary }} />
@@ -442,7 +445,7 @@ export function LeadCallScreen() {
             <>
               <View style={styles.gap} />
               <FieldRow>
-                <PickField label="Next follow-up date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
+                <PickField label="Call back date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
                 <PickField label="Time" value={time ? fmtTime(time) : null} placeholder="Any time" icon={<ClockIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('time')} />
               </FieldRow>
               <ReminderField inCard value={reminder} onChange={setReminder} forDate={date} forTime={time} />
@@ -492,7 +495,7 @@ export function LeadFollowUpScreen() {
         // Opened from one follow-up's edit: straight to changing that one.
         const picked = taskId ? list.find((t) => String(t.id) === taskId) : undefined;
         if (picked) startMove(picked);
-        else if (taskId) setError('That follow-up is no longer open.');
+        else if (taskId) setError('That call back is no longer open.');
       })
       .catch(() => alive && setExisting([]));
     return () => {
@@ -538,7 +541,7 @@ export function LeadFollowUpScreen() {
       refreshReminders();
       navigation.goBack();
     } catch (err) {
-      setError(errorMessage(err, 'Could not change the follow-up.'));
+      setError(errorMessage(err, 'Could not change the call back.'));
     } finally {
       setMoving(false);
     }
@@ -547,7 +550,7 @@ export function LeadFollowUpScreen() {
   if (existing === undefined) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <TopBar title="Follow-ups" onBack={() => navigation.goBack()} icon="close" />
+        <TopBar title="Call backs" onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
           <BlockSkeleton height={64} radius={16} />
           <View style={styles.gap} />
@@ -561,7 +564,7 @@ export function LeadFollowUpScreen() {
 
   if (editing) {
     return (
-      <FormShell title="Change follow-up" error={error} submitLabel="Save changes" saving={moving} onSubmit={saveMove}>
+      <FormShell title="Change call back" error={error} submitLabel="Save changes" saving={moving} onSubmit={saveMove}>
         <LeadBanner name={name} style={styles.bannerGap} />
         <Card>
           <InfoLine label="Now due" value={when(editing)} />
@@ -575,18 +578,18 @@ export function LeadFollowUpScreen() {
         <ReminderField value={moveReminder} onChange={setMoveReminder} forDate={moveDate} forTime={moveTime} />
         <View style={styles.gap} />
         <PrimaryButton label="Cancel" variant="secondary" onPress={() => (taskId ? navigation.goBack() : setEditing(null))} />
-        <DateSheet visible={sheet === 'moveDate'} onClose={() => setSheet(null)} value={moveDate} minDate={todayStr()} title="New follow-up date" onPick={(d) => { setMoveDate(d); setSheet(null); }} />
+        <DateSheet visible={sheet === 'moveDate'} onClose={() => setSheet(null)} value={moveDate} minDate={todayStr()} title="New call back date" onPick={(d) => { setMoveDate(d); setSheet(null); }} />
         <TimeSheet visible={sheet === 'moveTime'} onClose={() => setSheet(null)} value={moveTime} onPick={(t) => { setMoveTime(t); setSheet(null); }} />
       </FormShell>
     );
   }
 
   return (
-    <FormShell title="Follow-ups" error={error} submitLabel="Add follow-up" saving={saving} onSubmit={onSave}>
+    <FormShell title="Call backs" error={error} submitLabel="Add call back" saving={saving} onSubmit={onSave}>
       <LeadBanner name={name} style={styles.bannerGap} />
       {existing.length > 0 && (
         <>
-          <Text style={styles.section}>{existing.length === 1 ? 'OPEN FOLLOW-UP' : `OPEN FOLLOW-UPS (${existing.length})`}</Text>
+          <Text style={styles.section}>{existing.length === 1 ? 'OPEN CALL BACK' : `OPEN CALL BACKS (${existing.length})`}</Text>
           {existing.map((t) => {
             const mine = Number(t.assigned_to) === myIdNum;
             return (
@@ -612,9 +615,9 @@ export function LeadFollowUpScreen() {
           <View style={styles.gap} />
         </>
       )}
-      <Text style={styles.section}>ADD A FOLLOW-UP</Text>
+      <Text style={styles.section}>ADD A CALL BACK</Text>
       <FieldRow>
-        <PickField label="Follow-up date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
+        <PickField label="Call back date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
         <PickField label="Time" value={time ? fmtTime(time) : null} placeholder="Any time" icon={<ClockIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('time')} />
       </FieldRow>
       <ClashNotice clashes={clashes} date={date} time={time} />
@@ -704,7 +707,7 @@ export function LeadResidentialCallScreen() {
         placeholder={closing ? 'Why is the customer not interested?' : 'What did the customer say?'}
       />
       {closing ? (
-        <Text style={styles.help}>This closes the lead as not interested and stops its follow-up calls.</Text>
+        <Text style={styles.help}>This closes the lead as not interested and stops its call backs.</Text>
       ) : (
         <>
           <Text style={styles.section}>NEXT CALL</Text>
@@ -744,7 +747,7 @@ export function LeadResidentialConvertScreen() {
 
   return (
     <FormShell title="Convert to customer" subtitle={name} error={error} submitLabel="Convert to customer" onSubmit={onSave} saving={saving}>
-      <Text style={styles.help}>The lead becomes a customer and its follow-up calls stop. It cannot be undone from the app.</Text>
+      <Text style={styles.help}>The lead becomes a customer and its call backs stop. It cannot be undone from the app.</Text>
       <CrmTextField
         label="Final amount (₹)"
         value={amount}
@@ -954,8 +957,8 @@ export function LeadMeetingNewScreen() {
   const meetingAddress = place === 'office' ? BESTSERVE_OFFICE_ADDRESS : place === 'other' ? currentAddress : address;
 
   const onSave = async () => {
-    if (!personId) return setError('Choose the sales person for this meeting.');
-    if (!time) return setError('Choose a time for the meeting.');
+    if (!personId) return setError('Choose the sales person for this follow-up.');
+    if (!time) return setError('Choose a time for the follow-up.');
     if (place === 'other' && !currentAddress.trim()) return setError(locating ? 'Reading your location - one moment.' : 'No address yet. Tap Refresh to read your location, or type it.');
     if (place === 'client' && !address.trim()) return setError('The lead has no address. Type the client address.');
     const reminderError = reminderProblem(reminder);
@@ -978,7 +981,7 @@ export function LeadMeetingNewScreen() {
   if (existing === undefined) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <TopBar title="Schedule meeting" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <TopBar title="Schedule follow-up" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
           <BlockSkeleton height={64} radius={16} />
           <View style={styles.gap} />
@@ -992,16 +995,16 @@ export function LeadMeetingNewScreen() {
     const office = existing.type === 'OFFICE';
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <TopBar title="Schedule meeting" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <TopBar title="Schedule follow-up" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
           <Card>
             <View style={styles.busyCard}>
               <View style={styles.busyIcon}>
                 <CalendarIcon size={30} color={theme.accent} />
               </View>
-              <Text style={styles.busyTitle}>{existing.started ? 'A visit is in progress' : 'A meeting is already scheduled'}</Text>
+              <Text style={styles.busyTitle}>{existing.started ? 'A visit is in progress' : 'A follow-up is already scheduled'}</Text>
               <Text style={styles.busyWhen}>
-                {office ? 'Office meeting' : 'Site visit'} · {fmtDateShort(existing.date)}
+                {office ? 'Office follow-up' : 'Site visit'} · {fmtDateShort(existing.date)}
                 {existing.time ? `, ${fmtTime(existing.time)}` : ''}
               </Text>
               {!!existing.salesName && <Text style={styles.busyMeta}>with {existing.salesName}</Text>}
@@ -1020,14 +1023,14 @@ export function LeadMeetingNewScreen() {
   }
 
   return (
-    <FormShell title="Schedule meeting" subtitle={name} error={error} submitLabel="Schedule meeting" onSubmit={onSave} saving={saving}>
+    <FormShell title="Schedule follow-up" subtitle={name} error={error} submitLabel="Schedule follow-up" onSubmit={onSave} saving={saving}>
       <PickField label="Assign to sales person" value={personLabel} placeholder="Choose a sales person" icon={<PersonIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('person')} />
       <FieldRow>
-        <PickField label="Meeting date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
+        <PickField label="Follow-up date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
         <PickField label="Time" value={time ? fmtTime(time) : null} placeholder="Pick a time" icon={<ClockIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('time')} />
       </FieldRow>
       <ClashNotice clashes={clashes} date={date} time={time} />
-      <FieldLabel>Meeting location</FieldLabel>
+      <FieldLabel>Follow-up location</FieldLabel>
       <SegmentedControl options={MEETING_PLACES} value={place} onChange={pickPlace} />
       <View style={{ height: spacing.md }} />
       {place === 'office' && (
@@ -1036,12 +1039,13 @@ export function LeadMeetingNewScreen() {
         </Card>
       )}
       {place === 'client' && (
-        <CrmTextField label="Client address" value={address} onChangeText={setAddress} placeholder="The client's address" maxLength={255} multiline />
+        <CrmTextField label="Client address" value={address} onChangeText={setAddress} placeholder="The client's address" maxLength={255} multiline boxStyle={styles.notesBox} />
       )}
       {place === 'other' && (
         <>
           <CrmTextField
             label="Your current location"
+            boxStyle={styles.notesBox}
             value={currentAddress}
             onChangeText={setCurrentAddress}
             placeholder={locating ? 'Reading your location…' : 'Tap Refresh to read your location, or type an address'}
@@ -1058,7 +1062,7 @@ export function LeadMeetingNewScreen() {
           </View>
         </>
       )}
-      <NotesField label="Meeting notes" value={notes} onChangeText={setNotes} placeholder="What should be discussed or inspected?" />
+      <NotesField label="Follow-up notes" value={notes} onChangeText={setNotes} placeholder="What should be discussed or inspected?" />
       <ReminderField value={reminder} onChange={setReminder} forDate={date} forTime={time} />
 
       <PeopleSheet visible={sheet === 'person'} onClose={() => setSheet(null)} people={people} selectedId={personId} meId={myIdNum} title="Sales person" onPick={(p) => { setPersonId(p.id); setSheet(null); }} />
@@ -1083,8 +1087,8 @@ export function LeadMeetingRescheduleScreen() {
   const [sheet, setSheet] = useState<'date' | 'time' | null>(null);
 
   const onSave = () => {
-    if (!time) return setError('Choose the new meeting time.');
-    if (new Date(`${date}T${time}:00`).getTime() <= Date.now()) return setError('That time has already passed. Pick a later time for the meeting.');
+    if (!time) return setError('Choose the new follow-up time.');
+    if (new Date(`${date}T${time}:00`).getTime() <= Date.now()) return setError('That time has already passed. Pick a later time for the follow-up.');
     if (date === oldDate && time === oldTime.slice(0, 5)) return setError('Pick a different date or time.');
     const reminderError = reminderProblem(reminder);
     if (reminderError) return setError(reminderError);
@@ -1092,7 +1096,7 @@ export function LeadMeetingRescheduleScreen() {
   };
 
   return (
-    <FormShell title="Reschedule meeting" subtitle={title} error={error} submitLabel="Save new time" onSubmit={onSave} saving={saving}>
+    <FormShell title="Reschedule follow-up" subtitle={title} error={error} submitLabel="Save new time" onSubmit={onSave} saving={saving}>
       <Card>
         <InfoLine label="Now" value={`${fmtDateShort(oldDate)}, ${fmtTime(oldTime)}`} />
       </Card>
@@ -1103,7 +1107,7 @@ export function LeadMeetingRescheduleScreen() {
       </FieldRow>
       <NotesField label="Reason (optional)" value={reason} onChangeText={(v) => setReason(v.slice(0, 500))} placeholder="e.g. Customer asked for another day" />
       <ReminderField value={reminder} onChange={setReminder} forDate={date} forTime={time} />
-      <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} title="New meeting date" onPick={(d) => { setDate(d); setSheet(null); }} />
+      <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} title="New follow-up date" onPick={(d) => { setDate(d); setSheet(null); }} />
       <TimeSheet visible={sheet === 'time'} onClose={() => setSheet(null)} value={time} allowNone={false} onPick={(t) => { setTime(t); setSheet(null); }} />
     </FormShell>
   );
@@ -1668,7 +1672,7 @@ export function LeadFeedbackScreen() {
   return (
     <FormShell title="Feedback to provider" subtitle={name} error={error} submitLabel="Send feedback" onSubmit={onSave} saving={saving}>
       <Text style={styles.help}>The lead provider will see this message. Do not include internal notes or pricing.</Text>
-      <NotesField label="Message" value={message} onChangeText={setMessage} placeholder="e.g. Customer contacted, meeting scheduled" />
+      <NotesField label="Message" value={message} onChangeText={setMessage} placeholder="e.g. Customer contacted, follow-up scheduled" />
     </FormShell>
   );
 }

@@ -79,7 +79,7 @@ const EVENT = {
 const JOURNEY = [
   { key: "submitted", label: "Submitted" },
   { key: "verified", label: "Verification" },
-  { key: "meeting", label: "Meeting" },
+  { key: "meeting", label: "Follow-up" },
   { key: "visit", label: "Site Visit" },
   { key: "quotation", label: "Quotation" },
   { key: "closed", label: "Converted" },
@@ -627,7 +627,7 @@ function DetailsPanel({ lead, provider, onCall }) {
                 {lead.priority === "HIGH" ? "High" : "Normal"}
               </Badge>
             </Info>
-            <Info label="Next follow-up">{lead.nextFollowUpAt ? dateTime(lead.nextFollowUpAt) : null}</Info>
+            <Info label="Next call back">{lead.nextFollowUpAt ? dateTime(lead.nextFollowUpAt) : null}</Info>
             <Info label="Created">{dateTime(lead.createdAt)}</Info>
             <Info label="Last updated">{dateTime(lead.updatedAt)}</Info>
           </InfoSection>
@@ -794,7 +794,7 @@ export default function LeadDetail() {
             // lead of their own (their own leads start verified, with no telecaller in between).
             // The second case: the only meeting was cancelled, so the lead needs a new one.
             <Button icon={<FiCalendar />} onClick={() => setDialog("meeting")}>
-              Schedule Meeting
+              Schedule Follow-up
             </Button>
           )}
           {canSell && myOpenMeeting && (
@@ -812,7 +812,7 @@ export default function LeadDetail() {
               {/* One open meeting per lead: another is set once this one is done or cancelled. */}
               {!openMeeting && (
                 <Button variant="ghost" icon={<FiCalendar />} onClick={() => setDialog("meeting")}>
-                  Schedule Another Meeting
+                  Schedule Another Follow-up
                 </Button>
               )}
             </>
@@ -850,7 +850,7 @@ export default function LeadDetail() {
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
           {canManage && (
             <Button variant="ghost" icon={<FiClock />} onClick={() => setDialog("followup")}>
-              Add Follow-up
+              Add Call Back
             </Button>
           )}
           {headOnCustomer && (

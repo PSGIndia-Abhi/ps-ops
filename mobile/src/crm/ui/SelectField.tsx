@@ -66,7 +66,29 @@ const factory = (t: CrmTheme) => ({
   labelCompact: { ...typography.caption, marginBottom: 2 },
   fieldCompact: { minHeight: 34, borderRadius: radii.md, paddingHorizontal: spacing.sm },
   valueCompact: { ...typography.caption, fontSize: 14 },
+  // inline: the list opens right under the field, in the page, instead of a sheet from the bottom.
+  fieldOpen: { borderColor: t.primary },
+  chevronOpen: { transform: [{ rotate: '180deg' }] },
+  inlineList: {
+    marginTop: spacing.xxs,
+    borderWidth: 1,
+    borderColor: t.border,
+    borderRadius: radii.lg,
+    backgroundColor: t.surface,
+    overflow: 'hidden' as const,
+    ...t.cardShadow,
+  },
+  inlineOption: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    minHeight: touchTarget.minHeight,
+    paddingHorizontal: spacing.md,
+  },
+  inlineDivider: { borderTopWidth: 1, borderTopColor: t.border },
 });
+
+/** Taller lists scroll inside the box rather than pushing the page this far down. */
+const INLINE_MAX_HEIGHT = 300;
 
 interface SelectFieldProps<T extends string> {
   label: string;
@@ -82,6 +104,8 @@ interface SelectFieldProps<T extends string> {
   icon?: React.ReactNode;
   /** A smaller, medium-height field (default: the full-size form field). */
   compact?: boolean;
+  /** Open the list right below the field, in the page (default: a sheet from the bottom). */
+  inline?: boolean;
 }
 
 /** A dropdown that opens a bottom sheet - the touch-friendly way to pick from a list on a phone. */
@@ -96,22 +120,30 @@ export function SelectField<T extends string>({
   sheetTitle,
   icon,
   compact = false,
+  inline = false,
 }: SelectFieldProps<T>) {
   const { styles, theme } = useCrmStyles(factory);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => o.value === value);
+  const inlineOpen = inline && open;
 
   return (
     <View style={[styles.container, compact && styles.containerCompact]}>
       <Text style={[styles.label, compact && styles.labelCompact]}>{label}</Text>
       <Pressable
-        onPress={() => !disabled && setOpen(true)}
+        onPress={() => !disabled && setOpen((o) => (inline ? !o : true))}
         accessibilityRole="button"
         accessibilityLabel={`${label}, ${selected ? selected.label : 'not selected'}`}
-        accessibilityState={{ disabled }}
-        style={[styles.field, compact && styles.fieldCompact, !!error && styles.fieldError, disabled && styles.fieldDisabled]}
+        accessibilityState={{ disabled, expanded: inline ? open : undefined }}
+        style={[
+          styles.field,
+          compact && styles.fieldCompact,
+          inlineOpen && styles.fieldOpen,
+          !!error && styles.fieldError,
+          disabled && styles.fieldDisabled,
+        ]}
       >
         {!!icon && (
           <View style={styles.fieldIcon}>
@@ -121,11 +153,42 @@ export function SelectField<T extends string>({
         <Text style={[selected ? styles.value : styles.placeholder, compact && styles.valueCompact, styles.fieldText]} numberOfLines={1}>
           {selected ? selected.label : placeholder}
         </Text>
-        <ChevronDownIcon size={compact ? 16 : 18} color={theme.textMuted} />
+        <View style={inlineOpen ? styles.chevronOpen : undefined}>
+          <ChevronDownIcon size={compact ? 16 : 18} color={inlineOpen ? theme.primary : theme.textMuted} />
+        </View>
       </Pressable>
+
+      {inlineOpen && (
+        <View style={[styles.inlineList, { maxHeight: INLINE_MAX_HEIGHT }]}>
+          <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            {options.map((option, i) => {
+              const isSelected = option.value === value;
+              return (
+                <Pressable
+                  key={option.value}
+                  onPress={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  style={({ pressed }) => [
+                    styles.inlineOption,
+                    i > 0 && styles.inlineDivider,
+                    (isSelected || pressed) && styles.optionSelected,
+                  ]}
+                >
+                  <Text style={[styles.optionLabel, isSelected && styles.optionLabelSelected]}>{option.label}</Text>
+                  {isSelected && <CheckIcon size={18} color={theme.primary} />}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
       {!!error && <Text style={styles.error}>{error}</Text>}
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+      <Modal visible={open && !inline} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <View style={styles.backdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}

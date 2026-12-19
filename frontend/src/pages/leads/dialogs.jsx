@@ -443,7 +443,7 @@ export function AddLeadModal({ onClose }) {
 /* ------------------------------------------------------------ call & verify */
 
 const OUTCOMES = [
-  { value: "GENUINE", label: "Genuine Lead", sub: "Requirement confirmed - ready for a sales meeting", tone: "success" },
+  { value: "GENUINE", label: "Genuine Lead", sub: "Requirement confirmed - ready for a sales follow-up", tone: "success" },
   { value: "NEED_MORE_INFO", label: "Need More Information", sub: "Follow up again before deciding", tone: "violet" },
   { value: "CALL_BACK", label: "Call Back Later", sub: "The customer asked to be called at another time", tone: "warn" },
   { value: "NO_ANSWER", label: "No Response", sub: "Rang, but nobody picked up - try again later", tone: "warn" },
@@ -489,7 +489,7 @@ export function CallVerifyModal({ lead, onClose, onScheduleMeeting }) {
           </Button>
           {outcome === "GENUINE" && onScheduleMeeting ? (
             <Button busy={busy} icon={<FiCalendar />} onClick={() => save(close, true)}>
-              Save &amp; Schedule Meeting
+              Save &amp; Schedule Follow-up
             </Button>
           ) : (
             <Button busy={busy} icon={<FiCheck />} onClick={() => save(close, false)}>
@@ -517,13 +517,13 @@ export function CallVerifyModal({ lead, onClose, onScheduleMeeting }) {
         <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Spoke to Mr. Ravi. Interested in annual contract. Request for site visit next week." />
       </Field>
       {needsFollowUp && (
-        <Field label="Next Follow-up" required hint="This lead appears in Follow-ups on that day.">
+        <Field label="Next Call Back" required hint="This lead appears in Call Backs on that day.">
           <input className="lm-input" type="datetime-local" value={followUpAt} min={toLocalInput()} onChange={(e) => setFollowUpAt(e.target.value)} />
         </Field>
       )}
       {!!lead.providerId && (
         <Field label="Feedback for the Lead Provider" hint="Optional. Shown to the provider next to this lead's status.">
-          <input className="lm-input" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Meeting being scheduled" maxLength={120} />
+          <input className="lm-input" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Follow-up being scheduled" maxLength={120} />
         </Field>
       )}
     </Modal>
@@ -570,10 +570,10 @@ export function ScheduleMeetingModal({ lead, onClose }) {
         { salesId, scheduledAt: new Date(when).toISOString(), locationType, address, notes, remindAt, type: locationType === "CUSTOMER" ? "SITE_VISIT" : "MEETING" },
         viewer.me,
       );
-      toast("Meeting scheduled and task created for the sales person");
+      toast("Follow-up scheduled and task created for the sales person");
       close();
     } catch (err) {
-      toast(err.message || "Could not schedule the meeting.", true);
+      toast(err.message || "Could not schedule the follow-up.", true);
       if (err.status === 409 && err.data?.meeting) {
         const m = err.data.meeting;
         setOpen({ scheduledAt: String(m.scheduled_at || "").replace(" ", "T"), type: m.meeting_type === "OFFICE" ? "MEETING" : "SITE_VISIT", salesName: m.sales_employee_name || "", started: !!m.check_in_at });
@@ -584,7 +584,7 @@ export function ScheduleMeetingModal({ lead, onClose }) {
 
   return (
     <Modal
-      title="Schedule Meeting"
+      title="Schedule Follow-up"
       sub="Assign a sales person and a time for the visit"
       onClose={onClose}
       footer={(close) => (
@@ -593,7 +593,7 @@ export function ScheduleMeetingModal({ lead, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} disabled={!!open} icon={<FiCalendar />} onClick={() => save(close)}>
-            Schedule Meeting
+            Schedule Follow-up
           </Button>
         </>
       )}
@@ -601,14 +601,14 @@ export function ScheduleMeetingModal({ lead, onClose }) {
       <LeadBar lead={lead} />
       {!!open && (
         <Note tone="warn">
-          A {open.type === "MEETING" ? "meeting" : "site visit"} is already scheduled for this lead
+          A {open.type === "MEETING" ? "follow-up" : "site visit"} is already scheduled for this lead
           {open.salesName ? ` with ${open.salesName}` : ""}
           {open.scheduledAt ? ` on ${dateTime(open.scheduledAt)}` : ""}
           {open.started ? " and has started" : ""}. Reschedule, cancel or complete it before setting another.
         </Note>
       )}
       <div className="lm-form">
-        <Field label="Meeting Date & Time" required>
+        <Field label="Follow-up Date & Time" required>
           <input className="lm-input" type="datetime-local" value={when} min={toLocalInput()} onChange={(e) => setWhen(e.target.value)} />
         </Field>
         <Field label="Assign to Sales Person" required hint={lead.salesId ? "Pre-filled with the sales person already on this lead." : undefined}>
@@ -621,7 +621,7 @@ export function ScheduleMeetingModal({ lead, onClose }) {
             ))}
           </select>
         </Field>
-        <Field label="Meeting Location" required wide>
+        <Field label="Follow-up Location" required wide>
           <div className="lm-seg" role="radiogroup">
             <button type="button" className={locationType === "CUSTOMER" ? "on" : ""} onClick={() => pickLocation("CUSTOMER")}>
               Customer Address
@@ -640,7 +640,7 @@ export function ScheduleMeetingModal({ lead, onClose }) {
             inputProps={{ className: "lm-input", placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
           />
         </Field>
-        <Field label="Meeting Notes" wide>
+        <Field label="Follow-up Notes" wide>
           <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Discuss annual pest control contract and site visit." />
         </Field>
         <ReminderInput value={remindAt} onChange={setRemindAt} suggest={when} />
@@ -704,7 +704,7 @@ export function VisitModal({ meeting, lead, onClose }) {
   return (
     <Modal
       title="Update After Visit"
-      sub="What happened at the meeting?"
+      sub="What happened at the follow-up?"
       onClose={onClose}
       footer={(close) => (
         <>
@@ -990,17 +990,17 @@ export function MeetingChangeModal({ meeting, lead, mode, onClose }) {
     try {
       if (cancelling) await cancelMeeting(meeting.id, { reason });
       else await rescheduleMeeting(meeting.id, { scheduledAt: new Date(when).toISOString(), reason });
-      toast(cancelling ? "Meeting cancelled" : "Meeting moved");
+      toast(cancelling ? "Follow-up cancelled" : "Follow-up moved");
       close();
     } catch (err) {
-      toast(err.message || "Could not update the meeting.", true);
+      toast(err.message || "Could not update the follow-up.", true);
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      title={cancelling ? "Cancel Meeting" : "Reschedule Meeting"}
+      title={cancelling ? "Cancel Follow-up" : "Reschedule Follow-up"}
       sub={cancelling ? "The sales person's task for it is cancelled too" : "The sales person's task moves to the new time"}
       onClose={onClose}
       footer={(close) => (
@@ -1009,7 +1009,7 @@ export function MeetingChangeModal({ meeting, lead, mode, onClose }) {
             Back
           </Button>
           <Button variant={cancelling ? "danger" : "primary"} busy={busy} icon={cancelling ? <FiXCircle /> : <FiCalendar />} onClick={() => save(close)}>
-            {cancelling ? "Cancel Meeting" : "Reschedule"}
+            {cancelling ? "Cancel Follow-up" : "Reschedule"}
           </Button>
         </>
       )}
@@ -1237,10 +1237,10 @@ export function FollowUpModal({ lead, task, onClose }) {
       await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo, remindAt });
       const forMe = String(assignedTo) === String(viewer.me.id);
       const who = forMe ? "For you" : `For ${team.find((u) => u.id === String(assignedTo))?.name || "the team"}`;
-      showReminderCard({ kind: "followup", title: "Follow-up added", text: lead.company, sub: `${who} · ${dateTime(when)}`, leadId: lead.id });
+      showReminderCard({ kind: "followup", title: "Call back added", text: lead.company, sub: `${who} · ${dateTime(when)}`, leadId: lead.id });
       close();
     } catch (err) {
-      toast(err.message || "Could not add the follow-up.", true);
+      toast(err.message || "Could not add the call back.", true);
       setBusy(false);
     }
   }
@@ -1248,14 +1248,14 @@ export function FollowUpModal({ lead, task, onClose }) {
   /** Moves the follow-up that is already there (the server keeps the old time and the note in its history). */
   async function move(close) {
     if (busy) return;
-    if (new Date(when) <= new Date()) return toast("Choose a follow-up time in the future.", true);
+    if (new Date(when) <= new Date()) return toast("Choose a call back time in the future.", true);
     setBusy(true);
     try {
       await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo, remindAt });
-      toast("Follow-up moved");
+      toast("Call back moved");
       close();
     } catch (err) {
-      toast(err.message || "Could not change the follow-up.", true);
+      toast(err.message || "Could not change the call back.", true);
       setBusy(false);
     }
   }
@@ -1269,14 +1269,14 @@ export function FollowUpModal({ lead, task, onClose }) {
   /** Changes the one follow-up picked (`task`); the server keeps its earlier time in the history. */
   async function change(close) {
     if (busy) return;
-    if (new Date(when) <= new Date()) return toast("Choose a follow-up time in the future.", true);
+    if (new Date(when) <= new Date()) return toast("Choose a call back time in the future.", true);
     setBusy(true);
     try {
       await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo: task.assigned_to, remindAt, taskId: task.id });
-      toast("Follow-up changed");
+      toast("Call back changed");
       close();
     } catch (err) {
-      toast(err.message || "Could not change the follow-up.", true);
+      toast(err.message || "Could not change the call back.", true);
       setBusy(false);
     }
   }
@@ -1284,7 +1284,7 @@ export function FollowUpModal({ lead, task, onClose }) {
   if (task) {
     return (
       <Modal
-        title="Change Follow-up"
+        title="Change Call Back"
         sub={`Now due ${dateTime(`${task.due_date}T${String(task.due_time || "09:00").slice(0, 5)}`)}`}
         onClose={onClose}
         footer={(close) => (
@@ -1316,8 +1316,8 @@ export function FollowUpModal({ lead, task, onClose }) {
   if (current) {
     return (
       <Modal
-        title="Add Follow-up"
-        sub="A follow-up is already set on this lead"
+        title="Add Call Back"
+        sub="A call back is already set on this lead"
         onClose={onClose}
         footer={(close) => (
           <>
@@ -1332,9 +1332,9 @@ export function FollowUpModal({ lead, task, onClose }) {
       >
         <LeadBar lead={lead} />
         <Note tone="warn">
-          A follow-up is already set for {dateTime(`${current.date}T${current.time || "09:00"}`)}
+          A call back is already set for {dateTime(`${current.date}T${current.time || "09:00"}`)}
           {current.forName ? ` for ${current.forName}` : ""}
-          {current.note ? ` - "${current.note}"` : ""}. A lead keeps one follow-up: set its next date and time here - the earlier ones stay in its history.
+          {current.note ? ` - "${current.note}"` : ""}. A lead keeps one call back: set its next date and time here - the earlier ones stay in its history.
         </Note>
         <div className="lm-form">
           <Field label="New Date & Time" required>
@@ -1352,7 +1352,7 @@ export function FollowUpModal({ lead, task, onClose }) {
 
   return (
     <Modal
-      title="Add Follow-up"
+      title="Add Call Back"
       sub="Plan the next call or check-in on this lead"
       onClose={onClose}
       footer={(close) => (
@@ -1361,14 +1361,14 @@ export function FollowUpModal({ lead, task, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} disabled={existing === undefined} icon={<FiCalendar />} onClick={() => save(close)}>
-            Add Follow-up
+            Add Call Back
           </Button>
         </>
       )}
     >
       <LeadBar lead={lead} />
       <div className="lm-form">
-        <Field label="Follow-up Date & Time" required>
+        <Field label="Call Back Date & Time" required>
           <input className="lm-input" type="datetime-local" value={when} min={toLocalInput()} onChange={(e) => setWhen(e.target.value)} />
         </Field>
         {canAssign ? (
@@ -1383,7 +1383,7 @@ export function FollowUpModal({ lead, task, onClose }) {
             </select>
           </Field>
         ) : (
-          <Field label="Assign to" hint="Follow-ups you add are yours.">
+          <Field label="Assign to" hint="Call backs you add are yours.">
             <input className="lm-input" value={viewer.me.name || "Me"} disabled />
           </Field>
         )}
@@ -1393,7 +1393,7 @@ export function FollowUpModal({ lead, task, onClose }) {
         <ReminderInput value={remindAt} onChange={setRemindAt} suggest={when} />
       </div>
       {clashNote}
-      <Note tone="info">It appears in Follow-ups and Reminders on that day.</Note>
+      <Note tone="info">It appears in Call Backs and Reminders on that day.</Note>
     </Modal>
   );
 }
@@ -1441,23 +1441,23 @@ export function FollowUpCallModal({ lead, onClose }) {
       if (choice === "DONE") {
         await request(`/api/work-tasks/${current.id}/complete`, { method: "POST", body: { completion_note: note.trim() || undefined } });
         await loadWorkspace();
-        toast("Follow-up done");
+        toast("Call back done");
       } else {
         const assignedTo = viewer.persona === "sales_manager" && current ? current.forId : viewer.me.id;
         await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo, remindAt });
-        toast("Next follow-up set");
+        toast("Next call back set");
       }
       close();
     } catch (err) {
-      toast(err.message || "Could not save the follow-up.", true);
+      toast(err.message || "Could not save the call back.", true);
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      title="Follow-up Call"
-      sub="Record how this follow-up call went"
+      title="Call Back"
+      sub="Record how this call back went"
       onClose={onClose}
       footer={(close) => (
         <>
@@ -1465,7 +1465,7 @@ export function FollowUpCallModal({ lead, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} disabled={current === undefined} icon={choice === "DONE" ? <FiCheck /> : <FiCalendar />} onClick={() => save(close)}>
-            {choice === "DONE" ? "Mark Done" : "Set Next Follow-up"}
+            {choice === "DONE" ? "Mark Done" : "Set Next Call Back"}
           </Button>
         </>
       )}
@@ -1473,7 +1473,7 @@ export function FollowUpCallModal({ lead, onClose }) {
       <LeadBar lead={lead} />
       {current && (
         <Note tone="info">
-          Follow-up due {dateTime(`${current.date}T${current.time || "09:00"}`)}
+          Call back due {dateTime(`${current.date}T${current.time || "09:00"}`)}
           {current.forName ? ` for ${current.forName}` : ""}
           {current.note ? ` - "${current.note}"` : ""}
         </Note>
@@ -1484,7 +1484,7 @@ export function FollowUpCallModal({ lead, onClose }) {
         </Field>
       ) : (
         current !== undefined && (
-          <Note tone="warn">{current ? `Only ${current.forName || "the person it is for"} can mark this follow-up done. You can set its next date and time.` : "This lead has no open follow-up. Set one below."}</Note>
+          <Note tone="warn">{current ? `Only ${current.forName || "the person it is for"} can mark this call back done. You can set its next date and time.` : "This lead has no open call back. Set one below."}</Note>
         )
       )}
       <Field label="Call Notes" hint="Internal only - the lead provider never sees these.">
@@ -1492,7 +1492,7 @@ export function FollowUpCallModal({ lead, onClose }) {
       </Field>
       {choice === "AGAIN" && (
         <>
-          <Field label="Next Follow-up" required hint="The lead stays in Follow-ups until then.">
+          <Field label="Next Call Back" required hint="The lead stays in Call Backs until then.">
             <input className="lm-input" type="datetime-local" value={when} min={toLocalInput()} onChange={(e) => setWhen(e.target.value)} />
           </Field>
           <ReminderInput value={remindAt} onChange={setRemindAt} suggest={when} />

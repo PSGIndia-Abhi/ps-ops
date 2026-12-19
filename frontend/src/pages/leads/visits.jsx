@@ -103,7 +103,7 @@ export function SiteVisitsTab({ lead, refreshKey, canChange, onMove, onCancel })
                 <Badge tone={st.tone}>{st.label}</Badge>
               </div>
               <small className="muted">
-                {office ? "Office meeting" : "Site visit"}
+                {office ? "Office follow-up" : "Site visit"}
                 {v.salesName ? ` Â· ${v.salesName}` : ""}
                 {v.address ? ` Â· ${v.address}` : ""}
               </small>

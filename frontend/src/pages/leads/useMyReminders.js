@@ -15,8 +15,8 @@ function readShown(myId) {
   }
 }
 
-const DUE_TITLE = { meeting: "Meeting time", followup: "Follow-up due now", personal: "Reminder" };
-const NEW_TITLE = { meeting: "New meeting for you", followup: "New follow-up for you", personal: "New reminder" };
+const DUE_TITLE = { meeting: "Follow-up time", followup: "Call back due now", personal: "Reminder" };
+const NEW_TITLE = { meeting: "New follow-up for you", followup: "New call back for you", personal: "New reminder" };
 
 const timeOf = (item) => (item.time ? item.at.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }) : "");
 const dayOf = (item) => item.at.toLocaleDateString("en-IN", { day: "numeric", month: "short" });

@@ -24,7 +24,7 @@ const pad = (n) => String(n).padStart(2, "0");
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const todayKey = () => dayKey(new Date());
 
-const KIND_LABEL = { meeting: "Meeting", followup: "Follow-up", personal: "Reminder" };
+const KIND_LABEL = { meeting: "Follow-up", followup: "Call back", personal: "Reminder" };
 export const kindLabel = (kind) => KIND_LABEL[kind];
 
 /** The kind of lead reminder a work task is, or null for anything that is not lead work. */

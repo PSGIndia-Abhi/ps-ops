@@ -49,9 +49,13 @@ async function inTransaction(fn) {
 }
 
 // Loads a commercial lead and checks the requester may see it. 404 (never
-// 403) so visibility never leaks whether a lead exists.
-async function loadVisibleLead(req, leadId) {
-  const [[lead]] = await pool.query("SELECT * FROM crm_leads WHERE id = ? AND lead_type = 'commercial'", [leadId]);
+// 403) so visibility never leaks whether a lead exists. `anyType`: a residential
+// (consumer) lead too - only for Hot / Warm / Cold, which both kinds of lead carry.
+async function loadVisibleLead(req, leadId, { anyType = false } = {}) {
+  const [[lead]] = await pool.query(
+    `SELECT * FROM crm_leads WHERE id = ?${anyType ? "" : " AND lead_type = 'commercial'"}`,
+    [leadId]
+  );
   if (!lead) throw new HttpError(404, "Lead not found");
   const visibleIds = await resolveVisibleUserIds(pool, req);
   if (visibleIds !== null && !isOwnLead(lead, req.user.id) && !visibleIds.some((id) => isOwnLead(lead, id))) {
@@ -284,6 +288,103 @@ router.patch("/industry-types/:id", auth, async (req, res) => {
   } catch (err) {
     if (err?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "An industry type with this name already exists" });
     sendError(res, err, "Failed to update industry type");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/crm/contact-designations -- the contact person's Designation dropdown on the new
+// commercial lead form (crm_contact_designations, migration 20261219). Any signed-in user may read
+// it; the app offers the active ones (plus "Other", typed, which is not stored here). ?all=1 (lead
+// managers) also returns the switched-off ones and how many commercial leads use each title.
+// An empty list until the migration has been run (the app then uses its built-in list).
+//
+// POST /api/crm/contact-designations, PATCH /api/crm/contact-designations/:id -- kept by whoever
+// manages leads. A title is never deleted, only switched off. A lead keeps the title's text, so
+// renaming or switching one off never changes a saved lead.
+// ---------------------------------------------------------------------------
+const toContactDesignation = (r) => ({
+  id: r.id,
+  name: r.name,
+  sort_order: Number(r.sort_order) || 0,
+  is_active: r.is_active === true || Number(r.is_active) === 1,
+});
+
+router.get("/contact-designations", auth, async (req, res) => {
+  try {
+    const all = req.query.all === "1" && hasPerm(req, "MANAGE_LEADS");
+    let rows;
+    try {
+      [rows] = await pool.query(
+        `SELECT id, name, sort_order, is_active FROM crm_contact_designations
+          ${all ? "" : "WHERE is_active = 1"} ORDER BY sort_order ASC, name ASC`
+      );
+    } catch (err) {
+      if (err?.code === "ER_NO_SUCH_TABLE") return res.json([]);
+      throw err;
+    }
+    const list = rows.map(toContactDesignation);
+    if (!all) return res.json(list);
+    const [counts] = await pool.query(
+      `SELECT contact_designation AS name, COUNT(*) AS n FROM crm_leads
+        WHERE lead_type = 'commercial' AND contact_designation IS NOT NULL GROUP BY contact_designation`
+    );
+    const byName = new Map(counts.map((c) => [String(c.name).toLowerCase(), Number(c.n)]));
+    res.json(list.map((d) => ({ ...d, lead_count: byName.get(d.name.toLowerCase()) || 0 })));
+  } catch (err) {
+    sendError(res, err, "Failed to load contact designations");
+  }
+});
+
+router.post("/contact-designations", auth, async (req, res) => {
+  try {
+    if (!hasPerm(req, "MANAGE_LEADS")) throw new HttpError(403, "You cannot manage contact designations");
+    const body = req.body || {};
+    const name = industryText(body.name, "Designation", 60);
+    if (name.toLowerCase() === "other") throw new HttpError(400, "\"Other\" is always offered - no need to add it");
+    const [[taken]] = await pool.query("SELECT id FROM crm_contact_designations WHERE name = ?", [name]);
+    if (taken) throw new HttpError(409, "A designation with this name already exists");
+    const [[last]] = await pool.query("SELECT MAX(sort_order) AS m FROM crm_contact_designations");
+    const sortOrder = industrySortOrder(body.sort_order, Math.min((Number(last?.m) || 0) + 10, 9999));
+    const id = uuid();
+    await pool.query(
+      "INSERT INTO crm_contact_designations (id, name, sort_order, is_active) VALUES (?, ?, ?, 1)",
+      [id, name, sortOrder]
+    );
+    res.status(201).json({ id, name, sort_order: sortOrder, is_active: true, lead_count: 0 });
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "A designation with this name already exists" });
+    if (err?.code === "ER_NO_SUCH_TABLE") return res.status(503).json({ error: "Contact designations are not set up on the server yet" });
+    sendError(res, err, "Failed to add designation");
+  }
+});
+
+router.patch("/contact-designations/:id", auth, async (req, res) => {
+  try {
+    if (!hasPerm(req, "MANAGE_LEADS")) throw new HttpError(403, "You cannot manage contact designations");
+    const [[row]] = await pool.query(
+      "SELECT id, name, sort_order, is_active FROM crm_contact_designations WHERE id = ?",
+      [req.params.id]
+    );
+    if (!row) throw new HttpError(404, "Designation not found");
+
+    const body = req.body || {};
+    const name = body.name !== undefined ? industryText(body.name, "Designation", 60) : row.name;
+    if (name.toLowerCase() === "other") throw new HttpError(400, "\"Other\" is always offered - no need to add it");
+    const sortOrder = industrySortOrder(body.sort_order, Number(row.sort_order));
+    const isActive = body.is_active !== undefined ? (body.is_active ? 1 : 0) : Number(row.is_active);
+    if (name !== row.name) {
+      const [[taken]] = await pool.query("SELECT id FROM crm_contact_designations WHERE name = ? AND id <> ?", [name, row.id]);
+      if (taken) throw new HttpError(409, "A designation with this name already exists");
+    }
+
+    await pool.query(
+      "UPDATE crm_contact_designations SET name = ?, sort_order = ?, is_active = ? WHERE id = ?",
+      [name, sortOrder, isActive, row.id]
+    );
+    res.json(toContactDesignation({ ...row, name, sort_order: sortOrder, is_active: isActive }));
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "A designation with this name already exists" });
+    sendError(res, err, "Failed to update designation");
   }
 });
 
@@ -633,6 +734,7 @@ router.post("/leads/:id/reject", auth, requirePermission("CRM_VIEW_LEAD"), async
 // same one - starts the count again. Only the people who own leads: the heads of sales (Sales
 // Manager, MD, PA) and admin on any lead they can see, a Sales Executive on their own leads.
 // Open leads only. It does not bump row_version. Logged to the timeline as TEMPERATURE_SET.
+// Commercial and residential leads alike (the new-lead form asks it for both).
 // ---------------------------------------------------------------------------
 router.post("/leads/:id/temperature", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
@@ -640,7 +742,7 @@ router.post("/leads/:id/temperature", auth, requirePermission("CRM_VIEW_LEAD"), 
     if (!admin && !LEAD_OWNER_ROLES.includes(req.user.role)) {
       throw new HttpError(403, "Only sales executives and the heads of sales can mark Hot / Warm / Cold");
     }
-    const lead = await loadVisibleLead(req, req.params.id);
+    const lead = await loadVisibleLead(req, req.params.id, { anyType: true });
     const me = Number(req.user.id);
     const ownsIt = Number(lead.created_by_user_id) === me || Number(lead.assigned_sales_employee_id) === me;
     if (!admin && !isLeadHead(req) && !ownsIt) throw new HttpError(403, "You can mark Hot / Warm / Cold on your own leads only");

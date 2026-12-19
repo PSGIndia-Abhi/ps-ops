@@ -49,9 +49,9 @@ async function sendLeadDueAlerts() {
     const meeting = t.task_type === "LEAD_MEETING";
     await notifyUsers([t.assigned_to], {
       type: meeting ? "LEAD_MEETING_DUE" : "LEAD_FOLLOW_UP_DUE",
-      title: (meeting ? `Meeting now: ${name}` : `Follow-up due: ${name}`).slice(0, 255),
+      title: (meeting ? `Follow-up now: ${name}` : `Call back due: ${name}`).slice(0, 255),
       message: meeting
-        ? `${t.meeting_type === "OFFICE" ? "Office meeting" : "Site visit"} at ${at}${t.meeting_address ? ` · ${t.meeting_address}` : ""}`.slice(0, 500)
+        ? `${t.meeting_type === "OFFICE" ? "Office follow-up" : "Site visit"} at ${at}${t.meeting_address ? ` · ${t.meeting_address}` : ""}`.slice(0, 500)
         : `Call now (${at})${t.phone ? ` · ${t.phone}` : ""}${t.description ? ` · ${t.description}` : ""}`.slice(0, 500),
       entityType: "lead",
       entityId: t.lead_id,

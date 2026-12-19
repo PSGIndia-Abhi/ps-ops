@@ -197,11 +197,11 @@ function toActivity(row) {
     case "REJECT":
       return { ...base, type: "REJECTED", text: `Marked as Not Genuine${note ? ` - ${note}` : ""}` };
     case "MEETING_SCHEDULED":
-      return { ...base, type: "MEETING", text: note ? `${readableNote(note).replace(" for ", " on ")}` : "Meeting scheduled", note: by ? `Scheduled by ${by}` : "" };
+      return { ...base, type: "MEETING", text: note ? `${readableNote(note).replace(" for ", " on ").replace(/^Meeting /, "Follow-up ")}` : "Follow-up scheduled", note: by ? `Scheduled by ${by}` : "" };
     case "MEETING_RESCHEDULED":
-      return { ...base, type: "MEETING", text: `Meeting rescheduled${who}`, note: readableNote(note) };
+      return { ...base, type: "MEETING", text: `Follow-up rescheduled${who}`, note: readableNote(note).replace(/^Meeting /, "Follow-up ") };
     case "MEETING_CANCELLED":
-      return { ...base, type: "MEETING", text: "Meeting cancelled", note };
+      return { ...base, type: "MEETING", text: "Follow-up cancelled", note };
     case "VISIT_CHECK_IN":
       return { ...base, type: "VISIT", text: `Visit started${who}` };
     case "VISIT_COMPLETED":
@@ -219,7 +219,7 @@ function toActivity(row) {
       return { ...base, type: "QUOTATION", text: `Quotation ${number} emailed to the client${who}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
     }
     case "FOLLOW_UP_SCHEDULED":
-      return { ...base, type: "STATUS", text: `Follow-up scheduled${who}`, note: readableNote(note) };
+      return { ...base, type: "STATUS", text: `Call back scheduled${who}`, note: readableNote(note) };
     case "FEEDBACK_SENT":
       return { ...base, type: "STATUS", text: "Feedback sent to the lead provider", note };
     case "MARK_LOST":
@@ -340,7 +340,7 @@ async function loadProvider() {
     const lost = row.progress === "LOST";
     const steps = [
       ["verified", rejected ? "REJECTED" : "QUALIFIED", rejected ? "Verification complete - not taken forward" : "Verified as a genuine lead"],
-      ["meeting", "MEETING", "Sales meeting scheduled"],
+      ["meeting", "MEETING", "Sales follow-up scheduled"],
       ["visit", "VISIT", "Site visit completed"],
       ["quotation", "QUOTATION", "Quotation sent to the customer"],
       ["closed", lost ? "LOST" : "WON", lost ? "Closed - not proceeding" : "Converted to a customer"],
@@ -435,7 +435,7 @@ export async function assignLead(leadId, userId) {
 // ---- Hot / Warm / Cold ---------------------------------------------------------
 
 // Picked by hand, then cools by itself while the lead is not converted (the server works it out):
-// Hot days 0-4, Warm days 4-10, Cold after 10 days, counted from when it was picked. Picking again
+// Hot working days 1-4, Warm 5-10, Cold from 11 (Sundays do not count), from the day it was picked. Picking again
 // starts the count again.
 export const TEMPERATURE_KEYS = ["HOT", "WARM", "COLD"];
 export const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
@@ -553,6 +553,37 @@ export async function updateIndustryType(id, { name, word, order, active }) {
     },
   });
   await loadWorkspace();
+}
+
+// ---- contact designation master (sales manager / MD / PA / admin) -------------
+
+/** GET /contact-designations?all=1 - every title, switched-off ones too, with how many leads use each. */
+export async function listAllContactDesignations() {
+  const rows = await request("/api/crm/contact-designations?all=1");
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    order: Number(r.sort_order) || 0,
+    active: r.is_active !== false,
+    leads: Number(r.lead_count) || 0,
+  }));
+}
+
+/** POST /contact-designations - a new title, active straight away. */
+export async function addContactDesignation(name) {
+  await request("/api/crm/contact-designations", { method: "POST", body: { name: name.trim() } });
+}
+
+/** PATCH /contact-designations/{id} - rename, change the order, switch on or off. */
+export async function updateContactDesignation(id, { name, order, active }) {
+  await request(`/api/crm/contact-designations/${id}`, {
+    method: "PATCH",
+    body: {
+      ...(name !== undefined ? { name: name.trim() } : {}),
+      ...(order !== undefined ? { sort_order: order } : {}),
+      ...(active !== undefined ? { is_active: active } : {}),
+    },
+  });
 }
 
 // ---- my signature (printed on the quotations I generate) ----------------------
@@ -741,7 +772,7 @@ export const FOLLOW_UP_OUTCOMES = ["NEED_MORE_INFO", "CALL_BACK", "NO_ANSWER"];
  * It becomes a task in Task Management for `assignedTo` (the signed-in person when not given).
  */
 export async function addFollowUp(leadId, { at, note, assignedTo, remindAt, taskId }) {
-  if (!at || new Date(at).getTime() < Date.now() - 60000) throw new Error("Choose a follow-up time in the future.");
+  if (!at || new Date(at).getTime() < Date.now() - 60000) throw new Error("Choose a call back time in the future.");
   const [date, time] = toWallClock(at).split("T");
   await request(`/api/crm/leads/${leadId}/follow-ups`, {
     method: "POST",
@@ -881,8 +912,8 @@ function reminderBody(remindAt) {
 }
 
 export async function scheduleMeeting(leadId, { salesId, scheduledAt, locationType, address, notes, remindAt }) {
-  if (!salesId) throw new Error("Choose the sales person for this meeting.");
-  if (!scheduledAt || new Date(scheduledAt).getTime() < Date.now() - 60000) throw new Error("Choose a meeting time in the future.");
+  if (!salesId) throw new Error("Choose the sales person for this follow-up.");
+  if (!scheduledAt || new Date(scheduledAt).getTime() < Date.now() - 60000) throw new Error("Choose a follow-up time in the future.");
   const meeting = await request(`/api/crm/leads/${leadId}/meetings`, {
     method: "POST",
     body: {
@@ -989,7 +1020,7 @@ export async function rescheduleMeeting(meetingId, { scheduledAt, reason }) {
 
 /** POST /meetings/{id}/cancel - also cancels the sales person's task. A reason is required. */
 export async function cancelMeeting(meetingId, { reason }) {
-  if (!reason?.trim()) throw new Error("Say why the meeting is cancelled.");
+  if (!reason?.trim()) throw new Error("Say why the follow-up is cancelled.");
   await request(`/api/crm/meetings/${meetingId}/cancel`, { method: "POST", body: { reason: reason.trim() } });
   await loadWorkspace();
 }

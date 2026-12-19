@@ -577,7 +577,7 @@ export function MyDayScreen() {
         {!!data && data.meetings.length === 0 && (
           <CrmEmptyState
             title="No visits today"
-            subtitle="Meetings booked for today and unplanned visits show here."
+            subtitle="Follow-ups booked for today and unplanned visits show here."
             icon={<GlossyBadge color={theme.primary} size={56} icon={<CalendarIcon size={26} color={WHITE} />} />}
           />
         )}
@@ -590,7 +590,7 @@ export function MyDayScreen() {
             )}
             <MeetingRow
               meeting={m}
-              title={data.names.get(m.leadId) || m.address || 'Meeting'}
+              title={data.names.get(m.leadId) || m.address || 'Follow-up'}
               onPress={() => navigation.navigate('LeadMeeting', { meetingId: m.id })}
             />
           </View>

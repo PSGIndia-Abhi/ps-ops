@@ -10,7 +10,6 @@ import {
   BriefcaseIcon,
   CalendarIcon,
   ChartIcon,
-  ClockIcon,
   DocumentIcon,
   PinIcon,
   TrophyIcon,
@@ -69,9 +68,6 @@ function useHomeBasics() {
   return { navigation, band, actionError, setActionError };
 }
 
-const followUpsOf = (tasks: LeadTask[]) =>
-  tasks.filter((t) => t.taskType !== 'LEAD_MEETING').sort((a, b) => (a.dueTime ?? '99').localeCompare(b.dueTime ?? '99'));
-
 // ---------------------------------------------------------------------------
 // Sales executive: my month on top, then the thumb-scan shift; visits are on My day
 // ---------------------------------------------------------------------------
@@ -100,7 +96,6 @@ export function SalesExecHome() {
 
   const leads = useMemo(() => data?.leads ?? [], [data]);
   const counts = useMemo(() => countByGroup(leads), [leads]);
-  const followUps = useMemo(() => followUpsOf(data?.tasks ?? []), [data]);
   const openGroup = (group: StageGroup) => navigation.navigate('Leads', { group, at: Date.now() });
 
   return (
@@ -120,7 +115,7 @@ export function SalesExecHome() {
               onPress={() => navigation.navigate('LeadPerformance')}
               stats={[
                 { value: counts.won, label: 'won', icon: TrophyIcon, tint: '#D97706', onPress: () => openGroup('won') },
-                { value: counts.meeting, label: counts.meeting === 1 ? 'meeting' : 'meetings', icon: CalendarIcon, tint: '#DB2777', onPress: () => openGroup('meeting') },
+                { value: counts.meeting, label: counts.meeting === 1 ? 'follow-up' : 'follow-ups', icon: CalendarIcon, tint: '#DB2777', onPress: () => openGroup('meeting') },
                 { value: counts.quoted, label: counts.quoted === 1 ? 'quote' : 'quotes', icon: DocumentIcon, tint: '#0891B2', onPress: () => openGroup('quoted') },
               ]}
             />
@@ -141,8 +136,7 @@ export function SalesExecHome() {
           <View style={styles.section}>
             <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
             <View style={styles.quickRow}>
-              <QuickAction icon={<ClockIcon size={19} color={WHITE} />} label="Follow-ups" tone="warning" count={followUps.length} onPress={() => navigation.navigate('Tasks')} />
-              <QuickAction icon={<CalendarIcon size={19} color={WHITE} />} label="Meetings" tone="accent" onPress={() => navigation.navigate('LeadMeetings')} />
+              <QuickAction icon={<CalendarIcon size={19} color={WHITE} />} label="Follow-ups" tone="accent" onPress={() => navigation.navigate('LeadMeetings')} />
               <QuickAction icon={<ClipboardListIcon size={19} color={WHITE} />} label="All Leads" tone="info" count={counts.all} onPress={() => openGroup('all')} />
               <QuickAction icon={<ChartIcon size={19} color={WHITE} />} label="Performance" tone="success" onPress={() => navigation.navigate('LeadPerformance')} />
             </View>

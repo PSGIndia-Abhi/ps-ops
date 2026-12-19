@@ -222,12 +222,12 @@ const METRICS: { key: api.PerformanceMetric; label: string; tone: Tone }[][] = [
     { key: 'genuineLeads', label: 'Genuine leads', tone: 'success' },
   ],
   [
-    { key: 'meetingsScheduled', label: 'Meetings scheduled', tone: 'accent' },
+    { key: 'meetingsScheduled', label: 'Follow-ups scheduled', tone: 'accent' },
     { key: 'visitsCompleted', label: 'Visits completed', tone: 'accent' },
   ],
   [
     { key: 'quotationsSent', label: 'Quotations sent', tone: 'warning' },
-    { key: 'followUpsDue', label: 'Follow-ups due', tone: 'warning' },
+    { key: 'followUpsDue', label: 'Call backs due', tone: 'warning' },
   ],
   [
     { key: 'leadsConverted', label: 'Converted', tone: 'success' },

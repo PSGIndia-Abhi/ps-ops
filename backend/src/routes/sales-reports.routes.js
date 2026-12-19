@@ -300,7 +300,7 @@ function sendSalesExcel(res, d, only = null) {
         { k: "Sales executive", v: d.person ? d.person.name : "All sales executives" },
         { k: "Leads generated", v: s.leads_generated },
         { k: "Genuine leads", v: s.genuine },
-        { k: "Meetings scheduled", v: s.meetings_scheduled },
+        { k: "Follow-ups scheduled", v: s.meetings_scheduled },
         { k: "Visits completed", v: s.visits_completed },
         { k: "Quotations sent", v: s.quotations },
         { k: "Quotation value", v: s.quotation_value },
@@ -313,7 +313,7 @@ function sendSalesExcel(res, d, only = null) {
         { k: "Open leads today", v: s.open_leads },
         { k: "Quotations sent whose lead was won", v: `${s.quotes_won} of ${s.quotations}${s.win_rate === null ? "" : ` (${s.win_rate}%)`}` },
         { k: "Leads created in the period - marked genuine", v: `${d.funnel.genuine} of ${d.funnel.leads}` },
-        { k: "Leads created in the period - had a meeting", v: `${d.funnel.met} of ${d.funnel.leads}` },
+        { k: "Leads created in the period - had a follow-up", v: `${d.funnel.met} of ${d.funnel.leads}` },
         { k: "Leads created in the period - got a quotation", v: `${d.funnel.quoted} of ${d.funnel.leads}` },
         { k: "Leads created in the period - won", v: `${d.funnel.won} of ${d.funnel.leads}` },
       ],
@@ -322,7 +322,7 @@ function sendSalesExcel(res, d, only = null) {
       name: "By executive",
       columns: [
         { header: "Sales executive", key: "name", width: 24 }, { header: "Leads", key: "leads_generated", width: 8 },
-        { header: "Genuine", key: "genuine", width: 9 }, { header: "Meetings", key: "meetings_scheduled", width: 10 },
+        { header: "Genuine", key: "genuine", width: 9 }, { header: "Follow-ups", key: "meetings_scheduled", width: 10 },
         { header: "Visits done", key: "visits_completed", width: 11 }, { header: "Quotations", key: "quotations", width: 11 },
         { header: "Quotation value", key: "quotation_value", width: 15 }, { header: "Converted", key: "converted", width: 10 },
         { header: "Converted value", key: "converted_value", width: 15 }, { header: "Lost", key: "lost", width: 7 },
@@ -333,7 +333,7 @@ function sendSalesExcel(res, d, only = null) {
       rows: d.executives.map((e) => ({ ...e, target: e.target ?? "", achievement: e.achievement ?? "" })),
     },
     {
-      name: "Meetings",
+      name: "Follow-ups",
       columns: [
         { header: "Scheduled", key: "at", width: 20 }, { header: "Sales executive", key: "executive", width: 20 },
         { header: "Lead", key: "lead", width: 14 }, { header: "Customer", key: "lead_name", width: 30 },

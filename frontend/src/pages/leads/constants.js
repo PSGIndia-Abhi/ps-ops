@@ -6,7 +6,7 @@ export const STAGES = [
   { key: "TO_CALL", label: "To Call", tone: "warn" },
   { key: "NEED_MORE_INFO", label: "Need More Info", tone: "violet" },
   { key: "QUALIFIED", label: "Qualified", tone: "success" },
-  { key: "MEETING_SCHEDULED", label: "Meeting Scheduled", tone: "info" },
+  { key: "MEETING_SCHEDULED", label: "Follow-up Scheduled", tone: "info" },
   { key: "VISIT_COMPLETED", label: "Visit Completed", tone: "teal" },
   { key: "QUOTATION_SENT", label: "Quotation Sent", tone: "violet" },
   { key: "WON", label: "Converted", tone: "success" },

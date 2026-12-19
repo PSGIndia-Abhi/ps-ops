@@ -23,7 +23,9 @@ import {
   PersonIcon,
   PhoneIcon,
   PinIcon,
+  PlusIcon,
   TagIcon,
+  TrashIcon,
   UsersIcon,
 } from '../../components/icons';
 import { ApiError, crmApi } from '../../api';
@@ -32,16 +34,28 @@ import { getCurrentLocation } from '../../utils/location';
 import { reverseGeocode } from '../../utils/reverseGeocode';
 import { useAuth } from '../../auth/AuthContext';
 import { loadLastChoices, saveLastChoices } from '../draft';
-import { canSetLeadDate, leadAssignees, roleName, todayYmd } from '../../leads/api';
+import { canSetLeadDate, leadAssignees, roleName, setLeadTemperature, todayYmd } from '../../leads/api';
+import { TEMPERATURES, TEMPERATURE_LABEL } from '../../leads/Temperature';
+import {
+  designationOptions,
+  SOURCE_OPTIONS,
+  composeRemarks,
+  designationText,
+  emptyContact,
+  sourceChoice,
+  sourceChoiceLabel,
+  sourceToSave,
+  splitDesignation,
+  splitRemarks,
+} from '../commercialLeadForm';
 import { fmtDateShort } from '../../tasks/format';
 import { DateSheet } from '../../tasks/ui/sheets';
 import type { Person } from '../../leads/types';
 import { formatINR } from '../format';
 import { useLeads } from '../LeadsContext';
 import { industryLabel, industryOptions, isActiveIndustry, useIndustryTypes } from '../industryTypes';
-import { cachedLeadSources, matchLeadSource, sourceOptionsFor, sourceTeamForPersona, useLeadSources } from '../leadSources';
-import { useRawRole } from '../../auth/role';
-import { leadPersonaForRole } from '../../leads/stage';
+import { useContactDesignations } from '../contactDesignations';
+import { useLeadSources } from '../leadSources';
 import { useQuoteServices } from '../quoteServices';
 import type { CrmStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../theme';
@@ -66,10 +80,15 @@ import {
   parseAmount,
   pincodeIn,
   validateCommercialLead,
+  validateExtraContact,
+  type CommercialErrorKey,
   type CommercialLeadFormErrors,
   type CommercialLeadFormValues,
+  type ExtraContact,
+  type ExtraContactErrors,
 } from '../validation';
 import { ContactPickerSheet } from '../ui/ContactPickerSheet';
+import { CrmNewLeadScreen } from './CrmNewLeadScreen';
 import { CheckIcon, ChevronDownIcon, LocateIcon, RupeeIcon } from '../ui/crmIcons';
 import { CrmErrorBanner, CrmScreen } from '../ui/CrmScreen';
 import { CrmTextField } from '../ui/CrmTextField';
@@ -124,6 +143,11 @@ const factory = (t: CrmTheme) => ({
     ...typography.caption,
     color: t.dangerText,
     marginTop: spacing.xxs,
+  },
+  fieldErrorAbove: {
+    ...typography.caption,
+    color: t.dangerText,
+    marginBottom: spacing.xxs,
   },
   locationBox: {
     flexDirection: 'row' as const,
@@ -241,7 +265,65 @@ const factory = (t: CrmTheme) => ({
   },
   footerButton: { flex: 1 },
   footerButtonWide: { flex: 1.6 },
+
+  // Hot / Warm / Cold: three equal pills at the top of the form.
+  tempRow: { flexDirection: 'row' as const, gap: spacing.sm },
+  tempPill: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radii.lg,
+    borderWidth: 1.5,
+    borderColor: t.border,
+    backgroundColor: t.surface,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  tempPillText: { ...typography.bodyMedium, color: t.textSecondary },
+  tempHOT: { borderColor: t.dangerText, backgroundColor: t.dangerBg },
+  tempWARM: { borderColor: t.warningText, backgroundColor: t.warningBg },
+  tempCOLD: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
+  tempTextHOT: { color: t.dangerText },
+  tempTextWARM: { color: t.warningText },
+  tempTextCOLD: { color: t.primary },
+
+  // A further contact, inside the Contact card.
+  extraContact: { borderTopWidth: 1, borderTopColor: t.border, marginTop: spacing.sm, paddingTop: spacing.md },
+  extraHead: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    marginBottom: spacing.sm,
+  },
+  extraTitle: { ...typography.overline, color: t.primary },
+  extraRemove: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 4,
+    minHeight: 32,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.pill,
+    backgroundColor: t.dangerBg,
+  },
+  extraRemoveText: { ...typography.captionMedium, color: t.dangerText },
+  addContactRow: { flexDirection: 'row' as const, justifyContent: 'flex-end' as const, marginTop: spacing.xs },
+  addContact: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: t.primarySoftBg,
+  },
+  addContactText: { ...typography.captionMedium, color: t.primary },
 });
+
+/** The Industry Type choice that opens the residential form instead (not a master industry). */
+const RESIDENTIAL = '__residential__';
+/** Who may mark Hot / Warm / Cold (the server checks the same - see leads/Temperature). */
+const TEMPERATURE_ROLES = ['Sales Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
+/** At most this many contacts besides the first. */
+const MAX_EXTRA_CONTACTS = 4;
 
 const INITIAL_VALUES: CommercialLeadFormValues = {
   industryType: null,
@@ -249,11 +331,14 @@ const INITIAL_VALUES: CommercialLeadFormValues = {
   address: '',
   customerName: '',
   designation: '',
+  designationOther: '',
   phone: '',
   alternatePhone: '',
   email: '',
   source: null,
+  sourceOther: '',
   referenceBy: '',
+  temperature: null,
   services: [],
   amount: '',
   pincode: '',
@@ -264,23 +349,29 @@ type Step = 'details' | 'review';
 
 /** The form's values for a lead that is being edited. */
 function valuesOf(lead: Lead): CommercialLeadFormValues {
+  // Cold call / Referral / Telecall / Other - or the lead's own older source, kept as it is.
+  const source = sourceChoice(lead.source);
+  // The typed "Other" source and any extra contacts are kept in the notes (see commercialLeadForm).
+  const { remarks, sourceOther } = splitRemarks(lead.notes, source === 'other');
   return {
     industryType: lead.industryType ?? null,
     companyName: lead.companyName ?? '',
     address: lead.location ?? '',
     customerName: lead.customerName,
-    designation: lead.designation ?? '',
+    ...splitDesignation(lead.designation),
     phone: lead.phone,
     alternatePhone: lead.alternatePhone ?? '',
     email: lead.email ?? '',
-    // Shown selected in the source list: an old code ("google") as the master's name ("Google").
-    source: matchLeadSource(lead.source, cachedLeadSources()),
+    source,
+    sourceOther,
     referenceBy: lead.referenceBy ?? '',
+    // Hot / Warm / Cold is changed on the lead's own page once it exists.
+    temperature: null,
     services: lead.servicesRequested ?? [],
     amount: Number.isFinite(lead.amount) && lead.amount >= 0 ? String(Math.round(lead.amount)) : '',
     // An older lead without one takes the pincode written in its address, if there is one.
     pincode: lead.pincode || pincodeIn(lead.location),
-    notes: lead.notes ?? '',
+    notes: remarks,
   };
 }
 
@@ -393,23 +484,47 @@ export function CrmNewCommercialLeadScreen({
   const [step, setStep] = useState<Step>('details');
   const [values, setValues] = useState<CommercialLeadFormValues>(initialValues);
   const latest = useRef<CommercialLeadFormValues>(initialValues);
-  // Source of Lead: the lead source master (crm_lead_sources), plus the lead's own source when the
-  // master no longer has it (switched off, or an old one).
+  // The lead source master's names - only to send Cold call / Telecall in the master's own spelling.
   const leadSources = useLeadSources();
   useIndustryTypes();
+  useContactDesignations();
   // The type the lead had when the form opened - still offered if it has since been switched off.
   const initialIndustry = useRef<string | null>(values.industryType ?? null);
-  // By team, as on the web: a sales executive gets the Field Sales sources, a telecaller the Inside
-  // Sales ones, the managers all of them. The lead's own source stays in the list when editing.
-  const sourceTeam = sourceTeamForPersona(leadPersonaForRole(useRawRole()));
-  const sourceOptions = useMemo(() => {
-    const names = leadSources.sources ?? [];
-    const offered = sourceOptionsFor(names, sourceTeam);
-    const own = values.source && !offered.some(o => o.value === values.source) ? [{ value: values.source, label: values.source }] : [];
-    return [...offered, ...own].map(o => ({ value: o.value as LeadSource, label: o.label }));
-  }, [leadSources.sources, values.source, sourceTeam]);
+  // Source of Lead: Cold call, Referral, Telecall or Other - plus, when editing, the lead's own older source.
+  const ownSource = useRef(initialValues.source).current;
+  const sourceOptions = useMemo(
+    () =>
+      ownSource && !SOURCE_OPTIONS.some(o => o.value === ownSource)
+        ? [...SOURCE_OPTIONS, { value: ownSource, label: sourceChoiceLabel(ownSource) }]
+        : SOURCE_OPTIONS,
+    [ownSource],
+  );
+  // Industry Type, plus "Residential" on a new lead: it opens the residential form instead.
+  // "Residential" goes just above "Other" (or last, when the master has no Other).
+  const industryChoices = (() => {
+    const list = industryOptions(initialIndustry.current);
+    if (editLead) return list;
+    const at = list.findIndex(o => o.value === 'other');
+    const residential = { value: RESIDENTIAL, label: 'Residential' };
+    return at < 0 ? [...list, residential] : [...list.slice(0, at), residential, ...list.slice(at)];
+  })();
   latest.current = values;
   const [errors, setErrors] = useState<CommercialLeadFormErrors>({});
+  // Further contacts (kept in the remarks): the same fields as the first one; email optional.
+  const [contacts, setContacts] = useState<ExtraContact[]>(() =>
+    editLead ? splitRemarks(editLead.notes, initialValues.source === 'other').contacts : [],
+  );
+  const [contactErrors, setContactErrors] = useState<ExtraContactErrors[]>([]);
+  const setContactField = (index: number, key: keyof ExtraContact, value: string) => {
+    setContacts(list => list.map((c, i) => (i === index ? { ...c, [key]: value } : c)));
+    setContactErrors(list => list.map((e, i) => (i === index && e?.[key] ? { ...e, [key]: undefined } : e)));
+  };
+  // Hot / Warm / Cold: asked first on a new lead, of those who may set it (the server refuses others).
+  const askTemperature = !editLead && TEMPERATURE_ROLES.includes(user?.role ?? '');
+  // Cold: the basics are enough - segment, contact and (optional) competitor; no lead details or photos.
+  const isCold = askTemperature && values.temperature === 'COLD';
+  // Industry Type "Residential": the residential details continue on this page (its own save).
+  const isResidential = !editLead && values.industryType === RESIDENTIAL;
   const [leadStatus, setLeadStatus] = useState<LeadStatus>(editLead?.leadStatus ?? 'new');
   const [location, setLocation] = useState<LocationState>(() => {
     if (!editLead) return { status: 'locating' };
@@ -483,15 +598,19 @@ export function CrmNewCommercialLeadScreen({
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // A missing required field is scrolled to (not the top of the form): each field registers here.
-  const anchors = useRef<Partial<Record<keyof CommercialLeadFormValues, React.ComponentRef<typeof View> | null>>>({});
-  const anchor = (key: keyof CommercialLeadFormValues) => (v: React.ComponentRef<typeof View> | null) => {
+  type AnchorKey = CommercialErrorKey | 'contacts';
+  const anchors = useRef<Partial<Record<AnchorKey, React.ComponentRef<typeof View> | null>>>({});
+  const anchor = (key: AnchorKey) => (v: React.ComponentRef<typeof View> | null) => {
     anchors.current[key] = v;
   };
   const scrollY = useRef(0);
-  const FIELD_ORDER: (keyof CommercialLeadFormValues)[] = ['industryType', 'companyName', 'address', 'pincode', 'customerName', 'phone', 'alternatePhone', 'email', 'source', 'services'];
+  const FIELD_ORDER: AnchorKey[] = [
+    'temperature', 'industryType', 'companyName', 'address', 'pincode', 'customerName', 'designationOther',
+    'phone', 'alternatePhone', 'email', 'contacts', 'source', 'sourceOther', 'services', 'competitorEnd',
+  ];
   /** Scrolls to the first field with a problem, a little below the top bar. */
-  const scrollToFirstError = (found: CommercialLeadFormErrors) => {
-    const key = FIELD_ORDER.find(k => found[k]);
+  const scrollToFirstError = (found: CommercialLeadFormErrors, contactProblem = false) => {
+    const key = FIELD_ORDER.find(k => (k === 'contacts' ? contactProblem : found[k]));
     const view = key ? anchors.current[key] : null;
     // after the errors have rendered (and, coming back from the review step, the form has laid out)
     setTimeout(() => {
@@ -566,10 +685,9 @@ export function CrmNewCommercialLeadScreen({
     loadLastChoices(scope).then(last => {
       if (cancelled) return;
       const industryType = isActiveIndustry(last.industryType) ? last.industryType : null;
-      // The source used last time, if the master still has it.
-      const names = cachedLeadSources();
-      const lastSource = matchLeadSource(last.commercialSource, names);
-      const source = lastSource && names?.includes(lastSource) ? lastSource : null;
+      // The source used last time, if it is Cold call, Referral or Telecall (Other needs typing again).
+      const lastSource = sourceChoice(last.commercialSource);
+      const source = lastSource && lastSource !== 'other' && SOURCE_OPTIONS.some(o => o.value === lastSource) ? lastSource : null;
       setValues(prev => {
         const next = {
           ...prev,
@@ -680,17 +798,40 @@ export function CrmNewCommercialLeadScreen({
     else navigation.replace('CrmNewLead');
   }
 
+  /** Every check for the details step: the form's own, then each extra contact's. */
+  function checkAll(hasPlace: boolean) {
+    const found = validateCommercialLead(values, hasPlace, {
+      askTemperature,
+      basic: isCold,
+      competitorName: competitor.name,
+      competitorEnd: competitor.contractEnd,
+    });
+    const perContact = contacts.map(validateExtraContact);
+    const contactProblem = perContact.some(e => Object.keys(e).length > 0);
+    setErrors(found);
+    setContactErrors(perContact);
+    if (found.competitorEnd) setCompetitorOpen(true);
+    const ok = Object.keys(found).length === 0 && !contactProblem;
+    if (!ok) scrollToFirstError(found, contactProblem);
+    return ok;
+  }
+
   function goToReview() {
     Keyboard.dismiss();
     setSaveError(null);
     // While the location is still being read it is not a problem yet - Save checks it again.
-    const found = validateCommercialLead(values, location.status !== 'failed');
-    setErrors(found);
-    if (Object.keys(found).length > 0) {
-      scrollToFirstError(found);
-      return;
-    }
+    if (!checkAll(location.status !== 'failed')) return;
     setStep('review');
+  }
+
+  function addContact() {
+    if (contacts.length >= MAX_EXTRA_CONTACTS) return;
+    setContacts(list => [...list, emptyContact()]);
+  }
+
+  function removeContact(index: number) {
+    setContacts(list => list.filter((_, i) => i !== index));
+    setContactErrors(list => list.filter((_, i) => i !== index));
   }
 
   async function save() {
@@ -701,11 +842,8 @@ export function CrmNewCommercialLeadScreen({
       return;
     }
     // The location may have failed after the details were checked: an address is needed then.
-    const found = validateCommercialLead(values, hasLocation);
-    if (Object.keys(found).length > 0) {
-      setErrors(found);
+    if (!checkAll(hasLocation)) {
       setStep('details');
-      scrollToFirstError(found);
       return;
     }
     const input: NewLeadInput = {
@@ -713,20 +851,27 @@ export function CrmNewCommercialLeadScreen({
       industryType: values.industryType as IndustryType,
       companyName: values.companyName.trim(),
       customerName: values.customerName.trim(),
-      designation: values.designation.trim(),
+      designation: designationText(values.designation, values.designationOther),
       phone: normalizePhone(values.phone),
       alternatePhone: normalizePhone(values.alternatePhone),
       email: values.email.trim(),
       latitude: location.status === 'ok' ? location.latitude : null,
       longitude: location.status === 'ok' ? location.longitude : null,
       location: values.address.trim(),
-      source: values.source as LeadSource,
-      referenceBy: values.referenceBy.trim(),
-      servicesRequested: values.services as CommercialService[],
+      // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
+      source: isCold ? 'other' : (sourceToSave(values.source as string, leadSources.sources) as LeadSource),
+      // Referred By is asked only for a referral.
+      referenceBy: !isCold && values.source === 'referral' ? values.referenceBy.trim() : '',
+      servicesRequested: isCold ? [] : (values.services as CommercialService[]),
       // The approximate quote is no longer asked (as on the web): a new lead saves 0, an edit keeps its own.
       amount: editing && Number.isFinite(amountNumber) && amountNumber >= 0 ? amountNumber : 0,
       pincode: values.pincode.trim(),
-      notes: values.notes.trim(),
+      // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
+      notes: composeRemarks(
+        isCold ? '' : values.notes,
+        !isCold && values.source === 'other' ? values.sourceOther : '',
+        contacts.map(c => ({ ...c, phone: normalizePhone(c.phone), alternatePhone: normalizePhone(c.alternatePhone) })),
+      ),
       // A commercial lead has no house type / plan and no payment; these stay empty / unused.
       houseType: '',
       service: '',
@@ -776,8 +921,19 @@ export function CrmNewCommercialLeadScreen({
         navigation.goBack();
         return;
       }
-      const saved = await addLead(input, photos);
+      const saved = await addLead(input, isCold ? [] : photos);
       saveLastChoices(scope, { industryType: input.industryType ?? undefined, commercialSource: input.source ?? undefined }).catch(() => {});
+      // Hot / Warm / Cold is set by its own request once the lead exists on the server.
+      if (askTemperature && values.temperature) {
+        const label = TEMPERATURE_LABEL[values.temperature];
+        if (saved.pendingSync) {
+          showNotice(`Saved on this phone - mark it ${label} on the lead once it is sent`, 'warning');
+        } else {
+          await setLeadTemperature(saved.id, values.temperature).catch(() =>
+            showNotice(`Lead saved, but ${label} did not go through - mark it on the lead`, 'warning'),
+          );
+        }
+      }
       if (onCreated) {
         onCreated(saved);
         return;
@@ -794,6 +950,11 @@ export function CrmNewCommercialLeadScreen({
     }
   }
 
+  const tempOn = {
+    HOT: { pill: styles.tempHOT, text: styles.tempTextHOT },
+    WARM: { pill: styles.tempWARM, text: styles.tempTextWARM },
+    COLD: { pill: styles.tempCOLD, text: styles.tempTextCOLD },
+  };
   const reviewing = step === 'review';
   const savedCount = savedPhotos?.length ?? 0;
   const addressStatus =
@@ -807,16 +968,92 @@ export function CrmNewCommercialLeadScreen({
         : undefined
       : undefined;
 
+  // Industry Type "Residential": the residential lead details carry on below the Segment card, on
+  // this same page (no Residential / Commercial tabs). Picking another type brings the commercial
+  // details back as they were. Hot / Warm / Cold stays on top and is set once the lead is saved.
+  // Hot / Warm / Cold, first on the page - for a commercial and a residential lead alike.
+  const temperatureCard = askTemperature ? (
+    <View style={styles.section} ref={anchor('temperature')} collapsable={false}>
+      <SectionHeader icon={<TagIcon size={20} color={theme.dangerText} />} title="Hot / Warm / Cold *" />
+      <View style={styles.tempRow} accessibilityRole="radiogroup">
+        {TEMPERATURES.map(t => {
+          const on = values.temperature === t;
+          return (
+            <Pressable
+              key={t}
+              onPress={() => setField('temperature', t)}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={TEMPERATURE_LABEL[t]}
+              testID={`commercial-temp-${t}`}
+              style={({ pressed }) => [styles.tempPill, on && tempOn[t].pill, pressed && styles.chipPressed]}
+            >
+              <Text style={[styles.tempPillText, on && tempOn[t].text]}>{TEMPERATURE_LABEL[t]}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {!!errors.temperature && <Text style={styles.fieldError}>{errors.temperature}</Text>}
+    </View>
+  ) : null;
+
+  /** A residential lead is saved by its own form: then its Hot / Warm / Cold, then where to go. */
+  async function residentialSaved(leadId: string, note?: string) {
+    if (askTemperature && values.temperature) {
+      const label = TEMPERATURE_LABEL[values.temperature];
+      await setLeadTemperature(leadId, values.temperature).catch(() =>
+        showNotice(`Lead saved, but ${label} did not go through - mark it on the lead`, 'warning'),
+      );
+    }
+    // The Lead Management app has no "Saved" screen: it opens the new lead instead.
+    if (onCreated) navigation.replace('CrmLeadDetail', { leadId });
+    else navigation.replace('CrmLeadSaved', { leadId, note });
+  }
+
+  /** Before the residential form saves: Hot / Warm / Cold must be picked (when it is asked). */
+  function residentialCheck() {
+    if (!askTemperature || values.temperature) return true;
+    setErrors(prev => ({ ...prev, temperature: 'Select Hot, Warm or Cold.' }));
+    return false;
+  }
+
+  if (isResidential) {
+    return (
+      <CrmNewLeadScreen
+        beforeSave={residentialCheck}
+        onSaved={residentialSaved}
+        header={
+          <>
+          {temperatureCard}
+          <View style={styles.section}>
+            <SectionHeader icon={<BriefcaseIcon size={20} color={theme.primary} />} title="Business" />
+            <SelectField
+              inline
+              label="Segment *"
+              sheetTitle="Segment"
+              icon={<TagIcon size={18} color={theme.textMuted} />}
+              placeholder="Select segment"
+              options={industryChoices}
+              value={values.industryType}
+              onChange={value => setField('industryType', value)}
+            />
+          </View>
+          </>
+        }
+      />
+    );
+  }
+
   return (
     <CrmScreen scroll={false} edges={['top', 'bottom']}>
       <TopBar
-        title={editing ? 'Edit Commercial Lead' : 'New Commercial Lead'}
+        title={editing ? 'Edit Lead' : 'New Lead'}
         subtitle={
           reviewing
             ? 'Check the details, then save'
             : editing
             ? 'Change what you need, then save'
-            : 'Add a business enquiry'
+            : undefined
         }
         icon={reviewing ? 'back' : 'close'}
         onBack={() => (reviewing ? setStep('details') : navigation.goBack())}
@@ -850,10 +1087,16 @@ export function CrmNewCommercialLeadScreen({
               Please check every detail below. Tap Edit to change anything, then Save Lead.
             </Text>
 
+            {askTemperature && (
+              <ReviewSection title="HOT / WARM / COLD" onEdit={() => setStep('details')}>
+                <ReviewRow first label="Lead is" value={values.temperature ? TEMPERATURE_LABEL[values.temperature] : ''} />
+              </ReviewSection>
+            )}
+
             <ReviewSection title="BUSINESS" onEdit={() => setStep('details')}>
               <ReviewRow
                 first
-                label="Industry Type"
+                label="Segment"
                 value={industryLabel(values.industryType)}
               />
               <ReviewRow label="Company / Business Name" value={values.companyName.trim()} />
@@ -863,7 +1106,7 @@ export function CrmNewCommercialLeadScreen({
 
             <ReviewSection title="CONTACT" onEdit={() => setStep('details')}>
               <ReviewRow first label="Contact Person Name" value={values.customerName.trim()} />
-              <ReviewRow label="Designation" value={values.designation.trim()} />
+              <ReviewRow label="Designation" value={designationText(values.designation, values.designationOther)} />
               <ReviewRow label="Phone Number" value={`+91 ${normalizePhone(values.phone)}`} />
               <ReviewRow
                 label="Alternate Number"
@@ -874,26 +1117,53 @@ export function CrmNewCommercialLeadScreen({
                 }
               />
               <ReviewRow label="Email" value={values.email.trim()} />
+              {contacts.map((c, i) => (
+                <ReviewRow
+                  key={i}
+                  label={`Contact ${i + 2}`}
+                  value={[
+                    c.name.trim(),
+                    designationText(c.designation, c.designationOther),
+                    `+91 ${normalizePhone(c.phone)}`,
+                    normalizePhone(c.alternatePhone) ? `+91 ${normalizePhone(c.alternatePhone)}` : '',
+                    c.email.trim(),
+                  ].filter(Boolean).join('\n')}
+                />
+              ))}
             </ReviewSection>
 
+            {(!isCold || (!!assign && !editing) || askLeadDate) && (
             <ReviewSection title="LEAD DETAILS" onEdit={() => setStep('details')}>
-              <ReviewRow
-                first
-                label="Source of Lead"
-                value={optionLabel(sourceOptions, values.source as LeadSource)}
-              />
-              <ReviewRow label="Referred By" value={values.referenceBy.trim()} />
-              <ReviewRow
-                label="Service Requested"
-                value={servicesLabel(values.services as CommercialService[])}
-              />
-              {!!assign && !editing && <ReviewRow label="Assigned To" value={assignLabel} />}
+              {!isCold && (
+                <>
+                  <ReviewRow
+                    first
+                    label="Source of Lead"
+                    value={
+                      values.source === 'other'
+                        ? `Other - ${values.sourceOther.trim()}`
+                        : optionLabel(sourceOptions, values.source as LeadSource)
+                    }
+                  />
+                  {values.source === 'referral' && <ReviewRow label="Referred By" value={values.referenceBy.trim()} />}
+                  <ReviewRow
+                    label="Service Requested"
+                    value={servicesLabel(values.services as CommercialService[])}
+                  />
+                </>
+              )}
+              {!!assign && !editing && <ReviewRow first={isCold} label="Assigned To" value={assignLabel} />}
               {askLeadDate && (
-                <ReviewRow label="Lead Date" value={`${fmtDateShort(leadDate)}${leadDate === today ? ' (today)' : ''}`} />
+                <ReviewRow
+                  first={isCold && !(assign && !editing)}
+                  label="Lead Date"
+                  value={`${fmtDateShort(leadDate)}${leadDate === today ? ' (today)' : ''}`}
+                />
               )}
               {editing && <ReviewRow label="Lead Status" value={optionLabel(LEAD_STATUSES, leadStatus)} />}
-              <ReviewRow label="Notes" value={values.notes.trim()} />
+              {!isCold && <ReviewRow label="Remarks" value={values.notes.trim()} />}
             </ReviewSection>
+            )}
 
             <ReviewSection title="COMPETITOR" onEdit={() => setStep('details')}>
               {hasCompetitor ? (
@@ -908,6 +1178,7 @@ export function CrmNewCommercialLeadScreen({
               )}
             </ReviewSection>
 
+            {!isCold && (
             <ReviewSection
               title={`PHOTOS (${savedCount + photos.length} of ${MAX_LEAD_PHOTOS})`}
               onEdit={() => setStep('details')}
@@ -931,6 +1202,7 @@ export function CrmNewCommercialLeadScreen({
                 <ReviewRow first={!editing} label={editing ? 'New photos' : 'Photos'} value="" />
               )}
             </ReviewSection>
+            )}
           </>
         ) : (
           <>
@@ -943,6 +1215,8 @@ export function CrmNewCommercialLeadScreen({
               </View>
             )}
 
+            {temperatureCard}
+
             <View style={styles.section}>
               <SectionHeader
                 icon={<BriefcaseIcon size={20} color={theme.primary} />}
@@ -950,11 +1224,12 @@ export function CrmNewCommercialLeadScreen({
               />
               <View ref={anchor('industryType')} collapsable={false}>
               <SelectField
-                label="Industry Type *"
-                sheetTitle="Industry Type"
+                inline
+                label="Segment *"
+                sheetTitle="Segment"
                 icon={<TagIcon size={18} color={theme.textMuted} />}
-                placeholder="Select industry type"
-                options={industryOptions(initialIndustry.current)}
+                placeholder="Select segment"
+                options={industryChoices}
                 value={values.industryType as IndustryType | null}
                 onChange={value => setField('industryType', value)}
                 error={errors.industryType}
@@ -1057,24 +1332,39 @@ export function CrmNewCommercialLeadScreen({
                 icon={<PersonIcon size={18} color={theme.textMuted} />}
                 autoCapitalize="words"
                 autoComplete="name"
-                returnKeyType="next"
-                onSubmitEditing={() => designationRef.current?.focus()}
+                returnKeyType="done"
                 testID="commercial-name"
               />
               </View>
-              <CrmTextField
-                ref={designationRef}
+              <SelectField
+                inline
                 label="Designation"
-                placeholder="e.g. Facility Manager (optional)"
-                value={values.designation}
-                onChangeText={text => setField('designation', text)}
+                sheetTitle="Designation"
                 icon={<BriefcaseIcon size={18} color={theme.textMuted} />}
-                autoCapitalize="words"
-                maxLength={100}
-                returnKeyType="next"
-                onSubmitEditing={() => phoneRef.current?.focus()}
-                testID="commercial-designation"
+                placeholder="Select designation (optional)"
+                options={designationOptions()}
+                value={values.designation || null}
+                onChange={value => setField('designation', value)}
               />
+              {values.designation === 'Other' && (
+                <View ref={anchor('designationOther')} collapsable={false}>
+                <CrmTextField
+                  ref={designationRef}
+                  label="Type the Designation *"
+                  placeholder="e.g. Estate Manager"
+                  value={values.designationOther}
+                  onChangeText={text => setField('designationOther', text)}
+                  onBlur={() => checkField('designationOther')}
+                  error={errors.designationOther}
+                  icon={<BriefcaseIcon size={18} color={theme.textMuted} />}
+                  autoCapitalize="words"
+                  maxLength={100}
+                  returnKeyType="next"
+                  onSubmitEditing={() => phoneRef.current?.focus()}
+                  testID="commercial-designation-other"
+                />
+                </View>
+              )}
               <View ref={anchor('phone')} collapsable={false}>
               <CrmTextField
                 ref={phoneRef}
@@ -1128,8 +1418,8 @@ export function CrmNewCommercialLeadScreen({
               <View ref={anchor('email')} collapsable={false}>
               <CrmTextField
                 ref={emailRef}
-                label="Email"
-                placeholder="name@company.com (optional)"
+                label="Email *"
+                placeholder="name@company.com"
                 value={values.email}
                 onChangeText={text => setField('email', text)}
                 onBlur={() => checkField('email')}
@@ -1143,8 +1433,115 @@ export function CrmNewCommercialLeadScreen({
                 testID="commercial-email"
               />
               </View>
+
+              <View ref={anchor('contacts')} collapsable={false}>
+              {contacts.map((c, i) => {
+                const e = contactErrors[i] ?? {};
+                return (
+                  <View key={i} style={styles.extraContact}>
+                    <View style={styles.extraHead}>
+                      <Text style={styles.extraTitle}>CONTACT {i + 2}</Text>
+                      <Pressable
+                        onPress={() => removeContact(i)}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove contact ${i + 2}`}
+                        style={({ pressed }) => [styles.extraRemove, pressed && styles.chipPressed]}
+                        testID={`commercial-contact-remove-${i}`}
+                      >
+                        <TrashIcon size={14} color={theme.dangerText} />
+                        <Text style={styles.extraRemoveText}>Remove</Text>
+                      </Pressable>
+                    </View>
+                    <CrmTextField
+                      label="Contact Person Name *"
+                      placeholder="Who else to talk to"
+                      value={c.name}
+                      onChangeText={text => setContactField(i, 'name', text)}
+                      error={e.name}
+                      icon={<PersonIcon size={18} color={theme.textMuted} />}
+                      autoCapitalize="words"
+                      maxLength={100}
+                      testID={`commercial-contact-name-${i}`}
+                    />
+                    <SelectField
+                      inline
+                      label="Designation"
+                      sheetTitle="Designation"
+                      icon={<BriefcaseIcon size={18} color={theme.textMuted} />}
+                      placeholder="Select designation (optional)"
+                      options={designationOptions()}
+                      value={c.designation || null}
+                      onChange={value => setContactField(i, 'designation', value)}
+                    />
+                    {c.designation === 'Other' && (
+                      <CrmTextField
+                        label="Type the Designation *"
+                        placeholder="e.g. Estate Manager"
+                        value={c.designationOther}
+                        onChangeText={text => setContactField(i, 'designationOther', text)}
+                        error={e.designationOther}
+                        icon={<BriefcaseIcon size={18} color={theme.textMuted} />}
+                        autoCapitalize="words"
+                        maxLength={100}
+                        testID={`commercial-contact-designation-other-${i}`}
+                      />
+                    )}
+                    <CrmTextField
+                      label="Phone Number *"
+                      placeholder="Mobile number"
+                      value={c.phone}
+                      onChangeText={text => setContactField(i, 'phone', cleanPhoneInput(text))}
+                      error={e.phone}
+                      prefix="+91"
+                      keyboardType="phone-pad"
+                      testID={`commercial-contact-phone-${i}`}
+                    />
+                    <CrmTextField
+                      label="Alternate Number"
+                      placeholder="Another number (optional)"
+                      value={c.alternatePhone}
+                      onChangeText={text => setContactField(i, 'alternatePhone', cleanPhoneInput(text))}
+                      error={e.alternatePhone}
+                      prefix="+91"
+                      keyboardType="phone-pad"
+                      testID={`commercial-contact-alternate-${i}`}
+                    />
+                    <CrmTextField
+                      label="Email"
+                      placeholder="name@company.com (optional)"
+                      value={c.email}
+                      onChangeText={text => setContactField(i, 'email', text)}
+                      error={e.email}
+                      icon={<EmailIcon size={18} color={theme.textMuted} />}
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      testID={`commercial-contact-email-${i}`}
+                    />
+                  </View>
+                );
+              })}
+              </View>
+
+              {contacts.length < MAX_EXTRA_CONTACTS && (
+                <View style={styles.addContactRow}>
+                  <Pressable
+                    onPress={addContact}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add another contact"
+                    style={({ pressed }) => [styles.addContact, pressed && styles.chipPressed]}
+                    testID="commercial-add-contact"
+                  >
+                    <PlusIcon size={16} color={theme.primary} />
+                    <Text style={styles.addContactText}>Add another contact</Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
 
+            {/* Cold: no lead details - only who gets it / the lead date, for the managers who choose those. */}
+            {(!isCold || (!!assign && !editing) || askLeadDate) && (
             <View style={styles.section}>
               <SectionHeader
                 icon={<RupeeIcon size={20} color={theme.accent} />}
@@ -1152,6 +1549,7 @@ export function CrmNewCommercialLeadScreen({
               />
               {!!assign && !editing && (
                 <SelectField
+                  inline
                   label="Assign To *"
                   sheetTitle="Assign this lead to"
                   icon={<PersonIcon size={18} color={theme.textMuted} />}
@@ -1190,11 +1588,11 @@ export function CrmNewCommercialLeadScreen({
                   />
                 </>
               )}
-              {!!leadSources.error && !leadSources.sources && (
-                <CrmErrorBanner message={leadSources.error} onRetry={leadSources.retry} />
-              )}
+              {!isCold && (
+              <>
               <View ref={anchor('source')} collapsable={false}>
               <SelectField
+                inline
                 label="Source of Lead *"
                 sheetTitle="Source of Lead"
                 icon={<ExternalLinkIcon size={18} color={theme.textMuted} />}
@@ -1205,20 +1603,40 @@ export function CrmNewCommercialLeadScreen({
                 error={errors.source}
               />
               </View>
-              <CrmTextField
-                label="Referred By"
-                placeholder="Who referred this lead? (optional)"
-                value={values.referenceBy}
-                onChangeText={text => setField('referenceBy', text)}
-                icon={<UsersIcon size={18} color={theme.textMuted} />}
-                autoCapitalize="words"
-                maxLength={100}
-                returnKeyType="done"
-                testID="commercial-referred-by"
-              />
+              {values.source === 'other' && (
+                <View ref={anchor('sourceOther')} collapsable={false}>
+                <CrmTextField
+                  label="Type the Source *"
+                  placeholder="Where did this lead come from?"
+                  value={values.sourceOther}
+                  onChangeText={text => setField('sourceOther', text)}
+                  onBlur={() => checkField('sourceOther')}
+                  error={errors.sourceOther}
+                  icon={<ExternalLinkIcon size={18} color={theme.textMuted} />}
+                  autoCapitalize="sentences"
+                  maxLength={100}
+                  returnKeyType="done"
+                  testID="commercial-source-other"
+                />
+                </View>
+              )}
+              {values.source === 'referral' && (
+                <CrmTextField
+                  label="Referred By"
+                  placeholder="Who referred this lead? (optional)"
+                  value={values.referenceBy}
+                  onChangeText={text => setField('referenceBy', text)}
+                  icon={<UsersIcon size={18} color={theme.textMuted} />}
+                  autoCapitalize="words"
+                  maxLength={100}
+                  returnKeyType="done"
+                  testID="commercial-referred-by"
+                />
+              )}
 
               {editing && (
                 <SelectField
+                  inline
                   label="Lead Status"
                   icon={<TagIcon size={18} color={theme.textMuted} />}
                   placeholder="Select lead status"
@@ -1267,7 +1685,7 @@ export function CrmNewCommercialLeadScreen({
               </View>
 
               <CrmTextField
-                label="Notes"
+                label="Remarks"
                 icon={<DocumentIcon size={18} color={theme.textMuted} />}
                 placeholder="e.g. Interested in an annual pest control contract"
                 value={values.notes}
@@ -1275,7 +1693,10 @@ export function CrmNewCommercialLeadScreen({
                 multiline
                 testID="commercial-notes"
               />
+              </>
+              )}
             </View>
+            )}
 
             <View style={styles.section}>
               <Pressable
@@ -1290,9 +1711,9 @@ export function CrmNewCommercialLeadScreen({
                 </View>
                 <View style={styles.collapseText}>
                   <Text style={styles.collapseTitle}>Competitor (optional)</Text>
-                  {!competitorOpen && (
+                  {!competitorOpen && !!competitorSummary && (
                     <Text style={styles.collapseSub} numberOfLines={1}>
-                      {competitorSummary || 'Tap to add the current service provider'}
+                      {competitorSummary}
                     </Text>
                   )}
                 </View>
@@ -1323,7 +1744,14 @@ export function CrmNewCommercialLeadScreen({
                 maxLength={9}
                 testID="commercial-competitor-amount"
               />
-              <Text style={styles.fieldLabel}>Contract Ends On</Text>
+              <View ref={anchor('competitorEnd')} collapsable={false}>
+                <Text style={styles.fieldLabel}>
+                  {competitor.name.trim() ? 'Contract Ends On *' : 'Contract Ends On'}
+                </Text>
+              </View>
+              {!!errors.competitorEnd && (
+                <Text style={styles.fieldErrorAbove}>{errors.competitorEnd}</Text>
+              )}
               <Pressable
                 onPress={() => setContractSheet(true)}
                 accessibilityRole="button"
@@ -1332,7 +1760,11 @@ export function CrmNewCommercialLeadScreen({
               >
                 <CalendarIcon size={18} color={theme.textMuted} />
                 <Text style={[styles.dateFieldText, !competitor.contractEnd && styles.dateFieldPlaceholder]}>
-                  {competitor.contractEnd ? fmtDateShort(competitor.contractEnd) : 'Pick a date (optional)'}
+                  {competitor.contractEnd
+                    ? fmtDateShort(competitor.contractEnd)
+                    : competitor.name.trim()
+                    ? 'Pick a date'
+                    : 'Pick a date (optional)'}
                 </Text>
                 {!!competitor.contractEnd && (
                   <Pressable onPress={() => setCompetitor(prev => ({ ...prev, contractEnd: null }))} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear the date">
@@ -1358,16 +1790,17 @@ export function CrmNewCommercialLeadScreen({
                 title="Contract ends on"
                 onPick={d => {
                   setCompetitor(prev => ({ ...prev, contractEnd: d }));
+                  setErrors(prev => (prev.competitorEnd ? { ...prev, competitorEnd: undefined } : prev));
                   setContractSheet(false);
                 }}
               />
             </View>
 
+            {!isCold && (
             <View style={styles.section}>
               <SectionHeader
                 icon={<CameraIcon size={20} color={theme.warning} />}
                 title="Photos"
-                hint="Site or problem-area photos help the team quote"
               />
               <CrmErrorBanner message={photoProblem} />
               {editLead && savedPhotos !== null && (
@@ -1394,6 +1827,7 @@ export function CrmNewCommercialLeadScreen({
                 />
               )}
             </View>
+            )}
           </>
         )}
       </ScrollView>
@@ -1419,7 +1853,7 @@ export function CrmNewCommercialLeadScreen({
           </>
         ) : (
           <PrimaryButton
-            label="Next"
+            label="Review"
             onPress={goToReview}
             style={styles.footerButton}
             testID="commercial-next"
