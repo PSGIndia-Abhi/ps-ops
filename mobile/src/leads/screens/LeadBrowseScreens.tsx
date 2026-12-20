@@ -17,10 +17,13 @@ import { needsQuotation, TEMPERATURE_LABEL, TEMPERATURES } from '../Temperature'
 import { ActiveFilterChips, ANY_TIME, FilterButton, LeadFilterSheet, whenDay, whenLabel, whenRange, type WhenFilter, type WhoOption } from '../LeadFilterSheet';
 import { LeadRow, personTone, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { LeadListSkeleton } from '../skeletons';
+import { SegmentedControl } from '../../crm/ui/SegmentedControl';
+import { ResidentialLeadList } from '../ResidentialLeadList';
 
 const factory = (t: CrmTheme) => ({
   list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
   title: { ...typography.display, color: t.textPrimary, paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xs },
+  kindSwitch: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.md },
   searchRow: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: spacing.sm, paddingHorizontal: spacing.lg },
   searchField: { flex: 1 },
   chips: { paddingHorizontal: spacing.lg, gap: spacing.xs, paddingBottom: spacing.sm },
@@ -60,7 +63,12 @@ const factory = (t: CrmTheme) => ({
 // Lead list - a tab for telecaller / manager, a pushed screen for sales
 // ---------------------------------------------------------------------------
 
-type ListRoute = RouteProp<{ Leads: { group?: StageGroup; at?: number } | undefined }, 'Leads'>;
+type ListRoute = RouteProp<{ Leads: { group?: StageGroup; at?: number; kind?: LeadKind } | undefined }, 'Leads'>;
+type LeadKind = 'commercial' | 'residential';
+const KINDS: { value: LeadKind; label: string }[] = [
+  { value: 'commercial', label: 'Commercial' },
+  { value: 'residential', label: 'Residential' },
+];
 
 /** The day a lead was added, on this phone's calendar ('YYYY-MM-DD'). */
 const addedOn = (l: PipelineLead) => {
@@ -78,18 +86,25 @@ export function LeadListScreen() {
   // Hot / Warm / Cold, or 'NEEDS_QUOTE' = Hot with no quotation yet (as on the web).
   const [temp, setTemp] = useState<LeadTemperature | 'NEEDS_QUOTE' | null>(null);
   const [query, setQuery] = useState('');
+  // Commercial (the pipeline) or Residential (home-service leads) - not for the telecaller.
+  const [kind, setKind] = useState<LeadKind>(route.params?.kind ?? 'commercial');
 
   // A home tile re-opens this (already mounted) tab with a new group.
   const wanted = route.params?.group;
+  const wantedKind = route.params?.kind;
   const at = route.params?.at;
   useEffect(() => {
     if (wanted) {
       setGroup(wanted);
       setTemp(null);
+      setKind('commercial');
     }
-  }, [wanted, at]);
+    if (wantedKind) setKind(wantedKind);
+  }, [wanted, wantedKind, at]);
 
   const { persona, myId } = useMe();
+  const residentialToo = persona === 'sales' || persona === 'sales_manager';
+  const residential = residentialToo && kind === 'residential';
   const manager = persona === 'sales_manager';
   const loader = useCallback(
     () => Promise.all([api.listLeads(), manager ? api.leadAssignees().catch(() => [] as Person[]) : Promise.resolve([] as Person[])]),
@@ -164,7 +179,16 @@ export function LeadListScreen() {
   return (
     // Pushed (no tab bar under it): keep the list clear of the phone's own bottom bar too.
     <LeadScreen edges={pushed ? ['top', 'bottom'] : ['top']}>
-      {pushed ? <TopBar title="Commercial leads" onBack={() => navigation.goBack()} /> : <Text style={styles.title}>Leads</Text>}
+      {pushed ? <TopBar title="Leads" onBack={() => navigation.goBack()} /> : <Text style={styles.title}>Leads</Text>}
+      {residentialToo && (
+        <View style={styles.kindSwitch}>
+          <SegmentedControl options={KINDS} value={kind} onChange={setKind} />
+        </View>
+      )}
+      {residential ? (
+        <ResidentialLeadList />
+      ) : (
+      <>
       {/* Search, with the filters (whose leads, day added) behind the icon at its end. */}
       <View style={styles.searchRow}>
         <View style={styles.searchField}>
@@ -276,6 +300,8 @@ export function LeadListScreen() {
           setWhen(wh);
         }}
       />
+      </>
+      )}
     </LeadScreen>
   );
 }

@@ -46,8 +46,8 @@ export function RoleTabs() {
   const rawRole = useRawRole();
 
   // Which apps this person has, and the one they open in:
-  //  - Managing Director / Personal Assistant: Task Management, can switch to Commercial and
-  //    Residential Leads, where they work as a sales manager (the old Sales app is no longer used);
+  //  - Managing Director / Personal Assistant: Task Management, can switch to Lead Management
+  //    (residential leads are inside it), where they work as a sales manager;
   //  - lead roles (telecaller, commercial sales, sales manager): Lead Management, can switch to
   //    Task Management - same as the web, where their follow-ups and visits are tasks too;
   //  - accountant: Payment Reminders (the web's Accountant Panel), can switch to Task Management;
@@ -55,8 +55,8 @@ export function RoleTabs() {
   const leadPersona = leadPersonaForRole(rawRole);
   const salesSwitch = canSwitchToSales(rawRole);
   const leadRole = !!leadPersona && !salesSwitch;
-  // A Sales Executive / Sales Manager also works residential leads, in their own app.
-  const residentialToo = leadPersona === 'sales' || leadPersona === 'sales_manager';
+  // A Sales Executive / Sales Manager works residential leads inside Lead Management now (New Lead
+  // chooser, Leads > Residential, Follow-ups > Residential, Performance) - no separate Residential app.
   const accountant = isAccountantRole(rawRole);
   const taskRole = isTaskRole(rawRole);
   // Customer Feedback: the feedback collector opens there and can switch to Task Management; anyone else whose role has a
@@ -113,18 +113,16 @@ export function RoleTabs() {
         ? ['tenders']
         : salesSwitch
         ? tendersToo
-          ? ['tasks', 'leads', 'residential', 'tenders']
-          : ['tasks', 'leads', 'residential']
+          ? ['tasks', 'leads', 'tenders']
+          : ['tasks', 'leads']
         : leadRole
-        ? residentialToo
-          ? ['leads', 'residential', 'tasks']
-          : ['leads', 'tasks']
+        ? ['leads', 'tasks']
         : accountant
         ? ['reminders', 'tasks']
         : taskRole
         ? ['tasks']
         : [],
-    [tenderOnly, salesSwitch, tendersToo, leadRole, residentialToo, accountant, taskRole],
+    [tenderOnly, salesSwitch, tendersToo, leadRole, accountant, taskRole],
   );
   // Service Coordinator and Operations Manager start in Customer Feedback (as on the web); Task
   // Management is one switch away. Their own "Set as default" choice still wins.

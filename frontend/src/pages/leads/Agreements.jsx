@@ -5,9 +5,9 @@
 // BestServe's standard agreement with Annexure-1.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FiCheckCircle, FiCopy, FiEdit2, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiTrash2, FiUpload } from "react-icons/fi";
+import { FiCheckCircle, FiCopy, FiEdit2, FiEye, FiFileText, FiMail, FiPlus, FiPrinter, FiSave, FiTrash2, FiUpload } from "react-icons/fi";
 import { industryAgreementWords } from "./constants";
-import { money } from "./format";
+import { dateTime, money } from "./format";
 import { useToast } from "./hooks";
 import {
   MANAGER_ROLES,
@@ -17,6 +17,7 @@ import {
   getAgreementPrefill,
   listAgreements,
   previewAgreement,
+  sendAgreementEmail,
   uploadFinalAgreement,
   useLeadData,
 } from "./leadsApi";
@@ -84,7 +85,25 @@ export function AgreementsTab({ lead, refreshKey }) {
   const [opening, setOpening] = useState(null); // `${id}:pdf|signed`
   const [viewing, setViewing] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [mailing, setMailing] = useState(null); // agreement id being emailed
   const fileInput = useRef(null);
+
+  // Email: the server sends the agreement to the customer straight away (the quotation email's
+  // design, with the agreement's own wording) - the signed copy once it is uploaded - with the
+  // signed-in user in CC. Logged in the lead's history, so everyone sees "Emailed <when>".
+  async function email(a) {
+    if (mailing) return;
+    setMailing(a.id);
+    try {
+      const sent = await sendAgreementEmail(lead.id, a.id);
+      setData((d) => d && { ...d, agreements: d.agreements.map((r) => (r.id === a.id ? { ...r, emailedAt: sent.emailedAt || new Date().toISOString(), emailedBy: sent.emailedBy } : r)) });
+      toast(`${sent.signed ? "Signed agreement" : "Agreement"} emailed to ${sent.to.join(", ")}.${sent.cc.length ? " A copy was sent to you." : ""}`);
+    } catch (err) {
+      toast(err.message || "Could not send the email. Try again.", true);
+    } finally {
+      setMailing(null);
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -241,7 +260,17 @@ export function AgreementsTab({ lead, refreshKey }) {
                       {fmtDate(a.termStart)} – {fmtDate(a.termEnd)}
                     </td>
                     <td className="num">{money(a.monthly)} / month</td>
-                    <td>{cancelled ? <Badge tone="neutral">Cancelled</Badge> : <Badge tone="info">Active</Badge>}</td>
+                    <td>
+                      {cancelled ? <Badge tone="neutral">Cancelled</Badge> : <Badge tone="info">Active</Badge>}
+                      {/* Emailed to the customer - from the lead's history, the same for everyone. */}
+                      {!!a.emailedAt && (
+                        <div className="muted" style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={a.emailedBy ? `Emailed by ${a.emailedBy}` : undefined}>
+                          <FiMail aria-hidden="true" style={{ color: "var(--lm-success, #16a34a)" }} />
+                          Emailed {dateTime(a.emailedAt)}
+                          {a.emailedBy ? ` · ${a.emailedBy}` : ""}
+                        </div>
+                      )}
+                    </td>
                     <td style={{ textAlign: "right" }}>
                       <span style={{ display: "inline-flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
                         <Button size="sm" variant="ghost" icon={<FiFileText />} busy={opening === `${a.id}:pdf`} onClick={() => open(a.id, false, a.fileName)}>
@@ -264,6 +293,20 @@ export function AgreementsTab({ lead, refreshKey }) {
                         {canManage && (
                           <Button size="sm" variant="ghost" icon={<FiCopy />} onClick={() => setBuilding({ from: a, mode: "duplicate" })}>
                             Duplicate
+                          </Button>
+                        )}
+                        {/* Email it to the customer (the signed copy once uploaded); emailed once shows Resend. */}
+                        {!cancelled && (
+                          <Button
+                            size="sm"
+                            variant={a.emailedAt ? "ghost" : undefined}
+                            icon={<FiMail />}
+                            busy={mailing === a.id}
+                            disabled={!!mailing}
+                            onClick={() => email(a)}
+                            title={a.hasSigned ? "Emails the signed copy" : "Emails the agreement to sign"}
+                          >
+                            {mailing === a.id ? "Sending..." : a.emailedAt ? "Resend" : "Email"}
                           </Button>
                         )}
                       </span>
@@ -444,7 +487,7 @@ function AgreementBuilder({ lead, from, mode = "new", replaces, onClose, onSaved
   );
 
   return (
-    <Modal wide title={heading} sub={`${lead.company}${lead.number && lead.number !== "-" ? ` - ${lead.number}` : ""}`} onClose={onClose} footer={footer}>
+    <Modal wide title={heading} sub={lead.company} onClose={onClose} footer={footer}>
       {!!error && (
         <div style={{ marginBottom: 18 }}>
           <Note tone="warn">{error}</Note>

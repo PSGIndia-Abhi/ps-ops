@@ -304,7 +304,6 @@ function ReportItems({ metric, from, to, employeeId, whose, periodText, onClose 
               <span className="lm-report-item-side">
                 {it.amount !== null && it.amount !== undefined && <b>{money(it.amount)}</b>}
                 <span className="lm-report-item-meta">
-                  {!!it.lead_number && <small>{it.lead_number}</small>}
                   {!!it.stage && <StageBadge stage={it.stage === "CONVERTED" ? "WON" : it.stage === "CANCELLED" ? "LOST" : it.stage} />}
                 </span>
               </span>

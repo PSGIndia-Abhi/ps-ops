@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { radii, spacing, touchTarget, typography } from '../../theme';
@@ -67,24 +67,48 @@ const factory = (t: CrmTheme) => ({
   fieldCompact: { minHeight: 34, borderRadius: radii.md, paddingHorizontal: spacing.sm },
   valueCompact: { ...typography.caption, fontSize: 14 },
   // inline: the list opens right under the field, in the page, instead of a sheet from the bottom.
-  fieldOpen: { borderColor: t.primary },
+  fieldOpen: { borderColor: t.primary, backgroundColor: t.surface },
   chevronOpen: { transform: [{ rotate: '180deg' }] },
+  chevronBox: { width: 30, height: 30, borderRadius: 15, overflow: 'hidden' as const, alignItems: 'center' as const, justifyContent: 'center' as const },
+  chevronBoxOpen: { backgroundColor: t.primarySoftBg },
+  // A floating card under the field: soft rounded rows, a radio dot at the left, no hard lines.
   inlineList: {
-    marginTop: spacing.xxs,
+    marginTop: spacing.xs,
     borderWidth: 1,
     borderColor: t.border,
-    borderRadius: radii.lg,
+    borderRadius: 18,
     backgroundColor: t.surface,
+    padding: 6,
     overflow: 'hidden' as const,
-    ...t.cardShadow,
+    elevation: 8,
+    shadowColor: '#0F172A',
+    shadowOpacity: t.isDark ? 0.4 : 0.1,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
   },
   inlineOption: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    minHeight: touchTarget.minHeight,
-    paddingHorizontal: spacing.md,
+    gap: spacing.sm + 2,
+    minHeight: 48,
+    paddingHorizontal: spacing.sm + 2,
+    borderRadius: 12,
   },
-  inlineDivider: { borderTopWidth: 1, borderTopColor: t.border },
+  inlineGap: { marginTop: 2 },
+  inlinePressed: { backgroundColor: t.surfaceAlt },
+  inlineSelected: { backgroundColor: t.primarySoftBg },
+  radio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: t.border,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  radioOn: { borderColor: t.primary, backgroundColor: t.primary },
+  inlineLabel: { flex: 1, ...typography.body, fontSize: 15, color: t.textPrimary },
+  inlineLabelSelected: { color: t.primary, fontWeight: '700' as const },
 });
 
 /** Taller lists scroll inside the box rather than pushing the page this far down. */
@@ -128,6 +152,8 @@ export function SelectField<T extends string>({
   const [open, setOpen] = useState(false);
   const selected = options.find((o) => o.value === value);
   const inlineOpen = inline && open;
+  // The open list starts at the picked choice (one row above it), not at the top.
+  const listRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
   return (
     <View style={[styles.container, compact && styles.containerCompact]}>
@@ -153,19 +179,20 @@ export function SelectField<T extends string>({
         <Text style={[selected ? styles.value : styles.placeholder, compact && styles.valueCompact, styles.fieldText]} numberOfLines={1}>
           {selected ? selected.label : placeholder}
         </Text>
-        <View style={inlineOpen ? styles.chevronOpen : undefined}>
+        <View style={[inline && styles.chevronBox, inlineOpen && styles.chevronBoxOpen, inlineOpen && styles.chevronOpen]}>
           <ChevronDownIcon size={compact ? 16 : 18} color={inlineOpen ? theme.primary : theme.textMuted} />
         </View>
       </Pressable>
 
       {inlineOpen && (
         <View style={[styles.inlineList, { maxHeight: INLINE_MAX_HEIGHT }]}>
-          <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled">
+          <ScrollView ref={listRef} nestedScrollEnabled keyboardShouldPersistTaps="handled">
             {options.map((option, i) => {
               const isSelected = option.value === value;
               return (
                 <Pressable
                   key={option.value}
+                  onLayout={isSelected ? (e) => listRef.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 50), animated: false }) : undefined}
                   onPress={() => {
                     onChange(option.value);
                     setOpen(false);
@@ -174,12 +201,17 @@ export function SelectField<T extends string>({
                   accessibilityState={{ selected: isSelected }}
                   style={({ pressed }) => [
                     styles.inlineOption,
-                    i > 0 && styles.inlineDivider,
-                    (isSelected || pressed) && styles.optionSelected,
+                    i > 0 && styles.inlineGap,
+                    pressed && styles.inlinePressed,
+                    isSelected && styles.inlineSelected,
                   ]}
                 >
-                  <Text style={[styles.optionLabel, isSelected && styles.optionLabelSelected]}>{option.label}</Text>
-                  {isSelected && <CheckIcon size={18} color={theme.primary} />}
+                  <View style={[styles.radio, isSelected && styles.radioOn]}>
+                    {isSelected && <CheckIcon size={12} color={theme.textOnPrimary} />}
+                  </View>
+                  <Text style={[styles.inlineLabel, isSelected && styles.inlineLabelSelected]} numberOfLines={2}>
+                    {option.label}
+                  </Text>
                 </Pressable>
               );
             })}

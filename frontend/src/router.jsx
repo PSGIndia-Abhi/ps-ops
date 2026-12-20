@@ -149,6 +149,7 @@ import FeedbackRequests from "./pages/feedback/NumberRequests";
 import FeedbackSchedule from "./pages/feedback/ScheduleMaster";
 import FeedbackTemplatesSettings from "./pages/feedback/TemplatesSettings";
 import PublicFeedbackForm from "./pages/feedback/PublicFeedbackForm";
+import PublicQuotationAccept from "./pages/leads/PublicQuotationAccept";
 import FeedbackGate from "./pages/feedback/FeedbackGate";
 import { FEEDBACK_HOME } from "./pages/feedback/access";
 // Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/
@@ -620,6 +621,11 @@ const router = createBrowserRouter([
   {
     path: "/feedback/:token",
     element: <PublicFeedbackForm />,
+  },
+  // The customer's "Accept quotation" page from the quotation PDF/email — no login, the signed link is the key.
+  {
+    path: "/quotation/accept/:id",
+    element: <PublicQuotationAccept />,
   },
 
   {

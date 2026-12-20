@@ -153,6 +153,61 @@ function getCachedFixIfGoodEnough(): Promise<DeviceLocation | null> {
  *     discovering the problem after a slow, doomed-to-fail wait. If the technician accepts it, location
  *     turns on immediately and the read proceeds normally in the same call - no navigating away and back.
  */
+/**
+ * A fast position (shift punch, the address on a new lead): where the person is, to the nearest ~100m,
+ * in a few seconds - not the visit check-in's precise fix (which may wait up to 15s for <=25m).
+ * A recent fix the phone already has (up to a minute old - e.g. from field tracking) is used at once;
+ * else the first reading within PUNCH_ACCURACY_METERS, or the best one seen after PUNCH_WINDOW_MS.
+ */
+const PUNCH_ACCURACY_METERS = 100;
+const PUNCH_CACHE_MAX_AGE_MS = 60000;
+const PUNCH_WINDOW_MS = 6000;
+export async function getQuickLocation(): Promise<DeviceLocation> {
+  const hasPermission = await ensureLocationPermission();
+  if (!hasPermission) throw new LocationError('Location permission is required.');
+  if (Platform.OS === 'android' && LocationEnabler) {
+    try {
+      await LocationEnabler.promptForEnableLocationIfNeeded();
+    } catch {
+      throw new LocationServicesDisabledError('Location is turned off on this device. Turn it on and try again.');
+    }
+  }
+  return new Promise<DeviceLocation>((resolve, reject) => {
+    let best: DeviceLocation | null = null;
+    let settled = false;
+    let watchId: number | null = null;
+    const finish = (result: DeviceLocation | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(windowTimer);
+      if (watchId !== null) Geolocation.clearWatch(watchId);
+      if (result) resolve(result);
+      else reject(new LocationError('Could not read your location. Try again in the open.'));
+    };
+    const consider = (coords: Parameters<typeof toDeviceLocation>[0]) => {
+      const candidate = toDeviceLocation(coords);
+      const accuracy = candidate.accuracy ?? Number.POSITIVE_INFINITY;
+      if (accuracy < (best?.accuracy ?? Number.POSITIVE_INFINITY)) best = candidate;
+      if (accuracy <= PUNCH_ACCURACY_METERS) finish(candidate);
+    };
+    const windowTimer = setTimeout(() => finish(best), PUNCH_WINDOW_MS);
+    // A recent fix already on the phone answers at once ...
+    Geolocation.getCurrentPosition(
+      (position) => consider(position.coords),
+      () => {},
+      { enableHighAccuracy: false, maximumAge: PUNCH_CACHE_MAX_AGE_MS, timeout: 1500 },
+    );
+    // ... and a fresh one is read at the same time, in case there is none.
+    watchId = Geolocation.watchPosition(
+      (position) => consider(position.coords),
+      (error) => {
+        if (error?.code === error?.PERMISSION_DENIED) finish(null);
+      },
+      { enableHighAccuracy: true, maximumAge: 0, distanceFilter: 0, interval: WATCH_INTERVAL_MS, fastestInterval: WATCH_FASTEST_INTERVAL_MS },
+    );
+  });
+}
+
 export async function getCurrentLocation(): Promise<DeviceLocation> {
   const hasPermission = await ensureLocationPermission();
   if (!hasPermission) {

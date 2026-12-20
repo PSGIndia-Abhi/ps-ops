@@ -229,8 +229,14 @@ const BUILT_IN_INDUSTRY_TYPES = [
   { code: "it", name: "IT", agreement_word: "IT", sort_order: 40, is_active: true },
   { code: "qsr", name: "QSR", agreement_word: "QSR", sort_order: 50, is_active: true },
   { code: "builder", name: "Builder", agreement_word: "Builder", sort_order: 60, is_active: true },
+  { code: "residential", name: "Residence", agreement_word: "Residence", sort_order: 990, is_active: true },
   { code: "other", name: "Other", agreement_word: "Company", sort_order: 999, is_active: true },
 ];
+
+// "Residence": a fixed row of the master. On the app's New Lead form it opens the residential
+// (home-service) form instead, so it is never a commercial lead's industry. It can be moved and
+// switched off, not renamed (migration 20261220_industry_type_residence).
+const RESIDENCE_INDUSTRY = "residential";
 
 /** Every industry type (switched-off ones too), in dropdown order: [{ id, code, name, agreement_word, sort_order, is_active }]. */
 async function loadIndustryTypes(executor) {
@@ -251,6 +257,7 @@ async function loadIndustryTypes(executor) {
  */
 async function isAllowedIndustryType(executor, code, currentCode = null) {
   if (code === null || code === undefined || code === "") return true;
+  if (code === RESIDENCE_INDUSTRY) return false;
   if (currentCode && code === currentCode) return true;
   const types = await loadIndustryTypes(executor);
   return types.some((t) => t.code === code && t.is_active);
@@ -510,7 +517,7 @@ module.exports = {
   readPincode, saveLeadPincode, leadPincodes, loadQuoteSettings, discountLimitProblem,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,
-  loadIndustryTypes, isAllowedIndustryType, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
+  loadIndustryTypes, isAllowedIndustryType, RESIDENCE_INDUSTRY, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
   uuid, isValidDate, logLeadHistory, nextLeadNumber, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead,
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, PIPELINE_STAGES,
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,

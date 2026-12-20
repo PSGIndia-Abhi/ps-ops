@@ -147,13 +147,13 @@ export function FollowUps() {
   const fresh = (id) => leads.find((l) => l.id === id);
   const leadLink = (f) => (f.lead_type === "commercial" ? `${LEADS_HOME}/${f.lead_id}` : `${LEADS_HOME}/residential/${f.lead_id}`);
 
-  // The same steps as a task in Task Management: Start, then Done (Resume first when paused).
+  // A call back is simply marked Done (no Start / Pause); a paused one is resumed first.
   async function step(f) {
-    const action = f.status === "OPEN" ? "start" : f.status === "PAUSED" ? "resume" : "complete";
     setBusy(f.id);
     try {
-      await followUpStep(f.id, action);
-      toast({ start: "Call back started", resume: "Call back resumed", complete: "Call back done" }[action]);
+      if (f.status === "PAUSED") await followUpStep(f.id, "resume");
+      await followUpStep(f.id, "complete");
+      toast("Call back done");
       load();
     } catch (err) {
       toast(err.message || "Could not update the call back.", true);
@@ -219,7 +219,7 @@ export function FollowUps() {
                       <strong>{f.company_name || f.customer_name}</strong>
                     </Link>
                     <small>
-                      {[f.lead_type === "commercial" ? f.lead_number : "Residential", f.phone, team ? (mine ? "for me" : `for ${f.assigned_to_name}`) : null].filter(Boolean).join(" · ")}
+                      {[f.lead_type === "commercial" ? null : "Residential", f.phone, team ? (mine ? "for me" : `for ${f.assigned_to_name}`) : null].filter(Boolean).join(" · ")}
                     </small>
                     {!!f.description && <small>{f.description}</small>}
                     {lead && followUpCount(activities, lead.id) > 0 && (
@@ -230,7 +230,6 @@ export function FollowUps() {
                   </div>
                   <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     {!done && <Badge tone={{ overdue: "danger", today: "warn" }[tab] || "info"}>{{ overdue: "Overdue", today: "Due today" }[tab] || "Scheduled"}</Badge>}
-                    {!done && f.status !== "OPEN" && <Badge tone={WORK_STATUS[f.status]?.tone || "neutral"}>{WORK_STATUS[f.status]?.label || f.status}</Badge>}
                     {!done && lead && (
                       <Button size="sm" icon={<FiPhoneCall />} onClick={() => setCalling(lead)}>
                         {VERIFYING.includes(lead.stage) ? "Call & Verify" : "Call"}
@@ -242,14 +241,8 @@ export function FollowUps() {
                       </a>
                     )}
                     {!done && mine && (
-                      <Button
-                        size="sm"
-                        variant={f.status === "IN_PROGRESS" ? "primary" : "ghost"}
-                        icon={f.status === "IN_PROGRESS" ? <FiCheckCircle /> : <FiPlay />}
-                        busy={busy === f.id}
-                        onClick={() => step(f)}
-                      >
-                        {f.status === "IN_PROGRESS" ? "Done" : f.status === "PAUSED" ? "Resume" : "Start"}
+                      <Button size="sm" variant="ghost" icon={<FiCheckCircle />} busy={busy === f.id} disabled={!!busy} onClick={() => step(f)}>
+                        Done
                       </Button>
                     )}
                   </span>
@@ -436,30 +429,22 @@ export function LeadFollowUps() {
   const later = openTasks.slice(1);
   const late = (t) => !!t.due_date && new Date(`${t.due_date}T${String(t.due_time || "23:59").slice(0, 5)}`) < new Date();
 
-  /** Start, then Pause / Completed, or Resume - the same steps as a task in Task Management. */
+  /** A call back is simply marked done (no Start / Pause); a paused one is resumed first. */
+  async function markDone(t) {
+    if (t.status === "PAUSED") {
+      try {
+        await followUpStep(t.id, "resume");
+      } catch (err) {
+        toast(err.message || "Could not update the call back.", true);
+        return;
+      }
+    }
+    await work(t, "complete");
+  }
   const stepButtons = (t, size) => (
-    <>
-      {t.status === "OPEN" && (
-        <Button size={size} icon={<FiPlay />} busy={busy === t.id} onClick={() => work(t, "start")}>
-          Start
-        </Button>
-      )}
-      {t.status === "IN_PROGRESS" && (
-        <>
-          <Button size={size} variant="ghost" icon={<FiPause />} disabled={!!busy} onClick={() => setPausing(t)}>
-            Pause
-          </Button>
-          <Button size={size} icon={<FiCheckCircle />} busy={busy === t.id} onClick={() => work(t, "complete")}>
-            Completed
-          </Button>
-        </>
-      )}
-      {t.status === "PAUSED" && (
-        <Button size={size} icon={<FiPlay />} busy={busy === t.id} onClick={() => work(t, "resume")}>
-          Resume
-        </Button>
-      )}
-    </>
+    <Button size={size} icon={<FiCheckCircle />} busy={busy === t.id} disabled={!!busy} onClick={() => markDone(t)}>
+      Mark as done
+    </Button>
   );
   const telecaller = lead?.telecallerId ? userName(String(lead.telecallerId)) : "";
   const sales = lead?.salesId ? userName(String(lead.salesId)) : "";
@@ -492,15 +477,12 @@ export function LeadFollowUps() {
                 <ul className="lm-fu-open">
                   {later.map((t) => {
                     const mine = String(t.assigned_to) === myId;
-                    const status = WORK_STATUS[t.status] || { label: t.status, tone: "neutral" };
                     return (
                       <li key={t.id}>
                         <div className="lm-fu-open-main">
                           <strong>{dueText(t) || "Any day"}</strong>
                           {!!t.description && <p className="lm-fu-note">{t.description}</p>}
                           <div className="lm-fu-open-meta">
-                            <Badge tone={status.tone}>{status.label}</Badge>
-                            {!!t.started_at && <small>Worked {workedText(workedMs(t))}</small>}
                             {!mine && !!t.assigned_to_name && <small>For {t.assigned_to_name}</small>}
                           </div>
                         </div>
@@ -559,9 +541,7 @@ export function LeadFollowUps() {
                     <span>{next.due_date === localDay() ? "Today" : shortDay(next.due_date)}</span>
                     {!!next.description && <p className="lm-fu-note">{next.description}</p>}
                     <div className="lm-fu-open-meta">
-                      <Badge tone={(WORK_STATUS[next.status] || {}).tone || "neutral"}>{(WORK_STATUS[next.status] || {}).label || next.status}</Badge>
                       {late(next) && <Badge tone="danger">Overdue</Badge>}
-                      {!!next.started_at && <small>Worked {workedText(workedMs(next))}</small>}
                       {String(next.assigned_to) !== myId && !!next.assigned_to_name && <small>For {next.assigned_to_name}</small>}
                     </div>
                   </div>

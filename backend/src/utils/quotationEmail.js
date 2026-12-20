@@ -270,6 +270,11 @@ function verifyQuotationLink(quotationId, e, s) {
  * download icon behind a divider. With no link (a preview) the card shows without the icon.
  */
 function quotationCard({ fileName, href }) {
+  return fileCard({ fileName, href, label: "YOUR QUOTATION" });
+}
+
+/** The attached PDF as a file card (quotation or agreement): icon, name, label and Download. */
+function fileCard({ fileName, href, label }) {
   // Shown as the client's name only: "ABC_Foods_Pvt_Ltd_PROPOSAL_2026.pdf" -> "ABC Foods Pvt Ltd"
   // (the card already says "Your quotation"). The attachment itself keeps its real file name.
   const name = esc(
@@ -277,6 +282,7 @@ function quotationCard({ fileName, href }) {
       .replace(/\.pdf$/i, "")
       .replace(/_\d{4}$/, "")
       .replace(/_PROPOSAL$/i, "")
+      .replace(/_AGREEMENT(_SIGNED)?$/i, "")
       .replace(/_+/g, " ")
       .trim()
   );
@@ -285,7 +291,7 @@ function quotationCard({ fileName, href }) {
   const file = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td width="58" valign="middle" style="padding:16px 0 16px 16px;">${open}<img src="${ASSET_BASE}/icons/pdf.png" alt="PDF" width="44" height="44" style="display:block;width:44px;height:44px;border:0;">${close}</td>
 <td valign="middle" style="padding:16px 14px;text-align:left;">
-<div style="font-size:11px;line-height:1.4;font-weight:bold;color:#D92D20;letter-spacing:1px;padding-bottom:3px;">YOUR QUOTATION</div>
+<div style="font-size:11px;line-height:1.4;font-weight:bold;color:#D92D20;letter-spacing:1px;padding-bottom:3px;">${esc(label)}</div>
 ${open}<span style="font-size:16px;font-weight:bold;color:#0E2A47;line-height:1.35;">${name}</span>${close}
 <div style="font-size:12.5px;line-height:1.4;color:#5B6472;padding-top:3px;">PDF &middot; also attached to this email</div>
 </td>
@@ -302,6 +308,26 @@ function downloadButton(href) {
 </td></tr></table>`;
 }
 
+/**
+ * "Happy with the proposal?" and a green Accept button: opens the public page where the customer
+ * accepts the quotation online (utils/quotationAccept.js). Not shown once it is accepted.
+ */
+function acceptBlock(href) {
+  // a gap above it (margins on table cells are not reliable in email apps)
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:16px;line-height:16px;font-size:1px;">&nbsp;</td></tr></table>` + box(
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:18px 18px 6px;text-align:center;">
+<div style="font-size:17px;line-height:1.4;font-weight:bold;color:#0E2A47;">Happy with the proposal?</div>
+<div style="font-size:14px;line-height:1.5;color:#5B6472;padding-top:4px;">Accept it online in one click - our team will call you to schedule the first service.</div>
+</td></tr><tr><td align="center" style="padding:12px 18px 18px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="#16A34A" style="background:#16A34A;border-radius:10px;">
+<a href="${esc(href)}" target="_blank" style="display:inline-block;padding:13px 34px;font-size:16px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:10px;white-space:nowrap;">&#10003;&nbsp; Accept Quotation</a>
+</td></tr></table>
+</td></tr></table>`,
+    "background:#F0FAF3;border:1.5px solid #B7E4C7;border-radius:14px;",
+    ' bgcolor="#F0FAF3"'
+  );
+}
+
 /** The company profile: a quieter outlined button under the quotation, centred. */
 function profileButton(href) {
   return `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:16px auto 0;"><tr>
@@ -312,19 +338,15 @@ function profileButton(href) {
 }
 
 /**
- * The email's subject, HTML and plain-text bodies. `quotationId` makes the quotation's download link.
- * @param {{ quotationId?: string, clientName: string, fileName: string, sender: { name?: string, designation?: string, phone?: string } | null }} p
+ * The designed email every client email uses: logo header, the greeting and body (`intro`), the
+ * attached file(s) (`main`), about us, certificates and clients, the closing line, the sender's
+ * signature and the company footer. `intro` and `main` are ready HTML; the rest is plain text.
  */
-function buildQuotationEmail({ quotationId, clientName, fileName, sender }) {
-  const quotationUrl = quotationId ? quotationDownloadUrl(quotationId) : null;
-  const client = String(clientName || "").trim();
+function renderEmail({ subject, preheader, intro, main, closing, sender }) {
   const name = sender?.name?.trim() || "";
   const designation = sender?.designation?.trim() || "";
   const phone = sender?.phone?.trim() || "";
-  const subject = `Pest Control Proposal${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
-  const forClient = client ? ` for <strong>${esc(client)}</strong>` : "";
-
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8">
@@ -337,7 +359,7 @@ function buildQuotationEmail({ quotationId, clientName, fileName, sender }) {
 </style>
 </head>
 <body style="margin:0;padding:0;background:#F1F3F6;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your pest control proposal from Bestserve Pest Management Pvt. Ltd. is attached.</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F1F3F6" style="background:#F1F3F6;">
 <tr><td align="center" style="padding:16px 6px;">
 <!--[if mso]><table role="presentation" width="760" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
@@ -348,14 +370,11 @@ ${hero()}
 </td></tr>
 
 <tr><td style="padding:28px 20px 6px;font-size:16px;line-height:1.7;color:#2B3440;">
-<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>
-<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
-<p style="margin:0;">Please find attached our <strong>pest control proposal</strong>${forClient}. You can also download it, along with our <strong>company profile</strong>, below.</p>
+${intro}
 </td></tr>
 
 <tr><td style="padding:16px 20px 30px;">
-${quotationCard({ fileName, href: quotationUrl })}
-${profileButton(PROFILE_DOWNLOAD_URL)}
+${main}
 </td></tr>
 
 <tr><td style="padding:0 20px;">
@@ -385,7 +404,7 @@ ${clientGrid()}
 </td></tr>
 
 <tr><td style="padding:26px 20px 0;font-size:16px;line-height:1.6;color:#2B3440;">
-<p style="margin:0 0 4px;">Looking forward to working together.</p>
+<p style="margin:0 0 4px;">${esc(closing)}</p>
 <p style="margin:0;">Best Regards,</p>
 </td></tr>
 
@@ -439,21 +458,14 @@ This email and its attachments are intended for the addressee only.
 </table>
 </body>
 </html>`;
+}
 
-  const text = [
-    "Dear Sir/Madam,",
-    "",
-    "Greetings from Bestserve Pest Management Pvt. Ltd.",
-    "",
-    `Please find attached our pest control proposal${client ? ` for ${client}` : ""}.`,
-    ...(quotationUrl ? [`Download the quotation: ${quotationUrl}`] : []),
-    `Download our company profile: ${PROFILE_DOWNLOAD_URL}`,
-    "",
-    "About us: 14+ years of experience, 400+ corporate clients, integrated pest management (IPM) for healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing.",
-    "Certified: ISO 9001:2015, ISO 14001:2015, ISO 45001:2018. Member, Indian Pest Control Association. Envu Pest Expert Alliance 2026.",
-    "",
-    "Looking forward to working together.",
-    "",
+/** The sender's signature lines and the company's, for a plain-text body. */
+function textSignature(sender) {
+  const name = sender?.name?.trim() || "";
+  const designation = sender?.designation?.trim() || "";
+  const phone = sender?.phone?.trim() || "";
+  return [
     "Best Regards,",
     ...(name ? [name] : []),
     ...(designation ? [designation] : []),
@@ -463,9 +475,123 @@ This email and its attachments are intended for the addressee only.
     `Call us: ${COMPANY_PHONES.join(" / ")}`,
     `Email: ${COMPANY_EMAIL}`,
     `Web: ${WEBSITE}`,
+  ];
+}
+
+const ABOUT_TEXT = [
+  "About us: 14+ years of experience, 400+ corporate clients, integrated pest management (IPM) for healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing.",
+  "Certified: ISO 9001:2015, ISO 14001:2015, ISO 45001:2018. Member, Indian Pest Control Association. Envu Pest Expert Alliance 2026.",
+];
+
+/**
+ * The email's subject, HTML and plain-text bodies. `quotationId` makes the quotation's download link.
+ * @param {{ quotationId?: string, clientName: string, fileName: string, sender: { name?: string, designation?: string, phone?: string } | null }} p
+ */
+function buildQuotationEmail({ quotationId, clientName, fileName, sender, acceptUrl = null }) {
+  const quotationUrl = quotationId ? quotationDownloadUrl(quotationId) : null;
+  const client = String(clientName || "").trim();
+  const subject = `Pest Control Proposal${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
+  const forClient = client ? ` for <strong>${esc(client)}</strong>` : "";
+
+  const html = renderEmail({
+    subject,
+    preheader: "Your pest control proposal from Bestserve Pest Management Pvt. Ltd. is attached.",
+    intro: `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>
+<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
+<p style="margin:0;">Please find attached our <strong>pest control proposal</strong>${forClient}. You can also download it, along with our <strong>company profile</strong>, below.</p>`,
+    main: `${quotationCard({ fileName, href: quotationUrl })}
+${acceptUrl ? acceptBlock(acceptUrl) : ""}
+${profileButton(PROFILE_DOWNLOAD_URL)}`,
+    closing: "Looking forward to working together.",
+    sender,
+  });
+
+  const text = [
+    "Dear Sir/Madam,",
+    "",
+    "Greetings from Bestserve Pest Management Pvt. Ltd.",
+    "",
+    `Please find attached our pest control proposal${client ? ` for ${client}` : ""}.`,
+    ...(quotationUrl ? [`Download the quotation: ${quotationUrl}`] : []),
+    ...(acceptUrl ? [`Happy with the proposal? Accept it online: ${acceptUrl}`] : []),
+    `Download our company profile: ${PROFILE_DOWNLOAD_URL}`,
+    "",
+    ...ABOUT_TEXT,
+    "",
+    "Looking forward to working together.",
+    "",
+    ...textSignature(sender),
   ].join("\n");
 
   return { subject, html, text };
 }
 
-module.exports = { buildQuotationEmail, verifyQuotationLink, PROFILE_URL };
+// ---- the service agreement email ---------------------------------------------------------------
+
+/** The public download link for an agreement's PDF (`kind` "signed": the signed copy), valid for LINK_DAYS. */
+function agreementDownloadUrl(agreementId, kind) {
+  const expires = Math.floor(Date.now() / 1000) + LINK_DAYS * 24 * 60 * 60;
+  const sig = linkSignature(`agreement:${agreementId}:${kind}`, expires);
+  return `${PUBLIC_BASE}/api/crm/public/agreements/${encodeURIComponent(agreementId)}/pdf?k=${kind}&e=${expires}&s=${sig}`;
+}
+
+/** True when `e` / `s` from an agreement download link are genuine for this agreement and kind, and not expired. */
+function verifyAgreementLink(agreementId, kind, e, s) {
+  return verifyQuotationLink(`agreement:${agreementId}:${kind}`, e, s);
+}
+
+/**
+ * The service agreement email: the same design as the quotation email, with its own wording.
+ * `signed`: the customer's signed copy is attached (for their records), else the agreement to sign.
+ */
+function buildAgreementEmail({ agreementId, clientName, fileName, sender, signed = false }) {
+  const kind = signed ? "signed" : "agreement";
+  const url = agreementId ? agreementDownloadUrl(agreementId, kind) : null;
+  const client = String(clientName || "").trim();
+  const what = signed ? "Signed Service Agreement" : "Service Agreement";
+  const subject = `${what}${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
+  const forClient = client ? ` for <strong>${esc(client)}</strong>` : "";
+  const greeting = `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>
+<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
+<p style="margin:0 0 14px;">Thank you for choosing us for your pest management needs.</p>`;
+  const intro = signed
+    ? `${greeting}
+<p style="margin:0;">Please find attached the <strong>signed service agreement</strong>${forClient} for your records. You can also download it below.</p>`
+    : `${greeting}
+<p style="margin:0 0 14px;">Please find attached the <strong>service agreement</strong>${forClient}. You can also download it below.</p>
+<p style="margin:0;">Kindly review it, sign with your company seal, and share the signed copy with us by replying to this email, so that we can begin the services as scheduled.</p>`;
+
+  const html = renderEmail({
+    subject,
+    preheader: signed
+      ? "Your signed service agreement with Bestserve Pest Management Pvt. Ltd. is attached."
+      : "Your service agreement from Bestserve Pest Management Pvt. Ltd. is attached.",
+    intro,
+    main: fileCard({ fileName, href: url, label: signed ? "SIGNED AGREEMENT" : "YOUR SERVICE AGREEMENT" }),
+    closing: "Looking forward to a long association.",
+    sender,
+  });
+
+  const text = [
+    "Dear Sir/Madam,",
+    "",
+    "Greetings from Bestserve Pest Management Pvt. Ltd.",
+    "Thank you for choosing us for your pest management needs.",
+    "",
+    signed
+      ? `Please find attached the signed service agreement${client ? ` for ${client}` : ""} for your records.`
+      : `Please find attached the service agreement${client ? ` for ${client}` : ""}.`,
+    ...(signed ? [] : ["Kindly review it, sign with your company seal, and share the signed copy with us by replying to this email, so that we can begin the services as scheduled."]),
+    ...(url ? [`Download the agreement: ${url}`] : []),
+    "",
+    ...ABOUT_TEXT,
+    "",
+    "Looking forward to a long association.",
+    "",
+    ...textSignature(sender),
+  ].join("\n");
+
+  return { subject, html, text };
+}
+
+module.exports = { buildQuotationEmail, buildAgreementEmail, verifyQuotationLink, verifyAgreementLink, PROFILE_URL };

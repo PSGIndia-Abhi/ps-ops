@@ -22,7 +22,7 @@ import type { LeadStackParamList } from '../navigation';
 import * as quote from '../quotation';
 import { PriceTableEditor, priceTableForSave, priceTableFromContent, priceTableTotal, type PriceTable } from '../PriceTableEditor';
 import { QuotationPdfDialog, SendQuotationDialog } from '../QuotationDialogs';
-import type { Billing, MasterPlan, MasterService, QuoteMaster, SavedQuotationContent, TreatmentRow } from '../quotation';
+import { planVisits, servicePrice, startPlanFor, type Billing, type ContractType, type MasterPlan, type MasterService, type QuoteMaster, type SavedQuotationContent, type TreatmentRow } from '../quotation';
 import { isConvertedStage } from '../stage';
 import { clearQuoteDraft, loadQuoteDraft, quoteDraftKey, saveQuoteDraft, type QuoteDraft } from '../quoteDraft';
 import { errorMessage, FieldRow, LeadButton, LeadScreen, LeadTopBar, PickField, useLoad, useMe } from '../ui';
@@ -37,7 +37,18 @@ import { BrandLoaderOverlay } from '../../components/BrandLoader';
  */
 
 type Nav = NativeStackNavigationProp<LeadStackParamList>;
-type Pick = { planId: string; price: string; rows: TreatmentRow[]; open: boolean };
+/**
+ * visits: the Frequency - services in the plan's period. rate: one service's price (from the master,
+ * can be changed here). price = visits x rate, and can still be typed over.
+ */
+type Pick = { planId: string; visits: string; rate: string; price: string; rows: TreatmentRow[]; open: boolean };
+
+const hasRate = (rate: string) => rate !== '' && Number(rate) >= 0;
+/** visits x rate; with no rate, the older price chart's price for the plan. */
+function priceFor(service: MasterService, plan: MasterPlan | undefined | null, visits: string | number, rate: string): number | undefined {
+  if (hasRate(rate)) return Math.round(Number(rate) * (Number(visits) || 0) * 100) / 100;
+  return servicePrice({ ...service, servicePrice: null }, plan, visits);
+}
 
 const BLANK_ROW: TreatmentRow = { defense_area: '', material_used: '', treatment_area: '', frequency: '' };
 const ROW_KEYS: (keyof TreatmentRow)[] = ['defense_area', 'material_used', 'treatment_area', 'frequency'];
@@ -129,7 +140,6 @@ export function LeadQuoteBuilderScreen() {
     <Builder
       leadId={leadId}
       master={data.master}
-      leadName={leadName}
       title={title}
       start={start}
       restored={!!restored}
@@ -142,16 +152,18 @@ export function LeadQuoteBuilderScreen() {
 }
 
 /**
- * A service as it starts on the quotation: its treatment rows from the master, on the cheapest
- * monthly plan the price chart offers (else the first priced plan), every row on that plan.
+ * A service as it starts on the quotation: its treatment rows from the master, on the plan named like
+ * those rows' frequency (else the first monthly plan), with that plan's frequency and price.
  */
-function startPick(service: MasterService, plans: QuoteMaster['plans'], perService: boolean): Pick {
-  const priced = plans.filter((p) => service.prices.some((x) => x.plan_id === p.id));
-  const first = priced.find((p) => p.billing === 'MONTHLY') || priced[0];
-  const price = first ? service.prices.find((x) => x.plan_id === first.id)?.price : undefined;
-  const frequency = perService ? first?.name || '' : '';
+function startPick(service: MasterService, plans: QuoteMaster['plans']): Pick {
+  const plan = startPlanFor(service, plans);
+  const visits = planVisits(plan);
+  const price = servicePrice(service, plan, visits);
+  const frequency = plan?.name || '';
   return {
-    planId: first?.id || '',
+    planId: plan?.id || '',
+    visits: String(visits),
+    rate: service.servicePrice !== null ? String(service.servicePrice) : '',
     price: price !== undefined ? String(price) : '',
     rows: service.treatments.length ? service.treatments.map((t) => ({ ...t, frequency: frequency || t.frequency })) : [{ ...BLANK_ROW, frequency }],
     open: false,
@@ -187,6 +199,8 @@ type Start = {
   extra: { VALUE_ADDED: string[]; TERMS: string[] };
   /** Services on the saved quotation that are no longer in the master. */
   missing: string[];
+  /** One-time or AMC, already chosen (a saved quotation opened again). */
+  contractType: ContractType | null;
 };
 
 function blankStart(master: QuoteMaster, customer: Start['customer'], asked: string[]): Start {
@@ -194,7 +208,7 @@ function blankStart(master: QuoteMaster, customer: Start['customer'], asked: str
   return {
     customer,
     order: asked.filter((id) => master.services.some((s) => s.id === id)),
-    picks: Object.fromEntries(services.map((s) => [s.id, startPick(s, master.plans, false)])),
+    picks: Object.fromEntries(services.map((s) => [s.id, startPick(s, master.plans)])),
     // A new quotation starts as one package price: the total of the picked services' prices (as on the web).
     mode: 'PACKAGE',
     pkg: { amount: '', billing: 'MONTHLY', planLabel: '', description: '' },
@@ -215,6 +229,7 @@ function blankStart(master: QuoteMaster, customer: Start['customer'], asked: str
     checked: new Set(),
     extra: { VALUE_ADDED: [], TERMS: [] },
     missing: [],
+    contractType: null,
   };
 }
 
@@ -236,9 +251,16 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
       continue;
     }
     const plan = master.plans.find((p) => sameText(p.name, s.plan) && p.billing === s.billing) || master.plans.find((p) => sameText(p.name, s.plan));
+    // Saved before the frequency was kept: the plan's own. A package quotation saved no price per
+    // service: it is worked out again from the master.
+    const visits = s.visits ? Number(s.visits) : planVisits(plan);
+    const again = servicePrice(service, plan, visits);
     picks[service.id] = {
       planId: plan?.id || '',
-      price: s.price === null || s.price === undefined ? '' : String(s.price),
+      visits: String(visits),
+      // the rate this quotation used, else today's from the master
+      rate: s.unitPrice !== undefined && s.unitPrice !== null ? String(s.unitPrice) : service.servicePrice !== null ? String(service.servicePrice) : '',
+      price: s.price !== null && s.price !== undefined ? String(s.price) : again !== undefined ? String(again) : '',
       rows: (s.rows || []).map((r) => ({ defense_area: r.defense_area || '', material_used: r.material_used || '', treatment_area: r.treatment_area || '', frequency: r.frequency || '' })),
       open: false,
     };
@@ -288,6 +310,7 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
     checked,
     extra,
     missing,
+    contractType: content.contractType === 'AMC' || content.contractType === 'ONE_TIME' ? content.contractType : null,
   };
 }
 
@@ -299,7 +322,15 @@ function startFromDraft(d: QuoteDraft, master: QuoteMaster): Start {
   return {
     customer: d.customer,
     order,
-    picks: Object.fromEntries(order.map((id) => [id, { ...d.picks[id], open: false }])),
+    picks: Object.fromEntries(
+      order.map((id) => {
+        const p = d.picks[id];
+        const plan = master.plans.find((x) => x.id === p.planId);
+        const service = master.services.find((x) => x.id === id);
+        const rate = p.rate ?? (service?.servicePrice != null ? String(service.servicePrice) : '');
+        return [id, { ...p, visits: p.visits ?? String(planVisits(plan)), rate, open: false }];
+      }),
+    ),
     mode: d.mode,
     pkg: d.pkg,
     table: d.table,
@@ -319,6 +350,7 @@ function startFromDraft(d: QuoteDraft, master: QuoteMaster): Start {
     checked: new Set((d.checked || []).filter((id) => clauses.has(id))),
     extra: d.extra,
     missing: [],
+    contractType: null,
   };
 }
 
@@ -336,7 +368,6 @@ function draftSummary(d: QuoteDraft, master: QuoteMaster): string {
 function Builder({
   leadId,
   master,
-  leadName,
   title,
   start,
   restored,
@@ -347,7 +378,6 @@ function Builder({
 }: {
   leadId: string;
   master: QuoteMaster;
-  leadName: string;
   title: string;
   /** Blank, or a saved quotation's details (Edit / Duplicate). */
   start: Start;
@@ -483,7 +513,7 @@ function Builder({
   // ---- services
   function toggleService(service: MasterService) {
     if (picks[service.id]) return removeService(service.id);
-    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans, priceMode === 'PER_SERVICE') }));
+    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans) }));
     setOrder((o) => [...o, service.id]);
   }
   function removeService(id: string) {
@@ -495,12 +525,27 @@ function Builder({
     setOrder((o) => o.filter((x) => x !== id));
   }
   const updatePick = (id: string, patch: Partial<Pick>) => setPicks((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
+  // Picking a plan fills in its frequency (services per month / year) and the price = frequency x the
+  // price per service; every row's frequency text follows the plan. All can still be changed.
   function choosePlan(service: MasterService, planId: string) {
     const plan = planById.get(planId);
-    const price = service.prices.find((x) => x.plan_id === planId)?.price;
     const p = picks[service.id];
-    // The price comes from the chart (0 when this plan has none); every row's frequency follows the plan.
-    updatePick(service.id, { planId, price: price !== undefined ? String(price) : '0', rows: plan ? p.rows.map((r) => ({ ...r, frequency: plan.name })) : p.rows });
+    if (!plan) return updatePick(service.id, { planId });
+    const visits = planVisits(plan);
+    const price = priceFor(service, plan, visits, p.rate);
+    updatePick(service.id, { planId, visits: String(visits), price: price !== undefined ? String(price) : '0', rows: p.rows.map((r) => ({ ...r, frequency: plan.name })) });
+  }
+  function setVisits(service: MasterService, text: string) {
+    const visits = text.replace(/\D/g, '').slice(0, 4);
+    const p = picks[service.id];
+    const price = hasRate(p.rate) ? priceFor(service, planById.get(p.planId), visits, p.rate) : undefined;
+    updatePick(service.id, { visits, ...(price !== undefined ? { price: String(price) } : {}) });
+  }
+  function setRate(service: MasterService, text: string) {
+    const rate = digits(text).slice(0, 10);
+    const p = picks[service.id];
+    const price = hasRate(rate) ? priceFor(service, planById.get(p.planId), p.visits, rate) : undefined;
+    updatePick(service.id, { rate, ...(price !== undefined ? { price: String(price) } : {}) });
   }
   function saveRow(row: TreatmentRow) {
     if (!rowEdit) return;
@@ -543,15 +588,17 @@ function Builder({
       if (!rows.length) return { problem: `${s.name}: add at least one treatment row.` };
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Tap it to fill every field.` };
       const plan = planById.get(p.planId);
-      if (priceMode === 'PER_SERVICE') {
-        if (!plan) return { problem: `${s.name}: choose a plan.` };
-        if (p.price === '' || !(Number(p.price) >= 0)) return { problem: `${s.name}: enter the price.` };
-      }
+      if (!plan) return { problem: `${s.name}: choose a plan.` };
+      const visits = Number(p.visits);
+      if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
+      if (priceMode === 'PER_SERVICE' && (p.price === '' || !(Number(p.price) >= 0))) return { problem: `${s.name}: enter the price.` };
       services.push({
         name: s.name,
-        plan: plan?.name || '',
-        billing: plan?.billing || 'MONTHLY',
+        plan: plan.name,
+        billing: plan.billing,
         price: priceMode === 'PER_SERVICE' ? Number(p.price) : null,
+        visits,
+        ...(hasRate(p.rate) ? { unitPrice: Number(p.rate) } : {}),
         rows: rows.map((r) => ({ defense_area: r.defense_area.trim(), material_used: r.material_used.trim(), treatment_area: r.treatment_area.trim(), frequency: r.frequency.trim() })),
       });
     }
@@ -700,8 +747,8 @@ function Builder({
               const s = serviceById.get(id)!;
               const p = picks[id];
               const plan = planById.get(p.planId);
-              const priced = new Set(s.prices.map((x) => x.plan_id));
-              const noPrice = priceMode === 'PER_SERVICE' && !!plan && !priced.has(plan.id);
+              const noPrice = !!plan && !hasRate(p.rate);
+              const period = plan?.billing === 'YEARLY' ? 'a year' : plan?.billing === 'ONE_TIME' ? 'in all' : 'a month';
               return (
                 <View key={id} style={styles.serviceCard}>
                   <View style={styles.serviceHead}>
@@ -716,32 +763,49 @@ function Builder({
                     </Pressable>
                   </View>
 
-                  {/* One package price (or a price table): no plan / price per service, just its rows. */}
-                  {priceMode === 'PER_SERVICE' && (
-                    <View style={styles.planRow}>
-                      <View style={styles.planCell}>
-                      <SelectField
-                        label="Plan"
-                        placeholder="Choose plan"
-                        sheetTitle={`Plan for ${s.name}`}
-                        value={p.planId || null}
-                        options={master.plans.map((pl: MasterPlan) => ({ value: pl.id, label: priced.has(pl.id) ? pl.name : `${pl.name} (no price)` }))}
-                        onChange={(v) => choosePlan(s, v)}
+                  {/* Plan, then Frequency x price per service = Price (in both price modes) */}
+                  <SelectField
+                    label="Plan"
+                    placeholder="Choose plan"
+                    sheetTitle={`Plan for ${s.name}`}
+                    value={p.planId || null}
+                    options={master.plans.map((pl: MasterPlan) => ({ value: pl.id, label: pl.name }))}
+                    onChange={(v) => choosePlan(s, v)}
+                  />
+                  {/* Frequency x Rate side by side, then the Price they make */}
+                  <View style={styles.planRow}>
+                    <View style={styles.freqCell}>
+                      <CrmTextField
+                        label="Frequency"
+                        value={p.visits}
+                        onChangeText={(v) => setVisits(s, v)}
+                        keyboardType="number-pad"
+                        maxLength={4}
+                        hint={`services ${period}`}
+                        error={!!plan && !(Number(p.visits) >= 1) ? 'Enter a number' : null}
                       />
-                      </View>
-                      <View style={styles.priceCell}>
-                        <CrmTextField
-                          label={`Price ${plan ? PER[plan.billing] : ''}`}
-                          value={p.price}
-                          onChangeText={(v) => updatePick(id, { price: digits(v) })}
-                          prefix="₹"
-                          keyboardType="decimal-pad"
-                          error={noPrice ? ' ' : null}
-                        />
-                      </View>
                     </View>
-                  )}
-                  {noPrice && <Text style={styles.warn}>No price in the master for {plan!.name}. Enter the price.</Text>}
+                    <View style={styles.freqCell}>
+                      <CrmTextField
+                        label="Rate / service"
+                        value={p.rate}
+                        onChangeText={(v) => setRate(s, v)}
+                        prefix="₹"
+                        keyboardType="decimal-pad"
+                        hint="per service"
+                        error={noPrice ? ' ' : null}
+                      />
+                    </View>
+                  </View>
+                  <CrmTextField
+                    label={`Price ${plan ? PER[plan.billing] : ''}`}
+                    value={p.price}
+                    onChangeText={(v) => updatePick(id, { price: digits(v) })}
+                    prefix="₹"
+                    keyboardType="decimal-pad"
+                    hint={hasRate(p.rate) ? `${Number(p.visits) || 0} × ${formatINR(Number(p.rate))}` : undefined}
+                  />
+                  {noPrice && <Text style={styles.warn}>No price per service in the master for {s.name}. Enter the rate.</Text>}
 
                   <Pressable onPress={() => updatePick(id, { open: !p.open })} style={styles.rowsToggle} accessibilityRole="button">
                     <Text style={styles.rowsToggleText}>
@@ -1034,10 +1098,6 @@ function Builder({
             ))}
           </Section>
 
-          <Pressable onPress={() => navigation.replace('LeadQuote', { leadId, name: leadName, amount: 0 })} style={styles.uploadLink} accessibilityRole="link">
-            <Text style={styles.muted}>Have a PDF already? </Text>
-            <Text style={styles.link}>Upload it instead</Text>
-          </Pressable>
         </ScrollView>
 
         {/* pinned: the total and the two buttons */}
@@ -1085,11 +1145,12 @@ function Builder({
       {askSend && (
         <SendQuotationDialog
           name={askSend.customer.name}
+          initial={start.contractType}
           replacing={!!from?.editing}
           customer={customerLead}
           onCancel={() => setAskSend(null)}
-          onSend={() => {
-            const content = askSend;
+          onSend={(contractType) => {
+            const content = { ...askSend, contractType };
             setAskSend(null);
             send(content);
           }}
@@ -1332,8 +1393,7 @@ const factory = (t: CrmTheme) => ({
 
   serviceCard: { borderWidth: 1, borderColor: t.border, borderRadius: radii.lg, padding: spacing.md, marginTop: spacing.sm, backgroundColor: t.surface },
   planRow: { flexDirection: 'row' as const, gap: spacing.sm },
-  planCell: { flex: 1.5 },
-  priceCell: { flex: 1 },
+  freqCell: { flex: 1 },
   serviceHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginBottom: spacing.md },
   serviceIcon: { width: 30, height: 30, borderRadius: radii.md, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
   serviceName: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
@@ -1387,7 +1447,6 @@ const factory = (t: CrmTheme) => ({
   addLineInput: { flex: 1, ...typography.body, color: t.textPrimary, borderWidth: 1, borderColor: t.border, borderRadius: radii.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: t.surface },
   addLineButton: { width: 40, height: 40, borderRadius: radii.md, backgroundColor: t.primary, alignItems: 'center' as const, justifyContent: 'center' as const },
 
-  uploadLink: { flexDirection: 'row' as const, justifyContent: 'center' as const, paddingVertical: spacing.md },
 
   footer: { borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.surface, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.md },
   footerTotals: { flexDirection: 'row' as const, alignItems: 'center' as const, flexWrap: 'wrap' as const, gap: spacing.sm, marginBottom: spacing.sm },

@@ -8,6 +8,7 @@ import { leadVisits } from "./leadsApi";
 import { mapLink, placeOf } from "./places";
 import { dateTime, timeLabel } from "./format";
 import { Badge, Button, Empty, SkeletonRows } from "./ui";
+import { VisitPhotoStrip } from "./visitPhotos";
 
 /** A visit's state for its badge: started but not finished reads as in progress. */
 const VISIT_STATE = {
@@ -109,6 +110,7 @@ export function SiteVisitsTab({ lead, refreshKey, canChange, onMove, onCancel })
               </small>
               <VisitPlaces visit={v} />
               {!!v.outcomeText && <p className="lm-visit-note">{v.outcomeText}</p>}
+              {!office && !!v.checkInAt && <VisitPhotoStrip meetingId={v.id} />}
               {canChange && v.status === "SCHEDULED" && (
                 <span style={{ display: "flex", gap: 8, marginTop: 10 }}>
                   <Button size="sm" variant="ghost" icon={<FiCalendar />} onClick={() => onMove(v)}>

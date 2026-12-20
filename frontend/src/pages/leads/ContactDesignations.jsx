@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
-import { FiCheck, FiEdit2, FiPlus, FiSearch, FiUser, FiX } from "react-icons/fi";
+import { FiArrowDown, FiArrowUp, FiCheck, FiEdit2, FiPlus, FiSearch, FiUser, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
 import { addContactDesignation, listAllContactDesignations, updateContactDesignation } from "./leadsApi";
 import { useToast } from "./hooks";
@@ -74,7 +74,7 @@ export default function ContactDesignations() {
   const [version, setVersion] = useState(0); // bumped after every change, to read the list again
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState(null); // { id, name, order }
+  const [editing, setEditing] = useState(null); // { id, name }
   const [busyId, setBusyId] = useState(null);
 
   const shown = useMemo(() => {
@@ -110,14 +110,28 @@ export default function ContactDesignations() {
 
   function saveEdit(row) {
     const name = editing.name.trim();
-    const order = Number(editing.order);
     if (name.length < 2) return toast("Enter a designation.", true);
-    if (!Number.isInteger(order) || order < 0 || order > 9999) return toast("Order must be a whole number from 0 to 9999.", true);
-    const patch = {};
-    if (name !== row.name) patch.name = name;
-    if (order !== row.order) patch.order = order;
-    if (Object.keys(patch).length === 0) return setEditing(null);
-    change(row, patch, `"${name}" updated`);
+    if (name === row.name) return setEditing(null);
+    change(row, { name }, `"${name}" updated`);
+  }
+
+  // Up / down: swap places with the neighbour in the dropdown (as on the Quotation Master) by
+  // exchanging their order numbers. Neighbours are taken from the whole list, not the search result.
+  async function move(row, by) {
+    const at = rows.findIndex((r) => r.id === row.id);
+    const other = rows[at + by];
+    if (!other) return;
+    setBusyId(row.id);
+    try {
+      const rowOrder = row.order === other.order ? Math.max(0, other.order + by) : other.order;
+      await updateContactDesignation(row.id, { order: rowOrder });
+      await updateContactDesignation(other.id, { order: row.order });
+      setVersion((v) => v + 1);
+    } catch (err) {
+      toast(err.message || "Could not reorder.", true);
+    } finally {
+      setBusyId(null);
+    }
   }
 
   const onKey = (row) => (e) => {
@@ -170,9 +184,8 @@ export default function ContactDesignations() {
             <table className="lm-table">
               <thead>
                 <tr>
+                  <th style={{ width: 90 }}>Order</th>
                   <th>Designation</th>
-                  <th>Order</th>
-                  <th>Leads</th>
                   <th>Status</th>
                   <th aria-label="Actions" />
                 </tr>
@@ -181,7 +194,27 @@ export default function ContactDesignations() {
                 {shown.map((row, i) => {
                   const isEditing = editing?.id === row.id;
                   return (
-                    <tr key={row.id} style={{ "--i": i, cursor: "default" }}>
+                    <tr key={row.id} style={{ "--i": i, cursor: "default", opacity: row.active ? 1 : 0.6 }}>
+                      <td>
+                        <span style={{ display: "flex", gap: 2 }}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<FiArrowUp />}
+                            disabled={!!busyId || rows[0].id === row.id}
+                            onClick={() => move(row, -1)}
+                            aria-label={`Move ${row.name} up`}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<FiArrowDown />}
+                            disabled={!!busyId || rows[rows.length - 1].id === row.id}
+                            onClick={() => move(row, 1)}
+                            aria-label={`Move ${row.name} down`}
+                          />
+                        </span>
+                      </td>
                       <td>
                         {isEditing ? (
                           <input
@@ -197,24 +230,6 @@ export default function ContactDesignations() {
                           <strong>{row.name}</strong>
                         )}
                       </td>
-                      <td className="num">
-                        {isEditing ? (
-                          <input
-                            className="lm-input"
-                            type="number"
-                            min={0}
-                            max={9999}
-                            style={{ width: 90 }}
-                            value={editing.order}
-                            onChange={(e) => setEditing({ ...editing, order: e.target.value })}
-                            onKeyDown={onKey(row)}
-                            aria-label="Order"
-                          />
-                        ) : (
-                          row.order
-                        )}
-                      </td>
-                      <td className="num">{row.leads}</td>
                       <td>
                         <Badge tone={row.active ? "success" : "neutral"}>{row.active ? "Active" : "Inactive"}</Badge>
                       </td>
@@ -235,7 +250,7 @@ export default function ContactDesignations() {
                                 size="sm"
                                 variant="ghost"
                                 icon={<FiEdit2 />}
-                                onClick={() => setEditing({ id: row.id, name: row.name, order: String(row.order) })}
+                                onClick={() => setEditing({ id: row.id, name: row.name })}
                               >
                                 Edit
                               </Button>
@@ -264,7 +279,7 @@ export default function ContactDesignations() {
 
       <Note tone="info">
         A designation is never deleted. Deactivate it to stop it being offered on new leads. Leads keep the title as it was saved, so
-        renaming or deactivating one does not change existing leads. Lower order numbers come first in the dropdown.
+        renaming or deactivating one does not change existing leads. Use the up and down arrows to set the order they appear in the dropdown.
       </Note>
 
       {adding && <AddDesignationPopup onClose={() => setAdding(false)} onAdded={() => setVersion((v) => v + 1)} />}
