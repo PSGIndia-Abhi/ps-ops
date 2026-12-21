@@ -132,6 +132,7 @@ import BrigadeImport from "./pages/brigade/BrigadeImport";
 import BrigadeImportFixes from "./pages/brigade/BrigadeImportFixes";
 import BrigadeNoPo from "./pages/brigade/BrigadeNoPo";
 import BrigadeHome from "./pages/brigade/BrigadeHome";
+import BrigadeDashboardFlats from "./pages/brigade/BrigadeDashboardFlats";
 // Customer Feedback desk + the customer's form — see pages/feedback/
 import FeedbackLayout from "./pages/feedback/FeedbackLayout";
 import FeedbackCallList from "./pages/feedback/CallList";
@@ -293,6 +294,8 @@ const router = createBrowserRouter([
       { path: "pos", element: <BrigadePos /> },
       { path: "no-po", element: <BrigadeNoPo /> },
       { path: "dashboard", element: <BrigadeHome /> },
+      // The flats behind a dashboard card (same filters as the dashboard).
+      { path: "dashboard/flats", element: <BrigadeDashboardFlats /> },
       { path: "billing", element: <BrigadeBilling /> },
       { path: "invoices", element: <BrigadeInvoices /> },
       { path: "import", element: <BrigadeImport /> },

@@ -71,7 +71,9 @@ function PoTable({ onOpen }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [view, setView] = useState("all");
+  // the dashboard's PO cards open a tab: ?view=uninvoiced | partly | ok | work | used | none
+  const [urlParams] = useSearchParams();
+  const [view, setView] = useState(() => (["uninvoiced", "partly", "ok", "work", "used", "none"].includes(urlParams.get("view")) ? urlParams.get("view") : "all"));
   const [sort, setSort] = useState("newest");
   const [property, setProperty] = useState("");
   const [newPo, setNewPo] = useState(null); // null | prefilled PO number
@@ -88,16 +90,19 @@ function PoTable({ onOpen }) {
   const inProperty = useMemo(() => (property ? all.filter(({ p }) => p.properties.includes(property)) : all), [all, property]);
   // "Not invoiced yet": a PO with a value and nothing invoiced on it.
   const notInvoiced = (f) => f.amount !== null && f.amount !== undefined && f.invoiced <= 0.5;
+  // "Partly invoiced": something invoiced and some amount still left.
+  const partlyInvoiced = (f) => f.amount !== null && f.amount !== undefined && f.invoiced > 0.5 && f.balance !== null && f.balance > 0.5;
   const counts = useMemo(() => inProperty.reduce((m, { f }) => {
     m[f.state] = (m[f.state] || 0) + 1;
     if (notInvoiced(f)) m.uninvoiced = (m.uninvoiced || 0) + 1;
+    if (partlyInvoiced(f)) m.partly = (m.partly || 0) + 1;
     return m;
   }, {}), [inProperty]);
   const term = query.trim().toLowerCase();
   const shown = useMemo(
     () =>
       inProperty
-        .filter(({ f }) => view === "all" || (view === "uninvoiced" ? notInvoiced(f) : view === "work" ? f.state === "work" : view === "used" ? f.state === "used" || f.state === "over" : f.state === view))
+        .filter(({ f }) => view === "all" || (view === "uninvoiced" ? notInvoiced(f) : view === "partly" ? partlyInvoiced(f) : view === "work" ? f.state === "work" : view === "used" ? f.state === "used" || f.state === "over" : f.state === view))
         .filter(({ p }) => !term || [p.po_number, p.po_source, ...p.properties, ...p.flats].some((v) => String(v || "").toLowerCase().includes(term)))
         .sort(SORTS[sort][1]),
     [inProperty, view, term, sort]
@@ -155,7 +160,7 @@ function PoTable({ onOpen }) {
       <section className="bdz-panel bnp-panel">
         <div className="bnp-toolbar">
           <div className="bpm-seg" role="tablist" aria-label="Filter POs">
-            {[["all", "All", inProperty.length], ["uninvoiced", "Not invoiced yet", counts.uninvoiced || 0], ["ok", "Balance left", counts.ok || 0], ["work", "Needs revision", counts.work || 0], ["used", "Used up", (counts.used || 0) + (counts.over || 0)], ["none", "No amount", counts.none || 0]].map(([k, l, n]) => (
+            {[["all", "All", inProperty.length], ["uninvoiced", "Not invoiced yet", counts.uninvoiced || 0], ["partly", "Partly invoiced", counts.partly || 0], ["ok", "Balance left", counts.ok || 0], ["work", "Needs revision", counts.work || 0], ["used", "Used up", (counts.used || 0) + (counts.over || 0)], ["none", "No amount", counts.none || 0]].map(([k, l, n]) => (
               <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l} <b>{n}</b></button>
             ))}
           </div>

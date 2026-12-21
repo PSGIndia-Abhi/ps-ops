@@ -200,7 +200,8 @@ async function buildPlan(db, buffer, mappingInput, user, reportBuffer = null) {
   const prices = new Map();
   const existingDone = new Set();
   const openJobs = new Set();
-  const pendingFlats = new Set();
+  const pendingFlats = new Set(); // flats with a Pending request made in the app (not by an import)
+  const importedRows = new Set(); // company|sheet|row of Excel rows already brought in as a request
   if (companyIds.length) {
     const [priceRows] = await db.query(
       "SELECT company_id, bhk, sub_service, price FROM brigade_prices WHERE flat_id IS NULL AND company_id IN (?)",
@@ -219,10 +220,14 @@ async function buildPlan(db, buffer, mappingInput, user, reportBuffer = null) {
       if (OPEN_JOB_STATUSES.has(j.status)) openJobs.add(`${j.company_id}|${j.flat_number}|${j.sub_service}`);
     }
     const [reqRows] = await db.query(
-      "SELECT company_id, flat_number FROM brigade_flat_requests WHERE status = 'PENDING' AND company_id IN (?)",
+      "SELECT company_id, flat_number, status, notes FROM brigade_flat_requests WHERE status <> 'CANCELED' AND company_id IN (?)",
       [companyIds]
     );
-    for (const r of reqRows) pendingFlats.add(`${r.company_id}|${r.flat_number}`);
+    for (const r of reqRows) {
+      const from = importedRowOf(r.notes);
+      if (from) importedRows.add(`${r.company_id}|${from.sheet}|${from.row}`);
+      else if (r.status === "PENDING") pendingFlats.add(`${r.company_id}|${r.flat_number}`);
+    }
   }
   // Brigade POs already saved, and invoice numbers already in BestServe.
   const [poRows] = await db.query("SELECT id, po_number, brigade_po_key, po_amount FROM customer_pos WHERE source = 'BRIGADE'");
@@ -343,7 +348,10 @@ async function buildPlan(db, buffer, mappingInput, user, reportBuffer = null) {
         rec.completed.push({ ...s, amount: round2(amount) });
       }
 
-      if (hasPending && pendingFlats.has(flatKey)) {
+      rec.alreadyIn = importedRows.has(`${company.id}|${sheet.name}|${f.row}`);
+      if (rec.alreadyIn) {
+        // this row's Pending request came in with an earlier import
+      } else if (hasPending && pendingFlats.has(flatKey)) {
         warn("Already waiting in Pending - the services still to do were not added");
       } else {
         for (const s of f.services.filter((x) => x.status === "pending")) {
@@ -412,6 +420,23 @@ async function buildPlan(db, buffer, mappingInput, user, reportBuffer = null) {
     for (const [flat, rs] of byFlat) {
       const props = [...new Set(rs.map((r) => r.sheet.name))];
       if (props.length > 1) for (const r of rs) r.problems.push({ column: r.sheet.columns.flat, message: `Flat ${flat} with PO ${poNumber} is in ${props.join(" and ")} - keep it in one property` });
+    }
+
+    // The same flat + PO on two rows of a sheet: usually the same work typed twice (or one job split over
+    // two rows with the PO value repeated), which would double the PO. Held so someone decides.
+    for (const [flat, rs] of byFlat) {
+      const bySheet = new Map();
+      for (const r of rs) (bySheet.get(r.sheet.name) || bySheet.set(r.sheet.name, []).get(r.sheet.name)).push(r);
+      for (const list of bySheet.values()) {
+        if (list.length < 2) continue;
+        const rows = list.map((r) => r.row).join(", ");
+        for (const r of list) {
+          r.problems.push({
+            column: r.sheet.columns.poValue || r.sheet.columns.flat,
+            message: `Flat ${flat} and PO ${poNumber} are on ${list.length} rows (${rows}) - if it is the same work, clear the PO value on one row or leave the repeat row out`,
+          });
+        }
+      }
     }
 
     const poAmount = round2(flatsRows.reduce((t, r) => t + (Number(r.f.poValue) || 0), 0));
@@ -546,28 +571,24 @@ async function buildPlan(db, buffer, mappingInput, user, reportBuffer = null) {
     pos.push({ groupId, po_number: saved.po_number, amount: saved.po_amount, saved, existing: true });
   }
 
-  // Ready rows -> plan items (one Pending flat per flat: later rows add to the first one).
-  const pendingItems = new Map();
+  // Ready rows -> plan items. Every Excel row is one project: its completed services (one booking) and
+  // its services still to do (one Pending request). A row with neither still comes in, as an empty
+  // Pending request, so the flat shows as a project and its services can be added when it is scheduled.
   for (const r of records) {
     if (heldGroups.has(r.group)) continue;
     r.report.ready_rows++;
     if (!r.f) continue;
-    const flatKey = `${r.company.id}|${r.f.flat}`;
     const pending = [...r.pending];
-    const earlier = pending.length ? pendingItems.get(flatKey) : null;
-    if (earlier) {
-      earlier.pending.push(...pending);
-      r.report.pending_services += pending.length;
-      issues.push({ sheet: r.sheet.name, row: r.row, flat: r.f.flat, level: "warning", message: `Services still to do added to the Pending flat from row ${earlier.row}` });
-      pending.length = 0;
-    }
-    if (!r.completed.length && !pending.length) {
-      if (!earlier) r.report.nothing_to_import++;
+    const hasServices = r.f.services.length > 0;
+    const empty = !hasServices && !r.alreadyIn && !pendingFlats.has(`${r.company.id}|${r.f.flat}`);
+    if (!r.completed.length && !pending.length && !empty) {
+      r.report.nothing_to_import++;
       continue;
     }
     r.report.completed += r.completed.length;
     r.report.pending_services += pending.length;
-    if (pending.length) r.report.pending_flats++;
+    if (pending.length || empty) r.report.pending_flats++;
+    if (empty) issues.push({ sheet: r.sheet.name, row: r.row, flat: r.f.flat, level: "warning", message: "No service marked done or to do - added to Pending with no services, to be chosen when it is scheduled" });
     const item = {
       sheet: r.sheet.name,
       row: r.row,
@@ -583,9 +604,9 @@ async function buildPlan(db, buffer, mappingInput, user, reportBuffer = null) {
       groupId: r.group.id,
       completed: r.completed,
       pending,
+      empty,
     };
     plan.push(item);
-    if (pending.length) pendingItems.set(flatKey, item);
   }
   // Ready POs: saved with the sum of their rows' PO values (an existing one is reused as it is).
   for (const g of groups.values()) {
@@ -664,6 +685,12 @@ async function nextJobCode(conn, companyCode) {
   return companyCode ? `${companyCode} ${next}` : `${new Date().getFullYear()}-${next}`;
 }
 
+/** The Excel row a booking / Pending request came from, read from its "Imported from Excel (sheet, row N)" note. */
+function importedRowOf(notes) {
+  const m = /^Imported from Excel \((.+), row (\d+)\)/.exec(String(notes || ""));
+  return m ? { sheet: m[1], row: Number(m[2]) } : null;
+}
+
 function jobNotes(item, s) {
   return [
     `Imported from Excel (${item.sheet}, row ${item.row})`,
@@ -728,14 +755,14 @@ async function importFlat(conn, item, userId, importId, created) {
     }
   }
 
-  if (item.pending.length) {
+  if (item.pending.length || item.empty) {
     const requestId = uuid();
     await conn.query(
       `INSERT INTO brigade_flat_requests
        (id, company_id, site_id, flat_number, bhk, contact_id, address,
         client_po_number, po_source, po_date, po_amount, notes, created_by_user_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-      [requestId, item.company.id, item.site.id, item.flat, item.bhk, item.contact.id, item.site.address || null,
+      [requestId, item.company.id, item.site.id, item.flat, item.bhk || "", item.contact.id, item.site.address || null,
         item.poNumber, item.poNumber ? PO_SOURCE : null, item.poNumber ? item.poValue : null,
         [`Imported from Excel (${item.sheet}, row ${item.row})`, item.remarks].filter(Boolean).join(" · "), userId]
     );
@@ -885,7 +912,7 @@ async function runImportSteps(importId, built, userId, fileName, opts) {
       await conn.commit();
       summary.flats_done++;
       summary.completed_jobs += item.completed.length;
-      if (item.pending.length) summary.pending_flats++;
+      if (item.pending.length || item.empty) summary.pending_flats++;
     } catch (err) {
       await conn.rollback().catch(() => {});
       // Forget the ids of the rolled-back flat.
@@ -1123,4 +1150,4 @@ async function undoImport(req, res) {
   }
 }
 
-module.exports = { acceptFile, checkImport, startImport, listImports, undoImport, buildPlan, runImport, markStoppedRuns, poFromOrder, HttpError, sendError };
+module.exports = { acceptFile, checkImport, startImport, listImports, undoImport, buildPlan, runImport, markStoppedRuns, poFromOrder, importedRowOf, HttpError, sendError };

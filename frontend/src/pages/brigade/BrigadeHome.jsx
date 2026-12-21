@@ -87,6 +87,14 @@ export default function BrigadeHome() {
   if (po) query.set("po", po);
   if (status) query.set("status", status);
   const qs = query.toString();
+  // A card opens /brigade/dashboard/flats with the same filters, so the list matches the number.
+  const openFlats = (card) => {
+    const q = new URLSearchParams(query);
+    q.set("card", card);
+    q.set("label", periodText + (props.length ? ` · ${props.length} propert${props.length === 1 ? "y" : "ies"}` : ""));
+    q.set("back", params.toString());
+    navigate(`/brigade/dashboard/flats?${q.toString()}`);
+  };
 
   useEffect(() => {
     let live = true;
@@ -101,6 +109,16 @@ export default function BrigadeHome() {
   const ps = data?.pos?.summary;
   const periodText = preset === "custom" ? `${customFrom || "…"} to ${customTo || "…"}` : PRESETS.find(([k]) => k === preset)?.[1] || "All time";
   const readyIncl = t ? gstOn(t.ready_value).total : 0;
+  // every service: completed + still to do (booked not finished, or waiting in a pending request)
+  const totalServices = t ? (Number(t.completed) || 0) + (Number(t.todo_services) || 0) : 0;
+  // POs by how far they are invoiced (those with an amount)
+  const poCards = useMemo(() => {
+    const list = (data?.pos?.list || []).filter((p) => p.po_amount !== null && p.po_amount !== undefined);
+    return {
+      full: list.filter((p) => p.invoiced > 0.5 && p.balance <= 0.5),
+      over: list.filter((p) => p.balance < -0.5).length,
+    };
+  }, [data]);
 
   return (
     <div className="bg-page bdz">
@@ -124,7 +142,7 @@ export default function BrigadeHome() {
             <MultiPick icon="home" all="All properties" items={options.properties.map((p) => ({ value: p.company_id, label: p.name }))} value={props} onChange={(v) => set({ properties: v })} />
             <MultiPick icon="tool" all="All services" items={options.services.map((s) => ({ value: s, label: s }))} value={svcs} onChange={(v) => set({ services: v })} />
             <Seg value={po} onChange={(v) => set({ po: v })} items={[["", "All"], ["with", "On PO"], ["without", "No PO"]]} label="PO" />
-            <Seg value={status} onChange={(v) => set({ status: v })} items={[["", "All"], ["done", "Done"], ["open", "Open"]]} label="Status" />
+            <Seg value={status} onChange={(v) => set({ status: v })} items={[["", "All"], ["done", "Completed"], ["open", "In progress"]]} label="Status" />
             {filtered && <button type="button" className="bdz-clear" onClick={() => { setLoading(true); setParams({}, { replace: true }); }}>Clear</button>}
           </div>
         </div>
@@ -132,20 +150,20 @@ export default function BrigadeHome() {
         {!data ? <div className="bdz-hero-kpis">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="bdz-skel dark" />)}</div> : (
           <div className={`bdz-hero-kpis ${loading ? "busy" : ""}`}>
             <div className="bdz-ring-kpi">
-              <Ring value={pct(t.completed, t.booked)} />
+              <Ring value={pct(t.completed, totalServices)} />
               <div>
                 <span>Services completed</span>
-                <b>{num(t.completed)}<small> / {num(t.booked)}</small></b>
-                <em>{num(t.flats)} flats</em>
+                <b>{num(t.completed)}<small> / {num(totalServices)}</small></b>
+                <em>of all services · {num(t.todo_services || 0)} still to do</em>
               </div>
             </div>
-            <HeroStat label="Work value completed" value={money(t.completed_value)} title={formatInr(t.completed_value)} sub="excl. GST" />
+            <HeroStat label="Work value completed" value={money(t.completed_value)} title={formatInr(t.completed_value)} sub="Value of finished work · without GST" />
             <HeroStat label="Total PO value" value={money(ps.po_amount)} title={formatInr(ps.po_amount)} accent="aqua"
-              sub={`${num(ps.with_amount)} PO${ps.with_amount === 1 ? "" : "s"} with amount${ps.no_amount ? ` · ${num(ps.no_amount)} without` : ""} · incl. GST${data.pos.by_po_date ? " · by PO date (or date entered)" : ""}`} />
-            <HeroStat label="PO balance (not invoiced)" value={money(ps.balance)} accent="blue"
-              title={`${formatInr(ps.balance)} = PO value ${formatInr(ps.po_amount)} - invoiced ${formatInr(ps.invoiced)}. Work already on the POs but not invoiced yet: ${formatInr(ps.not_invoiced)}. Free after that work: ${formatInr(ps.free)}.`}
-              sub={`${money(ps.invoiced)} invoiced · ${money(ps.not_invoiced)} of work on POs to invoice · ${money(ps.free)} free`} />
-            <HeroStat label="Invoiced" value={money(t.invoiced)} title={formatInr(t.invoiced)} sub={`${num(t.invoices)} invoice${t.invoices === 1 ? "" : "s"} · ${num(t.invoiced_services)} services · incl. GST`} />
+              sub={`${num(ps.with_amount)} PO${ps.with_amount === 1 ? "" : "s"}${ps.no_amount ? ` · ${num(ps.no_amount)} with no amount` : ""} · with GST${data.pos.by_po_date ? " · by PO date" : ""}`} />
+            <HeroStat label="PO amount not invoiced yet" value={money(ps.balance)} accent="blue"
+              title={`Total PO value ${formatInr(ps.po_amount)} minus invoiced ${formatInr(ps.invoiced)} = ${formatInr(ps.balance)}. Of this, ${formatInr(ps.not_invoiced)} is for work already done or booked, and ${formatInr(ps.free)} has no work against it yet.`}
+              sub={`${money(ps.not_invoiced)} for work done or booked · ${money(ps.free)} with no work yet`} />
+            <HeroStat label="Invoiced" value={money(t.invoiced)} title={formatInr(t.invoiced)} sub={`${num(t.invoices)} invoice${t.invoices === 1 ? "" : "s"} · ${num(t.invoiced_services)} services · with GST`} />
           </div>
         )}
       </section>
@@ -155,6 +173,13 @@ export default function BrigadeHome() {
         <div className="bdz-note" role="status">
           <Icon name="alert" />
           <span><b>{data.data_issues.future_dated}</b> service{data.data_issues.future_dated === 1 ? " is" : "s are"} dated more than a month ahead (e.g. year 3036) and left out of the trend. Correct the dates in the tracker / bookings.</span>
+        </div>
+      )}
+
+      {data?.data_issues?.undated > 0 && (
+        <div className="bdz-note" role="status">
+          <Icon name="calendar" />
+          <span><b>{num(data.data_issues.undated)}</b> service{data.data_issues.undated === 1 ? " has" : "s have"} no date (e.g. TV Unit, whose sheet has no completed-date column), so {data.data_issues.undated === 1 ? "it is" : "they are"} not in this period. Choose "All time" to include {data.data_issues.undated === 1 ? "it" : "them"}.</span>
         </div>
       )}
 
@@ -172,16 +197,28 @@ export default function BrigadeHome() {
 
       {!data ? <Skeleton /> : (
         <div className={`bdz-grid ${loading ? "busy" : ""}`} aria-busy={loading}>
-          {/* action tiles (one flat = one project; a PO can cover several flats) */}
-          <div className="span-12 bdz-tiles">
-          <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)}
-            sub={`1 flat = 1 project · ${num(t.completed_flats)} completed · ${num(Math.max(0, t.flats - t.completed_flats))} in work${t.pending_flats ? ` · ${num(t.pending_flats)} pending` : ""}`} />
-          <Tile tone="orange" icon="clock" label="Waiting for a PO" value={num(t.no_po_flats)}
-            sub={`flat${t.no_po_flats === 1 ? "" : "s"} · ${num(t.no_po_completed_flats)} completed${t.no_po_completed_value ? ` (${money(t.no_po_completed_value)})` : ""}`}
+          {/* project cards (one Excel row / booking = one project; a flat can have several). Each opens the list of exactly those projects. */}
+          <div className="span-12 bdz-tiles even">
+          <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)} onOpen={() => openFlats("all")}
+            sub={`Each Excel row or booking is one project · ${num(t.flats)} flats`} />
+          <Tile tone="aqua" icon="check" label="Completed" value={num(t.completed_flats)} onOpen={() => openFlats("completed")}
+            sub={`All work finished · ${pct(t.completed_flats, t.projects)}% of projects`} />
+          <Tile tone="slate" icon="clock" label="Not started" value={num(t.not_started_flats)} onOpen={() => openFlats("not_started")}
+            sub="No work done yet" />
+          <Tile tone="orange" icon="alert" label="Waiting for a PO" value={num(t.no_po_flats)} onOpen={() => openFlats("no_po")}
+            sub={`Projects with no PO from Brigade yet · ${num(t.no_po_completed_flats)} of them finished${t.no_po_completed_value ? ` (${money(t.no_po_completed_value)})` : ""}`}
             action={t.no_po_flats ? ["Add to a PO", () => navigate("/brigade/no-po")] : null} />
-          <Tile tone="blue" icon="file" label="Purchase orders" value={num(ps.count)} sub={`${money(ps.invoiced)} invoiced · ${pct(ps.invoiced, ps.po_amount)}% used`}
-            action={["Open POs", () => navigate("/brigade/pos")]} />
-          <Tile tone="violet" icon="building" label="Properties" value={num(data.properties.length)} sub={`${num(t.projects)} project${t.projects === 1 ? "" : "s"} across them`} />
+          <Tile tone="green" icon="rupee" label="Ready to invoice" value={money(readyIncl)} title={formatInr(readyIncl)} onOpen={() => openFlats("ready")}
+            sub={`Work finished and PO received, invoice not made yet · ${num(t.ready_flats)} project${t.ready_flats === 1 ? "" : "s"} · with GST · POs needing revision not included`} />
+          <Tile tone="fuchsia" icon="alert" label="PO revision" value={num(ps.revision || 0)} onOpen={() => navigate("/brigade/pos?view=work")}
+            sub={`PO${ps.revision === 1 ? "" : "s"} where the work is more than the PO amount · ${num(t.revision_flats)} finished project${t.revision_flats === 1 ? "" : "s"} wait for it${t.revision_value ? ` (${money(gstOn(t.revision_value).total)} with GST)` : ""}`} />
+          <Tile tone="rose" icon="clock" label="Work to do" value={num(t.todo_services)} onOpen={() => openFlats("todo")}
+            sub={`Services booked, not done yet · in ${num(t.todo_flats)} project${t.todo_flats === 1 ? "" : "s"}${t.todo_value ? ` · worth ${money(gstOn(t.todo_value).total)} with GST` : ""}`} />
+          {/* purchase order cards (same POs as the hero's PO figures). Each opens the PO page on that tab. */}
+          <Tile tone="violet" icon="file" label="Total POs" value={num(ps.count)} onOpen={() => navigate("/brigade/pos")}
+            sub={`Worth ${money(ps.po_amount)}${ps.no_amount ? ` · ${num(ps.no_amount)} with no amount` : ""}`} />
+          <Tile tone="blue" icon="check" label="POs fully invoiced" value={num(poCards.full.length)} onOpen={() => navigate("/brigade/pos?view=used")}
+            sub={`Whole PO amount invoiced${poCards.over ? ` · ${num(poCards.over)} invoiced more than the PO` : ""}`} />
           </div>
 
           {/* trend */}
@@ -285,6 +322,8 @@ const ICONS = {
   building: <><rect x="4" y="3" width="16" height="18" rx="1.5" /><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3" /></>,
   alert: <><path d="M12 3 2 20h20z" /><path d="M12 10v4M12 17h.01" /></>,
   rupee: <path d="M7 4h10M7 8h10M13 21 7 13h2a4 4 0 0 0 0-8" />,
+  check: <><circle cx="12" cy="12" r="9" /><path d="m8 12.5 2.8 2.8L16.5 9.5" /></>,
+  wrench: <><path d="M3 21l7-7" /><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-2.5 2.5 3 3 2.5-2.5a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" /></>,
 };
 function Icon({ name }) {
   return <svg className="bdz-icon" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>;
@@ -315,16 +354,22 @@ function HeroStat({ label, value, sub, title, accent = "" }) {
   );
 }
 
-function Tile({ tone, icon, label, value, sub, action = null }) {
+/** A dashboard card. onOpen makes the whole card open its list (click or Enter); action is an extra button. */
+function Tile({ tone, icon, label, value, sub, title, action = null, onOpen = null }) {
+  const open = onOpen ? {
+    role: "link", tabIndex: 0, onClick: onOpen, title: `Open the list: ${label}`,
+    onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } },
+  } : {};
   return (
-    <div className={`bdz-tile ${tone}`}>
+    <div className={`bdz-tile ${tone} ${onOpen ? "open" : ""}`} {...open}>
       <div className="bdz-tile-top">
         <span className="bdz-tile-icon"><Icon name={icon} /></span>
         <span className="bdz-tile-label">{label}</span>
+        {onOpen && <span className="bdz-tile-go" aria-hidden="true">→</span>}
       </div>
-      <b>{value}</b>
+      <b title={title}>{value}</b>
       <span className="bdz-tile-sub">{sub}</span>
-      {action && <button type="button" className="bdz-tile-act" onClick={action[1]}>{action[0]} <span aria-hidden="true">→</span></button>}
+      {action && <button type="button" className="bdz-tile-act" onClick={(e) => { e.stopPropagation(); action[1](); }}>{action[0]} <span aria-hidden="true">→</span></button>}
     </div>
   );
 }
@@ -455,9 +500,9 @@ function PropertyTable({ data, t }) {
       <table className="bgb-ledger bdx-table">
         <thead>
           <tr>
-            <th>Property</th><th className="num">Projects (flats)</th><th className="num">Booked</th><th className="num">Completed</th>
-            <th className="num">Value</th><th className="num">Flats without PO</th><th className="num">Ready to invoice</th>
-            <th className="num">Services invoiced</th><th className="num">Invoiced</th>
+            <th>Property</th><th className="num">Projects</th><th className="num">Services done</th>
+            <th className="num">Value of work done <small>without GST</small></th><th className="num">Waiting for a PO</th>
+            <th className="num">Ready to invoice <small>with GST</small></th><th className="num">Invoiced <small>with GST</small></th>
           </tr>
         </thead>
         <tbody>
@@ -465,21 +510,19 @@ function PropertyTable({ data, t }) {
             <tr key={p.company_id || p.property}>
               <td><strong>{p.property}</strong></td>
               <td className="num">{num(p.projects)}</td>
-              <td className="num">{num(p.booked)}</td>
               <td className="num">{num(p.completed)}</td>
               <td className="num">{formatInr(p.completed_value)}</td>
               <td className="num">{num(p.no_po_flats)}</td>
               <td className="num">{formatInr(gstOn(p.ready_value).total)}</td>
-              <td className="num">{num(p.invoiced_services)}</td>
               <td className="num">{formatInr(p.invoiced)}</td>
             </tr>
           ))}
         </tbody>
         <tfoot>
           <tr>
-            <td><strong>Total</strong></td><td className="num">{num(t.projects)}</td><td className="num">{num(t.booked)}</td><td className="num">{num(t.completed)}</td>
+            <td><strong>Total</strong></td><td className="num">{num(t.projects)}</td><td className="num">{num(t.completed)}</td>
             <td className="num">{formatInr(t.completed_value)}</td><td className="num">{num(t.no_po_flats)}</td><td className="num">{formatInr(gstOn(t.ready_value).total)}</td>
-            <td className="num">{num(t.invoiced_services)}</td><td className="num">{formatInr(t.invoiced)}</td>
+            <td className="num">{formatInr(t.invoiced)}</td>
           </tr>
         </tfoot>
       </table>
@@ -604,7 +647,7 @@ function Seg({ value, items, onChange, label }) {
 function Skeleton() {
   return (
     <div className="bdz-grid" role="status" aria-label="Loading">
-      <div className="span-12 bdz-tiles">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel" style={{ height: 150 }} />)}</div>
+      <div className="span-12 bdz-tiles even">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel" style={{ height: 150 }} />)}</div>
       <span className="bdz-skel span-8" style={{ height: 360 }} />
       <span className="bdz-skel span-4" style={{ height: 360 }} />
     </div>

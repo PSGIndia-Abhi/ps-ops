@@ -1627,26 +1627,47 @@ async function listAllPos(req, res) {
 
 // GET /api/brigade/dashboard?month=YYYY-MM - per property booked -> completed -> on PO -> invoiced -> paid,
 // the totals, and the POs that need attention (used up / over, nearly used up, no amount).
+/** The dashboard filters from the query string (shared by the dashboard and its flat lists). */
+function readDashboardFilters(q = {}) {
+  const month = trimString(q.month);
+  if (month && !/^\d{4}-\d{2}$/.test(month)) throw withStatus("month must be YYYY-MM", 400);
+  const day = (v, name) => {
+    const s = trimString(v);
+    if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw withStatus(`${name} must be YYYY-MM-DD`, 400);
+    return s || null;
+  };
+  const list = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100);
+  return {
+    month: month || null, from: day(q.from, "from"), to: day(q.to, "to"),
+    companyIds: list(q.company_ids), services: list(q.services),
+    po: ["with", "without"].includes(q.po) ? q.po : null,
+    status: ["done", "open"].includes(q.status) ? q.status : null,
+  };
+}
+
+/**
+ * POs that need revision - the work on them (services + pending flats, incl. GST) is more than the PO
+ * amount. Same rule as the PO page's "Needs revision" tab. Returns lower-case PO numbers.
+ */
+function revisionPoSet(pos) {
+  const out = new Set();
+  for (const p of pos) {
+    const amount = p.totals.po_amount;
+    if (amount === null || amount === undefined) continue;
+    const assigned = (p.totals.billed_incl ?? p.totals.billed ?? 0) + (p.totals.pending_incl || 0);
+    if (assigned > Number(amount) + 0.5) out.add(String(p.po_number).trim().toLowerCase());
+  }
+  return out;
+}
+
 async function getDashboard(req, res) {
   try {
-    const q = req.query || {};
-    const month = trimString(q.month);
-    if (month && !/^\d{4}-\d{2}$/.test(month)) throw withStatus("month must be YYYY-MM", 400);
-    const day = (v, name) => {
-      const s = trimString(v);
-      if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw withStatus(`${name} must be YYYY-MM-DD`, 400);
-      return s || null;
-    };
-    const list = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100);
-    const po = ["with", "without"].includes(q.po) ? q.po : null;
-    const status = ["done", "open"].includes(q.status) ? q.status : null;
-    const companyIds = list(q.company_ids);
-    const data = await brigadeDashboard({
-      month: month || null, from: day(q.from, "from"), to: day(q.to, "to"),
-      companyIds, services: list(q.services), po, status,
-    });
+    const filters = readDashboardFilters(req.query || {});
+    const { companyIds } = filters;
     // POs to watch: those with services of the chosen properties (all POs when no property is chosen)
     let pos = await listPos({ allStatuses: true });
+    const revisionPos = revisionPoSet(pos);
+    const data = await brigadeDashboard({ ...filters, revisionPos });
     if (companyIds.length) {
       const names = new Set(data.properties.map((p) => p.property));
       pos = pos.filter((p) => (p.properties || []).some((n) => names.has(n)));
@@ -1708,6 +1729,8 @@ async function getDashboard(req, res) {
       over: poList.filter((p) => ["OVER", "USED_UP"].includes(p.state)).length,
       nearly: poList.filter((p) => p.state === "NEARLY_USED").length,
       over_committed: poList.filter((p) => p.state === "OVER_COMMITTED").length,
+      // POs whose work is more than their amount (PO page "Needs revision")
+      revision: pos.filter((p) => revisionPos.has(String(p.po_number).trim().toLowerCase())).length,
     };
     res.json({ ...data, pos: { count: pos.length, value: summary.po_amount, by_po_date: Boolean(poFrom || poTo), alerts, summary, list: poList } });
   } catch (err) {
@@ -1716,6 +1739,33 @@ async function getDashboard(req, res) {
 }
 
 // GET /api/brigade/dashboard/options - the properties and service names the dashboard filters offer.
+// GET /api/brigade/dashboard/flats?card=&<dashboard filters> - the flats (projects) behind a dashboard
+// card, worked out exactly as the card counts them, so the list always matches the number.
+const FLAT_CARDS = {
+  all: () => true,
+  completed: (f) => f.state === "COMPLETED",
+  partly: (f) => f.state === "PARTLY_DONE",
+  not_started: (f) => f.state === "NOT_STARTED",
+  no_po: (f) => f.no_po,
+  invoiced: (f) => f.invoiced_services > 0,
+  ready: (f) => f.ready_services > 0,
+  revision: (f) => f.revision_services > 0,
+  todo: (f) => f.waiting_services.length > 0 || f.open_services.length > 0,
+};
+async function getDashboardFlats(req, res) {
+  try {
+    const card = Object.hasOwn(FLAT_CARDS, req.query?.card) ? req.query.card : "all";
+    const revisionPos = revisionPoSet(await listPos({ allStatuses: true }));
+    const data = await brigadeDashboard({ ...readDashboardFilters(req.query || {}), withFlats: true, revisionPos });
+    const flats = data.flats
+      .filter(FLAT_CARDS[card])
+      .sort((a, b) => String(a.property).localeCompare(String(b.property)) || a.flat.localeCompare(b.flat));
+    res.json({ card, filters: data.filters, count: flats.length, flats });
+  } catch (err) {
+    sendBillingError(res, err, "Failed to load the flats");
+  }
+}
+
 async function getDashboardOptions(req, res) {
   try {
     res.json(await dashboardOptions());
@@ -2300,6 +2350,7 @@ module.exports = {
   cancelFlatRequest,
   listAllPos,
   getDashboard,
+  getDashboardFlats,
   getDashboardOptions,
   getPoDetail,
   // Shared with brigadeInvoices.controller / brigadePoFiles.controller.
