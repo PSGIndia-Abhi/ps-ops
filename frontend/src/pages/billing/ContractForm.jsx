@@ -571,6 +571,7 @@ export default function ContractForm() {
                     <td>
                       <b className="ct-item">{l.item_name}</b>
                       {l.item_kind === "CHEMICAL" && <span className="ct-kind"><FiDroplet /> Chemical</span>}
+                      {contract.contract_kind === "GROUP" && l.plan_sub_service && l.plan_sub_service !== l.item_name && <div className="bl-sub">{l.plan_sub_service}</div>}
                       {l.invoice_group && <div className="bl-sub">Printed as “{l.invoice_group}”</div>}
                     </td>
                     {sqmMode && <td className="bl-num">{isSqm(l) ? <>{amount(l.rate)}{mixedUnits && <div className="bl-sub">per {lineUnitText(l)}</div>}</> : "—"}</td>}

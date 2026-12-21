@@ -199,6 +199,43 @@ async function checkOneRule(conn, s, exceptId) {
   );
 }
 
+// A schedule's start date was moved later: a call it made for an earlier day, not acted on yet, moves
+// to the first day the changed schedule calls on (else it would stay on the list as overdue).
+// Left alone: calls done or tried, with the form sent or the right number asked for; "after each
+// service" calls (their day comes from a service); a site that already has a call on the new day.
+async function moveWaitingCalls(conn, scheduleId, s, userId) {
+  if (!s.is_active) return;
+  let due = null;
+  if (s.mode === "EVERY_N_DAYS") due = s.start_date;
+  if (s.mode === "MONTH_DAYS") {
+    const days = monthDaysOf(s.month_days);
+    for (let d = s.start_date, i = 0; i < 62 && !due; d = addDays(d, 1), i += 1) if (onMonthDay(d, days)) due = d;
+  }
+  if (!due || (s.end_date && due > s.end_date)) return;
+  const [calls] = await conn.query(
+    `SELECT r.id, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date
+     FROM feedback_requests r
+     WHERE r.schedule_id = ? AND r.company_id = ? AND (? IS NULL OR r.site_id = ?)
+       AND r.status = 'TO_CALL' AND r.due_date < ?
+       AND NOT EXISTS (SELECT 1 FROM feedback_call_attempts a WHERE a.request_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM feedback_form_links l WHERE l.request_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM feedback_number_requests n WHERE n.request_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM feedback_requests o WHERE o.site_id = r.site_id AND o.due_date = ?)
+     ORDER BY r.due_date DESC
+     FOR UPDATE`,
+    [scheduleId, s.company_id, s.site_id, s.site_id, s.start_date, due]
+  );
+  for (const c of calls) {
+    // IGNORE: a site has one call per day, so a second old call of the same site keeps its date
+    const [moved] = await conn.query(
+      "UPDATE IGNORE feedback_requests SET due_date = ?, period_end = ?, period_month = ?, row_version = row_version + 1 WHERE id = ?",
+      [due, due, `${due.slice(0, 7)}-01`, c.id]
+    );
+    if (!moved.affectedRows) continue;
+    await addHistory(conn, { requestId: c.id, event: "SCHEDULED", from: "TO_CALL", to: "TO_CALL", note: `Due date moved from ${c.due_date} to ${due} - the schedule was changed`, userId });
+  }
+}
+
 // POST /schedules (new) and PUT /schedules/:id (change). Then the calls due today are added.
 // The rule goes to each of body.targets: [{ company_id, site_id? }] - one schedule each (customers
 // with all their sites, and single sites, picked together). Older form: body.company_id / site_id.
@@ -228,6 +265,7 @@ async function saveSchedule(req, id, body) {
         if (!found) throw new HttpError(404, "Schedule not found");
         await checkOneRule(conn, s, Number(id));
         await conn.query(`UPDATE feedback_schedules SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_by = ? WHERE id = ?`, [...keys.map((k) => s[k]), req.user.id, id]);
+        await moveWaitingCalls(conn, Number(id), s, req.user.id);
       } else {
         await checkOneRule(conn, s, null);
         await conn.query(

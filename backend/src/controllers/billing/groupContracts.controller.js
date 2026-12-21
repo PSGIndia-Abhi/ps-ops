@@ -9,8 +9,35 @@ const { logAudit } = require("../../services/Audit.service");
 
 const GSTIN_RE = /^[0-9]{2}[A-Z0-9]{13}$/;
 
-// GET /contract-groups -> [{ id, name, companies: [{ company_id, name, category, outlets, sites: [{ site_id, name }] }] }]
-// Active groups that have at least one company.
+/**
+ * The contract (not ended) each company is on: its own, or a group contract that covers it. Map
+ * company_id -> { id, contract_code, contract_kind, group_name, status, billing_type, frequency_months,
+ * frequency_unit, start_date }. A company can be on only one (see assertNoOtherContract), so the other
+ * companies of a group stay free for a company based contract, and the other way round.
+ */
+async function openContracts(db) {
+  const [rows] = await db.query(
+    `SELECT bc.id, bc.contract_code, bc.contract_kind, bc.company_id, cc.company_id AS covered_id, TRIM(g.name) AS group_name,
+            bc.status, bc.billing_type, bc.frequency_months, bc.frequency_unit, bc.start_date
+       FROM billing_contracts bc
+       LEFT JOIN billing_contract_companies cc ON cc.contract_id = bc.id
+       LEFT JOIN group_name g ON g.id = bc.group_id AND bc.contract_kind = 'GROUP'
+      WHERE bc.status <> 'ENDED'
+      ORDER BY bc.created_at`
+  );
+  const out = new Map();
+  for (const r of rows) {
+    const contract = {
+      id: r.id, contract_code: r.contract_code, contract_kind: r.contract_kind || "SERVICE", group_name: r.group_name || null, status: r.status,
+      billing_type: r.billing_type, frequency_months: C.n2(r.frequency_months), frequency_unit: r.frequency_unit || "MONTH", start_date: C.ymd(r.start_date),
+    };
+    for (const id of [r.company_id, r.covered_id]) if (id && !out.has(id)) out.set(id, contract);
+  }
+  return out;
+}
+
+// GET /contract-groups -> [{ id, name, companies: [{ company_id, name, category, outlets, sites: [{ site_id, name }], contract }] }]
+// Active groups that have at least one company. contract: the one the company is already on, or null.
 const listGroups = C.handle("Failed to load the groups", async (req, res) => {
   const [rows] = await pool.query(
     `SELECT g.id AS group_id, g.name AS group_name, c.id AS company_id, c.name, c.type,
@@ -21,6 +48,7 @@ const listGroups = C.handle("Failed to load the groups", async (req, res) => {
       WHERE COALESCE(g.is_active, 1) = 1
       ORDER BY g.name, c.name`
   );
+  const taken = await openContracts(pool);
   const groups = [];
   const at = new Map();
   for (const r of rows) {
@@ -34,6 +62,7 @@ const listGroups = C.handle("Failed to load the groups", async (req, res) => {
     g.companies.push({
       company_id: r.company_id, name: String(r.name || "").trim(), category: calc.categoryOf(r.type), outlets: r.outlets || "",
       sites: (list || []).map((s) => ({ site_id: s.site_id, name: String(s.name || "").trim() })).sort((a, b) => a.name.localeCompare(b.name)),
+      contract: taken.get(r.company_id) || null,
     });
   }
   res.json(groups);
@@ -137,4 +166,4 @@ async function readGroupCompanies(db, groupId, rawIds) {
   return ids;
 }
 
-module.exports = { listGroups, getGroupProfile, saveGroupProfile, readGroupCompanies };
+module.exports = { openContracts, listGroups, getGroupProfile, saveGroupProfile, readGroupCompanies };

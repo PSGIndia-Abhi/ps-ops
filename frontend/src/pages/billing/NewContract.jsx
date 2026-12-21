@@ -73,6 +73,55 @@ const outletUnits = (c, off = []) => {
   if (sites.length <= 1) return [{ company: c, site: sites[0]?.site_id || "", outlet: sites[0]?.name || "", name: c.name }];
   return sites.filter((s) => !off.includes(s.site_id)).map((s) => ({ company: c, site: s.site_id, outlet: s.name, name: `${c.name} - ${s.name}` }));
 };
+/** Group based: the amounts of a list of services added up ("" when none is typed). */
+const svcSum = (svcs) => (svcs.some((s) => s.rate !== "") ? String(Math.round(svcs.reduce((t, s) => t + (Number(s.rate) || 0), 0) * 100) / 100) : "");
+/** Group based: the services' own quantities per month added up (0 when none is typed). */
+const svcQty = (svcs) => svcs.reduce((t, s) => t + (Number(s.qty) > 0 ? Number(s.qty) : 0), 0);
+const NO_SVCS = [{ name: "", rate: "" }];
+// The bill value is shared equally by the services; amounts filled that way are `auto`, typed ones are not.
+// These return { services, bill } - the amounts always add up to the bill value, except while a typed
+// amount is more than it (the form then says so).
+const paise = (v) => Math.round((Number(v) || 0) * 100);
+/** Shares `total` (paise) equally over the services `on` picks; odd paise go to the first ones. */
+const shareOut = (svcs, total, on) => {
+  const n = svcs.filter(on).length;
+  let k = 0;
+  return svcs.map((s) => (on(s) ? { ...s, auto: true, rate: String((Math.floor(total / n) + (k++ < total % n ? 1 : 0)) / 100) } : s));
+};
+const isAuto = (s) => Boolean(s.auto);
+/** The amounts filled automatically take what the typed ones leave; with none, the bill value is their sum. */
+const balance = (svcs, bill) => {
+  if (bill === "" || !svcs.some(isAuto)) return { services: svcs, bill: svcSum(svcs) };
+  const typed = svcs.reduce((t, s) => t + (s.auto ? 0 : paise(s.rate)), 0);
+  return { services: shareOut(svcs, Math.max(0, paise(bill) - typed), isAuto), bill };
+};
+/** Bill value typed: divided equally again. */
+const withBill = (svcs, bill) => ({ services: bill === "" ? svcs.map((s) => ({ ...s, rate: "", auto: false })) : shareOut(svcs, paise(bill), () => true), bill });
+/** One service's amount typed. */
+const withAmount = (svcs, bill, i, rate) => balance(svcs.map((s, j) => (j === i ? { ...s, rate, auto: false } : s)), bill);
+/** A service added: the bill value is divided again, unless every amount was typed by hand. */
+const withAdded = (svcs, bill) => {
+  if (bill === "" || (svcs.length > 1 && !svcs.some(isAuto))) return { services: [...svcs, { name: "", rate: "" }], bill };
+  return balance([...(svcs.length === 1 ? [{ ...svcs[0], auto: true }] : svcs), { name: "", rate: "", auto: true }], bill);
+};
+const withRemoved = (svcs, bill, i) => balance(svcs.filter((_, j) => j !== i), bill);
+/** The services' amounts do not come to the bill value. */
+const offBill = (svcs, bill) => svcSum(svcs) !== "" && paise(svcSum(svcs)) !== paise(bill);
+/** Group based, "Separate": the services of one company line. */
+const lineSvcs = (l) => (l.svcs?.length ? l.svcs : NO_SVCS);
+/** The services as saved on a line: the full names, or the short codes when too long (100 characters);
+ *  a service added more than once is named once, its quantities added up. Its own quantity per month
+ *  is added when typed: the monthly SOS reads this text to list the company's services one by one
+ *  (servicesOf in sos.service.js), so keep the "name · 4/month + name · 8/month" form. */
+const svcText = (svcs) => {
+  const text = (nameOf) => {
+    const byName = new Map();
+    for (const s of svcs) if (s.name) byName.set(nameOf(s.name), (byName.get(nameOf(s.name)) || 0) + (Number(s.qty) || 0));
+    return [...byName].map(([name, qty]) => `${name}${qty > 0 ? ` · ${qty}/month` : ""}`).join(" + ");
+  };
+  const full = text((n) => n);
+  return full.length <= 100 ? full : text(tagOf);
+};
 const companyLine = (u) => ({ ...newLine(false, "SERVICE"), company: u.company.company_id, site: u.site, item_name: u.name, base: u.name });
 /** An address on one line (its lines joined with commas) - the review shows it cut with "...". */
 const oneLine = (text) => String(text || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(", ");
@@ -118,6 +167,13 @@ export default function NewContract() {
   const customer = (customers || []).find((c) => c.company_id === companyId) || null;
   const pickedCompanies = (group?.companies || []).filter((c) => groupCompanyIds.includes(c.company_id));
   const groupUnits = pickedCompanies.flatMap((c) => outletUnits(c, groupSitesOff));
+  // A company that already has a contract (company based, or another group contract) cannot be ticked;
+  // the rest of the group can. Ticks kept in an older draft for such a company are taken off.
+  useEffect(() => {
+    if (!groupMode || !group) return;
+    const taken = new Set(group.companies.filter((c) => c.contract).map((c) => c.company_id));
+    if (taken.size) setGroupCompanyIds((ids) => (ids.some((x) => taken.has(x)) ? ids.filter((x) => !taken.has(x)) : ids));
+  }, [groupMode, group]);
   // The main company follows the ticks (the first ticked one, in the group's order).
   useEffect(() => {
     if (!groupMode) return;
@@ -127,8 +183,11 @@ export default function NewContract() {
   const residential = customer?.category === "RESIDENTIAL";
   // One contract per customer: a customer that already has one (not ended) cannot get another here -
   // its contract is opened instead. (The server checks it too, also for group contracts.)
-  const { data: customerContracts } = useBilling(!groupMode && companyId ? `/contracts${qs({ company_id: companyId })}` : null);
-  const existingContract = (Array.isArray(customerContracts) ? customerContracts : []).find((c) => c.status !== "ENDED") || null;
+  // Its contract is its own or a group contract that covers it (customer.contract, from /customers).
+  const existingContract = (!groupMode && customer?.contract) || null;
+  // The list offers only customers without a contract. One already chosen stays in it (e.g. opened from
+  // its profile), so the "already has a contract" note can show.
+  const customerChoices = (customers || []).filter((c) => !c.contract || c.company_id === companyId);
   const customerSelect = useRef(null);
 
   // 2. contract terms
@@ -194,20 +253,36 @@ export default function NewContract() {
   const [groupText, setGroupText] = useState("");
   // Group based: the services done at the outlets (one or more, "+ Add service" under them; for the
   // monthly SOS) and one line per ticked company (item name = its outlet, bill value, quantity).
-  // Each service has its amount; together they are the bill value of every outlet (filled into the
-  // company lines, unless a line's bill value was typed by hand).
-  const [groupMain, setGroupMain] = useState({ services: [{ name: "", rate: "" }] });
-  const setGroupSvc = (i, patch) => setGroupMain((m) => ({ ...m, services: m.services.map((s, j) => (j === i ? { ...s, ...patch } : s)) }));
+  // Each service has its amount; together they are the bill value of every outlet (groupMain.bill, filled
+  // into the company lines unless a line's bill value was typed by hand). The bill value is divided
+  // equally over the services until an amount is typed. A service's own quantity per month is optional;
+  // added up they fill the company line's quantity, unless that was typed by hand (qtyEdited). The bill
+  // is always bill value x the line's quantity.
+  // mode: ALL = the services are chosen once for every company; SEPARATE = each company line has its
+  // own services (line.svcs), whose amounts make that line's bill value.
+  const [groupMain, setGroupMain] = useState({ mode: "ALL", services: NO_SVCS, bill: "" });
+  const separateSvcs = groupMain.mode === "SEPARATE";
   const chosenSvcs = groupMain.services.map((s) => s.name).filter(Boolean);
-  const svcRated = groupMain.services.some((s) => s.rate !== "");
-  const svcRateSum = Math.round(groupMain.services.reduce((t, s) => t + (Number(s.rate) || 0), 0) * 100) / 100;
-  const applySvcRate = () => setLines((ls) => ls.map((l) => (l.company ? { ...l, rate: String(svcRateSum), rateEdited: false } : l)));
-  // saved on each line: the full names, or the short codes when the names are too long (100 characters)
-  const groupSvcText = (() => {
-    const full = chosenSvcs.join(" + ");
-    return full.length <= 100 ? full : chosenSvcs.map(tagOf).join(" + ");
-  })();
-  const svcOf = () => groupSvcText;
+  const groupBill = groupMain.bill ?? svcSum(groupMain.services);
+  const setGroupSvcs = (r) => setGroupMain((m) => ({ ...m, ...r }));
+  const applySvcRate = () => setLines((ls) => ls.map((l) => (l.company ? { ...l, rate: groupBill, rateEdited: false } : l)));
+  const svcOf = (l) => svcText(separateSvcs ? lineSvcs(l) : groupMain.services);
+  const svcQtyOf = (l) => svcQty(separateSvcs ? lineSvcs(l) : groupMain.services);
+  /** Separate: a company's services and bill value, kept together. */
+  const setLineSvcs = (key, r) => setLine(key, { svcs: r.services, rate: r.bill });
+  // All <-> Separate. Separate starts from the services already chosen for all; each side keeps its own
+  // choices. A bill value typed for one company under All is kept (allRate) and divided over its services.
+  function changeSvcMode(mode) {
+    if (mode === (groupMain.mode || "ALL")) return;
+    setGroupMain((m) => ({ ...m, mode }));
+    setLines((ls) => ls.map((l) => {
+      if (!l.company) return l;
+      if (mode === "ALL") return { ...l, rate: l.rateEdited ? l.allRate ?? l.rate : groupBill };
+      const own = l.svcs ? { services: l.svcs, bill: svcSum(l.svcs) }
+        : l.rateEdited && l.rate !== "" ? withBill(groupMain.services, l.rate) : { services: groupMain.services, bill: groupBill };
+      return { ...l, allRate: l.rate, svcs: own.services, rate: own.bill };
+    }));
+  }
   const groupLines = groupMode && !termite;
   // which companies have a line now: when it does not match the ticks (a restored draft, a reload),
   // the lines are made again below
@@ -235,12 +310,24 @@ export default function NewContract() {
   }, [groupMode, group, groupCompanyIds, groupSitesOff, termite, companySig]);
   // The services' amounts added up go into every company line not typed by hand (new lines too).
   useEffect(() => {
-    if (!groupMode || !svcRated) return;
-    const want = String(svcRateSum);
+    if (!groupMode || separateSvcs || groupBill === "") return;
+    const want = groupBill;
     setLines((ls) => (ls.some((l) => l.company && !l.rateEdited && l.rate !== want)
       ? ls.map((l) => (l.company && !l.rateEdited ? { ...l, rate: want } : l))
       : ls));
-  }, [groupMode, svcRated, svcRateSum, group, groupCompanyIds, termite]);
+  }, [groupMode, separateSvcs, groupBill, group, groupCompanyIds, termite]);
+  // The services' quantities per month added up go into every company line whose quantity was not typed
+  // by hand; when they are all cleared, a quantity filled this way (qtyAuto) goes back to 1.
+  useEffect(() => {
+    if (!groupMode || termite) return;
+    const filled = (l) => {
+      if (!l.company || l.qtyEdited) return l;
+      const sum = svcQty(separateSvcs ? lineSvcs(l) : groupMain.services);
+      if (!sum) return l.qtyAuto ? { ...l, qty: 1, qtyAuto: false } : l;
+      return l.qtyAuto && l.qty === sum ? l : { ...l, qty: sum, qtyAuto: true };
+    };
+    setLines((ls) => (ls.some((l) => filled(l) !== l) ? ls.map(filled) : ls));
+  }, [groupMode, termite, separateSvcs, groupMain.services, lines]);
   function toggleKind(kind) {
     const next = { ...kinds, [kind]: !kinds[kind] };
     if (!next.SERVICE && !next.CHEMICAL) return; // at least one
@@ -313,7 +400,8 @@ export default function NewContract() {
     // A draft saved when "Chemical" was still a billing type: AMC billing chemicals.
     const oldChemical = d.terms?.billing_type === "CHEMICAL";
     setTerms(oldChemical ? { ...d.terms, billing_type: "AMC" } : d.terms);
-    setLines(d.lines);
+    // (a company quantity typed in a draft from before the services' quantities filled it is kept)
+    setLines(d.lines.map((l) => (l.company && !l.qtyAuto && l.qtyEdited === undefined && Number(l.qty) !== 1 ? { ...l, qtyEdited: true } : l)));
     setKinds(oldChemical ? { SERVICE: false, CHEMICAL: true } : d.kinds);
     setPoId(d.poId || "");
     setAddingPo(Boolean(d.addingPo));
@@ -325,7 +413,7 @@ export default function NewContract() {
       setGroupSitesOff(d.groupSitesOff || []);
       const svcs = (d.groupMain?.services || [d.groupMain?.service || d.groupSvcs?.[0]?.service || d.groupService || ""])
         .map((s) => (typeof s === "string" ? { name: s, rate: "" } : s));
-      setGroupMain({ services: svcs.length ? svcs : [{ name: "", rate: "" }] });
+      setGroupMain({ mode: d.groupMain?.mode === "SEPARATE" ? "SEPARATE" : "ALL", services: svcs.length ? svcs : NO_SVCS, bill: d.groupMain?.bill ?? svcSum(svcs) });
     }
     setStep(d.step);
     setResume(null);
@@ -478,8 +566,10 @@ export default function NewContract() {
     ? c.sites.map((s) => ({ key: `${c.company_id}|${s.site_id}`, company: c, site: s }))
     : [{ key: c.company_id, company: c, site: null }]));
   const cardOn = (k) => groupCompanyIds.includes(k.company.company_id) && (!k.site || !groupSitesOff.includes(k.site.site_id));
+  const freeCards = outletCards.filter((k) => !k.company.contract);
   function toggleCard(k) {
     const id = k.company.company_id;
+    if (k.company.contract) return undefined;
     if (!k.site) return toggleCompany(id);
     const others = k.company.sites.filter((s) => s.site_id !== k.site.site_id).map((s) => s.site_id);
     if (!groupCompanyIds.includes(id)) {
@@ -528,6 +618,7 @@ export default function NewContract() {
   function problems(at_ = step) {
     if (at_ === 1 && groupMode) {
       if (!groupId) return "Choose the group.";
+      if (group && !freeCards.length) return "Every company of this group already has a contract.";
       if (!pickedCompanies.length) return "Tick at least one company of the group.";
       const noOutlet = pickedCompanies.find((c) => !outletUnits(c, groupSitesOff).length);
       if (noOutlet) return `${noOutlet.name}: tick at least one of its outlets (or untick the company).`;
@@ -546,6 +637,7 @@ export default function NewContract() {
     if (at_ === 1 && blockingDraft) return `${blockingDraft.customerName || "This customer"} has an unfinished contract. Continue it or discard it first.`;
     if (at_ === 1) {
       if (!companyId) return "Choose the customer.";
+      if (existingContract?.contract_kind === "GROUP") return `${customer?.name?.trim() || "This customer"} is already on the group contract ${existingContract.contract_code}${existingContract.group_name ? ` (${existingContract.group_name})` : ""}. Choose a customer that is not on a contract.`;
       if (existingContract) return `${customer?.name?.trim() || "This customer"} already has contract ${existingContract.contract_code}. A customer can have only one contract - open it to make changes.`;
       if (!customer?.category) return "This customer's type (Corporate / Individual / RWA) is not set. Set it on the customer in Companies first.";
       if (!profile) return "Loading the billing details…";
@@ -591,11 +683,17 @@ export default function NewContract() {
         return "Services were chosen on the Contract step: add at least one service with its rate (or untick Services there).";
       }
       if (kinds.SERVICE && groupLines) {
-        if (!chosenSvcs.length) return "Choose the service done at the outlets.";
-        if (chosenSvcs.length !== groupMain.services.length) return "Choose the added service, or remove it with ✕.";
-        if (new Set(chosenSvcs).size !== chosenSvcs.length) return "The same service is added twice.";
-        if (groupSvcText.length > 100) return "Too many services for one line. Remove one, or pick a combined service.";
         const rows = lines.filter((l) => l.company);
+        // All: the one list; Separate: each company's own list, with its name in the message
+        for (const [who, svcs, bill] of separateSvcs ? rows.map((l) => [`${l.item_name.trim() || "A company"}: `, lineSvcs(l), l.rate]) : [["", groupMain.services, groupBill]]) {
+          const named = svcs.filter((s) => s.name).length;
+          const say = (text) => (who ? `${who}${text[0].toLowerCase()}${text.slice(1)}` : text);
+          if (!named) return say(who ? "Choose its service." : "Choose the service done at the outlets.");
+          if (named !== svcs.length) return say("Choose the added service, or remove it with ✕.");
+          if (svcText(svcs).length > 100) return say("Too many services for one line. Remove one, or pick a combined service.");
+          if (svcs.some((s) => (s.qty ?? "") !== "" && !(Number.isInteger(Number(s.qty)) && Number(s.qty) >= 1 && Number(s.qty) <= 999))) return say("A service's quantity per month must be a whole number, 1 or more (or leave it empty).");
+          if (offBill(svcs, bill)) return say(`The services add up to ₹${amount(Number(svcSum(svcs)))} but the bill value is ₹${amount(Number(bill))}. Make them the same.`);
+        }
         if (!rows.length) return "Tick at least one company in step 1.";
         const bad = rows.find((l) => !l.item_name.trim() || l.rate === "" || Number(l.rate) < 0 || !(Number.isInteger(Number(l.qty)) && Number(l.qty) >= 1 && Number(l.qty) <= 999));
         if (bad) return `${bad.item_name.trim() || "A company"}: type the item name, the bill value and the quantity (1 or more).`;
@@ -606,8 +704,7 @@ export default function NewContract() {
         const bad = svc.findIndex((l) => !l.item_name || l.rate === "" || Number(l.rate) < 0 || !(Number.isInteger(Number(l.qty)) && Number(l.qty) >= 1 && Number(l.qty) <= 999));
         if (bad >= 0) return `Service ${bad + 1}: choose the service, the services per month (1 or more) and the rate per service.`;
         if (multiOutlet && svc.some((l) => !l.site)) return "Choose the outlet for each service (or “All outlets”).";
-        const keys = svc.map((l) => `${l.site}|${l.item_name.trim().toLowerCase()}`);
-        if (new Set(keys).size !== keys.length) return "The same service is listed twice for the same outlet.";
+        // The same service may be listed more than once, also for the same outlet: each is its own line.
       }
       const badQty = filled.find((l) => l.kind === "CHEMICAL" && !(Number(l.qty) > 0));
       if (badQty) return `Type the quantity for ${badQty.item_name || "the chemical"}.`;
@@ -894,7 +991,7 @@ export default function NewContract() {
             <Field label="Group" required>
               <select className="ac-select" value={groupId} onChange={(e) => chooseGroup(e.target.value)}>
                 <option value="">{contractGroups ? (contractGroups.length ? "Choose the group…" : "No groups with companies yet") : groupsError ? "Could not load the groups" : "Loading…"}</option>
-                {(contractGroups || []).map((g) => <option key={g.id} value={g.id}>{g.name} ({g.companies.length} compan{g.companies.length === 1 ? "y" : "ies"})</option>)}
+                {(contractGroups || []).map((g) => <option key={g.id} value={g.id}>{g.name} ({g.companies.length} compan{g.companies.length === 1 ? "y" : "ies"}{g.companies.some((c) => c.contract) ? `, ${g.companies.filter((c) => !c.contract).length} without a contract` : ""})</option>)}
               </select>
             </Field>
             {groupsError && !contractGroups && (
@@ -908,26 +1005,28 @@ export default function NewContract() {
                 <div className="nc-group-cos-head">
                   <span className="nc-sec-title" style={{ margin: 0 }}>Companies in {group.name}</span>
                   <span className="ac-actions" style={{ gap: 6 }}>
-                    <span className="ac-sub" style={{ fontSize: 12.5 }}>{outletCards.filter(cardOn).length} of {outletCards.length} ticked</span>
-                    <button type="button" className="ac-btn sm" onClick={() => { setGroupCompanyIds(group.companies.map((c) => c.company_id)); setGroupSitesOff([]); }}>Select all</button>
+                    <span className="ac-sub" style={{ fontSize: 12.5 }}>{outletCards.filter(cardOn).length} of {freeCards.length} ticked{freeCards.length < outletCards.length ? ` · ${outletCards.length - freeCards.length} already on a contract` : ""}</span>
+                    <button type="button" className="ac-btn sm" disabled={!freeCards.length} onClick={() => { setGroupCompanyIds(group.companies.filter((c) => !c.contract).map((c) => c.company_id)); setGroupSitesOff([]); }}>Select all</button>
                     <button type="button" className="ac-btn sm" disabled={!groupCompanyIds.length} onClick={() => { setGroupCompanyIds([]); setGroupSitesOff([]); }}>Clear</button>
                   </span>
                 </div>
                 <div className="nc-group-list">
                   {outletCards.map((k) => {
                     const c = k.company;
-                    const on = cardOn(k);
+                    const on = !c.contract && cardOn(k);
                     return (
-                      <label key={k.key} className={`nc-group-co ${on ? "on" : ""}`}>
-                        <input type="checkbox" className="bl-cb" checked={on} onChange={() => toggleCard(k)} />
+                      <label key={k.key} className={`nc-group-co ${c.contract ? "taken" : on ? "on" : ""}`}>
+                        <input type="checkbox" className="bl-cb" checked={on} disabled={Boolean(c.contract)} onChange={() => toggleCard(k)} />
                         <span className="nc-group-co-text">
                           <b>{c.name}</b>
                           <span className="ac-sub">{[c.category ? CATEGORY_LABEL[c.category] : "Customer type not set", k.site ? k.site.name : c.outlets].filter(Boolean).join(" · ")}</span>
+                          {c.contract && <span className="ac-sub nc-group-taken">Already on {c.contract.contract_kind === "GROUP" ? "group" : "company based"} contract {c.contract.contract_code}</span>}
                         </span>
                       </label>
                     );
                   })}
                 </div>
+                <div className="ac-sub" style={{ fontSize: 12, marginTop: 8 }}>Tick only the companies to bill together. The others can get their own company based contract.</div>
               </div>
             )}
             <div className="nc-chip-row"><span className="ac-sub">{group ? "One Bill To for the group: every invoice of this contract is billed to it." : "Choose the group; its Bill To is filled in below."}</span></div>
@@ -967,7 +1066,7 @@ export default function NewContract() {
             <Field label="Customer" required>
               <select ref={customerSelect} className="ac-select" value={companyId} onChange={(e) => chooseCustomer(e.target.value)}>
                 <option value="">Choose a customer…</option>
-                {(customers || []).map((c) => <option key={c.company_id} value={c.company_id}>{c.name}{!c.category ? " (customer type not set)" : ""}</option>)}
+                {customerChoices.map((c) => <option key={c.company_id} value={c.company_id}>{c.name}{!c.category ? " (customer type not set)" : ""}{c.contract ? ` (${c.contract.contract_kind === "GROUP" ? "on group contract" : "has contract"} ${c.contract.contract_code})` : ""}</option>)}
               </select>
             </Field>
             {customer && !customer.category && (
@@ -978,7 +1077,7 @@ export default function NewContract() {
               <div className="nc-exists" role="alert">
                 <span className="nc-exists-ic"><FiFileText /></span>
                 <div className="nc-exists-body">
-                  <b>{customer?.name?.trim() || "This customer"} already has a contract</b>
+                  <b>{customer?.name?.trim() || "This customer"} {existingContract.contract_kind === "GROUP" ? `is already on a group contract${existingContract.group_name ? ` (${existingContract.group_name})` : ""}` : "already has a contract"}</b>
                   <div className="nc-exists-meta">
                     <span className="code">{existingContract.contract_code}</span>
                     <span>{typeLabel(existingContract.billing_type, existingContract.frequency_months, existingContract.frequency_unit)}</span>
@@ -1288,42 +1387,18 @@ export default function NewContract() {
                 <div className="nc-sec-title">Services</div>
                 {groupLines ? (
                   <>
-                    <div className="nc-grp-svcs">
-                      <div className="nc-grp-svcrow nc-grp-svchead">
-                        <span>{groupMain.services.length > 1 ? "Services done at the outlets" : "Service done at the outlets"} <span className="bl-req">*</span></span>
-                        <span>Amount per outlet (₹)</span>
-                        <span />
+                    <div className="nc-grp-mode">
+                      <div className="bl-seg2" role="group" aria-label="Services for the companies">
+                        <button type="button" className={separateSvcs ? "" : "active"} aria-pressed={!separateSvcs} onClick={() => changeSvcMode("ALL")}>All</button>
+                        <button type="button" className={separateSvcs ? "active" : ""} aria-pressed={separateSvcs} onClick={() => changeSvcMode("SEPARATE")}>Separate</button>
                       </div>
-                      {groupMain.services.map((sv, i) => (
-                        <div key={i} className="nc-grp-svcrow">
-                          <select className="ac-select" value={sv.name} onChange={(e) => setGroupSvc(i, { name: e.target.value })} aria-label={`Service ${i + 1}`}>
-                            <option value="">Choose the service…</option>
-                            {serviceGroups.map(([label, names]) => (
-                              <optgroup key={label} label={label}>{names.map((n) => <option key={n} value={n} disabled={n !== sv.name && chosenSvcs.includes(n)}>{n}</option>)}</optgroup>
-                            ))}
-                            {sv.name && !serviceGroups.some(([, names]) => names.includes(sv.name)) && <option value={sv.name}>{sv.name}</option>}
-                          </select>
-                          <input type="number" min="0" step="0.01" className="ac-input" value={sv.rate} placeholder="e.g. 1000" onChange={(e) => setGroupSvc(i, { rate: e.target.value })} aria-label={`Amount for service ${i + 1}`} />
-                          {groupMain.services.length > 1
-                            ? <button type="button" className="bl-x" onClick={() => setGroupMain((m) => ({ ...m, services: m.services.filter((_, j) => j !== i) }))} aria-label={`Remove service ${i + 1}`} title="Remove this service">✕</button>
-                            : <span />}
-                        </div>
-                      ))}
-                      <div className="nc-grp-svcfoot">
-                        <button type="button" className="nc-grp-addsvc" onClick={() => setGroupMain((m) => ({ ...m, services: [...m.services, { name: "", rate: "" }] }))}>+ Add service</button>
-                        {svcRated && (
-                          <span className="nc-grp-svcsum">
-                            Bill value per outlet <b>₹{amount(svcRateSum)}</b>
-                            {lines.some((l) => l.company && l.rateEdited) && <button type="button" className="ac-btn sm" onClick={applySvcRate}>Apply to all</button>}
-                          </span>
-                        )}
-                      </div>
+                      <span className="ac-sub">{separateSvcs ? "Choose the services under each company." : "Choose the services once, below the list; they apply to every company."}</span>
                     </div>
                     <div className="nc-lines priced grp">
                       <div className="nc-line nc-head">
                         <span>Item name (on the invoice)</span>
-                        <span className="nc-num">Bill value (₹)</span>
                         <span className="nc-num">Quantity / month</span>
+                        <span className="nc-num">Bill value (₹)</span>
                         <span className="nc-num">Amount (₹)</span>
                       </div>
                       {lines.filter((l) => l.company).map((l) => {
@@ -1339,14 +1414,26 @@ export default function NewContract() {
                                   <span className="ac-sub">{[co.name, (co.sites || []).find((s) => s.site_id === l.site)?.name].filter(Boolean).join(" · ")}</span>
                                 </div>
                               </div>
-                              <input type="number" min="0" step="0.01" className="ac-input" value={l.rate} placeholder="0.00" onChange={(e) => setLine(l.key, { rate: e.target.value, rateEdited: true })} aria-label="Bill value" />
+                              <div className="nc-grp-qty">
                               <div className="bl-stp sp-stp">
-                                <button type="button" onClick={() => setLine(l.key, { qty: Math.max(1, (Number(l.qty) || 1) - 1) })} aria-label="Fewer per month">−</button>
-                                <input type="number" min="1" max="999" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} aria-label="Quantity per month" />
-                                <button type="button" onClick={() => setLine(l.key, { qty: Math.min(999, (Number(l.qty) || 0) + 1) })} aria-label="More per month">+</button>
+                                <button type="button" onClick={() => setLine(l.key, { qty: Math.max(1, (Number(l.qty) || 1) - 1), qtyEdited: true })} aria-label="Fewer per month">−</button>
+                                <input type="number" min="1" max="999" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value, qtyEdited: true })} aria-label="Quantity per month" />
+                                <button type="button" onClick={() => setLine(l.key, { qty: Math.min(999, (Number(l.qty) || 0) + 1), qtyEdited: true })} aria-label="More per month">+</button>
                               </div>
+                              {/* typed by hand and different from the services' quantities added up */}
+                              {l.qtyEdited && svcQtyOf(l) > 0 && Number(l.qty) !== svcQtyOf(l) && (
+                                <button type="button" className="nc-grp-useqty" onClick={() => setLine(l.key, { qty: svcQtyOf(l), qtyEdited: false })} title="The services' quantities per month added up">Use {svcQtyOf(l)} (services)</button>
+                              )}
+                              </div>
+                              {/* Separate: a typed bill value is divided equally over the company's services */}
+                              <input type="number" min="0" step="0.01" className="ac-input" value={l.rate} placeholder="0.00" aria-label="Bill value"
+                                onChange={(e) => (separateSvcs ? setLineSvcs(l.key, withBill(lineSvcs(l), e.target.value)) : setLine(l.key, { rate: e.target.value, rateEdited: true }))} />
                               <span className="nc-num nc-amt">{l.rate === "" ? "—" : amount(lineTotal(l, termite))}</span>
                             </div>
+                            {separateSvcs && (
+                              <GroupServices own services={lineSvcs(l)} bill={l.rate} serviceGroups={serviceGroups} title={`for ${l.item_name.trim() || co.name}`} amountLabel="Amount (₹)"
+                                onChange={(r) => setLineSvcs(l.key, r)} />
+                            )}
                             {l.group && <div className="nc-in-group">In invoice line “{l.group}”</div>}
                           </div>
                         );
@@ -1354,6 +1441,17 @@ export default function NewContract() {
                     </div>
                     {!pickedCompanies.length && (
                       <div className="ac-info" style={{ marginTop: 8 }}>{group ? "No company is ticked. Go back to step 1 and tick the companies of the group." : "Loading the group’s companies…"}</div>
+                    )}
+                    {!separateSvcs && (
+                      <GroupServices services={groupMain.services} bill={groupBill} serviceGroups={serviceGroups} title="done at the outlets" amountLabel="Amount per outlet (₹)"
+                        onChange={setGroupSvcs}>
+                        <span className="nc-grp-svcsum">
+                          <label className="nc-grp-bill">Bill value per outlet (₹)
+                            <input type="number" min="0" step="0.01" className="ac-input" value={groupBill} placeholder="0.00" onChange={(e) => setGroupSvcs(withBill(groupMain.services, e.target.value))} />
+                          </label>
+                          {groupBill !== "" && lines.some((l) => l.company && l.rateEdited) && <button type="button" className="ac-btn sm" onClick={applySvcRate}>Apply to all</button>}
+                        </span>
+                      </GroupServices>
                     )}
                     <div className="ac-sub" style={{ fontSize: 12, marginTop: 6 }}>One line per outlet of the ticked companies, all on one invoice to the group. To add or remove a company or outlet, go back to step 1.</div>
                   </>
@@ -1501,8 +1599,8 @@ export default function NewContract() {
             )}
 
             {/* Invoice line summaries: ticked lines print as ONE invoice line (summary + their total).
-                Lines not in a summary print one by one. */}
-            {filledLines.length > 1 && !termite && (
+                Lines not in a summary print one by one. A single line can have a summary too. */}
+            {!termite && (
               <div className="nc-summary">
                 <div className="nc-sec-title" style={{ margin: 0 }}>Item summary (optional)</div>
                 {picked.length ? (
@@ -1512,7 +1610,9 @@ export default function NewContract() {
                     <button type="button" className="ac-btn ac-btn-primary" disabled={!groupText.trim()} onClick={applyGroup}>Add summary</button>
                   </div>
                 ) : (
-                  <div className="ac-sub" style={{ fontSize: 12.5 }}>Tick the services or chemicals to print as one invoice line, then type their summary. Lines not ticked print one by one.</div>
+                  <div className="ac-sub" style={{ fontSize: 12.5 }}>{filledLines.length
+                    ? "Tick one or more lines above, then type the summary to print for them as one invoice line. Lines not ticked print one by one."
+                    : "Enter the rate first. Then tick the line and type the summary to print for it on the invoice."}</div>
                 )}
                 {picked.length > 0 && <div className="ac-sub" style={{ fontSize: 12 }}>Ticked: {picked.map((l) => l.item_name).join(", ")}</div>}
                 {groups.length > 0 && (
@@ -1630,10 +1730,10 @@ export default function NewContract() {
                 one row per invoice line, the total per period and the GST. */}
             <div className="nc-rv-sec">
               <div className="nc-sec-title nc-sec-title-row">{groupMode ? "Services and outlets" : "Services and prices"} <EditStep label="services and prices" onClick={() => editStep(4)} /></div>
-              {groupLines && chosenSvcs.length > 0 && (
+              {groupLines && !separateSvcs && chosenSvcs.length > 0 && (
                 <div className="nc-rv-tags" style={{ marginBottom: 10 }}>
-                  {groupMain.services.filter((s) => s.name).map((s) => (
-                    <span key={s.name} className="nc-rv-tag svc">{s.name}{s.rate !== "" && <b>₹{amount(Number(s.rate))}</b>}</span>
+                  {groupMain.services.filter((s) => s.name).map((s, i) => (
+                    <span key={i} className="nc-rv-tag svc">{s.name}{Number(s.qty) > 0 ? ` · ${s.qty}/month` : ""}{s.rate !== "" && <b>₹{amount(Number(s.rate))}</b>}</span>
                   ))}
                 </div>
               )}
@@ -1657,6 +1757,14 @@ export default function NewContract() {
                         <tr key={l.key}>
                           <td>
                             <div className="nc-rv-item">{l.item_name}</div>
+                            {groupLines && separateSvcs && l.company && (
+                              <div className="nc-rv-tags" style={{ marginTop: 4 }}>
+                                {lineSvcs(l).filter((s) => s.name).map((s, i) => (
+                                  <span key={i} className="nc-rv-tag svc">{s.name}{Number(s.qty) > 0 ? ` · ${s.qty}/month` : ""}{s.rate !== "" && <b>₹{amount(Number(s.rate))}</b>}</span>
+                                ))}
+                              </div>
+                            )}
+                            {!termite && (l.group || "").trim() && <div className="ac-sub">Printed as “{l.group.trim()}”</div>}
                             {sub && sub !== l.item_name && <div className="ac-sub">{sub}</div>}
                             {/* phones: quantity × rate here instead of their own columns */}
                             <div className="ac-sub nc-rv-calc">{termite && l.kind === "SERVICE" ? `₹${amount(Number(l.rate))} per ${unitText(lineUnit(l))} × area from the monthly SOS` : `${l.qty} × ₹${amount(Number(l.rate))}`}</div>
@@ -1733,6 +1841,52 @@ export default function NewContract() {
         )}
       </aside>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Group based: a list of services, each with its quantity per month (optional) and its amount, and
+ * "+ Add service". Used once for all the companies, or (own) under each company line. bill: the bill
+ * value the amounts make up; onChange gets { services, bill }. children: beside "+ Add service".
+ */
+function GroupServices({ services, bill, onChange, serviceGroups, title, amountLabel, own = false, children }) {
+  const set = (i, patch) => onChange({ services: services.map((s, j) => (j === i ? { ...s, ...patch } : s)), bill });
+  return (
+    <div className={`nc-grp-svcs ${own ? "own" : "all"}`}>
+      <div className="nc-grp-svcrow nc-grp-svchead">
+        <span>{services.length > 1 ? "Services" : "Service"} {title} <span className="bl-req">*</span></span>
+        <span>Qty / month</span>
+        <span>{amountLabel}</span>
+        <span />
+      </div>
+      {services.map((sv, i) => (
+        <div key={i} className="nc-grp-svcrow">
+          <select className="ac-select" value={sv.name} onChange={(e) => set(i, { name: e.target.value })} aria-label={`Service ${i + 1} ${title}`}>
+            <option value="">Choose the service…</option>
+            {serviceGroups.map(([label, names]) => (
+              <optgroup key={label} label={label}>{names.map((n) => <option key={n} value={n}>{n}</option>)}</optgroup>
+            ))}
+            {sv.name && !serviceGroups.some(([, names]) => names.includes(sv.name)) && <option value={sv.name}>{sv.name}</option>}
+          </select>
+          <input type="number" min="1" max="999" step="1" className="ac-input" value={sv.qty ?? ""} placeholder="Optional" onChange={(e) => set(i, { qty: e.target.value })} aria-label={`Quantity per month for service ${i + 1} ${title} (optional)`} />
+          <input type="number" min="0" step="0.01" className="ac-input" value={sv.rate} placeholder="e.g. 1000" onChange={(e) => onChange(withAmount(services, bill, i, e.target.value))} aria-label={`Amount for service ${i + 1} ${title}`} />
+          {services.length > 1
+            ? <button type="button" className="bl-x" onClick={() => onChange(withRemoved(services, bill, i))} aria-label={`Remove service ${i + 1} ${title}`} title="Remove this service">✕</button>
+            : <span />}
+        </div>
+      ))}
+      <div className="nc-grp-svcfoot">
+        <button type="button" className="nc-grp-addsvc" onClick={() => onChange(withAdded(services, bill))}>+ Add service</button>
+        {children}
+      </div>
+      {offBill(services, bill) && (
+        <div className="nc-grp-off" role="alert">
+          The services add up to ₹{amount(Number(svcSum(services)))} but the bill value is ₹{amount(Number(bill))}.
+          <button type="button" className="ac-btn sm" onClick={() => onChange({ services, bill: svcSum(services) })}>Use ₹{amount(Number(svcSum(services)))}</button>
+          <button type="button" className="ac-btn sm" onClick={() => onChange(withBill(services, bill))}>Divide equally</button>
+        </div>
+      )}
     </div>
   );
 }
