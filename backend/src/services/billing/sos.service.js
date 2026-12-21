@@ -16,6 +16,35 @@ const { notifyUsers } = require("../notifications.service");
 const ACCOUNTS_ROLES = ["Accounts Head", "Accounts Executive"];
 const norm = (v) => String(v || "").trim().toLowerCase();
 
+/**
+ * Group based contract: the services done at one company line, from its saved text
+ * ("Drainage Treatment · 8/month + GPC · 1/month"), each reported on its own SOS row.
+ * They are counted one by one only when every service has its quantity and together they make the
+ * line's quantity (what is billed). Otherwise the line stays one row, named by its services, so the
+ * same visit is never billed twice. Other contracts: one row, the service itself.
+ */
+function servicesOf(line) {
+  const perMonth = Number(line.default_qty) || 0;
+  const text = line.contract_kind === "GROUP" ? String(line.plan_sub_service || "").trim() : "";
+  if (!text) return [{ service: line.item_name, per_month: perMonth }];
+  const parts = new Map();
+  const re = /(.+?) · (\d+)\/month(?: \+ |$)/y;
+  let read = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    parts.set(m[1], (parts.get(m[1]) || 0) + Number(m[2]));
+    read = re.lastIndex;
+  }
+  const whole = read === text.length;
+  if (whole && [...parts.values()].reduce((t, n) => t + n, 0) === perMonth) {
+    return [...parts].map(([service, n]) => ({ service, per_month: n }));
+  }
+  return [{ service: whole && parts.size === 1 ? [...parts.keys()][0] : text, per_month: perMonth }];
+}
+
+/** The saved SOS row of an agreed row (a line reported as one row matches whatever it was named). */
+const savedFor = (saved, a) =>
+  saved.find((s) => s.contract_line_id === a.contract_line_id && !s.is_extra && (a.only || norm(s.service) === norm(a.service)));
+
 /** "2026-11" or "2026-11-19" -> "2026-11-01". */
 const monthStart = (m) => `${String(m).slice(0, 7)}-01`;
 
@@ -28,13 +57,15 @@ function monthStarts(date, count = 1) {
 /**
  * The services agreed for a customer in a month: contract lines that are services billed per
  * service, on active contracts running that month, with the price line in force in the month.
+ * A group contract's company line gives one row per service (servicesOf): `company_line` is the
+ * company's name on the invoice, `only` = the line has a single row. All its rows have the line's rate.
  */
 async function agreedLines(db, companyId, month) {
   const start = monthStart(month);
   const end = C.monthRange(start.slice(0, 7)).end;
   const [rows] = await db.query(
-    `SELECT l.id AS contract_line_id, l.contract_id, bc.contract_code, bc.shortfall_billing, l.site_id, s.name AS site,
-            l.item_name AS service, l.default_qty, l.rate, l.sort_order
+    `SELECT l.id AS contract_line_id, l.contract_id, bc.contract_code, bc.shortfall_billing, bc.contract_kind, l.site_id, s.name AS site,
+            l.item_name, l.plan_sub_service, l.default_qty, l.rate, l.sort_order
        FROM billing_contract_lines l
        JOIN billing_contracts bc ON bc.id = l.contract_id
        LEFT JOIN sites s ON s.id = l.site_id
@@ -45,17 +76,19 @@ async function agreedLines(db, companyId, month) {
       ORDER BY s.name, l.sort_order, l.item_name`,
     [companyId, end, start, end, start]
   );
-  return rows.map((r) => ({
+  return rows.flatMap((r) => servicesOf(r).map((part, _i, parts) => ({
     contract_line_id: r.contract_line_id,
     contract_id: r.contract_id,
     contract_code: r.contract_code,
     structure: r.shortfall_billing === "FULL" ? "FIXED" : "SERVICE_BASED",
     site_id: r.site_id,
     site: r.site || null,
-    service: r.service,
-    per_month: Number(r.default_qty) || 0,
+    service: part.service,
+    company_line: r.contract_kind === "GROUP" ? r.item_name : null,
+    only: parts.length === 1,
+    per_month: part.per_month,
     rate: Number(r.rate),
-  }));
+  })));
 }
 
 // ---- Termite: treated area per billing period ------------------------------------------------
@@ -185,7 +218,11 @@ async function sosRow(db, companyId, month, { lock = false } = {}) {
 async function savedLines(db, sosId) {
   if (!sosId) return [];
   const [rows] = await db.query(
-    `SELECT l.*, s.name AS site FROM billing_sos_lines l LEFT JOIN sites s ON s.id = l.site_id
+    `SELECT l.*, s.name AS site, IF(bc.contract_kind = 'GROUP', cl.item_name, NULL) AS company_line
+       FROM billing_sos_lines l
+       LEFT JOIN sites s ON s.id = l.site_id
+       LEFT JOIN billing_contract_lines cl ON cl.id = l.contract_line_id
+       LEFT JOIN billing_contracts bc ON bc.id = cl.contract_id
       WHERE l.sos_id = ? ORDER BY l.is_extra, s.name, l.sort_order`,
     [sosId]
   );
@@ -278,6 +315,7 @@ async function sosView(db, companyId, month) {
       const a = l.is_extra ? null : agreed.find((x) => x.contract_line_id === l.contract_line_id);
       return {
         contract_line_id: l.contract_line_id, contract_id: l.contract_id, site_id: l.site_id, site: l.site || null, service: l.service,
+        company_line: l.company_line || null,
         assigned: Number(l.assigned), completed: l.completed === null ? null : Number(l.completed), is_extra: Boolean(l.is_extra),
         rate: l.rate !== null ? Number(l.rate) : a ? a.rate : null, remarks: l.remarks || "", structure: a ? a.structure : null,
         area: l.area === null || l.area === undefined ? null : Number(l.area), unit: l.unit || null,
@@ -287,15 +325,15 @@ async function sosView(db, companyId, month) {
     // takes them as assigned, nothing completed) until the SOS is reopened and they are filled in.
     for (const a of agreed.filter((x) => !saved.some((s) => s.contract_line_id === x.contract_line_id))) {
       lines.push({
-        contract_line_id: a.contract_line_id, contract_id: a.contract_id, site_id: a.site_id, site: a.site, service: a.service,
+        contract_line_id: a.contract_line_id, contract_id: a.contract_id, site_id: a.site_id, site: a.site, service: a.service, company_line: a.company_line,
         assigned: a.per_month, completed: null, is_extra: false, rate: a.rate, remarks: "", structure: a.structure, added_later: true,
       });
     }
   } else {
     lines = agreed.map((a) => {
-      const s = saved.find((x) => x.contract_line_id === a.contract_line_id);
+      const s = savedFor(saved, a);
       return {
-        contract_line_id: a.contract_line_id, contract_id: a.contract_id, site_id: a.site_id, site: a.site, service: a.service,
+        contract_line_id: a.contract_line_id, contract_id: a.contract_id, site_id: a.site_id, site: a.site, service: a.service, company_line: a.company_line,
         assigned: a.per_month, completed: s && s.completed !== null ? Number(s.completed) : null, is_extra: false,
         rate: a.rate, remarks: s?.remarks || "", structure: a.structure,
       };
@@ -354,7 +392,8 @@ async function sosView(db, companyId, month) {
 
 /** The profile rate for an extra service: same outlet and service, else the same service anywhere. */
 function rateFor(agreed, siteId, service) {
-  const same = agreed.filter((a) => norm(a.service) === norm(service));
+  // (a group's company line has one price for its services together, so an extra there is priced by Accounts)
+  const same = agreed.filter((a) => !a.company_line && norm(a.service) === norm(service));
   const hit = same.find((a) => (a.site_id || null) === (siteId || null)) || same.find((a) => !a.site_id) || same[0];
   if (hit) return { rate: hit.rate, contract_id: hit.contract_id };
   // Not priced: billed on the contract that has services at that outlet (else the first), rate by Accounts.
@@ -383,11 +422,12 @@ async function saveSos(conn, req, companyId, month, body, { submit = false } = {
                             WHERE bc.company_id = ? AND bc.status = 'ACTIVE')`, [companyId, companyId]);
   const sites = new Set(siteRows.map((s) => s.id));
 
-  const given = new Map((Array.isArray(body.lines) ? body.lines : []).map((l) => [String(l?.contract_line_id || ""), l]));
+  // a company line of a group contract has a row per service: { contract_line_id, service, completed }
+  const given = (Array.isArray(body.lines) ? body.lines : []).map((l) => ({ ...l, contract_line_id: String(l?.contract_line_id || "") }));
   const rows = agreed.map((a, i) => {
-    const g = given.get(a.contract_line_id) || {};
-    const completed = C.num(g.completed, `${a.service}${a.site ? ` (${a.site})` : ""}: completed`, { integer: true, min: 0, max: 999 });
-    if (submit && completed === null) throw C.bad(`Enter completed for ${a.service}${a.site ? ` at ${a.site}` : ""}`);
+    const g = savedFor(given, a) || {};
+    const completed = C.num(g.completed, `${a.service}${a.company_line ? ` - ${a.company_line}` : ""}${a.site ? ` (${a.site})` : ""}: completed`, { integer: true, min: 0, max: 999 });
+    if (submit && completed === null) throw C.bad(`Enter completed for ${a.service}${a.company_line ? ` - ${a.company_line}` : ""}${a.site ? ` at ${a.site}` : ""}`);
     return {
       contract_line_id: a.contract_line_id, contract_id: a.contract_id, site_id: a.site_id, service: a.service,
       assigned: a.per_month, completed, is_extra: 0, rate: null, remarks: C.str(g.remarks, "remarks", { max: 255 }), sort_order: i,
@@ -634,10 +674,13 @@ async function monthOverview(db, month, { q = null, groupId = null, companyIds =
         AND (so.id IS NOT NULL OR bc.next_period_start <= ?)
         AND (? IS NULL OR c.group_id = ?)
         ${companyIds.length ? "AND c.id IN (?)" : ""}
-        AND (? IS NULL OR c.name LIKE CONCAT('%', ?, '%') OR g.name LIKE CONCAT('%', ?, '%'))
+        AND (? IS NULL OR c.name LIKE CONCAT('%', ?, '%') OR g.name LIKE CONCAT('%', ?, '%')
+             -- a group contract is found by any of its companies
+             OR EXISTS (SELECT 1 FROM billing_contract_companies cc JOIN companies co ON co.id = cc.company_id
+                         WHERE cc.contract_id = bc.id AND co.name LIKE CONCAT('%', ?, '%')))
       GROUP BY c.id, c.name, g.name, so.id, so.status, so.submitted_at, su.name
       ORDER BY c.name`,
-    [m, end, m, end, m, end, groupId, groupId, ...(companyIds.length ? [companyIds] : []), q, q, q]
+    [m, end, m, end, m, end, groupId, groupId, ...(companyIds.length ? [companyIds] : []), q, q, q, q]
   );
   const groups = await groupBillingFor(db, rows.map((r) => r.company_id));
   const list = rows.map((r) => ({
