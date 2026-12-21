@@ -622,13 +622,14 @@ export function CrmNewCommercialLeadScreen({
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // A missing required field is scrolled to (not the top of the form): each field registers here.
-  type AnchorKey = CommercialErrorKey | 'contacts';
+  // ('sec…' = a whole form section, for the review page's Edit links)
+  type AnchorKey = CommercialErrorKey | 'contacts' | 'secBusiness' | 'secContact' | 'secLeadDetails' | 'secCompetitor' | 'secPhotos';
   const anchors = useRef<Partial<Record<AnchorKey, React.ComponentRef<typeof View> | null>>>({});
   const anchor = (key: AnchorKey) => (v: React.ComponentRef<typeof View> | null) => {
     anchors.current[key] = v;
   };
   const scrollY = useRef(0);
-  const FIELD_ORDER: AnchorKey[] = [
+  const FIELD_ORDER: (CommercialErrorKey | 'contacts')[] = [
     'temperature', 'industryType', 'companyName', 'address', 'pincode', 'customerName', 'designationOther',
     'phone', 'alternatePhone', 'email', 'contacts', 'source', 'sourceOther', 'services', 'competitorEnd',
   ];
@@ -641,6 +642,17 @@ export function CrmNewCommercialLeadScreen({
       if (!view) return scrollRef.current?.scrollTo({ y: 0, animated: true });
       view.measureInWindow((_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, scrollY.current + y - 170), animated: true }));
     }, 120);
+  };
+  /** The review page's Edit: back to the form, scrolled to that section (not the top). */
+  const editSection = (key: AnchorKey) => {
+    if (key === 'secCompetitor') setCompetitorOpen(true);
+    setStep('details');
+    // once the form has laid out again (the step change first puts it at the top)
+    setTimeout(() => {
+      const view = anchors.current[key];
+      if (!view) return;
+      view.measureInWindow((_x: number, y: number) => scrollRef.current?.scrollTo({ y: Math.max(0, scrollY.current + y - 170), animated: true }));
+    }, 250);
   };
   const designationRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const phoneRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -1156,12 +1168,12 @@ export function CrmNewCommercialLeadScreen({
             </Text>
 
             {askTemperature && (
-              <ReviewSection title="HOT / WARM / COLD" onEdit={() => setStep('details')}>
+              <ReviewSection title="HOT / WARM / COLD" onEdit={() => editSection('temperature')}>
                 <ReviewRow first label="Lead is" value={values.temperature ? TEMPERATURE_LABEL[values.temperature] : ''} />
               </ReviewSection>
             )}
 
-            <ReviewSection title="BUSINESS" onEdit={() => setStep('details')}>
+            <ReviewSection title="BUSINESS" onEdit={() => editSection('secBusiness')}>
               <ReviewRow
                 first
                 label="Segment"
@@ -1172,7 +1184,7 @@ export function CrmNewCommercialLeadScreen({
               <ReviewRow label="Pincode" value={values.pincode.trim()} />
             </ReviewSection>
 
-            <ReviewSection title="CONTACT" onEdit={() => setStep('details')}>
+            <ReviewSection title="CONTACT" onEdit={() => editSection('secContact')}>
               <ReviewRow first label="Contact Person Name" value={values.customerName.trim()} />
               <ReviewRow label="Designation" value={designationText(values.designation, values.designationOther)} />
               <ReviewRow label="Phone Number" value={`+91 ${normalizePhone(values.phone)}`} />
@@ -1201,7 +1213,7 @@ export function CrmNewCommercialLeadScreen({
             </ReviewSection>
 
             {(!isCold || (!!assign && !editing) || askLeadDate) && (
-            <ReviewSection title="LEAD DETAILS" onEdit={() => setStep('details')}>
+            <ReviewSection title="LEAD DETAILS" onEdit={() => editSection('secLeadDetails')}>
               {!isCold && (
                 <>
                   <ReviewRow
@@ -1232,7 +1244,7 @@ export function CrmNewCommercialLeadScreen({
             </ReviewSection>
             )}
 
-            <ReviewSection title="COMPETITOR" onEdit={() => setStep('details')}>
+            <ReviewSection title="COMPETITOR" onEdit={() => editSection('secCompetitor')}>
               {hasCompetitor ? (
                 <>
                   <ReviewRow first label="Current Service Provider" value={competitor.name.trim()} />
@@ -1248,7 +1260,7 @@ export function CrmNewCommercialLeadScreen({
             {!isCold && (
             <ReviewSection
               title={`PHOTOS (${savedCount + photos.length} of ${MAX_LEAD_PHOTOS})`}
-              onEdit={() => setStep('details')}
+              onEdit={() => editSection('secPhotos')}
             >
               {editing && (
                 <ReviewRow
@@ -1284,7 +1296,7 @@ export function CrmNewCommercialLeadScreen({
 
             {temperatureCard}
 
-            <View style={styles.section}>
+            <View style={styles.section} ref={anchor('secBusiness')} collapsable={false}>
               <SectionHeader
                 icon={<BriefcaseIcon size={20} color={theme.primary} />}
                 title="Business"
@@ -1383,7 +1395,7 @@ export function CrmNewCommercialLeadScreen({
               </View>
             </View>
 
-            <View style={styles.section}>
+            <View style={styles.section} ref={anchor('secContact')} collapsable={false}>
               <SectionHeader
                 icon={<PhoneIcon size={20} color={theme.success} />}
                 title="Contact"
@@ -1625,7 +1637,7 @@ export function CrmNewCommercialLeadScreen({
 
             {/* Cold: no lead details - only who gets it / the lead date, for the managers who choose those. */}
             {(!isCold || (!!assign && !editing) || askLeadDate) && (
-            <View style={styles.section}>
+            <View style={styles.section} ref={anchor('secLeadDetails')} collapsable={false}>
               <SectionHeader
                 icon={<RupeeIcon size={20} color={theme.accent} />}
                 title="Lead Details"
@@ -1769,7 +1781,7 @@ export function CrmNewCommercialLeadScreen({
             </View>
             )}
 
-            <View style={styles.section}>
+            <View style={styles.section} ref={anchor('secCompetitor')} collapsable={false}>
               <Pressable
                 onPress={() => setCompetitorOpen(o => !o)}
                 accessibilityRole="button"
@@ -1868,7 +1880,7 @@ export function CrmNewCommercialLeadScreen({
             </View>
 
             {!isCold && (
-            <View style={styles.section}>
+            <View style={styles.section} ref={anchor('secPhotos')} collapsable={false}>
               <SectionHeader
                 icon={<CameraIcon size={20} color={theme.warning} />}
                 title="Photos"

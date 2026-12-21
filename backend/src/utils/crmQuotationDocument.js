@@ -208,7 +208,7 @@ function normalizeQuotationContent(body) {
     attention: text(c.attention, "contact person", 100),
     phone: text(c.phone, "customer phone", 30),
   };
-  const subject = text(b.subject, "subject", 300, { required: true, min: 5 });
+  const subject = text(b.subject, "subject", 500, { required: true, min: 5 });
   // The customer's own specific request (optional), printed above the services.
   const specificRequest = text(b.specificRequest, "specific request", 1000);
 

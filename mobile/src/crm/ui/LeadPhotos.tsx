@@ -16,7 +16,7 @@ import {
 } from 'react-native-image-picker';
 import { crmApi } from '../../api';
 import { getToken } from '../../auth/tokenStorage';
-import { CameraIcon, CloseIcon, GalleryIcon } from '../../components/icons';
+import { CameraIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, EyeIcon, GalleryIcon } from '../../components/icons';
 import { API_BASE_URL } from '../../config/env';
 import { radii, spacing, typography } from '../../theme';
 import { newClientRef } from '../leadHelpers';
@@ -95,7 +95,93 @@ const factory = (t: CrmTheme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
+  // Full-screen viewer: previous / next and "2 / 5".
+  viewerNav: {
+    position: 'absolute' as const,
+    top: '50%' as const,
+    marginTop: -24,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  viewerPrev: { left: spacing.md },
+  viewerNext: { right: spacing.md },
+  viewerCount: {
+    position: 'absolute' as const,
+    bottom: 48,
+    ...typography.bodyMedium,
+    color: '#FFFFFF',
+  },
+  // The eye on each thumbnail, so it is clear a photo can be opened.
+  viewBadge: {
+    position: 'absolute' as const,
+    left: 4,
+    bottom: 4,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
 });
+
+/** The eye in a thumbnail's corner: the whole thumbnail is the button. */
+function ViewBadge() {
+  const { styles } = useCrmStyles(factory);
+  return (
+    <View style={styles.viewBadge} pointerEvents="none">
+      <EyeIcon size={14} color="#FFFFFF" />
+    </View>
+  );
+}
+
+/** A photo full screen, with previous / next and a counter when there are more. */
+function PhotoViewer({
+  sources,
+  index,
+  onIndex,
+  onClose,
+}: {
+  sources: ImageSourcePropType[];
+  index: number | null;
+  onIndex: (index: number) => void;
+  onClose: () => void;
+}) {
+  const { styles } = useCrmStyles(factory);
+  const count = sources.length;
+  const current = index !== null && index < count ? index : null;
+  return (
+    <Modal visible={current !== null} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.viewer}>
+        {current !== null && <Image source={sources[current]} style={styles.viewerImage} resizeMode="contain" />}
+        {current !== null && count > 1 && (
+          <>
+            {current > 0 && (
+              <Pressable onPress={() => onIndex(current - 1)} accessibilityRole="button" accessibilityLabel="Previous photo" style={[styles.viewerNav, styles.viewerPrev]}>
+                <ChevronLeftIcon size={24} color="#FFFFFF" />
+              </Pressable>
+            )}
+            {current < count - 1 && (
+              <Pressable onPress={() => onIndex(current + 1)} accessibilityRole="button" accessibilityLabel="Next photo" style={[styles.viewerNav, styles.viewerNext]}>
+                <ChevronRightIcon size={24} color="#FFFFFF" />
+              </Pressable>
+            )}
+            <Text style={styles.viewerCount}>
+              {current + 1} / {count}
+            </Text>
+          </>
+        )}
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={styles.viewerClose}>
+          <CloseIcon size={20} color="#FFFFFF" />
+        </Pressable>
+      </View>
+    </Modal>
+  );
+}
 
 function toLocalPhotos(response: ImagePickerResponse): LocalLeadPhoto[] {
   return (response.assets ?? [])
@@ -135,6 +221,7 @@ export function LeadPhotoPicker({
   const { styles, theme } = useCrmStyles(factory);
   const remaining = max - photos.length;
   const full = remaining <= 0;
+  const [viewing, setViewing] = useState<number | null>(null);
 
   function add(response: ImagePickerResponse) {
     if (response.didCancel) return;
@@ -218,7 +305,10 @@ export function LeadPhotoPicker({
         <View style={[styles.grid, styles.gridBelowButtons]}>
           {photos.map((photo, index) => (
             <View key={photo.ref} style={styles.thumbWrap}>
-              <Image source={{ uri: photo.uri }} style={styles.thumb} />
+              <Pressable onPress={() => setViewing(index)} accessibilityRole="imagebutton" accessibilityLabel={`View photo ${index + 1}`}>
+                <Image source={{ uri: photo.uri }} style={styles.thumb} />
+                <ViewBadge />
+              </Pressable>
               <Pressable
                 onPress={() => onChange(photos.filter(p => p.ref !== photo.ref))}
                 hitSlop={8}
@@ -232,6 +322,7 @@ export function LeadPhotoPicker({
           ))}
         </View>
       )}
+      <PhotoViewer sources={photos.map(p => ({ uri: p.uri }))} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
 
       <Text style={styles.hint}>
         {full
@@ -251,44 +342,22 @@ function PhotoThumbs({
   sources: { key: string; source: ImageSourcePropType }[];
 }) {
   const { styles } = useCrmStyles(factory);
-  const [open, setOpen] = useState<ImageSourcePropType | null>(null);
+  const [viewing, setViewing] = useState<number | null>(null);
 
   return (
     <View style={styles.grid}>
       {sources.map((item, index) => (
         <Pressable
           key={item.key}
-          onPress={() => setOpen(item.source)}
+          onPress={() => setViewing(index)}
           accessibilityRole="imagebutton"
-          accessibilityLabel={`Open photo ${index + 1}`}
+          accessibilityLabel={`View photo ${index + 1}`}
         >
           <Image source={item.source} style={styles.thumb} />
+          <ViewBadge />
         </Pressable>
       ))}
-      <Modal
-        visible={open !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setOpen(null)}
-      >
-        <View style={styles.viewer}>
-          {open !== null && (
-            <Image
-              source={open}
-              style={styles.viewerImage}
-              resizeMode="contain"
-            />
-          )}
-          <Pressable
-            onPress={() => setOpen(null)}
-            accessibilityRole="button"
-            accessibilityLabel="Close photo"
-            style={styles.viewerClose}
-          >
-            <CloseIcon size={20} color="#FFFFFF" />
-          </Pressable>
-        </View>
-      </Modal>
+      <PhotoViewer sources={sources.map(s => s.source)} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </View>
   );
 }
@@ -319,19 +388,22 @@ export function SavedLeadPhotos({
     };
   }, []);
 
+  const [viewing, setViewing] = useState<number | null>(null);
+
   if (photos.length === 0) return null;
+  const sources = photos.map(photo => ({
+    uri: `${API_BASE_URL}${crmApi.leadPhotoViewPath(leadId, photo.id)}`,
+    headers: authHeader ? { Authorization: authHeader } : undefined,
+  }));
   return (
     <View style={[styles.grid, styles.savedGrid]}>
       {photos.map((photo, index) => (
         <View key={photo.id} style={styles.thumbWrap}>
           {authHeader ? (
-            <Image
-              source={{
-                uri: `${API_BASE_URL}${crmApi.leadPhotoViewPath(leadId, photo.id)}`,
-                headers: { Authorization: authHeader },
-              }}
-              style={styles.thumb}
-            />
+            <Pressable onPress={() => setViewing(index)} accessibilityRole="imagebutton" accessibilityLabel={`View saved photo ${index + 1}`}>
+              <Image source={sources[index]} style={styles.thumb} />
+              <ViewBadge />
+            </Pressable>
           ) : (
             <View style={styles.thumb} />
           )}
@@ -346,6 +418,7 @@ export function SavedLeadPhotos({
           </Pressable>
         </View>
       ))}
+      <PhotoViewer sources={sources} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </View>
   );
 }

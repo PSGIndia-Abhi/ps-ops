@@ -5,10 +5,10 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { CalendarIcon, CloseIcon, DocumentIcon, PlusIcon } from '../../components/icons';
+import { CalendarIcon, CloseIcon, DocumentIcon, PlusIcon, ShieldIcon } from '../../components/icons';
 import { fmtDateShort, todayStr } from '../../tasks/format';
 import { DateSheet } from '../../tasks/ui/sheets';
-import { CheckIcon } from '../../crm/ui/crmIcons';
+import { CheckIcon, ChevronDownIcon } from '../../crm/ui/crmIcons';
 import { formatINR } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
@@ -31,7 +31,7 @@ import { BrandLoaderOverlay } from '../../components/BrandLoader';
 
 /**
  * Build a quotation from the quotation master - the phone version of the web's Create Quotation.
- * One page of numbered sections (customer, services, price, details, discount, terms) with the
+ * One page of numbered sections (customer, services, specific request, price, discount, details, terms) with the
  * total and the Preview / Save buttons pinned to the bottom. The server draws the PDF and
  * checks everything again.
  */
@@ -153,12 +153,13 @@ export function LeadQuoteBuilderScreen() {
 
 /**
  * A service as it starts on the quotation: its treatment rows from the master, on the plan named like
- * those rows' frequency (else the first monthly plan), with that plan's frequency and price.
+ * those rows' frequency (else the first monthly plan). Frequency 0 and price 0 until they are entered.
  */
 function startPick(service: MasterService, plans: QuoteMaster['plans']): Pick {
   const plan = startPlanFor(service, plans);
-  const visits = planVisits(plan);
-  const price = servicePrice(service, plan, visits);
+  // The frequency starts at 0: the sales person enters it (it is mandatory), not the plan.
+  const visits = 0;
+  const price = 0;
   const frequency = plan?.name || '';
   return {
     planId: plan?.id || '',
@@ -425,10 +426,14 @@ function Builder({
   const [dateSheet, setDateSheet] = useState(false);
   const [discount, setDiscount] = useState(start.discount);
   const [checked, setChecked] = useState<Set<string>>(start.checked);
+  // Terms: one bar opens and closes both groups (value added services, terms & conditions), like Competitor on the lead form; starts closed.
+  const [termsOpen, setTermsOpen] = useState(false);
   const [extra, setExtra] = useState<{ VALUE_ADDED: string[]; TERMS: string[] }>(start.extra);
   const [rowEdit, setRowEdit] = useState<{ serviceId: string; index: number | null; row: TreatmentRow } | null>(null);
   const [busy, setBusy] = useState<'' | 'preview' | 'send'>('');
   const [problem, setProblem] = useState<string | null>(null);
+  // Set once Preview / Save found something missing: the empty Plan, Frequency, Rate and Price fields then show in red.
+  const [tried, setTried] = useState(false);
   // Where each numbered section sits, so a problem scrolls to its section (not left for them to find).
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const sectionY = useRef<Record<number, number>>({});
@@ -445,9 +450,9 @@ function Builder({
       : m.includes('price table') || m.includes('package amount') || m.includes('total must be')
       ? 4
       : m.includes('discount')
-      ? 6
-      : m.includes('subject')
       ? 5
+      : m.includes('subject')
+      ? 6
       : 2; // a service, its plan, price or treatment rows
     const y = sectionY.current[no];
     if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
@@ -525,15 +530,15 @@ function Builder({
     setOrder((o) => o.filter((x) => x !== id));
   }
   const updatePick = (id: string, patch: Partial<Pick>) => setPicks((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
-  // Picking a plan fills in its frequency (services per month / year) and the price = frequency x the
-  // price per service; every row's frequency text follows the plan. All can still be changed.
+  // Picking a plan sets every row's frequency text; the Frequency (number of services) is typed, and the
+  // price = Frequency x the price per service. All can still be changed.
   function choosePlan(service: MasterService, planId: string) {
     const plan = planById.get(planId);
     const p = picks[service.id];
     if (!plan) return updatePick(service.id, { planId });
-    const visits = planVisits(plan);
-    const price = priceFor(service, plan, visits, p.rate);
-    updatePick(service.id, { planId, visits: String(visits), price: price !== undefined ? String(price) : '0', rows: p.rows.map((r) => ({ ...r, frequency: plan.name })) });
+    // The plan no longer fills in the frequency: it stays as typed (0 to start), and the price follows it x the rate.
+    const price = hasRate(p.rate) ? priceFor(service, plan, p.visits, p.rate) : undefined;
+    updatePick(service.id, { planId, ...(price !== undefined ? { price: String(price) } : {}), rows: p.rows.map((r) => ({ ...r, frequency: plan.name })) });
   }
   function setVisits(service: MasterService, text: string) {
     const visits = text.replace(/\D/g, '').slice(0, 4);
@@ -591,7 +596,8 @@ function Builder({
       if (!plan) return { problem: `${s.name}: choose a plan.` };
       const visits = Number(p.visits);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
-      if (priceMode === 'PER_SERVICE' && (p.price === '' || !(Number(p.price) >= 0))) return { problem: `${s.name}: enter the price.` };
+      if (!(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
+      if (!(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
       services.push({
         name: s.name,
         plan: plan.name,
@@ -638,7 +644,10 @@ function Builder({
 
   async function onPreview() {
     const { content, problem: p } = build();
-    if (!content) return showProblem(p);
+    if (!content) {
+      setTried(true);
+      return showProblem(p);
+    }
     setProblem(null);
     setBusy('preview');
     try {
@@ -653,7 +662,10 @@ function Builder({
 
   function onSend() {
     const { content, problem: p } = build();
-    if (!content) return showProblem(p);
+    if (!content) {
+      setTried(true);
+      return showProblem(p);
+    }
     setProblem(null);
     setAskSend(content);
   }
@@ -674,6 +686,8 @@ function Builder({
   }
 
   const optionalClauses = (kind: 'VALUE_ADDED' | 'TERMS') => master.clauses.filter((c) => c.kind === kind && !c.is_default);
+  // How many lines the Terms bar shows as ticked while it is closed (both groups, the customer's own lines too).
+  const termsTicked = (['VALUE_ADDED', 'TERMS'] as const).reduce((n, kind) => n + optionalClauses(kind).filter((c) => checked.has(c.id)).length + extra[kind].length, 0);
 
   return (
     <LeadScreen edges={['top', 'bottom']}>
@@ -765,45 +779,47 @@ function Builder({
 
                   {/* Plan, then Frequency x price per service = Price (in both price modes) */}
                   <SelectField
-                    label="Plan"
+                    label="Plan *"
                     placeholder="Choose plan"
                     sheetTitle={`Plan for ${s.name}`}
                     value={p.planId || null}
                     options={master.plans.map((pl: MasterPlan) => ({ value: pl.id, label: pl.name }))}
                     onChange={(v) => choosePlan(s, v)}
+                    error={tried && !plan ? 'Choose a plan' : null}
                   />
                   {/* Frequency x Rate side by side, then the Price they make */}
                   <View style={styles.planRow}>
                     <View style={styles.freqCell}>
                       <CrmTextField
-                        label="Frequency"
+                        label="Frequency *"
                         value={p.visits}
                         onChangeText={(v) => setVisits(s, v)}
                         keyboardType="number-pad"
                         maxLength={4}
                         hint={`services ${period}`}
-                        error={!!plan && !(Number(p.visits) >= 1) ? 'Enter a number' : null}
+                        error={tried && !(Number(p.visits) >= 1) ? 'Enter the frequency' : null}
                       />
                     </View>
                     <View style={styles.freqCell}>
                       <CrmTextField
-                        label="Rate / service"
+                        label="Rate / service *"
                         value={p.rate}
                         onChangeText={(v) => setRate(s, v)}
                         prefix="₹"
                         keyboardType="decimal-pad"
                         hint="per service"
-                        error={noPrice ? ' ' : null}
+                        error={tried && !(Number(p.rate) > 0) ? 'Enter the rate' : noPrice ? ' ' : null}
                       />
                     </View>
                   </View>
                   <CrmTextField
-                    label={`Price ${plan ? PER[plan.billing] : ''}`}
+                    label={`Price ${plan ? PER[plan.billing] : ''} *`}
                     value={p.price}
                     onChangeText={(v) => updatePick(id, { price: digits(v) })}
                     prefix="₹"
                     keyboardType="decimal-pad"
                     hint={hasRate(p.rate) ? `${Number(p.visits) || 0} × ${formatINR(Number(p.rate))}` : undefined}
+                    error={tried && !(Number(p.price) > 0) ? 'Enter the price' : null}
                   />
                   {noPrice && <Text style={styles.warn}>No price per service in the master for {s.name}. Enter the rate.</Text>}
 
@@ -941,8 +957,55 @@ function Builder({
             )}
           </Section>
 
-          {/* 5. Details */}
-          <Section onLayoutY={onSectionY} no={5} title="Proposal details">
+          {/* 5. Discount (right under the price) */}
+          <Section onLayoutY={onSectionY} no={5} title="Discount">
+            <CrmTextField
+              label="Special discount"
+              value={discount}
+              onChangeText={(v) => setDiscount(digits(v))}
+              prefix="₹"
+              keyboardType="decimal-pad"
+              placeholder={maxDiscount !== null ? `Up to ${maxDiscount}` : 'e.g. 500'}
+              error={overLimit ? `You can give at most ${formatINR(maxDiscount ?? 0)} (set by the sales manager).` : null}
+            />
+            {mainTotal > 0 && (
+              <View style={styles.summary}>
+                <View style={styles.sumLine}>
+                  <Text style={styles.muted}>Subtotal</Text>
+                  <Struck on={discountValue > 0} style={styles.sumOld}>
+                    {`${formatINR(mainTotal)} ${perText(mainBilling)}`}
+                  </Struck>
+                </View>
+                {discountValue > 0 && (
+                  <View style={[styles.discountBar, discountValue >= mainTotal && { backgroundColor: theme.danger }]}>
+                    <Text style={styles.discountLabel}>SPECIAL DISCOUNT</Text>
+                    <Text style={styles.discountValue}>- {formatINR(discountValue)}</Text>
+                  </View>
+                )}
+                <View style={[styles.sumLine, styles.sumFinal]}>
+                  <Text style={styles.finalLabel}>Final amount</Text>
+                  <Text style={styles.finalValue}>
+                    {formatINR(finalTotal)} <Text style={styles.finalPer}>{perText(mainBilling)}</Text>
+                  </Text>
+                </View>
+              </View>
+            )}
+            <Pressable
+              onPress={() => setPerOutlet((v) => !v)}
+              style={[styles.outlet, perOutlet && styles.outletOn]}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: perOutlet }}
+            >
+              <View style={[styles.box, perOutlet && styles.boxOn]}>{perOutlet && <CheckIcon size={12} color="#fff" />}</View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.outletTitle}>Price is per outlet</Text>
+                <Text style={styles.muted}>The quotation says &quot;{MAIN_WORD[mainBilling] === 'one-time' ? 'one-time' : `per ${PER_UNIT[mainBilling]}`} + per outlet&quot;</Text>
+              </View>
+            </Pressable>
+          </Section>
+
+          {/* 6. Details */}
+          <Section onLayoutY={onSectionY} no={6} title="Proposal details">
             <Text style={styles.fieldLabel}>Proposal title</Text>
             <SegmentedControl
               options={quote.PROPOSAL_TYPES.map((o) => ({ value: o.key, label: o.key === 'PEST' ? 'Pest Control' : 'General Services' }))}
@@ -958,7 +1021,7 @@ function Builder({
                 setSubject(v);
               }}
               multiline
-              maxLength={300}
+              maxLength={500}
             />
             <PickField
               label="Quotation date"
@@ -1008,55 +1071,32 @@ function Builder({
             </View>
           </Section>
 
-          {/* 6. Discount */}
-          <Section onLayoutY={onSectionY} no={6} title="Discount">
-            <CrmTextField
-              label="Special discount"
-              value={discount}
-              onChangeText={(v) => setDiscount(digits(v))}
-              prefix="₹"
-              keyboardType="decimal-pad"
-              placeholder={maxDiscount !== null ? `Up to ${maxDiscount}` : 'e.g. 500'}
-              error={overLimit ? `You can give at most ${formatINR(maxDiscount ?? 0)} (set by the sales manager).` : null}
-            />
-            {mainTotal > 0 && (
-              <View style={styles.summary}>
-                <View style={styles.sumLine}>
-                  <Text style={styles.muted}>Subtotal</Text>
-                  <Struck on={discountValue > 0} style={styles.sumOld}>
-                    {`${formatINR(mainTotal)} ${perText(mainBilling)}`}
-                  </Struck>
-                </View>
-                {discountValue > 0 && (
-                  <View style={[styles.discountBar, discountValue >= mainTotal && { backgroundColor: theme.danger }]}>
-                    <Text style={styles.discountLabel}>SPECIAL DISCOUNT</Text>
-                    <Text style={styles.discountValue}>- {formatINR(discountValue)}</Text>
-                  </View>
-                )}
-                <View style={[styles.sumLine, styles.sumFinal]}>
-                  <Text style={styles.finalLabel}>Final amount</Text>
-                  <Text style={styles.finalValue}>
-                    {formatINR(finalTotal)} <Text style={styles.finalPer}>{perText(mainBilling)}</Text>
-                  </Text>
-                </View>
-              </View>
-            )}
-            <Pressable
-              onPress={() => setPerOutlet((v) => !v)}
-              style={[styles.outlet, perOutlet && styles.outletOn]}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: perOutlet }}
-            >
-              <View style={[styles.box, perOutlet && styles.boxOn]}>{perOutlet && <CheckIcon size={12} color="#fff" />}</View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.outletTitle}>Price is per outlet</Text>
-                <Text style={styles.muted}>The quotation says &quot;{MAIN_WORD[mainBilling] === 'one-time' ? 'one-time' : `per ${PER_UNIT[mainBilling]}`} + per outlet&quot;</Text>
-              </View>
-            </Pressable>
-          </Section>
-
           {/* 7. Terms */}
           <Section onLayoutY={onSectionY} no={7} title="Terms">
+            {/* One open / close bar (as Competitor on the lead form) for both groups; starts closed. */}
+            <Pressable
+              onPress={() => setTermsOpen((o) => !o)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: termsOpen }}
+              style={({ pressed }) => [styles.collapseHead, pressed && styles.pressed]}
+            >
+              <View style={styles.collapseIcon}>
+                <ShieldIcon size={18} color={theme.primary} />
+              </View>
+              <View style={styles.collapseText}>
+                <Text style={styles.collapseTitle}>Terms & conditions</Text>
+                {!termsOpen && (
+                  <Text style={styles.collapseSub} numberOfLines={1}>
+                    {termsTicked ? `${termsTicked} ticked` : 'Value added services and terms'}
+                  </Text>
+                )}
+              </View>
+              <View style={termsOpen ? styles.chevronOpen : undefined}>
+                <ChevronDownIcon size={20} color={theme.textMuted} />
+              </View>
+            </Pressable>
+            {termsOpen && (
+            <View style={styles.collapseBody}>
             {(['VALUE_ADDED', 'TERMS'] as const).map((kind) => (
               <View key={kind} style={{ marginBottom: spacing.md }}>
                 <Text style={styles.groupLabel}>{kind === 'VALUE_ADDED' ? 'Value added services' : 'Terms & conditions'}</Text>
@@ -1096,6 +1136,8 @@ function Builder({
                 <AddLine onAdd={(t) => setExtra((e) => ({ ...e, [kind]: [...e[kind], t] }))} />
               </View>
             ))}
+            </View>
+            )}
           </Section>
 
         </ScrollView>
@@ -1429,6 +1471,14 @@ const factory = (t: CrmTheme) => ({
   finalPer: { ...typography.caption, color: t.textMuted },
 
   groupLabel: { ...typography.overline, color: t.textSecondary, marginBottom: spacing.xs },
+  // A Terms group's open / close bar (as Competitor on the lead form)
+  collapseHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, paddingVertical: spacing.xs },
+  collapseIcon: { width: 36, height: 36, borderRadius: radii.md, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
+  collapseText: { flex: 1, minWidth: 0 },
+  collapseTitle: { ...typography.subtitle, color: t.textPrimary },
+  collapseSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
+  chevronOpen: { transform: [{ rotate: '180deg' as const }] },
+  collapseBody: { marginTop: spacing.sm },
   // Price step note when a price table sets the package price
   tableNote: { padding: spacing.md, borderRadius: radii.md, backgroundColor: t.primarySoftBg },
   tableNoteText: { ...typography.body, color: t.textSecondary },
