@@ -116,7 +116,7 @@ export function PreviewOverlay({ url, fileName, onClose, title = "Preview - draf
  * changed for this quotation), worked out again whenever the plan, frequency or rate changes; the
  * price itself can still be typed over.
  */
-function ServicePick({ service, pick, plans, frequencies, onChange, onRemove }) {
+function ServicePick({ service, pick, plans, frequencies, onChange, onRemove, tried = false }) {
   const setRow = (i, key, value) => onChange({ rows: pick.rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)) });
   const hasRate = pick.rate !== "" && Number(pick.rate) >= 0;
   // The price for `visits` services: visits x the rate; with no rate, the older price chart's.
@@ -126,13 +126,12 @@ function ServicePick({ service, pick, plans, frequencies, onChange, onRemove }) 
     return v === undefined ? "0" : String(v);
   };
 
-  // Picking a plan fills in its frequency (services per month / year), the price, and every row's
-  // frequency text (e.g. Weekly Once); all can still be changed afterwards.
+  // Picking a plan sets every row's frequency text (e.g. Weekly Once); the Frequency (number of services)
+  // stays as typed (0 to start) and the price follows Frequency x Rate. All can still be changed.
   function choosePlan(planId) {
     const next = plans.find((p) => p.id === planId);
     if (!next) return onChange({ planId });
-    const visits = String(planVisits(next));
-    onChange({ planId, visits, price: priceText(next, visits), rows: pick.rows.map((r) => ({ ...r, frequency: next.name })) });
+    onChange({ planId, ...(hasRate ? { price: priceText(next, pick.visits) } : {}), rows: pick.rows.map((r) => ({ ...r, frequency: next.name })) });
   }
   function setVisits(text) {
     const visits = text.replace(/\D/g, "").slice(0, 4);
@@ -166,7 +165,7 @@ function ServicePick({ service, pick, plans, frequencies, onChange, onRemove }) 
       <div className="lm-qs-price">
         <label className="lm-field lm-qs-plan">
           <span className="lm-label">Plan <i>*</i></span>
-          <select className="lm-select" value={pick.planId} onChange={(e) => choosePlan(e.target.value)}>
+          <select className={`lm-select${tried && !pick.planId ? " bad" : ""}`} value={pick.planId} onChange={(e) => choosePlan(e.target.value)}>
             <option value="">Select plan</option>
             {sortPlans(plans).map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
@@ -175,12 +174,12 @@ function ServicePick({ service, pick, plans, frequencies, onChange, onRemove }) 
         </label>
         <label className="lm-field">
           <span className="lm-label">Frequency <i>*</i></span>
-          <span className={`lm-qs-unit${pick.planId && !(Number(pick.visits) >= 1) ? " bad" : ""}`}>
+          <span className={`lm-qs-unit${tried && !(Number(pick.visits) >= 1) ? " bad" : ""}`}>
             <input
               inputMode="numeric"
               value={pick.visits}
               onChange={(e) => setVisits(e.target.value)}
-              placeholder="4"
+              placeholder="0"
               aria-label={`${service.name} frequency - services ${periodWord}`}
             />
             <em>{periodWord === "in all" ? "services" : `/ ${periodWord.replace("a ", "")}`}</em>
@@ -188,9 +187,9 @@ function ServicePick({ service, pick, plans, frequencies, onChange, onRemove }) 
         </label>
         <span className="lm-qs-op" aria-hidden="true">&times;</span>
         <label className="lm-field">
-          <span className="lm-label">Rate / service (Rs.)</span>
+          <span className="lm-label">Rate / service (Rs.) <i>*</i></span>
           <input
-            className={`lm-input${pick.planId && !hasRate ? " bad" : ""}`}
+            className={`lm-input${(pick.planId && !hasRate) || (tried && !(Number(pick.rate) > 0)) ? " bad" : ""}`}
             inputMode="decimal"
             value={pick.rate}
             onChange={(e) => setRate(e.target.value)}
@@ -202,7 +201,7 @@ function ServicePick({ service, pick, plans, frequencies, onChange, onRemove }) 
         <label className="lm-field">
           <span className="lm-label">Price (Rs.) {per} <i>*</i></span>
           <input
-            className="lm-input lm-qs-total"
+            className={`lm-input lm-qs-total${tried && !(Number(pick.price) > 0) ? " bad" : ""}`}
             inputMode="decimal"
             value={pick.price}
             onChange={(e) => onChange({ price: e.target.value.replace(/[^\d.]/g, "") })}
@@ -305,11 +304,12 @@ function ClausePicker({ title, clauses, checked, onToggle, extra, onExtra }) {
 }
 
 // A service as it starts on the quotation: its treatment rows from the master, on the plan named
-// like those rows' frequency (else the first monthly plan), with that plan's frequency and price.
+// like those rows' frequency (else the first monthly plan). Frequency 0 and price 0 until they are entered.
 function startPick(service, plans) {
   const plan = startPlanFor(service, plans);
-  const visits = planVisits(plan);
-  const price = servicePrice(service, plan, visits);
+  // The frequency starts at 0: the sales person enters it (it is mandatory), not the plan.
+  const visits = 0;
+  const price = 0;
   const unit = unitPriceOf(service);
   const frequency = plan?.name || "";
   return {
@@ -440,8 +440,12 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const [contractType, setContractType] = useState(""); // "ONE_TIME" | "AMC" - asked when saving
   const [checked, setChecked] = useState(new Set());
   const [extraValue, setExtraValue] = useState([]);
+  // Terms: one bar opens and closes both lists (as Competitor on the lead form); starts closed.
+  const [termsOpen, setTermsOpen] = useState(false);
   const [extraTerms, setExtraTerms] = useState([]);
   const [error, setError] = useState("");
+  // Set once Save / Preview found something missing: the empty Plan, Frequency, Rate and Price boxes then show in red.
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(""); // "preview" | "send"
   const [previewUrl, setPreviewUrl] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -544,6 +548,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   // A sales executive may give at most the discount the sales manager set in Quotation Master
   // (rupees; null = no limit). The server checks the same.
   const isSalesExecutive = localStorage.getItem("role") === "Sales Executive";
+  // How many lines the closed Terms bar shows as ticked (the optional lines ticked, plus this customer's own).
+  const termsTicked = (master?.clauses || []).filter((c) => !c.is_default && checked.has(c.id)).length + extraValue.length + extraTerms.length;
   const maxDiscount = isSalesExecutive ? master?.settings?.max_discount ?? null : null;
   const overLimit = maxDiscount !== null && discountValue > maxDiscount;
   const PER_TEXT = { MONTHLY: "/ month", YEARLY: "/ year (AMC)", ONE_TIME: "one-time" };
@@ -589,7 +595,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       if (!plan) return { problem: `${s.name}: select a plan.` };
       const visits = Number(p.visits);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
-      if (priceMode === "PER_SERVICE" && (p.price === "" || !(Number(p.price) >= 0))) return { problem: `${s.name}: enter the price.` };
+      if (!(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
+      if (!(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
       const unit = p.rate !== "" && Number(p.rate) >= 0 ? Number(p.rate) : null;
       services.push({
         name: s.name,
@@ -636,7 +643,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
 
   async function preview() {
     const { content, problem } = build();
-    if (problem) return setError(problem);
+    if (problem) {
+      setTried(true);
+      return setError(problem);
+    }
     setError("");
     setBusy("preview");
     try {
@@ -651,7 +661,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
 
   function askToSend() {
     const { problem } = build();
-    if (problem) return setError(problem);
+    if (problem) {
+      setTried(true);
+      return setError(problem);
+    }
     setError("");
     setConfirming(true);
   }
@@ -784,6 +797,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                     frequencies={frequencyNames(master)}
                     onChange={(patch) => updatePick(id, patch)}
                     onRemove={() => removeService(id)}
+                    tried={tried}
                   />
                 ))}
               </>
@@ -957,7 +971,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                   className="lm-textarea"
                   style={{ minHeight: 64 }}
                   value={shownSubject}
-                  maxLength={300}
+                  maxLength={500}
                   onChange={(e) => {
                     setSubjectEdited(true);
                     setSubject(e.target.value);
@@ -1003,8 +1017,20 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           </Step>
 
           <Step no="6" title="Value added services and terms">
-            <ClausePicker title="Value Added Services" clauses={master.clauses.filter((c) => c.kind === "VALUE_ADDED")} checked={checked} onToggle={toggleClause} extra={extraValue} onExtra={setExtraValue} />
-            <ClausePicker title="Terms & Conditions" clauses={master.clauses.filter((c) => c.kind === "TERMS")} checked={checked} onToggle={toggleClause} extra={extraTerms} onExtra={setExtraTerms} />
+            {/* One open / close bar for both lists (as Competitor on the lead form); starts closed. */}
+            <button type="button" className={`lm-collapse${termsOpen ? " open" : ""}`} onClick={() => setTermsOpen((o) => !o)} aria-expanded={termsOpen} style={{ marginTop: 0, marginBottom: termsOpen ? 14 : 0 }}>
+              <span className="lm-collapse-text">
+                <strong>Terms &amp; conditions</strong>
+                <span>{termsTicked ? `${termsTicked} ticked` : "Value added services and terms - click to choose"}</span>
+              </span>
+              <FiChevronDown className="lm-collapse-icon" />
+            </button>
+            {termsOpen && (
+              <>
+                <ClausePicker title="Value Added Services" clauses={master.clauses.filter((c) => c.kind === "VALUE_ADDED")} checked={checked} onToggle={toggleClause} extra={extraValue} onExtra={setExtraValue} />
+                <ClausePicker title="Terms & Conditions" clauses={master.clauses.filter((c) => c.kind === "TERMS")} checked={checked} onToggle={toggleClause} extra={extraTerms} onExtra={setExtraTerms} />
+              </>
+            )}
           </Step>
 
           {!!error && <Note tone="danger">{error}</Note>}
