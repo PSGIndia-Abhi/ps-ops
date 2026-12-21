@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS `service_cards` (
   `status`        ENUM('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
   `note`          VARCHAR(300) NULL,
   `reject_reason` 
-  #fddg
+  --itfddg
   VARCHAR(300) NULL,
   `uploaded_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `reviewed_by`   BIGINT       NULL,
