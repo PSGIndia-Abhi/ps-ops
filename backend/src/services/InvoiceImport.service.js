@@ -424,6 +424,159 @@ async function deleteImport(importId, user, req = null) {
   return { success: true };
 }
 
+// ---------------------------------------------------------------------------
+// Undo an upload
+// ---------------------------------------------------------------------------
+// What an undo would touch: the invoices the upload created (still existing), which of them have
+// payments recorded, the payments involved, and any invoice a Billing-module bill points to
+// (those can never be undone here - the bill would lose its receivable).
+async function undoFacts(db, importId, lock = false) {
+  const [invoices] = await db.query(
+    `SELECT i.id, i.invoice_number
+       FROM invoice_import_rows r JOIN invoices i ON i.id = r.created_invoice_id
+      WHERE r.import_id = ?${lock ? " FOR UPDATE" : ""}`,
+    [importId]
+  );
+  const ids = invoices.map((i) => i.id);
+  if (!ids.length) return { invoices, ids, paid: new Set(), paymentIds: [], paidAmount: 0, billingBlocked: [] };
+
+  const [allocs] = await db.query("SELECT invoice_id, payment_id, allocated_amount FROM payment_allocations WHERE invoice_id IN (?)", [ids]);
+  const [billing] = await db.query(
+    "SELECT i.invoice_number FROM billing_invoices b JOIN invoices i ON i.id = b.receivable_invoice_id WHERE b.receivable_invoice_id IN (?)",
+    [ids]
+  );
+  return {
+    invoices,
+    ids,
+    paid: new Set(allocs.map((a) => a.invoice_id)),
+    paymentIds: [...new Set(allocs.map((a) => a.payment_id))],
+    paidAmount: Math.round(allocs.reduce((s, a) => s + Number(a.allocated_amount || 0), 0) * 100) / 100,
+    billingBlocked: billing.map((b) => b.invoice_number),
+  };
+}
+
+const listNumbers = (nums) => nums.slice(0, 10).join(", ") + (nums.length > 10 ? ` and ${nums.length - 10} more` : "");
+
+// For the confirmation box: how many invoices the upload still has and how many have payments.
+async function getUndoInfo(importId, user) {
+  await loadImport(importId, user);
+  const f = await undoFacts(pool, importId);
+  return {
+    invoices: f.ids.length,
+    paid_invoices: f.paid.size,
+    unpaid_invoices: f.ids.length - f.paid.size,
+    payments: f.paymentIds.length,
+    paid_amount: f.paidAmount,
+    billing_blocked: f.billingBlocked,
+  };
+}
+
+// Undoes an upload, all or nothing, in one transaction. mode:
+//   "strict" (default) - refused if any invoice has a payment recorded
+//   "unpaid"           - deletes only the invoices with no payment; the paid ones (and their payments) stay
+//   "all"              - deletes every invoice, its payment allocations and TDS entries, and each payment
+//                        left paying nothing else (a payment that also paid invoices outside this upload,
+//                        or is tied to a PO advance / billing adjustment, is kept, only unlinked from these)
+// Tasks on deleted invoices go with them. An invoice linked to a Billing-module bill blocks every mode.
+// The upload leaves the history only when none of its invoices is left.
+async function undoImport(importId, user, req = null, mode = "strict") {
+  if (!["strict", "unpaid", "all"].includes(mode)) throw withStatus("Unknown undo option");
+  const imp = await loadImport(importId, user);
+  const connection = await pool.getConnection();
+  let result;
+  try {
+    await connection.beginTransaction();
+    const f = await undoFacts(connection, importId, true);
+
+    if (f.billingBlocked.length) {
+      throw withStatus(`This upload cannot be undone because some of its invoices are linked to Billing invoices: ${listNumbers(f.billingBlocked)}. Nothing was deleted.`, 409);
+    }
+    if (mode === "strict" && f.paid.size) {
+      const nums = f.invoices.filter((i) => f.paid.has(i.id)).map((i) => i.invoice_number);
+      throw withStatus(`Some invoices in this upload have payments recorded: ${listNumbers(nums)}. Nothing was deleted.`, 409);
+    }
+
+    const targets = f.invoices.filter((i) => mode !== "unpaid" || !f.paid.has(i.id));
+    const targetIds = targets.map((i) => i.id);
+    if (mode === "unpaid" && !targetIds.length && f.ids.length) {
+      throw withStatus("Every invoice left in this upload has a payment recorded, so there is nothing to delete without payments.", 409);
+    }
+
+    let deletedPayments = [];
+    if (targetIds.length) {
+      if (mode === "all" && f.paymentIds.length) {
+        const [before] = await connection.query(
+          "SELECT id, payment_number, received_amount FROM payments WHERE id IN (?) FOR UPDATE",
+          [f.paymentIds]
+        );
+        // tds_transactions on these allocations go with them (ON DELETE CASCADE)
+        await connection.query("DELETE FROM tds_transactions WHERE invoice_id IN (?)", [targetIds]);
+        await connection.query("DELETE FROM payment_allocations WHERE invoice_id IN (?)", [targetIds]);
+        await connection.query(
+          `DELETE FROM payments
+            WHERE id IN (?)
+              AND id NOT IN (SELECT payment_id FROM payment_allocations)
+              AND id NOT IN (SELECT payment_id FROM customer_po_advances WHERE payment_id IS NOT NULL)
+              AND id NOT IN (SELECT payment_id FROM billing_advance_adjustments WHERE payment_id IS NOT NULL)`,
+          [f.paymentIds]
+        );
+        const [left] = await connection.query("SELECT id FROM payments WHERE id IN (?)", [f.paymentIds]);
+        const kept = new Set(left.map((p) => p.id));
+        deletedPayments = before.filter((p) => !kept.has(p.id));
+      }
+
+      await connection.query("DELETE FROM tasks WHERE reference_type = 'INVOICE' AND reference_id IN (?)", [targetIds]);
+      // The import rows' FK to invoices has no cascade: unlink them first.
+      await connection.query(
+        "UPDATE invoice_import_rows SET created_invoice_id = NULL WHERE import_id = ? AND created_invoice_id IN (?)",
+        [importId, targetIds]
+      );
+      await connection.query("DELETE FROM invoices WHERE id IN (?)", [targetIds]);
+    }
+
+    const keptInvoices = f.ids.length - targetIds.length;
+    if (!keptInvoices) await connection.query("DELETE FROM invoice_imports WHERE id = ?", [importId]);
+
+    const paidNote = deletedPayments.length
+      ? `, ${deletedPayments.length} payment${deletedPayments.length === 1 ? "" : "s"} deleted`
+      : "";
+    await logAudit(connection, req || { user }, {
+      module: "IMPORT",
+      action: "IMPORT_UNDONE",
+      entity_type: "IMPORT",
+      entity_id: importId,
+      entity_label: imp.file_name,
+      source: "IMPORT",
+      summary: `Upload "${imp.file_name}" undone (${mode === "unpaid" ? "invoices without payments" : mode === "all" ? "everything, including payments" : "no payments"}): `
+        + `${targetIds.length} invoice${targetIds.length === 1 ? "" : "s"} deleted${paidNote}`
+        + (keptInvoices ? `, ${keptInvoices} paid invoice${keptInvoices === 1 ? "" : "s"} kept` : ""),
+      details: {
+        file_name: imp.file_name,
+        mode,
+        deleted_invoices: targetIds.length,
+        kept_invoices: keptInvoices,
+        invoice_numbers: targets.slice(0, 300).map((i) => i.invoice_number),
+        deleted_payments: deletedPayments.map((p) => ({ payment_number: p.payment_number, amount: Number(p.received_amount) })),
+      },
+    });
+
+    await connection.commit();
+    result = {
+      success: true,
+      deleted: targetIds.length,
+      deleted_payments: deletedPayments.length,
+      kept_invoices: keptInvoices,
+      removed_from_history: !keptInvoices,
+    };
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
+  return result;
+}
+
 // Re-checks the rows the browser sends back (never trusting its "valid"/"matched" claims)
 // and, only now, writes anything to the database: the invoice_imports record, one
 // invoice_import_rows row per line (for the audit trail), and the invoices themselves.
@@ -577,6 +730,40 @@ async function buildErrorRowsCsv(importId, user) {
   return { fileName: `${data.file_name.replace(/\.[^.]+$/, "")}-errors.csv`, content: `﻿${lines.join("\r\n")}\r\n` };
 }
 
+// The original file is never stored, so the download is rebuilt from the saved rows: the template's
+// columns (plus Site when the file had one), then the row's Status and Error Reason.
+async function buildUploadedFile(importId, user) {
+  const data = await getImport(importId, user);
+  const hasSite = data.rows.some((r) => r.site);
+  const columns = [
+    { header: "Invoice No", key: "invoiceNo" },
+    { header: "Customer", key: "customer" },
+    ...(hasSite ? [{ header: "Site", key: "site" }] : []),
+    { header: "Invoice Date", key: "invoiceDate" },
+    { header: "Due Date", key: "dueDate" },
+    { header: "Amount", key: "amount" },
+    { header: "Taxable Value", key: "taxable" },
+    { header: "Remarks", key: "remarks" },
+    { header: "Status", key: "status" },
+    { header: "Error Reason", key: "errorReason", width: 50 },
+  ];
+
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet("Invoices");
+  sheet.columns = columns.map((c) => ({ header: c.header, key: c.key, width: c.width || 20 }));
+  sheet.getRow(1).font = { bold: true };
+  for (const r of data.rows) {
+    sheet.addRow({
+      ...r,
+      status: r.imported ? "Imported" : "Error",
+      errorReason: r.errors.join("; "),
+    });
+  }
+
+  const baseName = data.file_name.replace(/\.[^.]+$/, "") || "invoices";
+  return { fileName: `${baseName}.xlsx`, buffer: await workbook.xlsx.writeBuffer() };
+}
+
 async function buildTemplate() {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet("Invoices");
@@ -585,4 +772,7 @@ async function buildTemplate() {
   return workbook.xlsx.writeBuffer();
 }
 
-module.exports = { createPreview, getImport, listImports, deleteImport, confirmImport, buildErrorRowsCsv, buildTemplate };
+module.exports = {
+  createPreview, getImport, listImports, deleteImport, getUndoInfo, undoImport, confirmImport,
+  buildErrorRowsCsv, buildUploadedFile, buildTemplate,
+};

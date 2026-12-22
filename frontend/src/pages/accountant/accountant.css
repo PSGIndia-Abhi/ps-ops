@@ -294,6 +294,8 @@
 .ac-remove { padding: 0; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: #64748b; cursor: pointer; font-size: 16px; }
 .ac-remove:hover:not(:disabled) { background: #fee2e2; color: #b91c1c; }
 .ac-remove:disabled { opacity: 0.4; cursor: default; }
+/* Download / Undo next to a recent upload: same size as .ac-remove, neutral hover. */
+.ac-remove.ac-remove-neutral:hover:not(:disabled) { background: #e0e7ff; color: #1d4ed8; }
 
 /* recent uploads list */
 .ac-recent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -406,8 +408,11 @@
 .rv-page { gap: 18px; }
 .rv-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .rv-head-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.rv-back { flex: none; width: 36px; height: 36px; margin-top: 1px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; border: 1px solid #e5e7eb; background: #fff; color: #334155; font-size: 16px; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease; }
-.rv-back:hover { background: #f8fafc; border-color: #cbd5e1; transform: translateX(-2px); }
+/* Back to upload: arrow + "Back" on one line, the icon sized explicitly so it never shrinks (same look as .ac-fu-back) */
+.rv-back { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 36px; margin-top: 1px; padding: 0 14px 0 10px; border-radius: 9px; border: 1px solid #d1d5db; background: #fff; color: #334155; font-size: 13.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.rv-back svg { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+.rv-back:hover { background: #f1f5f9; border-color: #94a3b8; color: #0f172a; }
+.rv-back:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
 .rv-head-text { min-width: 0; }
 .rv-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 21px; font-weight: 700; color: #0f172a; }
 .rv-title svg { color: #2563eb; flex: none; }
@@ -1017,3 +1022,9 @@ a.ac-contact-call:hover { background: #dcfce7; }
 .ac-date-confirm p { margin: 0 0 10px; font-size: 14px; color: #334155; line-height: 1.5; }
 .ac-date-confirm strong { color: #0f172a; }
 .ac-date-confirm-month { padding: 8px 10px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e !important; font-weight: 600; }
+
+/* Undo choice box (UploadInvoice.jsx): two shades of red - dark for "unpaid only", lighter for "all + payments" */
+.cfm-btn.primary.undo-dark-red { background: #991b1b; border-color: #991b1b; }
+.cfm-btn.primary.undo-dark-red:hover { background: #7f1d1d; border-color: #7f1d1d; }
+.cfm-btn.primary.undo-light-red { background: #ef4444; border-color: #ef4444; }
+.cfm-btn.primary.undo-light-red:hover { background: #dc2626; border-color: #dc2626; }
