@@ -2,7 +2,10 @@
 // a meeting, record a visit, upload a quotation, edit the lead and close it.
 
 import { useEffect, useMemo, useState } from "react";
-import { FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiXCircle } from "react-icons/fi";
+import { useNavigate } from "react-router-dom";
+import {
+  FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiCrosshair, FiInfo, FiPlus, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiTrash2, FiUser, FiX, FiXCircle,
+} from "react-icons/fi";
 import {
   addFollowUp,
   cancelMeeting,
@@ -25,7 +28,8 @@ import {
   updateLead,
 } from "./leadsApi";
 import PlacesSearchInput from "../../components/maps/PlacesSearchInput";
-import { FORM_SOURCES, industryOptions, REASONS, VISIT_OUTCOMES } from "./constants";
+import { useMapsLibrary } from "@vis.gl/react-google-maps";
+import { FORM_SOURCES, industryOptions, REASONS, residenceOption, VISIT_OUTCOMES } from "./constants";
 import { dateTime, toLocalInput, tomorrowInput } from "./format";
 import { clashesAt, kindLabel, myReminders, openFollowUpsFor, showReminderCard } from "./remindersApi";
 import { useToast } from "./hooks";
@@ -33,6 +37,18 @@ import { Button, Field, Modal, Note, StageBadge } from "./ui";
 import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
 import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
+import BrandLoader from "../../components/BrandLoader";
+import { activeContactDesignations, BUILT_IN_DESIGNATIONS, leadSourceNames, setLeadTemperature, TEMPERATURE_LABEL, TEMPERATURE_ROLES } from "./leadsApi";
+import {
+  composeRemarks, designationText, emptyContact, extraContactProblems, MAX_EXTRA_CONTACTS, SOURCE_OPTIONS, sourceChoice, sourceToSave,
+  splitDesignation, splitRemarks,
+} from "./leadFormHelpers";
+import { TemperatureChoice } from "./temperature";
+import { ExistingLeadPicker } from "./existingLead";
+import { VisitPhotosField } from "./visitPhotos";
+import { LEADS_HOME } from "./access";
+import { ResidentialLeadForm } from "./residential";
+import { RESIDENTIAL_HOME, useResidentialAccess } from "./residentialData";
 
 /** The reasons offered when a lead is closed: the server's list, or ours if it could not be read. */
 const reasonChoices = (kind) => {
@@ -129,6 +145,7 @@ function PincodeField({ value, auto, error, onChange, onEdited }) {
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
   industry: "", services: [],
+  designation: "", designationOther: "", sourceOther: "", referenceBy: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
 
@@ -141,7 +158,10 @@ const BLANK_LEAD = {
  * Master's active services (saved by id), the same list as the Android form - so Create Quotation
  * can start with them ticked.
  */
-function IndustryServiceFields({ values, setValues }) {
+/** The Segment choice that opens the residential lead form instead (not a master industry). */
+const RESIDENTIAL = "__residential__";
+
+function IndustryServiceFields({ values, setValues, errors = {}, required = false, residential = false, hideServices = false, servicesOnly = false, onTouched, wide = false }) {
   const [services, setServices] = useState(null); // null while loading
   const [loadError, setLoadError] = useState("");
   useEffect(() => {
@@ -153,25 +173,44 @@ function IndustryServiceFields({ values, setValues }) {
       alive = false;
     };
   }, []);
-  const toggle = (id) =>
+  const toggle = (id) => {
     setValues((v) => ({ ...v, services: v.services.includes(id) ? v.services.filter((s) => s !== id) : [...v.services, id] }));
+    onTouched?.("services");
+  };
+  // "Residence" comes from the Industry Types master: its name, its place in the order, and only
+  // while it is switched on there.
+  const options = industryOptions(values.industry);
+  const residence = residenceOption();
+  if (residential && (residence.active || values.industry === RESIDENTIAL)) {
+    const at = residence.before ? options.findIndex((o) => o.value === residence.before) : -1;
+    const item = { value: RESIDENTIAL, label: residence.label };
+    if (at < 0) options.push(item);
+    else options.splice(at, 0, item);
+  }
   return (
     <>
-      <Field label="Industry Type">
-        <select className="lm-select" value={values.industry} onChange={(e) => setValues((v) => ({ ...v, industry: e.target.value }))}>
-          <option value="">Select industry</option>
-          {industryOptions(values.industry).map((o) => (
+      {!servicesOnly && <Field label="Segment" required={required} error={errors.industry} wide={wide}>
+        <select
+          className={`lm-select${errors.industry ? " bad" : ""}`}
+          value={values.industry}
+          onChange={(e) => {
+            setValues((v) => ({ ...v, industry: e.target.value }));
+            onTouched?.("industry");
+          }}
+        >
+          <option value="">Select segment</option>
+          {options.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
           ))}
         </select>
-      </Field>
-      <Field label="Services Requested" wide>
+      </Field>}
+      {!hideServices && <Field label="Services Requested" required={required} error={errors.services} wide>
         {loadError ? (
           <Note tone="warn">{loadError}</Note>
         ) : !services ? (
-          <span className="lm-hint">Loading services...</span>
+          <span className="lm-hint"><BrandLoader variant="inline" label="Loading services" /></span>
         ) : (
           <div className="lm-svc-grid">
             {services.map((s) => (
@@ -182,15 +221,116 @@ function IndustryServiceFields({ values, setValues }) {
             ))}
           </div>
         )}
-      </Field>
+      </Field>}
     </>
   );
 }
 
+/** The contact's Designation: the Contact Designations master's titles, then "Other" with a box to type it. */
+function DesignationField({ value, other, designations, onChange, onOther, error }) {
+  const options = value && value !== "Other" && !designations.includes(value) ? [...designations, value] : designations;
+  return (
+    <Field label="Designation" error={error}>
+      <span style={{ display: "grid", gridTemplateColumns: value === "Other" ? "minmax(0,1fr) minmax(0,1.3fr)" : "1fr", gap: 8 }}>
+        <select className="lm-select" value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Select designation (optional)</option>
+          {options.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+          <option value="Other">Other</option>
+        </select>
+        {value === "Other" && (
+          <input className={`lm-input${error ? " bad" : ""}`} value={other} onChange={(e) => onOther(e.target.value)} placeholder="Type the designation" maxLength={60} />
+        )}
+      </span>
+    </Field>
+  );
+}
+
+/**
+ * Further contact people (up to MAX_EXTRA_CONTACTS), the same fields as the first one; email
+ * optional. Kept in the remarks (see leadFormHelpers) - the server stores one contact per lead.
+ */
+function ExtraContacts({ contacts, setContacts, errors, setErrors, designations }) {
+  const setField = (i, key, value) => {
+    const v = key === "phone" || key === "alternatePhone" ? digits(value) : value;
+    setContacts((list) => list.map((c, j) => (j === i ? { ...c, [key]: v } : c)));
+    setErrors((list) => list.map((e, j) => (j === i && e?.[key] ? { ...e, [key]: "" } : e)));
+  };
+  const remove = (i) => {
+    setContacts((list) => list.filter((_, j) => j !== i));
+    setErrors((list) => list.filter((_, j) => j !== i));
+  };
+  return (
+    <>
+      {contacts.map((c, i) => {
+        const er = errors[i] || {};
+        const cls = (k) => `lm-input${er[k] ? " bad" : ""}`;
+        return (
+          <div key={i} className="lm-xcontact wide">
+            <div className="lm-xcontact-head">
+              <span>Contact {i + 2}</span>
+              <button type="button" onClick={() => remove(i)}>
+                <FiTrash2 /> Remove
+              </button>
+            </div>
+            <div className="lm-form">
+              <Field label="Contact Person" required error={er.name}>
+                <input className={cls("name")} value={c.name} onChange={(e) => setField(i, "name", e.target.value)} placeholder="Name" maxLength={120} />
+              </Field>
+              <DesignationField
+                value={c.designation}
+                other={c.designationOther}
+                designations={designations}
+                onChange={(v) => setField(i, "designation", v)}
+                onOther={(v) => setField(i, "designationOther", v)}
+                error={er.designationOther}
+              />
+              <Field label="Phone Number" required error={er.phone}>
+                <input className={cls("phone")} value={c.phone} onChange={(e) => setField(i, "phone", e.target.value)} inputMode="numeric" placeholder="10-digit mobile number" />
+              </Field>
+              <Field label="Alternate Phone" error={er.alternatePhone}>
+                <input className={cls("alternatePhone")} value={c.alternatePhone} onChange={(e) => setField(i, "alternatePhone", e.target.value)} inputMode="numeric" placeholder="Optional" />
+              </Field>
+              <Field label="Email" error={er.email}>
+                <input className={cls("email")} value={c.email} onChange={(e) => setField(i, "email", e.target.value)} type="email" placeholder="Optional" maxLength={150} />
+              </Field>
+            </div>
+          </div>
+        );
+      })}
+      {contacts.length < MAX_EXTRA_CONTACTS && (
+        <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end" }}>
+          <button type="button" className="lm-xcontact-add" onClick={() => setContacts((list) => [...list, emptyContact()])}>
+            <FiPlus /> Add contact
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The designation master's titles, loaded once (the built-in ones until then). */
+function useDesignations() {
+  const [list, setList] = useState(BUILT_IN_DESIGNATIONS);
+  useEffect(() => {
+    let alive = true;
+    activeContactDesignations().then((names) => alive && setList(names));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return list;
+}
+
 // Folds away: closed on a new lead, open when editing one that already has competitor details.
-function CompetitorFields({ values, set }) {
+function CompetitorFields({ values, set, errors = {} }) {
   const filled = !!(values.competitorName || values.competitorAmount || values.competitorEnd || values.competitorNotes);
-  const [open, setOpen] = useState(filled);
+  const [openState, setOpen] = useState(filled);
+  // A missing contract end date keeps the block open, so the error shows.
+  const open = openState || !!errors.competitorEnd;
   const summary = [values.competitorName, values.competitorAmount && `₹${Number(values.competitorAmount).toLocaleString("en-IN")}`].filter(Boolean).join("  ·  ");
   return (
     <>
@@ -209,8 +349,8 @@ function CompetitorFields({ values, set }) {
       <Field label="Their Price / Contract Amount (₹)">
         <input className="lm-input" value={values.competitorAmount} onChange={set("competitorAmount")} inputMode="numeric" placeholder="What the customer pays them" />
       </Field>
-      <Field label="Contract Ends On">
-        <input className="lm-input" type="date" value={values.competitorEnd} onChange={set("competitorEnd")} />
+      <Field label="Contract Ends On" required={!!values.competitorName.trim()} error={errors.competitorEnd}>
+        <input className={`lm-input${errors.competitorEnd ? " bad" : ""}`} type="date" value={values.competitorEnd} onChange={set("competitorEnd")} />
       </Field>
       <Field label="Notes on the Competitor" wide>
         <textarea className="lm-textarea" value={values.competitorNotes} onChange={set("competitorNotes")} placeholder="What the customer likes or dislikes about them" maxLength={500} />
@@ -228,6 +368,8 @@ function CompetitorFields({ values, set }) {
 export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixedSource }) {
   const viewer = useViewer();
   const toast = useToast();
+  const navigate = useNavigate();
+  const provider = viewer.persona === "lead_provider";
   // The sales manager decides who a new lead goes to - themselves unless they pick someone.
   const canAssign = viewer.persona === "sales_manager" && !!viewer.me.id;
   const [people, setPeople] = useState([]);
@@ -245,11 +387,25 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   const [values, setValues] = useState({ ...BLANK_LEAD, source: fixedSource || "" });
   // The lead date: today, unless the MD / PA / sales manager / admin picks the day the lead really
   // came in (leads from before the app was in use). Not on the lead provider's form.
-  const askLeadDate = viewer.persona !== "lead_provider" && canSetLeadDate();
+  const askLeadDate = !provider && canSetLeadDate();
   const today = todayYmd();
   const [leadDate, setLeadDate] = useState(today);
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
+  const designations = useDesignations();
+  // Further contact people (kept in the remarks): staff only, as in the app.
+  const [contacts, setContacts] = useState([]);
+  const [contactErrors, setContactErrors] = useState([]);
+  // Hot / Warm / Cold: asked first on a new lead, of those who may set it (the server refuses others).
+  const askTemperature = !provider && TEMPERATURE_ROLES.includes(localStorage.getItem("role") || "");
+  const [temperature, setTemperature] = useState("");
+  // Cold: the basics are enough - segment, contact and (optional) competitor; no source, services or remarks.
+  const isCold = askTemperature && temperature === "COLD";
+  // Segment "Residential": the residential lead details carry on below, with their own save.
+  const residentialAllowed = useResidentialAccess();
+  const isResidential = !provider && residentialAllowed && values.industry === RESIDENTIAL;
+
+  const clear = (key) => setErrors((er) => (er[key] ? { ...er, [key]: "" } : er));
   const set = (key) => (e) => {
     const value =
       key === "phone" || key === "altPhone"
@@ -260,35 +416,59 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             ? e.target.value.replace(/\D/g, "").slice(0, 9)
             : e.target.value;
     setValues((v) => ({ ...v, [key]: value }));
-    setErrors((er) => ({ ...er, [key]: "" }));
+    clear(key);
+    if (key === "competitorName") clear("competitorEnd");
   };
   const pin = usePincodeFromAddress("", "", (p) => set("pincode")({ target: { value: p } }));
 
   const duplicates = useMemo(() => findDuplicates(values), [values]);
-  // Everyone picks from the lead source master, by team: a sales executive gets the Field Sales
-  // sources, a telecaller the Inside Sales ones, the managers all of them. Staff fall back to the
-  // fixed codes if the master could not be read.
+  // A lead provider picks from the lead source master (their own list). Staff pick Cold call /
+  // Referral / Telecall / Other, as in the app.
   const groups = sourceGroupsFor(viewer.persona);
-  const sources = groups.length > 0 || viewer.persona === "lead_provider" ? null : FORM_SOURCES;
 
   function validate() {
     const found = {};
+    if (askTemperature && !temperature) found.temperature = "Select Hot, Warm or Cold.";
+    if (!provider && !values.industry) found.industry = "Select the segment.";
     if (values.company.trim().length < 2) found.company = "Enter the company or customer name.";
     if (values.contact.trim().length < 2) found.contact = "Enter the contact person's name.";
+    if (values.designation === "Other" && !values.designationOther.trim()) found.designation = "Type the designation.";
     if (phoneProblem(values.phone)) found.phone = phoneProblem(values.phone);
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
-    if (values.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) found.email = "That email looks incomplete.";
+    const email = values.email.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
     if (!values.address.trim()) found.address = "Enter the address.";
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
-    if (!values.source) found.source = "Choose the source of this lead.";
+    if (!isCold) {
+      if (!values.source) found.source = "Choose the source of this lead.";
+      else if (!provider && values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
+      if (!provider && values.services.length === 0) found.services = "Select at least one service.";
+    }
+    if (!provider && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
+    // A number may appear once on the lead: each contact is checked against the main one and those above it.
+    const perContact = contacts.map((c, i) => extraContactProblems(c, [values.phone, values.altPhone, ...contacts.slice(0, i).flatMap((o) => [o.phone, o.alternatePhone])]));
     setErrors(found);
-    return Object.keys(found).length === 0;
+    setContactErrors(perContact);
+    const ok = Object.keys(found).length === 0 && perContact.every((e) => Object.keys(e).length === 0);
+    // Bring the first problem into view (the form is long).
+    if (!ok) setTimeout(() => document.querySelector(".lm-modal .bad, .lm-modal .lm-err, form .bad, form .lm-err")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
+    return ok;
   }
 
   // An admin looking at the provider portal is not a provider: a lead saved here would be an
   // ordinary staff lead under the admin, and would never reach any provider's list.
-  const providerPreview = viewer.persona === "lead_provider" && !viewer.me.providerId;
+  const providerPreview = provider && !viewer.me.providerId;
+
+  /** Hot / Warm / Cold is set by its own request once the lead exists on the server. */
+  async function saveTemperature(leadId) {
+    if (!askTemperature || !temperature) return;
+    try {
+      await setLeadTemperature(leadId, temperature);
+    } catch {
+      toast(`Lead saved, but ${TEMPERATURE_LABEL[temperature]} did not go through.`, true);
+    }
+  }
 
   async function save(e) {
     e.preventDefault();
@@ -296,12 +476,28 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (busy || !validate()) return;
     setBusy(true);
     try {
+      const input = provider
+        ? values
+        : {
+            ...values,
+            designation: designationText(values.designation, values.designationOther),
+            // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
+            source: isCold ? "other" : sourceToSave(values.source, leadSourceNames()),
+            referenceBy: !isCold && values.source === "referral" ? values.referenceBy.trim() : "",
+            services: isCold ? [] : values.services,
+            // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
+            requirement: composeRemarks(isCold ? "" : values.requirement, !isCold && values.source === "other" ? values.sourceOther : "", contacts),
+          };
       const lead = await submitLead(
-        { ...values, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
+        { ...input, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
         viewer.me
       );
-      toast(`Lead ${lead.number} submitted`);
+      await saveTemperature(lead.id);
+      toast(`Lead for ${lead.company || values.company} submitted`);
       setValues({ ...BLANK_LEAD, source: fixedSource || "" });
+      setContacts([]);
+      setContactErrors([]);
+      setTemperature("");
       pin.reset();
       setLeadDate(today);
       onSaved?.(lead);
@@ -314,6 +510,47 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   const cls = (key) => `lm-input${errors[key] ? " bad" : ""}`;
 
+  const temperatureBlock = askTemperature && (
+    <TemperatureChoice
+      value={temperature}
+      onChange={(t) => {
+        setTemperature(t);
+        clear("temperature");
+      }}
+      error={errors.temperature}
+    />
+  );
+  const segmentField = !provider && (
+    <IndustryServiceFields values={values} setValues={setValues} errors={errors} required residential={residentialAllowed} hideServices onTouched={clear} wide />
+  );
+
+  // Segment "Residential": Hot / Warm / Cold and the segment stay on top; the residential form carries on below.
+  if (isResidential) {
+    return (
+      <div style={{ display: "grid", gap: 16 }}>
+        <div className="lm-form-top">
+          <div>{temperatureBlock}</div>
+          <ExistingLeadPicker />
+        </div>
+        <h3 className="lm-form-title"><FiBriefcase /> Business</h3>
+        <div className="lm-form">{segmentField}</div>
+        <ResidentialLeadForm
+          beforeSave={() => {
+            if (!askTemperature || temperature) return true;
+            setErrors((er) => ({ ...er, temperature: "Select Hot, Warm or Cold." }));
+            return false;
+          }}
+          onSaved={async (created) => {
+            await saveTemperature(created.id);
+            onSaved?.(created);
+            navigate(`${RESIDENTIAL_HOME}/${created.id}`);
+          }}
+          onCancel={onCancel}
+        />
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={save} noValidate style={{ display: "grid", gap: 16 }}>
       {providerPreview && (
@@ -323,24 +560,28 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       )}
       {duplicates.length > 0 && (
         <Note tone="warn">
-          <b>Possible duplicate.</b> {duplicates[0].company} ({duplicates[0].phone}) is already a lead, {duplicates[0].number}. You can still submit if this is a different enquiry.
+          <b>Possible duplicate.</b> {duplicates[0].company} ({duplicates[0].phone}) is already a lead.{" "}
+          <button type="button" className="lm-link" onClick={() => navigate(`${LEADS_HOME}/${duplicates[0].id}`)} style={{ fontWeight: 700 }}>
+            Open that lead
+          </button>{" "}
+          to add the follow-up there, or submit if this is a different enquiry.
         </Note>
       )}
+      {provider ? (
+        temperatureBlock
+      ) : (
+        <div className="lm-form-top">
+          <div>{temperatureBlock}</div>
+          <ExistingLeadPicker />
+        </div>
+      )}
+
+      {!provider && <h3 className="lm-form-title"><FiBriefcase /> Business</h3>}
       <div className="lm-form">
-        <Field label="Company / Customer Name" required error={errors.company}>
+        {/* The segment comes first, on its own row; the rest of the business follows below it. */}
+        {segmentField}
+        <Field label="Company / Customer Name" required error={errors.company} wide={!provider}>
           <input className={cls("company")} value={values.company} onChange={set("company")} placeholder="e.g. ABC Pharma Pvt Ltd" maxLength={150} />
-        </Field>
-        <Field label="Contact Person" required error={errors.contact}>
-          <input className={cls("contact")} value={values.contact} onChange={set("contact")} placeholder="Who should we speak to?" maxLength={120} />
-        </Field>
-        <Field label="Phone Number" required error={errors.phone}>
-          <input className={cls("phone")} value={values.phone} onChange={set("phone")} inputMode="numeric" placeholder="10-digit mobile number" />
-        </Field>
-        <Field label="Alternate Phone" error={errors.altPhone}>
-          <input className={cls("altPhone")} value={values.altPhone} onChange={set("altPhone")} inputMode="numeric" placeholder="Optional" />
-        </Field>
-        <Field label="Email" error={errors.email}>
-          <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" />
         </Field>
         <Field label="Address" required error={errors.address}>
           {/* Google suggestions while typing; a picked place fills in its full address. Typed text is kept as it is too. */}
@@ -358,38 +599,76 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           />
         </Field>
         <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
-        <Field label="Source of Lead" required error={errors.source}>
-          <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
-            <option value="">Select source</option>
-            {sources
-              ? sources.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))
-              : groups.map((g) =>
-                  // One group needs no heading; several are shown as Field Sales / Inside Sales / Other.
-                  groups.length > 1 && g.label ? (
-                    <optgroup key={g.team || "none"} label={g.label}>
-                      {g.names.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : (
-                    g.names.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))
-                  ),
-                )}
-          </select>
+      </div>
+
+      {!provider && <h3 className="lm-form-title"><FiUser /> Contact</h3>}
+      <div className="lm-form">
+        <Field label="Contact Person" required error={errors.contact}>
+          <input className={cls("contact")} value={values.contact} onChange={set("contact")} placeholder="Who should we speak to?" maxLength={120} />
         </Field>
-        {viewer.persona !== "lead_provider" && <IndustryServiceFields values={values} setValues={setValues} />}
+        {!provider && (
+          <DesignationField
+            value={values.designation}
+            other={values.designationOther}
+            designations={designations}
+            onChange={(v) => set("designation")({ target: { value: v } })}
+            onOther={(v) => set("designationOther")({ target: { value: v } }) || clear("designation")}
+            error={errors.designation}
+          />
+        )}
+        <Field label="Phone Number" required error={errors.phone}>
+          <input className={cls("phone")} value={values.phone} onChange={set("phone")} inputMode="numeric" placeholder="10-digit mobile number" />
+        </Field>
+        <Field label="Alternate Phone" error={errors.altPhone}>
+          <input className={cls("altPhone")} value={values.altPhone} onChange={set("altPhone")} inputMode="numeric" placeholder="Optional" />
+        </Field>
+        <Field label="Email" error={errors.email}>
+          <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" />
+        </Field>
+        {!provider && <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />}
+      </div>
+
+      {!provider && (!isCold || canAssign || askLeadDate) && <h3 className="lm-form-title"><FiInfo /> Lead details</h3>}
+      <div className="lm-form">
+        {!isCold &&
+          (provider ? (
+            <Field label="Source of Lead" required error={errors.source}>
+              <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
+                <option value="">Select source</option>
+                {groups.flatMap((g) => g.names).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <>
+              <Field label="Source of Lead" required error={errors.source}>
+                <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")}>
+                  <option value="">Select source</option>
+                  {SOURCE_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {values.source === "referral" && (
+                <Field label="Referred By">
+                  <input className="lm-input" value={values.referenceBy} onChange={set("referenceBy")} placeholder="Who referred them? (optional)" maxLength={100} />
+                </Field>
+              )}
+              {values.source === "other" && (
+                <Field label="Source" required error={errors.sourceOther}>
+                  <input className={cls("sourceOther")} value={values.sourceOther} onChange={set("sourceOther")} placeholder="Where did this lead come from?" maxLength={100} />
+                </Field>
+              )}
+            </>
+          ))}
+        {!provider && !isCold && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required onTouched={clear} servicesOnly />}
         {canAssign && (
-          <Field label="Assign To" required hint="Only this person (and the managers) will see the lead.">
+          <Field label="Assign To" required>
             <select className="lm-select" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
               <option value={String(viewer.me.id)}>Myself</option>
               {people
@@ -403,14 +682,16 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           </Field>
         )}
         {askLeadDate && (
-          <Field label="Lead Date" required error={errors.leadDate} hint="Today by default - pick an earlier day for a lead that came in before.">
+          <Field label="Lead Date" required error={errors.leadDate}>
             <input className={cls("leadDate")} type="date" value={leadDate} max={today} onChange={(e) => setLeadDate(e.target.value)} />
           </Field>
         )}
-        <Field label="Requirement / Description" error={errors.requirement} wide>
-          <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional - e.g. Need pest control contract for factory and warehouse." />
-        </Field>
-        {viewer.persona !== "lead_provider" && <CompetitorFields values={values} set={set} />}
+        {!isCold && (
+          <Field label={provider ? "Requirement / Description" : "Remarks"} error={errors.requirement} wide>
+            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional - e.g. Need pest control contract for factory and warehouse." />
+          </Field>
+        )}
+        {!provider && <CompetitorFields values={values} set={set} errors={errors} />}
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
         {onCancel && (
@@ -442,7 +723,7 @@ export function AddLeadModal({ onClose }) {
 /* ------------------------------------------------------------ call & verify */
 
 const OUTCOMES = [
-  { value: "GENUINE", label: "Genuine Lead", sub: "Requirement confirmed - ready for a sales meeting", tone: "success" },
+  { value: "GENUINE", label: "Genuine Lead", sub: "Requirement confirmed - ready for a sales follow-up", tone: "success" },
   { value: "NEED_MORE_INFO", label: "Need More Information", sub: "Follow up again before deciding", tone: "violet" },
   { value: "CALL_BACK", label: "Call Back Later", sub: "The customer asked to be called at another time", tone: "warn" },
   { value: "NO_ANSWER", label: "No Response", sub: "Rang, but nobody picked up - try again later", tone: "warn" },
@@ -488,7 +769,7 @@ export function CallVerifyModal({ lead, onClose, onScheduleMeeting }) {
           </Button>
           {outcome === "GENUINE" && onScheduleMeeting ? (
             <Button busy={busy} icon={<FiCalendar />} onClick={() => save(close, true)}>
-              Save &amp; Schedule Meeting
+              Save &amp; Schedule Follow-up
             </Button>
           ) : (
             <Button busy={busy} icon={<FiCheck />} onClick={() => save(close, false)}>
@@ -516,13 +797,13 @@ export function CallVerifyModal({ lead, onClose, onScheduleMeeting }) {
         <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Spoke to Mr. Ravi. Interested in annual contract. Request for site visit next week." />
       </Field>
       {needsFollowUp && (
-        <Field label="Next Follow-up" required hint="This lead appears in Follow-ups on that day.">
+        <Field label="Next Call Back" required hint="This lead appears in Call Backs on that day.">
           <input className="lm-input" type="datetime-local" value={followUpAt} min={toLocalInput()} onChange={(e) => setFollowUpAt(e.target.value)} />
         </Field>
       )}
       {!!lead.providerId && (
         <Field label="Feedback for the Lead Provider" hint="Optional. Shown to the provider next to this lead's status.">
-          <input className="lm-input" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Meeting being scheduled" maxLength={120} />
+          <input className="lm-input" value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Follow-up being scheduled" maxLength={120} />
         </Field>
       )}
     </Modal>
@@ -534,14 +815,40 @@ export function CallVerifyModal({ lead, onClose, onScheduleMeeting }) {
 export function ScheduleMeetingModal({ lead, onClose }) {
   const viewer = useViewer();
   const toast = useToast();
-  const team = salesTeam();
-  const [salesId, setSalesId] = useState(lead.salesId || "");
+  // Nobody picks who goes: the lead's own sales person, else whoever schedules it.
+  const salesId = lead.salesId || viewer.me.id || "";
   const [when, setWhen] = useState(tomorrowInput);
   const [remindAt, setRemindAt] = useState("");
-  const [locationType, setLocationType] = useState("CUSTOMER");
+  // Always at the lead's location - filled in from the lead, and editable.
   const [address, setAddress] = useState(lead.address);
+  const [locating, setLocating] = useState(false);
+  const geocoding = useMapsLibrary("geocoding");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // "Use my location": where I am now, from the browser's location, turned into an address by Google.
+  function readCurrent() {
+    if (!navigator.geolocation) return toast("This browser cannot read your location. Type the address.", true);
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords }) => {
+        const fallback = `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+        try {
+          const res = geocoding ? await new geocoding.Geocoder().geocode({ location: { lat: coords.latitude, lng: coords.longitude } }) : null;
+          setAddress((res?.results?.[0]?.formatted_address || fallback).slice(0, 255));
+        } catch {
+          setAddress(fallback);
+        } finally {
+          setLocating(false);
+        }
+      },
+      () => {
+        setLocating(false);
+        toast("Could not read your location. Allow location for this site and try again, or type the address.", true);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  }
   // A lead has one open meeting at a time: if it has one, say so instead of offering a second.
   const [open, setOpen] = useState(undefined); // undefined = still checking, null = none
 
@@ -555,24 +862,21 @@ export function ScheduleMeetingModal({ lead, onClose }) {
     };
   }, [lead.id]);
 
-  function pickLocation(type) {
-    setLocationType(type);
-    setAddress(type === "CUSTOMER" ? lead.address : "BestServe Office, Jayanagar, Bengaluru");
-  }
-
   async function save(close) {
     if (busy) return;
+    if (locating) return toast("Reading your location - one moment.", true);
+    if (!address.trim()) return toast("Enter the lead location, or use your location.", true);
     setBusy(true);
     try {
       await scheduleMeeting(
         lead.id,
-        { salesId, scheduledAt: new Date(when).toISOString(), locationType, address, notes, remindAt, type: locationType === "CUSTOMER" ? "SITE_VISIT" : "MEETING" },
+        { salesId, scheduledAt: new Date(when).toISOString(), locationType: "CUSTOMER", address: address.trim(), notes, remindAt, type: "SITE_VISIT" },
         viewer.me,
       );
-      toast("Meeting scheduled and task created for the sales person");
+      toast("Follow-up scheduled");
       close();
     } catch (err) {
-      toast(err.message || "Could not schedule the meeting.", true);
+      toast(err.message || "Could not schedule the follow-up.", true);
       if (err.status === 409 && err.data?.meeting) {
         const m = err.data.meeting;
         setOpen({ scheduledAt: String(m.scheduled_at || "").replace(" ", "T"), type: m.meeting_type === "OFFICE" ? "MEETING" : "SITE_VISIT", salesName: m.sales_employee_name || "", started: !!m.check_in_at });
@@ -583,8 +887,8 @@ export function ScheduleMeetingModal({ lead, onClose }) {
 
   return (
     <Modal
-      title="Schedule Meeting"
-      sub="Assign a sales person and a time for the visit"
+      title="Schedule Follow-up"
+      sub="Pick a time for the visit"
       onClose={onClose}
       footer={(close) => (
         <>
@@ -592,7 +896,7 @@ export function ScheduleMeetingModal({ lead, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} disabled={!!open} icon={<FiCalendar />} onClick={() => save(close)}>
-            Schedule Meeting
+            Schedule Follow-up
           </Button>
         </>
       )}
@@ -600,46 +904,39 @@ export function ScheduleMeetingModal({ lead, onClose }) {
       <LeadBar lead={lead} />
       {!!open && (
         <Note tone="warn">
-          A {open.type === "MEETING" ? "meeting" : "site visit"} is already scheduled for this lead
+          A {open.type === "MEETING" ? "follow-up" : "site visit"} is already scheduled for this lead
           {open.salesName ? ` with ${open.salesName}` : ""}
           {open.scheduledAt ? ` on ${dateTime(open.scheduledAt)}` : ""}
           {open.started ? " and has started" : ""}. Reschedule, cancel or complete it before setting another.
         </Note>
       )}
       <div className="lm-form">
-        <Field label="Meeting Date & Time" required>
+        <Field label="Follow-up Date & Time" required>
           <input className="lm-input" type="datetime-local" value={when} min={toLocalInput()} onChange={(e) => setWhen(e.target.value)} />
         </Field>
-        <Field label="Assign to Sales Person" required hint={lead.salesId ? "Pre-filled with the sales person already on this lead." : undefined}>
-          <select className="lm-select" value={salesId} onChange={(e) => setSalesId(e.target.value)}>
-            <option value="">Select sales person</option>
-            {team.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.title ? `${u.name} (${u.title})` : u.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Meeting Location" required wide>
-          <div className="lm-seg" role="radiogroup">
-            <button type="button" className={locationType === "CUSTOMER" ? "on" : ""} onClick={() => pickLocation("CUSTOMER")}>
-              Customer Address
-            </button>
-            <button type="button" className={locationType === "OFFICE" ? "on" : ""} onClick={() => pickLocation("OFFICE")}>
-              Our Office
-            </button>
+        {/* Where the visit is: the lead's location, filled in and editable; Google suggests addresses while typing. */}
+        <Field label="Lead Location" required wide>
+          {/* Same as the app: locate (live location) and clear, as round icons inside the field. */}
+          <div className="lm-addr-field">
+            <PlacesSearchInput
+              value={address}
+              onInput={setAddress}
+              onSelect={(place) => setAddress(place.address.slice(0, 255))}
+              inputProps={{ className: "lm-input", placeholder: locating ? "Reading your location..." : "Start typing - pick the address from Google", maxLength: 255 }}
+            />
+            <span className="lm-addr-icons">
+              <button type="button" className="lm-addr-icon locate" disabled={locating} onClick={readCurrent} title="Use my current location" aria-label="Use my current location">
+                {locating ? <span className="lm-addr-spin" aria-hidden="true" /> : <FiCrosshair />}
+              </button>
+              {!!address && !locating && (
+                <button type="button" className="lm-addr-icon clear" onClick={() => setAddress("")} title="Clear" aria-label="Clear the location">
+                  <FiX />
+                </button>
+              )}
+            </span>
           </div>
         </Field>
-        <Field label="Address" required wide>
-          {/* Filled in from the lead (or our office) and editable; Google suggests addresses while typing. */}
-          <PlacesSearchInput
-            value={address}
-            onInput={setAddress}
-            onSelect={(place) => setAddress(place.address.slice(0, 255))}
-            inputProps={{ className: "lm-input", placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
-          />
-        </Field>
-        <Field label="Meeting Notes" wide>
+        <Field label="Follow-up Notes" wide>
           <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Discuss annual pest control contract and site visit." />
         </Field>
         <ReminderInput value={remindAt} onChange={setRemindAt} suggest={when} />
@@ -683,12 +980,22 @@ function ReminderInput({ value, onChange, suggest }) {
 export function VisitModal({ meeting, lead, onClose }) {
   const viewer = useViewer();
   const toast = useToast();
-  const [outcome, setOutcome] = useState(VISIT_OUTCOMES[0]);
+  const [outcome, setOutcome] = useState("");
+  const [outcomeMissing, setOutcomeMissing] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  // A site visit started in the app needs at least one site photo before it is ended (the server checks it too).
+  const needsPhotos = meeting.type === "SITE_VISIT" && !!meeting.checkInAt;
+  const [photos, setPhotos] = useState({ saved: 0, uploading: false });
+  const [photosMissing, setPhotosMissing] = useState(false);
 
   async function save(close) {
     if (busy) return;
+    if (needsPhotos && photos.uploading) return toast("Wait for the photos to finish uploading.", true);
+    const noPhoto = needsPhotos && photos.saved < 1;
+    setPhotosMissing(noPhoto);
+    if (!outcome) setOutcomeMissing(true);
+    if (!outcome || noPhoto) return;
     setBusy(true);
     try {
       await completeVisit(meeting.id, { outcome, notes }, viewer.me);
@@ -703,7 +1010,7 @@ export function VisitModal({ meeting, lead, onClose }) {
   return (
     <Modal
       title="Update After Visit"
-      sub="What happened at the meeting?"
+      sub="What happened at the follow-up?"
       onClose={onClose}
       footer={(close) => (
         <>
@@ -720,12 +1027,32 @@ export function VisitModal({ meeting, lead, onClose }) {
       <Note tone="info">
         Visit check-in with location is done from the mobile app. Here you record the outcome.
       </Note>
-      <Field label="Visit Outcome" required>
-        <Choice name="visit" value={outcome} onChange={setOutcome} options={VISIT_OUTCOMES.map((o) => ({ value: o, label: o, tone: o === "Not interested" ? "danger" : "info" }))} />
+      <Field label="Visit Outcome" required error={outcomeMissing ? "Choose how the visit went" : ""}>
+        <span className={outcomeMissing ? "lm-choice-missing" : undefined}>
+          <Choice
+            name="visit"
+            value={outcome}
+            onChange={(v) => {
+              setOutcome(v);
+              setOutcomeMissing(false);
+            }}
+            options={VISIT_OUTCOMES.map((o) => ({ value: o, label: o, tone: o === "Not interested" ? "danger" : "info" }))}
+          />
+        </span>
       </Field>
-      <Field label="Notes">
-        <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Site visited, requirement confirmed. Quotation will be sent tomorrow." />
+      <Field label="Remarks">
+        <textarea className="lm-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What was discussed, next steps..." />
       </Field>
+      {needsPhotos && (
+        <VisitPhotosField
+          meetingId={meeting.id}
+          missing={photosMissing}
+          onChange={(state) => {
+            setPhotos(state);
+            if (state.saved > 0) setPhotosMissing(false);
+          }}
+        />
+      )}
     </Modal>
   );
 }
@@ -744,8 +1071,6 @@ export function CloseLeadModal({ lead, won, onClose }) {
   const owner = won && viewer.persona === "sales_manager" ? leadSalesOwner(lead) : null;
   const askCredit = !!owner && String(owner.id) !== myId;
   const [creditTo, setCreditTo] = useState(() => (askCredit ? String(owner.id) : ""));
-  // One-time service or AMC - asked here, when the deal is won.
-  const [contractType, setContractType] = useState("");
   // The conversion date: today, unless the Managing Director / Personal Assistant picks the day the
   // customer really converted (customers converted before the app was in use).
   const askDate = won && canSetConversionDate();
@@ -754,10 +1079,6 @@ export function CloseLeadModal({ lead, won, onClose }) {
 
   async function save(close) {
     if (busy) return;
-    if (won && !contractType) {
-      toast("Choose One-time or AMC.", true);
-      return;
-    }
     if (askDate && (!convertedOn || convertedOn > today)) {
       toast("Choose a conversion date - it cannot be in the future.", true);
       return;
@@ -766,7 +1087,7 @@ export function CloseLeadModal({ lead, won, onClose }) {
     try {
       await closeLead(
         lead.id,
-        { won, reason, notes, contractType, creditTo: askCredit ? creditTo : undefined, convertedOn: askDate && convertedOn !== today ? convertedOn : undefined },
+        { won, reason, notes, creditTo: askCredit ? creditTo : undefined, convertedOn: askDate && convertedOn !== today ? convertedOn : undefined },
         viewer.me
       );
       toast(won ? `${lead.company} converted to a customer` : "Lead marked as lost");
@@ -794,19 +1115,6 @@ export function CloseLeadModal({ lead, won, onClose }) {
       )}
     >
       <LeadBar lead={lead} />
-      {won && (
-        <Field label="Is this a one-time service or an AMC?" required>
-          <Choice
-            name="contract"
-            value={contractType}
-            onChange={setContractType}
-            options={[
-              { value: "ONE_TIME", label: "One-time", sub: "A single service", tone: "teal" },
-              { value: "AMC", label: "AMC", sub: "Annual maintenance contract", tone: "info" },
-            ]}
-          />
-        </Field>
-      )}
       {askDate && (
         <Field label="Conversion date" required hint="Today by default - pick an earlier day if the customer converted before.">
           <input className="lm-input" type="date" value={convertedOn} max={today} onChange={(e) => setConvertedOn(e.target.value)} />
@@ -857,16 +1165,25 @@ export function CloseLeadModal({ lead, won, onClose }) {
 /** Corrects a lead's contact and requirement details. The stage, people and source are not edited here. */
 export function EditLeadModal({ lead, onClose }) {
   const toast = useToast();
+  const designations = useDesignations();
+  // Cold call / Referral / Telecall / Other - or the lead's own older source, kept as it is.
+  const ownSource = sourceChoice(lead.sourceRaw);
+  // The typed "Other" source and any extra contacts are kept in the remarks (see leadFormHelpers).
+  const [initial] = useState(() => splitRemarks(lead.requirement, ownSource === "other", null));
   const [values, setValues] = useState({
     company: lead.company,
     contact: lead.contact,
+    ...splitDesignation(lead.designation, null),
     phone: lead.phone,
     altPhone: lead.altPhone,
     email: lead.email,
     address: lead.address,
     // An older lead without one takes the pincode written in its address, if there is one.
     pincode: lead.pincode || pinIn(lead.address),
-    requirement: lead.requirement,
+    source: ownSource,
+    sourceOther: initial.sourceOther,
+    referenceBy: lead.referenceBy || "",
+    requirement: initial.remarks,
     competitorName: lead.competitorName || "",
     competitorAmount: lead.competitorAmount || "",
     competitorEnd: lead.competitorEnd || "",
@@ -874,8 +1191,11 @@ export function EditLeadModal({ lead, onClose }) {
     industry: lead.industry || "",
     services: lead.services || [],
   });
+  const [contacts, setContacts] = useState(initial.contacts);
+  const [contactErrors, setContactErrors] = useState([]);
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
+  const clear = (key) => setErrors((er) => (er[key] ? { ...er, [key]: "" } : er));
   const set = (key) => (e) => {
     const value =
       key === "phone" || key === "altPhone"
@@ -886,28 +1206,50 @@ export function EditLeadModal({ lead, onClose }) {
             ? e.target.value.replace(/\D/g, "").slice(0, 8)
             : e.target.value;
     setValues((v) => ({ ...v, [key]: value }));
-    setErrors((er) => ({ ...er, [key]: "" }));
+    clear(key);
+    if (key === "competitorName") clear("competitorEnd");
   };
   const pin = usePincodeFromAddress(lead.address, lead.pincode || pinIn(lead.address), (p) => set("pincode")({ target: { value: p } }));
+  // The lead's own older source stays on the list, so it can be kept.
+  const sourceOptions = ownSource && !SOURCE_OPTIONS.some((o) => o.value === ownSource) ? [...SOURCE_OPTIONS, { value: ownSource, label: lead.source || ownSource }] : SOURCE_OPTIONS;
 
   function validate() {
     const found = {};
+    if (!values.industry) found.industry = "Select the segment.";
     if (values.company.trim().length < 2) found.company = "Enter the company or customer name.";
     if (values.contact.trim().length < 2) found.contact = "Enter the contact person's name.";
+    if (values.designation === "Other" && !values.designationOther.trim()) found.designation = "Type the designation.";
     if (phoneProblem(values.phone)) found.phone = phoneProblem(values.phone);
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
-    if (values.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) found.email = "That email looks incomplete.";
+    const email = values.email.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
     if (!values.address.trim()) found.address = "Enter the address.";
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
+    if (!values.source) found.source = "Choose the source of this lead.";
+    else if (values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
+    if (values.services.length === 0) found.services = "Select at least one service.";
+    if (values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
+    // A number may appear once on the lead: each contact is checked against the main one and those above it.
+    const perContact = contacts.map((c, i) => extraContactProblems(c, [values.phone, values.altPhone, ...contacts.slice(0, i).flatMap((o) => [o.phone, o.alternatePhone])]));
     setErrors(found);
-    return Object.keys(found).length === 0;
+    setContactErrors(perContact);
+    const ok = Object.keys(found).length === 0 && perContact.every((e) => Object.keys(e).length === 0);
+    if (!ok) setTimeout(() => document.querySelector(".lm-modal .bad, .lm-modal .lm-err")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
+    return ok;
   }
 
   async function save(close) {
     if (busy || !validate()) return;
     setBusy(true);
     try {
-      await updateLead(lead.id, values);
+      await updateLead(lead.id, {
+        ...values,
+        designation: designationText(values.designation, values.designationOther),
+        // Unchanged: the lead's own source is sent back as it was saved.
+        source: values.source === ownSource ? lead.sourceRaw : sourceToSave(values.source, leadSourceNames()),
+        referenceBy: values.source === "referral" ? values.referenceBy.trim() : "",
+        requirement: composeRemarks(values.requirement, values.source === "other" ? values.sourceOther : "", contacts),
+      });
       toast("Lead details saved");
       close();
     } catch (err) {
@@ -921,7 +1263,7 @@ export function EditLeadModal({ lead, onClose }) {
   return (
     <Modal
       title="Edit Lead"
-      sub={`${lead.number} - correct the customer's details`}
+      sub="Correct the customer's details"
       onClose={onClose}
       wide
       footer={(close) => (
@@ -935,39 +1277,80 @@ export function EditLeadModal({ lead, onClose }) {
         </>
       )}
     >
-      <div className="lm-form">
-        <Field label="Company / Customer Name" required error={errors.company}>
-          <input className={cls("company")} value={values.company} onChange={set("company")} maxLength={150} />
-        </Field>
-        <Field label="Contact Person" required error={errors.contact}>
-          <input className={cls("contact")} value={values.contact} onChange={set("contact")} maxLength={150} />
-        </Field>
-        <Field label="Phone Number" required error={errors.phone}>
-          <input className={cls("phone")} value={values.phone} onChange={set("phone")} inputMode="numeric" />
-        </Field>
-        <Field label="Alternate Phone" error={errors.altPhone}>
-          <input className={cls("altPhone")} value={values.altPhone} onChange={set("altPhone")} inputMode="numeric" placeholder="Optional" />
-        </Field>
-        <Field label="Email" error={errors.email}>
-          <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="Optional" maxLength={150} />
-        </Field>
-        <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
-        <Field label="Address" required error={errors.address} wide>
-          <input
-            className={cls("address")}
-            value={values.address}
-            onChange={(e) => {
-              set("address")(e);
-              pin.fromAddress(e.target.value);
-            }}
-            maxLength={255}
+      <div style={{ display: "grid", gap: 16 }}>
+        <h3 className="lm-form-title"><FiBriefcase /> Business</h3>
+        <div className="lm-form">
+          <IndustryServiceFields values={values} setValues={setValues} errors={errors} required hideServices onTouched={clear} />
+          <Field label="Company / Customer Name" required error={errors.company}>
+            <input className={cls("company")} value={values.company} onChange={set("company")} maxLength={150} />
+          </Field>
+          <Field label="Address" required error={errors.address}>
+            <input
+              className={cls("address")}
+              value={values.address}
+              onChange={(e) => {
+                set("address")(e);
+                pin.fromAddress(e.target.value);
+              }}
+              maxLength={255}
+            />
+          </Field>
+          <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
+        </div>
+
+        <h3 className="lm-form-title"><FiUser /> Contact</h3>
+        <div className="lm-form">
+          <Field label="Contact Person" required error={errors.contact}>
+            <input className={cls("contact")} value={values.contact} onChange={set("contact")} maxLength={150} />
+          </Field>
+          <DesignationField
+            value={values.designation}
+            other={values.designationOther}
+            designations={designations}
+            onChange={(v) => set("designation")({ target: { value: v } })}
+            onOther={(v) => set("designationOther")({ target: { value: v } }) || clear("designation")}
+            error={errors.designation}
           />
-        </Field>
-        <IndustryServiceFields values={values} setValues={setValues} />
-        <Field label="Requirement / Description" wide>
-          <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional" />
-        </Field>
-        <CompetitorFields values={values} set={set} />
+          <Field label="Phone Number" required error={errors.phone}>
+            <input className={cls("phone")} value={values.phone} onChange={set("phone")} inputMode="numeric" />
+          </Field>
+          <Field label="Alternate Phone" error={errors.altPhone}>
+            <input className={cls("altPhone")} value={values.altPhone} onChange={set("altPhone")} inputMode="numeric" placeholder="Optional" />
+          </Field>
+          <Field label="Email" error={errors.email}>
+            <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" maxLength={150} />
+          </Field>
+          <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />
+        </div>
+
+        <h3 className="lm-form-title"><FiInfo /> Lead details</h3>
+        <div className="lm-form">
+          <Field label="Source of Lead" required error={errors.source}>
+            <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")}>
+              <option value="">Select source</option>
+              {sourceOptions.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {values.source === "referral" && (
+            <Field label="Referred By">
+              <input className="lm-input" value={values.referenceBy} onChange={set("referenceBy")} placeholder="Who referred them? (optional)" maxLength={100} />
+            </Field>
+          )}
+          {values.source === "other" && (
+            <Field label="Source" required error={errors.sourceOther}>
+              <input className={cls("sourceOther")} value={values.sourceOther} onChange={set("sourceOther")} placeholder="Where did this lead come from?" maxLength={100} />
+            </Field>
+          )}
+          <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
+          <Field label="Remarks" wide>
+            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional" />
+          </Field>
+          <CompetitorFields values={values} set={set} errors={errors} />
+        </div>
       </div>
     </Modal>
   );
@@ -989,17 +1372,17 @@ export function MeetingChangeModal({ meeting, lead, mode, onClose }) {
     try {
       if (cancelling) await cancelMeeting(meeting.id, { reason });
       else await rescheduleMeeting(meeting.id, { scheduledAt: new Date(when).toISOString(), reason });
-      toast(cancelling ? "Meeting cancelled" : "Meeting moved");
+      toast(cancelling ? "Follow-up cancelled" : "Follow-up moved");
       close();
     } catch (err) {
-      toast(err.message || "Could not update the meeting.", true);
+      toast(err.message || "Could not update the follow-up.", true);
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      title={cancelling ? "Cancel Meeting" : "Reschedule Meeting"}
+      title={cancelling ? "Cancel Follow-up" : "Reschedule Follow-up"}
       sub={cancelling ? "The sales person's task for it is cancelled too" : "The sales person's task moves to the new time"}
       onClose={onClose}
       footer={(close) => (
@@ -1008,7 +1391,7 @@ export function MeetingChangeModal({ meeting, lead, mode, onClose }) {
             Back
           </Button>
           <Button variant={cancelling ? "danger" : "primary"} busy={busy} icon={cancelling ? <FiXCircle /> : <FiCalendar />} onClick={() => save(close)}>
-            {cancelling ? "Cancel Meeting" : "Reschedule"}
+            {cancelling ? "Cancel Follow-up" : "Reschedule"}
           </Button>
         </>
       )}
@@ -1169,7 +1552,7 @@ export function AssignLeadModal({ lead, onClose }) {
           {currentName ? `Now with ${currentName}. ` : "Not assigned to anyone yet. "}Only the person you choose (and the managers) will see this lead.
         </p>
         {!people ? (
-          <p className="lm-hint">Loading the team...</p>
+          <BrandLoader variant="compact" label="Loading the team" />
         ) : (
           <>
             <div className="lm-assign-group">{option(myId, current === myId ? "Myself (now)" : "Myself", "Keep this lead with you")}</div>
@@ -1236,10 +1619,10 @@ export function FollowUpModal({ lead, task, onClose }) {
       await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo, remindAt });
       const forMe = String(assignedTo) === String(viewer.me.id);
       const who = forMe ? "For you" : `For ${team.find((u) => u.id === String(assignedTo))?.name || "the team"}`;
-      showReminderCard({ kind: "followup", title: "Follow-up added", text: lead.company, sub: `${who} · ${dateTime(when)}`, leadId: lead.id });
+      showReminderCard({ kind: "followup", title: "Call back added", text: lead.company, sub: `${who} · ${dateTime(when)}`, leadId: lead.id });
       close();
     } catch (err) {
-      toast(err.message || "Could not add the follow-up.", true);
+      toast(err.message || "Could not add the call back.", true);
       setBusy(false);
     }
   }
@@ -1247,14 +1630,14 @@ export function FollowUpModal({ lead, task, onClose }) {
   /** Moves the follow-up that is already there (the server keeps the old time and the note in its history). */
   async function move(close) {
     if (busy) return;
-    if (new Date(when) <= new Date()) return toast("Choose a follow-up time in the future.", true);
+    if (new Date(when) <= new Date()) return toast("Choose a call back time in the future.", true);
     setBusy(true);
     try {
       await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo, remindAt });
-      toast("Follow-up moved");
+      toast("Call back moved");
       close();
     } catch (err) {
-      toast(err.message || "Could not change the follow-up.", true);
+      toast(err.message || "Could not change the call back.", true);
       setBusy(false);
     }
   }
@@ -1268,14 +1651,14 @@ export function FollowUpModal({ lead, task, onClose }) {
   /** Changes the one follow-up picked (`task`); the server keeps its earlier time in the history. */
   async function change(close) {
     if (busy) return;
-    if (new Date(when) <= new Date()) return toast("Choose a follow-up time in the future.", true);
+    if (new Date(when) <= new Date()) return toast("Choose a call back time in the future.", true);
     setBusy(true);
     try {
       await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo: task.assigned_to, remindAt, taskId: task.id });
-      toast("Follow-up changed");
+      toast("Call back changed");
       close();
     } catch (err) {
-      toast(err.message || "Could not change the follow-up.", true);
+      toast(err.message || "Could not change the call back.", true);
       setBusy(false);
     }
   }
@@ -1283,7 +1666,7 @@ export function FollowUpModal({ lead, task, onClose }) {
   if (task) {
     return (
       <Modal
-        title="Change Follow-up"
+        title="Change Call Back"
         sub={`Now due ${dateTime(`${task.due_date}T${String(task.due_time || "09:00").slice(0, 5)}`)}`}
         onClose={onClose}
         footer={(close) => (
@@ -1315,8 +1698,8 @@ export function FollowUpModal({ lead, task, onClose }) {
   if (current) {
     return (
       <Modal
-        title="Add Follow-up"
-        sub="A follow-up is already set on this lead"
+        title="Add Call Back"
+        sub="A call back is already set on this lead"
         onClose={onClose}
         footer={(close) => (
           <>
@@ -1331,9 +1714,9 @@ export function FollowUpModal({ lead, task, onClose }) {
       >
         <LeadBar lead={lead} />
         <Note tone="warn">
-          A follow-up is already set for {dateTime(`${current.date}T${current.time || "09:00"}`)}
+          A call back is already set for {dateTime(`${current.date}T${current.time || "09:00"}`)}
           {current.forName ? ` for ${current.forName}` : ""}
-          {current.note ? ` - "${current.note}"` : ""}. A lead keeps one follow-up: set its next date and time here - the earlier ones stay in its history.
+          {current.note ? ` - "${current.note}"` : ""}. A lead keeps one call back: set its next date and time here - the earlier ones stay in its history.
         </Note>
         <div className="lm-form">
           <Field label="New Date & Time" required>
@@ -1351,7 +1734,7 @@ export function FollowUpModal({ lead, task, onClose }) {
 
   return (
     <Modal
-      title="Add Follow-up"
+      title="Add Call Back"
       sub="Plan the next call or check-in on this lead"
       onClose={onClose}
       footer={(close) => (
@@ -1360,14 +1743,14 @@ export function FollowUpModal({ lead, task, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} disabled={existing === undefined} icon={<FiCalendar />} onClick={() => save(close)}>
-            Add Follow-up
+            Add Call Back
           </Button>
         </>
       )}
     >
       <LeadBar lead={lead} />
       <div className="lm-form">
-        <Field label="Follow-up Date & Time" required>
+        <Field label="Call Back Date & Time" required>
           <input className="lm-input" type="datetime-local" value={when} min={toLocalInput()} onChange={(e) => setWhen(e.target.value)} />
         </Field>
         {canAssign ? (
@@ -1382,7 +1765,7 @@ export function FollowUpModal({ lead, task, onClose }) {
             </select>
           </Field>
         ) : (
-          <Field label="Assign to" hint="Follow-ups you add are yours.">
+          <Field label="Assign to" hint="Call backs you add are yours.">
             <input className="lm-input" value={viewer.me.name || "Me"} disabled />
           </Field>
         )}
@@ -1392,7 +1775,7 @@ export function FollowUpModal({ lead, task, onClose }) {
         <ReminderInput value={remindAt} onChange={setRemindAt} suggest={when} />
       </div>
       {clashNote}
-      <Note tone="info">It appears in Follow-ups and Reminders on that day.</Note>
+      <Note tone="info">It appears in Call Backs and Reminders on that day.</Note>
     </Modal>
   );
 }
@@ -1440,23 +1823,23 @@ export function FollowUpCallModal({ lead, onClose }) {
       if (choice === "DONE") {
         await request(`/api/work-tasks/${current.id}/complete`, { method: "POST", body: { completion_note: note.trim() || undefined } });
         await loadWorkspace();
-        toast("Follow-up done");
+        toast("Call back done");
       } else {
         const assignedTo = viewer.persona === "sales_manager" && current ? current.forId : viewer.me.id;
         await addFollowUp(lead.id, { at: new Date(when).toISOString(), note, assignedTo, remindAt });
-        toast("Next follow-up set");
+        toast("Next call back set");
       }
       close();
     } catch (err) {
-      toast(err.message || "Could not save the follow-up.", true);
+      toast(err.message || "Could not save the call back.", true);
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      title="Follow-up Call"
-      sub="Record how this follow-up call went"
+      title="Call Back"
+      sub="Record how this call back went"
       onClose={onClose}
       footer={(close) => (
         <>
@@ -1464,7 +1847,7 @@ export function FollowUpCallModal({ lead, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} disabled={current === undefined} icon={choice === "DONE" ? <FiCheck /> : <FiCalendar />} onClick={() => save(close)}>
-            {choice === "DONE" ? "Mark Done" : "Set Next Follow-up"}
+            {choice === "DONE" ? "Mark Done" : "Set Next Call Back"}
           </Button>
         </>
       )}
@@ -1472,7 +1855,7 @@ export function FollowUpCallModal({ lead, onClose }) {
       <LeadBar lead={lead} />
       {current && (
         <Note tone="info">
-          Follow-up due {dateTime(`${current.date}T${current.time || "09:00"}`)}
+          Call back due {dateTime(`${current.date}T${current.time || "09:00"}`)}
           {current.forName ? ` for ${current.forName}` : ""}
           {current.note ? ` - "${current.note}"` : ""}
         </Note>
@@ -1483,7 +1866,7 @@ export function FollowUpCallModal({ lead, onClose }) {
         </Field>
       ) : (
         current !== undefined && (
-          <Note tone="warn">{current ? `Only ${current.forName || "the person it is for"} can mark this follow-up done. You can set its next date and time.` : "This lead has no open follow-up. Set one below."}</Note>
+          <Note tone="warn">{current ? `Only ${current.forName || "the person it is for"} can mark this call back done. You can set its next date and time.` : "This lead has no open call back. Set one below."}</Note>
         )
       )}
       <Field label="Call Notes" hint="Internal only - the lead provider never sees these.">
@@ -1491,7 +1874,7 @@ export function FollowUpCallModal({ lead, onClose }) {
       </Field>
       {choice === "AGAIN" && (
         <>
-          <Field label="Next Follow-up" required hint="The lead stays in Follow-ups until then.">
+          <Field label="Next Call Back" required hint="The lead stays in Call Backs until then.">
             <input className="lm-input" type="datetime-local" value={when} min={toLocalInput()} onChange={(e) => setWhen(e.target.value)} />
           </Field>
           <ReminderInput value={remindAt} onChange={setRemindAt} suggest={when} />

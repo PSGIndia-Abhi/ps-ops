@@ -78,6 +78,7 @@ const listCustomers = C.handle("Failed to load billing customers", async (req, r
       ORDER BY c.name`,
     [q, q, q, q]
   );
+  const taken = await require("./groupContracts.controller").openContracts(pool);
   let out = rows.map((r) => ({
     company_id: r.company_id,
     name: r.name,
@@ -89,6 +90,8 @@ const listCustomers = C.handle("Failed to load billing customers", async (req, r
     has_service_plan: Boolean(r.has_service_plan),
     active_contracts: Number(r.active_contracts),
     sites: r.site_names || "",
+    // the contract it is on (its own, or a group contract that covers it), or null
+    contract: taken.get(r.company_id) || null,
   }));
   if (category) out = out.filter((r) => r.category === category);
   if (C.bool(req.query.missing_profile)) out = out.filter((r) => !r.profile_complete);

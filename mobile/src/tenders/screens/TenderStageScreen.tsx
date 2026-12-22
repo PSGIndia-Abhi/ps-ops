@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-n
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BrandLoader } from '../../components/BrandLoader';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
 import { UploadIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner } from '../../crm/ui/CrmScreen';
@@ -14,6 +14,7 @@ import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import { NEXT_STAGES, STAGE_META } from '../format';
 import type { TenderStackParamList } from '../navigation';
+import { TenderFlowSkeleton } from '../skeletons';
 import { pickOne, type PickSource } from '../picker';
 import type { PickedFile, TenderDetail, TenderStage } from '../types';
 import { StageIllus } from '../illustrations';
@@ -141,9 +142,10 @@ export function TenderStageScreen() {
   }
 
   if (!t) {
+    if (!error) return <TenderFlowSkeleton onBack={() => navigation.goBack()} topInset={insets.top} rows={3} />;
     return (
       <SafeAreaView style={styles.centered}>
-        {error ? <CrmErrorBanner message={error} /> : <BrandLoader size={44} message="Loading tender" />}
+        <CrmErrorBanner message={error} />
       </SafeAreaView>
     );
   }
@@ -230,6 +232,7 @@ export function TenderStageScreen() {
       </KeyboardAvoidingView>
 
       <SourcePopup visible={pickOpen} title="Letter of award" onPick={attach} onClose={() => setPickOpen(false)} />
+      <BrandLoaderOverlay visible={saving} message="Saving stage" />
       {toastView}
     </SafeAreaView>
   );

@@ -6,6 +6,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Pagination from "../components/Pagination";
 import { paginate } from "../utils/pagination";
 import "./AdminUserManagement.css";
+import BrandLoader from "../components/BrandLoader";
 
 const emptyForm = {
   name: "",
@@ -325,7 +326,7 @@ export default function AdminUserManagement() {
         </div>
 
         {loading ? (
-          <div className="user-mgmt-loading">Loading users...</div>
+          <BrandLoader label="Loading users" />
         ) : filteredUsers.length === 0 ? (
           <div className="user-mgmt-empty">No users match your search.</div>
         ) : (

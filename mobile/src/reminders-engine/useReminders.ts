@@ -30,7 +30,7 @@ async function askExactOnce() {
   await kvSet('reminders', 'exactAsked', true);
   Alert.alert(
     'Ring reminders on time',
-    'Allow "Alarms & reminders" for BestServe so meeting and task alarms ring at exactly the right time.',
+    'Allow "Alarms & reminders" for BestServe so follow-up and task alarms ring at exactly the right time.',
     [
       { text: 'Not now', style: 'cancel' },
       { text: 'Allow', onPress: openExactAlarmSettings },

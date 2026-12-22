@@ -34,6 +34,7 @@ const { startCollectionMonthEndCron } = require("./src/jobs/collectionMonthEnd.c
 const { startShiftAutoEndCron } = require("./src/jobs/shiftAutoEnd.cron");
 const { startPaymentReminderCron } = require("./src/jobs/paymentReminder.cron");
 const { startLeadReminderCron } = require("./src/jobs/leadReminder.cron");
+const { startLeadTemperatureCron } = require("./src/jobs/leadTemperature.cron");
 const { startTaskReminderCron } = require("./src/jobs/taskReminder.cron");
 const { startAuditQueueCron } = require("./src/jobs/auditQueue.cron");
 const { startUserActivityCleanupCron } = require("./src/jobs/userActivityCleanup.cron");
@@ -119,6 +120,7 @@ app.use("/api/attachments", attachmentsRouter);
 app.use("/api/auth", authroutes);
 app.use("/api/teams", teamRoutes);
 app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/company-dashboard", require("./src/routes/company-dashboard.routes"));
 app.use(express.json());
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/visits", visitRoutes);
@@ -129,6 +131,7 @@ app.use("/api/reports", require("./src/routes/sales-reports.routes"));
 app.use("/api/reports", require("./src/routes/accounts-reports.routes"));
 app.use("/api/reports", require("./src/routes/brigade-reports.routes")); // Reports > Brigade (admin)
 app.use("/api/reports", require("./src/routes/supervisor-reports.routes")); // Reports > Supervisor (admin, MD)
+app.use("/api/reports", require("./src/routes/report-pdf.routes")); // POST /api/reports/pdf (tables built in the page -> PDF)
 app.use("/api/brigade", brigadeRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/notifications", notificationsRoutes);
@@ -207,6 +210,7 @@ const PORT = process.env.PORT || 3000;
     startShiftAutoEndCron();
     startPaymentReminderCron();
     startLeadReminderCron();
+    startLeadTemperatureCron(); // Hot / Warm / Cold: "turns Warm tomorrow", "is now Cold" (9:30 AM)
     startTaskReminderCron();
     startSalesShiftAutoEndCron();
     startSalesFieldAlertsCron();

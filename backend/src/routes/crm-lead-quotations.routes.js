@@ -14,6 +14,7 @@ const minioClient = require("../lib/minio");
 const { normalizeQuotationContent, renderQuotationPdf, QuotationInputError } = require("../utils/crmQuotationDocument");
 const { MAX_SIGNATURE_BYTES, signatureImageType, streamToBuffer, findSignature, loadSignatureImage } = require("../utils/userSignature");
 const { buildQuotationEmail, verifyQuotationLink, PROFILE_URL } = require("../utils/quotationEmail");
+const { quotationAcceptUrl, verifyAcceptLink } = require("../utils/quotationAccept");
 const { Readable } = require("stream");
 const { sendQuotationEmail } = require("../utils/mailer");
 
@@ -62,6 +63,7 @@ const QUOTATION_COLUMNS = `
   id, lead_id, quotation_number, total_amount, status, pdf_object_key,
   DATE_FORMAT(sent_at, '%Y-%m-%d %H:%i:%s') AS sent_at,
   DATE_FORMAT(responded_at, '%Y-%m-%d %H:%i:%s') AS responded_at,
+  DATE_FORMAT(accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at, accepted_name, accepted_designation,
   created_by, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
 `;
 
@@ -337,7 +339,10 @@ router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_
     const total = content.totals.final; // after any special discount
     const quotationNumber = await inTransaction(async (conn) => {
       const number = await nextQuotationNumber(conn);
-      const pdf = await renderQuotationPdf(content, { number, date: new Date(), leadNumber: lead.lead_number, draft: false, preparedBy: { ...content.preparedBy, signature } });
+      const pdf = await renderQuotationPdf(content, {
+        number, date: new Date(), leadNumber: lead.lead_number, draft: false, preparedBy: { ...content.preparedBy, signature },
+        acceptUrl: quotationAcceptUrl(quotationId), // the Accept button in the PDF
+      });
       await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, pdf, pdf.length, { "Content-Type": "application/pdf" });
       await conn.query(
         `INSERT INTO crm_lead_quotations (id, lead_id, quotation_number, total_amount, status, pdf_object_key, sent_at, created_by)
@@ -372,6 +377,16 @@ router.post("/leads/:id/quotations/generate", auth, requirePermission("CRM_VIEW_
   }
 });
 
+// When each quotation was last emailed and by whom: read from the lead's history, where every send
+// is logged as QUOTATION_EMAILED with a note starting "<quotation number> emailed to ...".
+const EMAILED_HISTORY_MATCH = `h.lead_id = crm_lead_quotations.lead_id AND h.action = 'QUOTATION_EMAILED'
+                  AND h.note LIKE CONCAT(crm_lead_quotations.quotation_number, ' emailed to %')`;
+const LAST_EMAILED_COLUMNS = `
+              (SELECT DATE_FORMAT(MAX(h.changed_at), '%Y-%m-%d %H:%i:%s') FROM crm_lead_history h
+                WHERE ${EMAILED_HISTORY_MATCH}) AS last_emailed_at,
+              (SELECT u.name FROM crm_lead_history h LEFT JOIN users u ON u.id = h.changed_by
+                WHERE ${EMAILED_HISTORY_MATCH} ORDER BY h.changed_at DESC, h.id DESC LIMIT 1) AS last_emailed_by`;
+
 // GET /api/crm/leads/:id/quotations
 router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
@@ -383,7 +398,8 @@ router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), as
               (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) FROM crm_lead_quotation_documents d
                 WHERE d.quotation_id = crm_lead_quotations.id) AS client_name,
               (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) FROM crm_lead_quotation_documents d
-                WHERE d.quotation_id = crm_lead_quotations.id) AS contract_type
+                WHERE d.quotation_id = crm_lead_quotations.id) AS contract_type,
+              ${LAST_EMAILED_COLUMNS}
        FROM crm_lead_quotations WHERE lead_id = ? ORDER BY created_at DESC`,
       [lead.id]
     );
@@ -396,6 +412,9 @@ router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), as
         has_content: name !== null,
         client_name: name || leadClientName(lead),
         file_name: proposalFileName(name || leadClientName(lead), r.created_at),
+        // The customer's online Accept link (the button in the PDF / email / Word file); none once
+        // it is accepted or cancelled.
+        accept_url: r.accepted_at || r.status === "CANCELLED" ? null : quotationAcceptUrl(r.id),
       }))
     );
   } catch (err) {
@@ -511,16 +530,17 @@ router.get("/leads/:id/quotations/:quotationId/pdf", auth, requirePermission("CR
 // straight from the company mailbox (SMTP_USER, info@bestserve.in): the designed email
 // (utils/quotationEmail.js) with the quotation PDF attached (the company profile is a link in it), signed with
 // the sender's name, designation and phone, and the sender's login email in CC. Anyone who can
-// see the lead and its PDF can send it; a cancelled quotation cannot be sent.
-// Returns { to, cc }.
+// see the lead and its PDF can send it; a cancelled quotation cannot be sent. Each send is logged in
+// the lead's history (QUOTATION_EMAILED), which is where everyone's "Emailed on ..." comes from.
+// Returns { to, cc, emailed_at, emailed_by }.
 // ---------------------------------------------------------------------------
 const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 router.post("/leads/:id/quotations/:quotationId/send-email", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
     const lead = await loadVisibleLead(req, req.params.id);
     const [[row]] = await pool.query(
-      `SELECT q.status, q.pdf_object_key, DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
-              JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) AS client_name
+      `SELECT q.status, q.quotation_number, q.pdf_object_key, DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+              q.accepted_at, JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.customer.name')) AS client_name
        FROM crm_lead_quotations q
        LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
        WHERE q.id = ? AND q.lead_id = ?`,
@@ -542,8 +562,17 @@ router.post("/leads/:id/quotations/:quotationId/send-email", auth, requirePermis
 
     const clientName = row.client_name || leadClientName(lead);
     const fileName = proposalFileName(clientName, row.created_at);
-    const pdf = await streamToBuffer(await minioClient.getObject(process.env.MINIO_BUCKET, row.pdf_object_key));
-    const { subject, html, text } = buildQuotationEmail({ quotationId: req.params.quotationId, clientName, fileName, sender: await preparedBy(req.user.id) });
+    const pdf = await minioClient
+      .getObject(process.env.MINIO_BUCKET, row.pdf_object_key)
+      .then(streamToBuffer)
+      .catch((err) => {
+        if (err?.code === "NoSuchKey") throw new HttpError(404, "This quotation's PDF file could not be found, so it cannot be emailed. Create the quotation again.");
+        throw err;
+      });
+    const sender = await preparedBy(req.user.id);
+    // The Accept button - not once the customer has accepted it.
+    const acceptUrl = row.accepted_at ? null : quotationAcceptUrl(req.params.quotationId);
+    const { subject, html, text } = buildQuotationEmail({ quotationId: req.params.quotationId, clientName, fileName, sender, acceptUrl });
 
     const attachments = [{ filename: fileName, content: pdf, contentType: "application/pdf" }];
     try {
@@ -552,7 +581,18 @@ router.post("/leads/:id/quotations/:quotationId/send-email", auth, requirePermis
       console.error("Quotation email failed:", err.message);
       throw new HttpError(502, "The email could not be sent. Try again in a minute.");
     }
-    res.json({ to, cc });
+
+    // The email is gone; a history problem must not make it look as if it failed.
+    const [[{ now }]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS now");
+    try {
+      await logLeadHistory(pool, lead.id, "QUOTATION_EMAILED", {
+        note: `${row.quotation_number} emailed to ${to.join(", ")}${cc.length ? ` (CC ${cc.join(", ")})` : ""}`.slice(0, 500),
+        changedBy: req.user.id,
+      });
+    } catch (err) {
+      console.error("Quotation email history failed:", err.message);
+    }
+    res.json({ to, cc, emailed_at: now, emailed_by: sender?.name || "" });
   } catch (err) {
     sendError(res, err, "Failed to send the quotation email");
   }
@@ -599,8 +639,129 @@ router.get("/public/quotations/:quotationId/pdf", async (req, res) => {
     });
     stream.pipe(res);
   } catch (err) {
+    if (err?.code === "NoSuchKey") return publicLinkError(res, 404, "This quotation is no longer available.");
     console.error("Public quotation download failed:", err);
     publicLinkError(res, 500, "The quotation could not be downloaded. Please try again.");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Accepting a quotation online - PUBLIC (the customer has no login). The Accept button in the PDF
+// and the email opens the web page /quotation/accept/<id>?s=<signature>, which calls these. The
+// signature (utils/quotationAccept.js) proves the link is genuine.
+//
+// GET  /api/crm/public/quotations/:quotationId/accept?s=   -> the quotation's summary and its state
+// POST /api/crm/public/quotations/:quotationId/accept?s=   { name, designation? } -> accepts it
+//
+// state: OPEN (can be accepted) | ACCEPTED | WITHDRAWN (cancelled or replaced) | EXPIRED (past
+// "Valid Until"). Accepting records the name, time and IP on the quotation (status stays as it
+// is), logs QUOTATION_ACCEPTED in the lead's history and notifies the sales team. Accepting twice
+// changes nothing.
+// ---------------------------------------------------------------------------
+async function loadAcceptable(quotationId) {
+  const [[row]] = await pool.query(
+    `SELECT q.id, q.lead_id, q.quotation_number, q.total_amount, q.status, q.created_by,
+            DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+            DATE_FORMAT(q.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at, q.accepted_name, q.accepted_designation,
+            l.company_name, l.customer_name, d.content
+       FROM crm_lead_quotations q
+       JOIN crm_leads l ON l.id = q.lead_id
+       LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+      WHERE q.id = ?`,
+    [quotationId]
+  );
+  if (!row) return null;
+  let content = null;
+  try {
+    content = typeof row.content === "string" ? JSON.parse(row.content) : row.content || null;
+  } catch {
+    content = null;
+  }
+  // "Valid Until" as printed on the PDF: the day it was made + the days it is valid for.
+  const validDays = Number(content?.validDays) || 30;
+  const made = new Date(`${row.created_at.slice(0, 10)}T00:00:00+05:30`);
+  const validUntil = new Date(made.getTime() + validDays * 86400000);
+  const validUntilYmd = new Date(validUntil.getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const todayIst = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+  const state = row.accepted_at ? "ACCEPTED" : row.status === "CANCELLED" ? "WITHDRAWN" : todayIst > validUntilYmd ? "EXPIRED" : "OPEN";
+  return { row, content, state, validUntilYmd };
+}
+
+function acceptSummary({ row, content, state, validUntilYmd }) {
+  const totals = content?.totals || {};
+  return {
+    state,
+    quotation_number: row.quotation_number,
+    client_name: content?.customer?.name || leadClientName(row),
+    quotation_date: content?.quotationDate || row.created_at.slice(0, 10),
+    valid_until: validUntilYmd,
+    contract_type: content?.contractType === "AMC" || content?.contractType === "ONE_TIME" ? content.contractType : null,
+    services: (content?.services || []).map((s) => ({ name: s.name, plan: s.plan || "", billing: s.billing || null, price: s.price ?? null })),
+    package: content?.pricing?.mode === "PACKAGE",
+    total: Number(totals.final ?? row.total_amount) || 0,
+    billing: totals.primaryBilling || null,
+    discount: Number(totals.discount) || 0,
+    accepted_at: row.accepted_at,
+    accepted_name: row.accepted_name,
+    accepted_designation: row.accepted_designation,
+    contact: { name: content?.preparedBy?.name || "", phone: content?.preparedBy?.phone || "" },
+  };
+}
+
+router.get("/public/quotations/:quotationId/accept", async (req, res) => {
+  try {
+    if (!verifyAcceptLink(req.params.quotationId, req.query.s)) {
+      return res.status(403).json({ error: "This link is not valid. Please use the Accept button in the quotation we sent you." });
+    }
+    const q = await loadAcceptable(req.params.quotationId);
+    if (!q) return res.status(404).json({ error: "This quotation is no longer available." });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(acceptSummary(q));
+  } catch (err) {
+    console.error("Public quotation accept (load) failed:", err);
+    res.status(500).json({ error: "The quotation could not be opened. Please try again." });
+  }
+});
+
+router.post("/public/quotations/:quotationId/accept", async (req, res) => {
+  try {
+    if (!verifyAcceptLink(req.params.quotationId, req.query.s)) {
+      return res.status(403).json({ error: "This link is not valid. Please use the Accept button in the quotation we sent you." });
+    }
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
+    const designation = typeof req.body?.designation === "string" ? req.body.designation.trim().replace(/\s+/g, " ") : "";
+    if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
+    if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
+    if (designation.length > 120) return res.status(400).json({ error: "The designation is too long." });
+
+    const q = await loadAcceptable(req.params.quotationId);
+    if (!q) return res.status(404).json({ error: "This quotation is no longer available." });
+    if (q.state === "WITHDRAWN") return res.status(410).json({ error: "This quotation has been withdrawn. Please contact us for the latest one." });
+    if (q.state === "EXPIRED") return res.status(410).json({ error: "This quotation has expired. Please contact us for an updated quotation." });
+    if (q.state === "ACCEPTED") return res.json(acceptSummary(q)); // already accepted - nothing changes
+
+    const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim().slice(0, 45) || null;
+    const accepted = await inTransaction(async (conn) => {
+      const [upd] = await conn.query(
+        `UPDATE crm_lead_quotations
+            SET accepted_at = NOW(), accepted_name = ?, accepted_designation = ?, accepted_ip = ?, responded_at = NOW()
+          WHERE id = ? AND accepted_at IS NULL AND status <> 'CANCELLED'`,
+        [name, designation || null, ip, q.row.id]
+      );
+      if (!upd.affectedRows) return false;
+      await logLeadHistory(conn, q.row.lead_id, "QUOTATION_ACCEPTED", {
+        note: `${q.row.quotation_number} accepted online by ${name}${designation ? ` (${designation})` : ""}`.slice(0, 500),
+        changedBy: null,
+      });
+      return true;
+    });
+    if (accepted) {
+      notifyLead(q.row.lead_id, "QUOTATION_ACCEPTED", { extra: { reason: q.row.quotation_number, name, salesId: q.row.created_by } });
+    }
+    res.json(acceptSummary(await loadAcceptable(req.params.quotationId)));
+  } catch (err) {
+    console.error("Public quotation accept failed:", err);
+    res.status(500).json({ error: "The quotation could not be accepted. Please try again." });
   }
 });
 
@@ -728,11 +889,23 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
     const [[already]] = await pool.query("SELECT id FROM crm_lead_conversions WHERE lead_id = ?", [lead.id]);
     if (already) throw new HttpError(409, "This lead has already been converted");
     const notes = optionalText(req.body?.notes, 500);
-    // One-time service or AMC, chosen at conversion. Optional, so app builds that do not ask it still convert.
+    // One-time service or AMC. It is asked when a quotation is saved; older app builds still send it
+    // at conversion. Not sent = the latest standing quotation's choice, so reports that read the
+    // conversion still see it.
     let contractType = null;
     if (req.body?.contract_type !== undefined && req.body?.contract_type !== null && req.body?.contract_type !== "") {
       if (!["ONE_TIME", "AMC"].includes(req.body.contract_type)) throw new HttpError(400, "contract_type must be ONE_TIME or AMC");
       contractType = req.body.contract_type;
+    } else {
+      const [[quoted]] = await pool.query(
+        `SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) AS kind
+           FROM crm_lead_quotations q JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+          WHERE q.lead_id = ? AND q.status <> 'CANCELLED'
+            AND JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) IN ('ONE_TIME', 'AMC')
+          ORDER BY q.created_at DESC LIMIT 1`,
+        [lead.id]
+      );
+      if (quoted) contractType = quoted.kind;
     }
     // The closure amount: the deal's final amount, agreed at conversion - it replaces the lead's
     // approximate quote and is what the conversion counts for in targets / reports. Not given (the

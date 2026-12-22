@@ -135,10 +135,11 @@ router.get("/reports/sales-performance", auth, requirePermission("CRM_VIEW_LEAD"
       [employeeId, from, to]
     );
 
-    // Visits completed: from completed meeting records, not merely scheduled ones.
+    // Visits completed: from completed meeting records, not merely scheduled ones - in the period the
+    // visit finished (check-out), not when the record was last edited.
     const [[{ visitsCompleted }]] = await pool.query(
       `SELECT COUNT(*) AS visitsCompleted FROM crm_lead_meetings
-        WHERE sales_employee_id = ? AND status = 'COMPLETED' AND DATE(updated_at) BETWEEN ? AND ?`,
+        WHERE sales_employee_id = ? AND status = 'COMPLETED' AND DATE(COALESCE(check_out_at, updated_at)) BETWEEN ? AND ?`,
       [employeeId, from, to]
     );
 
@@ -205,7 +206,7 @@ router.get("/reports/sales-performance", auth, requirePermission("CRM_VIEW_LEAD"
 // The records behind one number of the report above, by the same rules, so a list always matches
 // its number. Same period and permission rules as the report. Newest first, at most 500.
 // ---------------------------------------------------------------------------
-const MEETING_TYPES = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office meeting", OFFICE: "Office meeting", CALL: "Call" };
+const MEETING_TYPES = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office follow-up", OFFICE: "Office follow-up", CALL: "Call" };
 const pretty = (code) => String(code || "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const PERFORMANCE_ITEMS = {
   leadsGenerated: `SELECT l.id AS lead_id, l.created_at AS at, NULL AS a, NULL AS b, l.amount AS amount
@@ -216,7 +217,7 @@ const PERFORMANCE_ITEMS = {
   meetingsScheduled: `SELECT m.lead_id, m.scheduled_at AS at, m.meeting_type AS a, m.status AS b, NULL AS amount
       FROM crm_lead_meetings m WHERE m.sales_employee_id = ? AND DATE(m.created_at) BETWEEN ? AND ?`,
   visitsCompleted: `SELECT m.lead_id, COALESCE(m.check_out_at, m.updated_at) AS at, m.meeting_type AS a, m.outcome_notes AS b, NULL AS amount
-      FROM crm_lead_meetings m WHERE m.sales_employee_id = ? AND m.status = 'COMPLETED' AND DATE(m.updated_at) BETWEEN ? AND ?`,
+      FROM crm_lead_meetings m WHERE m.sales_employee_id = ? AND m.status = 'COMPLETED' AND DATE(COALESCE(m.check_out_at, m.updated_at)) BETWEEN ? AND ?`,
   quotationsSent: `SELECT q.lead_id, q.sent_at AS at, q.quotation_number AS a, NULL AS b, q.total_amount AS amount
       FROM crm_lead_quotations q WHERE q.created_by = ? AND q.status <> 'CANCELLED' AND DATE(q.sent_at) BETWEEN ? AND ?`,
   followUpsDue: `SELECT t.source_id AS lead_id, TIMESTAMP(t.due_date, COALESCE(t.due_time, '00:00:00')) AS at, t.status AS a, NULL AS b, NULL AS amount

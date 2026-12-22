@@ -35,6 +35,8 @@ interface ApiLead {
   latitude?: number | null;
   longitude?: number | null;
   created_by_name?: string;
+  created_by_user_id?: string | null;
+  paid_at?: string | null;
   competitor_name?: string;
   competitor_amount?: number | null;
   competitor_contract_end?: string | null;
@@ -49,6 +51,7 @@ interface ApiLead {
   amount: number;
   coupon_code: string;
   location: string;
+  pincode?: string | null;
   lead_source: LeadSource | null;
   reference_by: string;
   notes: string;
@@ -83,6 +86,8 @@ function toLead(row: ApiLead): Lead {
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     createdByName: row.created_by_name ?? '',
+    createdById: row.created_by_user_id ?? null,
+    paidAt: row.paid_at ?? null,
     phone: row.phone,
     alternatePhone: row.alternate_phone ?? '',
     email: row.email ?? '',
@@ -92,6 +97,7 @@ function toLead(row: ApiLead): Lead {
     amount: row.amount,
     coupon: row.coupon_code,
     location: row.location,
+    pincode: row.pincode ?? '',
     source: row.lead_source,
     referenceBy: row.reference_by ?? '',
     notes: row.notes,
@@ -144,6 +150,8 @@ function toApiBody(input: NewLeadInput) {
     // Competitor details: commercial leads only (a residential save leaves them out).
     ...(input.leadType === 'commercial'
       ? {
+          // Sent only when the form has it, so a save without it never clears the saved pincode.
+          ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
           competitor_name: input.competitorName ?? '',
           competitor_amount: input.competitorAmount ?? null,
           competitor_contract_end: input.competitorContractEnd ?? null,

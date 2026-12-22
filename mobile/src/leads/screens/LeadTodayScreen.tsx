@@ -4,7 +4,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BriefcaseIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon, PinIcon, SunIcon, UsersIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { StatusBadge, type Tone } from '../../crm/ui/StatusBadge';
 import { completeTask } from '../../tasks/api';
 import { fmtTime } from '../../tasks/format';
@@ -13,6 +13,7 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import type { LeadTask, Meeting, PipelineLead } from '../types';
 import { errorMessage, MEETING_STATUS_META, useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { RowListSkeleton } from '../skeletons';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -203,7 +204,7 @@ export function LeadTasksScreen() {
             </View>
             <View>
               <Text style={styles.statValue}>{data ? meetings.length : '-'}</Text>
-              <Text style={styles.statLabel}>{meetings.length === 1 ? 'Meeting' : 'Meetings'}</Text>
+              <Text style={styles.statLabel}>{meetings.length === 1 ? 'Follow-up' : 'Follow-ups'}</Text>
             </View>
           </View>
           <View style={styles.stat}>
@@ -212,12 +213,12 @@ export function LeadTasksScreen() {
             </View>
             <View>
               <Text style={styles.statValue}>{data ? followUps.length : '-'}</Text>
-              <Text style={styles.statLabel}>{followUps.length === 1 ? 'Follow-up' : 'Follow-ups'}</Text>
+              <Text style={styles.statLabel}>{followUps.length === 1 ? 'Call back' : 'Call backs'}</Text>
             </View>
           </View>
         </View>
 
-        {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={86} radius={radii.lg} style={{ marginBottom: spacing.sm }} />)}
+        {loading && !data && <RowListSkeleton count={4} />}
 
         {nothing && (
           <View style={styles.clear}>
@@ -225,7 +226,7 @@ export function LeadTasksScreen() {
               <SunIcon size={34} color={theme.warning} />
             </View>
             <Text style={styles.clearTitle}>You are all clear today</Text>
-            <Text style={styles.clearText}>Meetings and follow-ups due today will show up here.</Text>
+            <Text style={styles.clearText}>Follow-ups and call backs due today will show up here.</Text>
           </View>
         )}
 
@@ -236,7 +237,7 @@ export function LeadTasksScreen() {
               {meetings.length > 0 && <Text style={styles.sectionCount}>{meetings.length}</Text>}
             </View>
             {meetings.length === 0 ? (
-              <Text style={styles.sectionEmpty}>No meetings today</Text>
+              <Text style={styles.sectionEmpty}>No follow-ups today</Text>
             ) : (
               <View style={styles.group}>
                 {meetings.map((m) => {
@@ -254,13 +255,13 @@ export function LeadTasksScreen() {
                       <View style={styles.itemBody}>
                         <View style={styles.itemTop}>
                           <Text style={styles.itemTitle} numberOfLines={1}>
-                            {data.names.get(m.leadId) || 'Meeting'}
+                            {data.names.get(m.leadId) || 'Follow-up'}
                           </Text>
                           <StatusBadge label={meta.label} tone={meta.tone} />
                         </View>
                         <View style={styles.meta}>
                           {office ? <UsersIcon size={13} color={theme.textMuted} /> : <BriefcaseIcon size={13} color={theme.textMuted} />}
-                          <Text style={styles.metaText}>{office ? 'Office meeting' : 'Site visit'}</Text>
+                          <Text style={styles.metaText}>{office ? 'Office follow-up' : 'Site visit'}</Text>
                         </View>
                         {!!m.address && (
                           <View style={styles.meta}>
@@ -285,7 +286,7 @@ export function LeadTasksScreen() {
               {followUps.length > 0 && <Text style={styles.sectionCount}>{followUps.length}</Text>}
             </View>
             {followUps.length === 0 ? (
-              <Text style={styles.sectionEmpty}>No follow-ups due today</Text>
+              <Text style={styles.sectionEmpty}>No call backs due today</Text>
             ) : (
               <View style={styles.group}>
                 {followUps.map((task) => (
@@ -306,7 +307,6 @@ export function LeadTasksScreen() {
                           {task.description}
                         </Text>
                       )}
-                      {!!task.leadNumber && <Text style={styles.metaText}>{task.leadNumber}</Text>}
                     </View>
                     <Pressable
                       onPress={() => markDone(task)}

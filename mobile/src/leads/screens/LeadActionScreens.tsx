@@ -1,42 +1,46 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
 import { GlossyBadge } from '../../components/GlossyBadge';
 import {
+  AlertCircleIcon,
+  BellIcon,
   CalendarIcon,
   CheckCircleIcon,
   ClockIcon,
+  CloseIcon,
+  PinIcon,
+  PhoneIcon,
   DocumentIcon,
-  PersonIcon,
   UsersIcon,
 } from '../../components/icons';
 import { IconTile } from '../../crm/ui/IconTile';
-import { RupeeIcon } from '../../crm/ui/crmIcons';
+import { LocateIcon, RupeeIcon } from '../../crm/ui/crmIcons';
+import { getQuickLocation } from '../../utils/location';
+import { reverseGeocode } from '../../utils/reverseGeocode';
 import { formatINR } from '../../crm/format';
 import { useLeads } from '../../crm/LeadsContext';
 import { useAuth } from '../../auth/AuthContext';
-import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import type { Option } from '../../crm/types';
-import { CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
+import { CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
-import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { SelectField } from '../../crm/ui/SelectField';
 import { toneColors } from '../../crm/ui/StatusBadge';
 import { addDays, fmtDateShort, fmtTime, initials, todayStr } from '../../tasks/format';
 import { DateSheet, PeopleSheet, TimeSheet } from '../../tasks/ui/sheets';
 import { radii, spacing, typography } from '../../theme';
 import { openFollowUpsFor } from '../../reminders-engine/personal';
-import { getCurrentLocation } from '../../utils/location';
-import { reverseGeocode } from '../../utils/reverseGeocode';
 import { refreshReminders } from '../../reminders-engine/useReminders';
 import type { WorkTask } from '../../tasks/types';
 import { ClashNotice, confirmClash, loadAllReminderItems, useClashes } from './RemindersScreens';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import type { CallOutcome, LocalFile, MeetingType, NamedOption, Person, PipelineLead, Qualification } from '../types';
-import { Card, errorMessage, FieldLabel, FieldRow, InfoLine, LeadHeader, personTone, PickField, RadioRow, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { Card, errorMessage, FieldRow, InfoLine, personTone, PickField, RadioRow, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { BlockSkeleton } from '../skeletons';
+import { LeadBanner } from '../LeadBanner';
 
 /**
  * The small forms that act on one lead: log a call, schedule a meeting or a
@@ -88,10 +92,40 @@ const factory = (t: CrmTheme) => ({
   pickNow: { backgroundColor: t.successBg, borderRadius: radii.pill, paddingHorizontal: 6, paddingVertical: 1 },
   pickNowText: { ...typography.overline, fontSize: 10, color: t.successText },
   pickRing: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: t.border },
+  // Log a call: lead header, choice tiles, follow-up card
+  bannerGap: { marginBottom: spacing.lg },
+  callHeadIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: t.surface, borderWidth: 1, borderColor: t.isDark ? t.border : '#D9E4FB', alignItems: 'center' as const, justifyContent: 'center' as const },
+  callHeadSub: { ...typography.caption, color: t.textMuted, marginTop: 1 },
+  choiceGrid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm, marginBottom: spacing.lg },
+  choiceRow3: { flexDirection: 'row' as const, gap: spacing.sm, marginBottom: spacing.lg },
+  choice: {
+    width: '48.6%' as const,
+    minHeight: 60,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: t.border,
+    backgroundColor: t.surface,
+  },
+  choiceCompact: { flex: 1, width: undefined, flexDirection: 'column' as const, alignItems: 'flex-start' as const, gap: 8, minHeight: 84 },
+  choiceOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
+  choiceIcon: { width: 34, height: 34, borderRadius: 11, alignItems: 'center' as const, justifyContent: 'center' as const },
+  choiceText: { flex: 1, ...typography.caption, fontSize: 13.5, lineHeight: 18, fontWeight: '700' as const, color: t.textPrimary },
+  choiceTextOn: { color: t.primary },
+  choiceTick: { position: 'absolute' as const, top: 6, right: 6 },
+  callFu: { marginTop: spacing.md, padding: 12, borderRadius: 18, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface, ...t.cardShadow },
+  callFuHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
+  callFuTitle: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
   switchRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, minHeight: 48 },
   switchLabel: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
   gap: { height: spacing.md },
   notes: { minHeight: 96, textAlignVertical: 'top' as const },
+  // White and bordered like the date / time boxes, so the note box shows on the tinted page.
+  notesBox: { backgroundColor: t.surface, borderColor: t.border },
   busyCard: { alignItems: 'center' as const, paddingVertical: spacing.lg },
   busyIcon: {
     width: 64,
@@ -110,12 +144,17 @@ const factory = (t: CrmTheme) => ({
   addrActions: { flexDirection: 'row' as const, justifyContent: 'flex-end' as const, gap: spacing.sm, marginTop: -spacing.xs, marginBottom: spacing.md },
   addrBtn: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: 20, borderWidth: 1, borderColor: t.primary, alignItems: 'center' as const, justifyContent: 'center' as const },
   addrBtnOff: { opacity: 0.4 },
+  addrIcons: { flexDirection: 'row' as const, gap: 6, marginTop: spacing.xs },
+  addrIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center' as const, justifyContent: 'center' as const },
+  addrIconLocate: { backgroundColor: t.primarySoftBg },
+  addrIconClear: { backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
   addrBtnText: { ...typography.captionMedium, color: t.primary },
   reviewCard: { marginBottom: spacing.md },
   // "Set a reminder" (ReminderField)
-  reminderBox: { marginTop: spacing.sm, marginBottom: spacing.sm },
+  reminderBox: { marginTop: spacing.md, marginBottom: spacing.sm, padding: 12, borderRadius: 18, borderWidth: 1, borderColor: t.border, backgroundColor: t.surface },
+  reminderInCard: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: t.border },
+  remIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: softTint(t, '#F59E0B', '#FEF3C7'), borderWidth: 1, borderColor: t.isDark ? 'rgba(245,158,11,0.35)' : '#FDE68A', alignItems: 'center' as const, justifyContent: 'center' as const },
   reminderText: { flex: 1, paddingRight: spacing.sm },
-  reminderHint: { ...typography.caption, color: t.textMuted, marginTop: 1 },
   // An open follow-up on the Follow-ups screen
   fuCard: { marginBottom: spacing.sm },
   fuRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
@@ -138,7 +177,7 @@ function FormShell({
   children,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   error: string | null;
   submitLabel: string;
   onSubmit: () => void;
@@ -197,6 +236,7 @@ function NotesField({ label, value, onChangeText, placeholder }: { label: string
       multiline
       maxLength={2000}
       style={styles.notes}
+      boxStyle={styles.notesBox}
     />
   );
 }
@@ -241,7 +281,10 @@ function ReminderField({
   onChange,
   forDate,
   forTime,
+  inCard = false,
 }: {
+  /** Inside another card (Log a call's follow-up): no box of its own. */
+  inCard?: boolean;
   value: ReminderChoice;
   onChange: (next: ReminderChoice) => void;
   /** The meeting / follow-up's own date and time: turning the reminder on starts an hour before. */
@@ -251,12 +294,12 @@ function ReminderField({
   const { styles, theme } = useCrmStyles(factory);
   const [sheet, setSheet] = useState<'date' | 'time' | null>(null);
   return (
-    <View style={styles.reminderBox}>
-      <View style={styles.switchRow}>
-        <View style={styles.reminderText}>
-          <Text style={styles.switchLabel}>Set a reminder</Text>
-          <Text style={styles.reminderHint}>{value.on ? 'Your phone rings only at this date and time.' : 'Off - nothing will ring for this.'}</Text>
+    <View style={inCard ? styles.reminderInCard : styles.reminderBox}>
+      <View style={styles.callFuHead}>
+        <View style={styles.remIcon}>
+          <BellIcon size={19} color="#D97706" />
         </View>
+        <Text style={[styles.callFuTitle, styles.reminderText]}>Set a reminder</Text>
         <Switch value={value.on} onValueChange={(on) => onChange(on ? { on, ...suggestReminder(forDate, forTime) } : { ...value, on })} trackColor={{ true: theme.primary }} />
       </View>
       {value.on && (
@@ -278,21 +321,51 @@ function ReminderField({
 // Log a call
 // ---------------------------------------------------------------------------
 
-const OUTCOMES: { value: CallOutcome; label: string }[] = [
-  { value: 'CONNECTED', label: 'Spoke to customer' },
-  { value: 'NO_ANSWER', label: 'No response' },
-  { value: 'CALLBACK_REQUESTED', label: 'Will call later' },
-  { value: 'INVALID_NUMBER', label: 'Wrong / invalid number' },
+type ToneKey = 'success' | 'warning' | 'info' | 'danger';
+type IconComp = React.ComponentType<{ size?: number; color?: string }>;
+
+const OUTCOMES: { value: CallOutcome; label: string; icon: IconComp; tone: ToneKey }[] = [
+  { value: 'CONNECTED', label: 'Spoke to customer', icon: PhoneIcon, tone: 'success' },
+  { value: 'NO_ANSWER', label: 'No response', icon: AlertCircleIcon, tone: 'warning' },
+  { value: 'CALLBACK_REQUESTED', label: 'Will call later', icon: ClockIcon, tone: 'info' },
+  { value: 'INVALID_NUMBER', label: 'Wrong number', icon: CloseIcon, tone: 'danger' },
 ];
 
-const QUALITIES: { value: Qualification; label: string }[] = [
-  { value: 'GENUINE', label: 'Genuine lead' },
-  { value: 'NEEDS_INFO', label: 'Need more information' },
-  { value: 'NOT_GENUINE', label: 'Not a genuine lead' },
+const QUALITIES: { value: Qualification; label: string; icon: IconComp; tone: ToneKey }[] = [
+  { value: 'GENUINE', label: 'Genuine', icon: CheckCircleIcon, tone: 'success' },
+  { value: 'NEEDS_INFO', label: 'Need info', icon: AlertCircleIcon, tone: 'warning' },
+  { value: 'NOT_GENUINE', label: 'Not genuine', icon: CloseIcon, tone: 'danger' },
 ];
+
+/** A choice as a tile: a soft coloured icon, the label, a tick when picked. */
+function ChoiceTile({ label, icon: Icon, tone, selected, onPress, compact }: { label: string; icon: IconComp; tone: ToneKey; selected: boolean; onPress: () => void; compact?: boolean }) {
+  const { styles, theme } = useCrmStyles(factory);
+  const c = toneColors(theme, tone);
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={label}
+      style={({ pressed }) => [styles.choice, compact && styles.choiceCompact, selected && styles.choiceOn, pressed && styles.pickPressed]}
+    >
+      <View style={[styles.choiceIcon, { backgroundColor: c.bg }]}>
+        <Icon size={18} color={c.fg} />
+      </View>
+      <Text style={[styles.choiceText, selected && styles.choiceTextOn]} numberOfLines={2}>
+        {label}
+      </Text>
+      {selected && (
+        <View style={styles.choiceTick}>
+          <CheckCircleIcon size={16} color={theme.primary} />
+        </View>
+      )}
+    </Pressable>
+  );
+}
 
 export function LeadCallScreen() {
-  const { leadId, name, contact, stage, canQualify } = useRoute<RouteProp<LeadStackParamList, 'LeadCall'>>().params;
+  const { leadId, name, contact, canQualify } = useRoute<RouteProp<LeadStackParamList, 'LeadCall'>>().params;
   const { styles, theme } = useCrmStyles(factory);
   const { myIdNum } = useMe();
   const { saving, error, setError, submit } = useSubmit();
@@ -334,45 +407,53 @@ export function LeadCallScreen() {
   };
 
   return (
-    <FormShell title="Update lead" subtitle="Call details" error={error} submitLabel={followUp && !rejecting ? 'Save follow-up' : 'Save call'} onSubmit={onSave} saving={saving} danger={rejecting}>
-      <LeadHeader name={name} contact={contact} stage={stage} />
-      <Text style={styles.section}>CALL OUTCOME</Text>
-      <Card>
+    <FormShell title="Log a call" error={error} submitLabel={followUp && !rejecting ? 'Save call back' : 'Save call'} onSubmit={onSave} saving={saving} danger={rejecting}>
+      {/* Who was called */}
+      <LeadBanner name={name} contact={contact} style={styles.bannerGap} />
+
+      <Text style={styles.section}>HOW DID THE CALL GO?</Text>
+      <View style={styles.choiceGrid} accessibilityRole="radiogroup">
         {OUTCOMES.map((o) => (
-          <RadioRow key={o.value} label={o.label} selected={outcome === o.value} onPress={() => setOutcome(o.value)} />
+          <ChoiceTile key={o.value} label={o.label} icon={o.icon} tone={o.tone} selected={outcome === o.value} onPress={() => setOutcome(o.value)} />
         ))}
-      </Card>
+      </View>
 
       {askQuality && (
         <>
-          <Text style={styles.section}>LEAD QUALITY</Text>
-          <Card>
+          <Text style={styles.section}>IS IT A GENUINE LEAD?</Text>
+          <View style={styles.choiceRow3} accessibilityRole="radiogroup">
             {QUALITIES.map((q) => (
-              <RadioRow key={q.value} label={q.label} selected={quality === q.value} onPress={() => setQuality(quality === q.value ? null : q.value)} />
+              <ChoiceTile key={q.value} compact label={q.label} icon={q.icon} tone={q.tone} selected={quality === q.value} onPress={() => setQuality(quality === q.value ? null : q.value)} />
             ))}
-          </Card>
+          </View>
         </>
       )}
 
       <NotesField label={rejecting ? 'Reason (required)' : 'Call notes'} value={comments} onChangeText={setComments} placeholder="What did the customer say?" />
 
       {!rejecting && (
-        <>
-          <View style={styles.switchRow}>
-            <Text style={styles.switchLabel}>Create follow-up task (reminder)</Text>
+        <View style={styles.callFu}>
+          <View style={styles.callFuHead}>
+            <View style={styles.callHeadIcon}>
+              <CalendarIcon size={19} color={theme.primary} />
+            </View>
+            <View style={styles.pickBody}>
+              <Text style={styles.callFuTitle}>Schedule a call back</Text>
+              <Text style={styles.callHeadSub}>{followUp ? 'Pick when to get back to them' : 'Off'}</Text>
+            </View>
             <Switch value={followUp} onValueChange={setFollowUp} trackColor={{ true: theme.primary }} />
           </View>
           {followUp && (
             <>
               <View style={styles.gap} />
               <FieldRow>
-                <PickField label="Next follow-up date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
+                <PickField label="Call back date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
                 <PickField label="Time" value={time ? fmtTime(time) : null} placeholder="Any time" icon={<ClockIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('time')} />
               </FieldRow>
-              <ReminderField value={reminder} onChange={setReminder} forDate={date} forTime={time} />
+              <ReminderField inCard value={reminder} onChange={setReminder} forDate={date} forTime={time} />
             </>
           )}
-        </>
+        </View>
       )}
 
       <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} onPick={(d) => { setDate(d); setSheet(null); }} />
@@ -416,7 +497,7 @@ export function LeadFollowUpScreen() {
         // Opened from one follow-up's edit: straight to changing that one.
         const picked = taskId ? list.find((t) => String(t.id) === taskId) : undefined;
         if (picked) startMove(picked);
-        else if (taskId) setError('That follow-up is no longer open.');
+        else if (taskId) setError('That call back is no longer open.');
       })
       .catch(() => alive && setExisting([]));
     return () => {
@@ -462,7 +543,7 @@ export function LeadFollowUpScreen() {
       refreshReminders();
       navigation.goBack();
     } catch (err) {
-      setError(errorMessage(err, 'Could not change the follow-up.'));
+      setError(errorMessage(err, 'Could not change the call back.'));
     } finally {
       setMoving(false);
     }
@@ -471,11 +552,11 @@ export function LeadFollowUpScreen() {
   if (existing === undefined) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <TopBar title="Follow-ups" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <TopBar title="Call backs" onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
           <View style={styles.gap} />
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
         </CrmScreen>
       </LeadScreen>
     );
@@ -485,7 +566,8 @@ export function LeadFollowUpScreen() {
 
   if (editing) {
     return (
-      <FormShell title="Change follow-up" subtitle={name} error={error} submitLabel="Save changes" saving={moving} onSubmit={saveMove}>
+      <FormShell title="Change call back" error={error} submitLabel="Save changes" saving={moving} onSubmit={saveMove}>
+        <LeadBanner name={name} style={styles.bannerGap} />
         <Card>
           <InfoLine label="Now due" value={when(editing)} />
         </Card>
@@ -498,17 +580,18 @@ export function LeadFollowUpScreen() {
         <ReminderField value={moveReminder} onChange={setMoveReminder} forDate={moveDate} forTime={moveTime} />
         <View style={styles.gap} />
         <PrimaryButton label="Cancel" variant="secondary" onPress={() => (taskId ? navigation.goBack() : setEditing(null))} />
-        <DateSheet visible={sheet === 'moveDate'} onClose={() => setSheet(null)} value={moveDate} minDate={todayStr()} title="New follow-up date" onPick={(d) => { setMoveDate(d); setSheet(null); }} />
+        <DateSheet visible={sheet === 'moveDate'} onClose={() => setSheet(null)} value={moveDate} minDate={todayStr()} title="New call back date" onPick={(d) => { setMoveDate(d); setSheet(null); }} />
         <TimeSheet visible={sheet === 'moveTime'} onClose={() => setSheet(null)} value={moveTime} onPick={(t) => { setMoveTime(t); setSheet(null); }} />
       </FormShell>
     );
   }
 
   return (
-    <FormShell title="Follow-ups" subtitle={name} error={error} submitLabel="Add follow-up" saving={saving} onSubmit={onSave}>
+    <FormShell title="Call backs" error={error} submitLabel="Add call back" saving={saving} onSubmit={onSave}>
+      <LeadBanner name={name} style={styles.bannerGap} />
       {existing.length > 0 && (
         <>
-          <Text style={styles.section}>{existing.length === 1 ? 'OPEN FOLLOW-UP' : `OPEN FOLLOW-UPS (${existing.length})`}</Text>
+          <Text style={styles.section}>{existing.length === 1 ? 'OPEN CALL BACK' : `OPEN CALL BACKS (${existing.length})`}</Text>
           {existing.map((t) => {
             const mine = Number(t.assigned_to) === myIdNum;
             return (
@@ -534,9 +617,9 @@ export function LeadFollowUpScreen() {
           <View style={styles.gap} />
         </>
       )}
-      <Text style={styles.section}>ADD A FOLLOW-UP</Text>
+      <Text style={styles.section}>ADD A CALL BACK</Text>
       <FieldRow>
-        <PickField label="Follow-up date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
+        <PickField label="Call back date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
         <PickField label="Time" value={time ? fmtTime(time) : null} placeholder="Any time" icon={<ClockIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('time')} />
       </FieldRow>
       <ClashNotice clashes={clashes} date={date} time={time} />
@@ -564,12 +647,12 @@ const RESIDENTIAL_OUTCOMES: { value: api.ResidentialOutcome; label: string }[] =
  * (it rings at that time). "Not interested" closes the lead and its follow-ups instead.
  */
 export function LeadResidentialCallScreen() {
-  const { leadId, name } = useRoute<RouteProp<LeadStackParamList, 'LeadResidentialCall'>>().params;
+  const { leadId, name, outcome: preset } = useRoute<RouteProp<LeadStackParamList, 'LeadResidentialCall'>>().params;
   const { styles, theme } = useCrmStyles(factory);
   const { myId } = useMe();
   const { refresh } = useLeads();
   const { saving, error, setError, submit } = useSubmit();
-  const [outcome, setOutcome] = useState<api.ResidentialOutcome | null>(null);
+  const [outcome, setOutcome] = useState<api.ResidentialOutcome | null>(preset ?? null);
   const [note, setNote] = useState('');
   const [date, setDate] = useState(addDays(todayStr(), 1));
   const [time, setTime] = useState<string | null>('10:00');
@@ -605,10 +688,10 @@ export function LeadResidentialCallScreen() {
 
   return (
     <FormShell
-      title="Log call"
+      title={preset ? 'Mark as lost' : 'Log call'}
       subtitle={name}
       error={error}
-      submitLabel={closing ? 'Close lead' : 'Save call & next call'}
+      submitLabel={closing ? 'Mark as lost' : 'Save call & next call'}
       onSubmit={onSave}
       saving={saving}
       danger={closing}
@@ -626,7 +709,7 @@ export function LeadResidentialCallScreen() {
         placeholder={closing ? 'Why is the customer not interested?' : 'What did the customer say?'}
       />
       {closing ? (
-        <Text style={styles.help}>This closes the lead as not interested and stops its follow-up calls.</Text>
+        <Text style={styles.help}>This closes the lead as not interested and stops its call backs.</Text>
       ) : (
         <>
           <Text style={styles.section}>NEXT CALL</Text>
@@ -666,7 +749,7 @@ export function LeadResidentialConvertScreen() {
 
   return (
     <FormShell title="Convert to customer" subtitle={name} error={error} submitLabel="Convert to customer" onSubmit={onSave} saving={saving}>
-      <Text style={styles.help}>The lead becomes a customer and its follow-up calls stop. It cannot be undone from the app.</Text>
+      <Text style={styles.help}>The lead becomes a customer and its call backs stop. It cannot be undone from the app.</Text>
       <CrmTextField
         label="Final amount (₹)"
         value={amount}
@@ -736,7 +819,7 @@ export function LeadAssignScreen() {
         </Text>
       </View>
       {!people ? (
-        <CrmSkeleton height={180} radius={16} />
+        <BlockSkeleton height={180} radius={16} />
       ) : (
         <>
           <PersonPick name="Myself" me now={current === myIdNum} selected={picked === myIdNum} onPress={() => setPicked(myIdNum)} />
@@ -793,35 +876,44 @@ function PersonPick({ name, role, me, now, selected, onPress }: { name: string; 
 // ---------------------------------------------------------------------------
 
 /**
- * Where the meeting is: the client's address (from the lead form), the BestServe office, or
- * another place - read from where I am now (GPS), which can be cleared, read again or typed over.
+ * A follow-up (site visit) is at the lead's location - filled in from the lead and editable - and goes
+ * to the lead's own sales person (whoever schedules it when the lead has none). The office address
+ * stays for older office follow-ups shown elsewhere.
  */
-type MeetingPlace = 'client' | 'office' | 'other';
-const MEETING_PLACES: Option<MeetingPlace>[] = [
-  { value: 'client', label: 'Client location' },
-  { value: 'office', label: 'BestServe office' },
-  { value: 'other', label: 'Other' },
-];
 export const BESTSERVE_OFFICE_ADDRESS = '1st Floor, Swathi Sankeema, 11, 27th Cross, 7th Block, Jayanagar, Bengaluru, Karnataka 560070';
 
 export function LeadMeetingNewScreen() {
   const { leadId, name, address: leadAddress } = useRoute<RouteProp<LeadStackParamList, 'LeadMeetingNew'>>().params;
   const { theme } = useCrmStyles(factory);
-  const { myId, myIdNum, persona } = useMe();
+  const { myId, myIdNum } = useMe();
   const { saving, error, setError, submit } = useSubmit();
-  const [people, setPeople] = useState<Person[]>([]);
-  // A sales executive scheduling their own visit is the common case; others must choose.
-  const [personId, setPersonId] = useState<number | null>(persona === 'sales' ? myIdNum : null);
+  // Nobody picks who goes: the lead's own sales person, else whoever schedules it (read with the lead).
+  const [personId, setPersonId] = useState<number | null>(null);
   const [date, setDate] = useState(addDays(todayStr(), 1));
   const [time, setTime] = useState<string | null>('11:00');
-  const [place, setPlace] = useState<MeetingPlace>('client');
+  // Always at the lead's location - filled in from the lead, and editable.
   const [address, setAddress] = useState(leadAddress);
-  const [reminder, setReminder] = useState<ReminderChoice>(() => reminderOff(todayStr()));
-  const [currentAddress, setCurrentAddress] = useState('');
   const [locating, setLocating] = useState(false);
-  const type: MeetingType = place === 'office' ? 'OFFICE' : 'SITE_VISIT';
+  const [reminder, setReminder] = useState<ReminderChoice>(() => reminderOff(todayStr()));
+  const type: MeetingType = 'SITE_VISIT';
+
+  // "Use my location": the address of where I am now, read from GPS (it can still be corrected by hand).
+  const readCurrent = async () => {
+    setLocating(true);
+    setError(null);
+    try {
+      // A quick fix is plenty for an address (and is there in a second or two).
+      const loc = await getQuickLocation();
+      const text = await reverseGeocode(loc.latitude, loc.longitude);
+      setAddress((text || `${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)}`).slice(0, 255));
+    } catch {
+      setError('Could not read your location. Turn location on and try again, or type the address.');
+    } finally {
+      setLocating(false);
+    }
+  };
   const [notes, setNotes] = useState('');
-  const [sheet, setSheet] = useState<'date' | 'time' | 'person' | null>(null);
+  const [sheet, setSheet] = useState<'date' | 'time' | null>(null);
   // A lead has one open meeting at a time: undefined while checking, null when there is none.
   const [existing, setExisting] = useState<api.OpenMeeting | null | undefined>(undefined);
   const navigation = useNavigation<Nav>();
@@ -841,45 +933,26 @@ export function LeadMeetingNewScreen() {
   useEffect(() => {
     let alive = true;
     api
-      .salesEmployees()
-      .then((list) => alive && setPeople(list))
-      .catch((err) => alive && setError(errorMessage(err, 'Could not load the sales team.')));
+      .getLead(leadId)
+      .then((lead) => {
+        if (!alive) return;
+        setPersonId(Number(lead.salesEmployeeId) || myIdNum);
+        if (!leadAddress && lead.address) setAddress(lead.address);
+      })
+      .catch(() => alive && setPersonId(myIdNum));
     return () => {
       alive = false;
     };
-  }, [setError]);
-
-  const person = people.find((p) => p.id === personId);
-  const personLabel = person?.name ?? (personId === myIdNum ? 'Me' : null);
+  }, [leadId, leadAddress, myIdNum]);
   // Only my own reminders can be read, so the "already at this time" check is for a meeting I attend.
   const forMe = personId === myIdNum;
   const clashes = useClashes(myId, date, time, undefined, forMe);
 
-  // "Current location": the address of where I am now, read once from GPS (it can be corrected by hand).
-  const readCurrent = async () => {
-    setLocating(true);
-    setError(null);
-    try {
-      const loc = await getCurrentLocation();
-      const text = await reverseGeocode(loc.latitude, loc.longitude);
-      setCurrentAddress(text || `${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)}`);
-    } catch {
-      setError('Could not read your location. Turn location on and try again, or choose Other.');
-    } finally {
-      setLocating(false);
-    }
-  };
-  const pickPlace = (next: MeetingPlace) => {
-    setPlace(next);
-    if (next === 'other' && !currentAddress && !locating) readCurrent();
-  };
-  const meetingAddress = place === 'office' ? BESTSERVE_OFFICE_ADDRESS : place === 'other' ? currentAddress : address;
-
   const onSave = async () => {
-    if (!personId) return setError('Choose the sales person for this meeting.');
-    if (!time) return setError('Choose a time for the meeting.');
-    if (place === 'other' && !currentAddress.trim()) return setError(locating ? 'Reading your location - one moment.' : 'No address yet. Tap Refresh to read your location, or type it.');
-    if (place === 'client' && !address.trim()) return setError('The lead has no address. Type the client address.');
+    if (!personId) return setError('One moment - still reading the lead.');
+    if (!time) return setError('Choose a time for the follow-up.');
+    if (locating) return setError('Reading your location - one moment.');
+    if (!address.trim()) return setError('Type the lead location, or tap Use my location.');
     const reminderError = reminderProblem(reminder);
     if (reminderError) return setError(reminderError);
     if (forMe) {
@@ -889,7 +962,7 @@ export function LeadMeetingNewScreen() {
     let created: string | null = null;
     submit(
       async () => {
-        const meeting = await api.scheduleMeeting(leadId, { salesEmployeeId: personId, date, time, type, address: meetingAddress.trim(), notes: notes.trim(), reminder: reminderOf(reminder) });
+        const meeting = await api.scheduleMeeting(leadId, { salesEmployeeId: personId, date, time, type, address: address.trim(), notes: notes.trim(), reminder: reminderOf(reminder) });
         created = meeting.id;
       },
       // Straight to the meeting just set - its time, place, Directions and Start visit.
@@ -897,14 +970,14 @@ export function LeadMeetingNewScreen() {
     );
   };
 
-  if (existing === undefined) {
+  if (existing === undefined || (!existing && personId === null)) {
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <TopBar title="Schedule meeting" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <TopBar title="Schedule follow-up" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
           <View style={styles.gap} />
-          <CrmSkeleton height={64} radius={16} />
+          <BlockSkeleton height={64} radius={16} />
         </CrmScreen>
       </LeadScreen>
     );
@@ -914,16 +987,16 @@ export function LeadMeetingNewScreen() {
     const office = existing.type === 'OFFICE';
     return (
       <LeadScreen edges={['top', 'bottom']}>
-        <TopBar title="Schedule meeting" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
+        <TopBar title="Schedule follow-up" subtitle={name} onBack={() => navigation.goBack()} icon="close" />
         <CrmScreen edges={[]} transparent contentStyle={styles.body}>
           <Card>
             <View style={styles.busyCard}>
               <View style={styles.busyIcon}>
                 <CalendarIcon size={30} color={theme.accent} />
               </View>
-              <Text style={styles.busyTitle}>{existing.started ? 'A visit is in progress' : 'A meeting is already scheduled'}</Text>
+              <Text style={styles.busyTitle}>{existing.started ? 'A visit is in progress' : 'A follow-up is already scheduled'}</Text>
               <Text style={styles.busyWhen}>
-                {office ? 'Office meeting' : 'Site visit'} · {fmtDateShort(existing.date)}
+                {office ? 'Office follow-up' : 'Site visit'} · {fmtDateShort(existing.date)}
                 {existing.time ? `, ${fmtTime(existing.time)}` : ''}
               </Text>
               {!!existing.salesName && <Text style={styles.busyMeta}>with {existing.salesName}</Text>}
@@ -942,48 +1015,51 @@ export function LeadMeetingNewScreen() {
   }
 
   return (
-    <FormShell title="Schedule meeting" subtitle={name} error={error} submitLabel="Schedule meeting" onSubmit={onSave} saving={saving}>
-      <PickField label="Assign to sales person" value={personLabel} placeholder="Choose a sales person" icon={<PersonIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('person')} />
+    <FormShell title="Schedule follow-up" subtitle={name} error={error} submitLabel="Schedule follow-up" onSubmit={onSave} saving={saving}>
       <FieldRow>
-        <PickField label="Meeting date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
+        <PickField label="Follow-up date" value={fmtDateShort(date)} placeholder="Pick a date" icon={<CalendarIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('date')} />
         <PickField label="Time" value={time ? fmtTime(time) : null} placeholder="Pick a time" icon={<ClockIcon size={18} color={theme.textMuted} />} onPress={() => setSheet('time')} />
       </FieldRow>
       <ClashNotice clashes={clashes} date={date} time={time} />
-      <FieldLabel>Meeting location</FieldLabel>
-      <SegmentedControl options={MEETING_PLACES} value={place} onChange={pickPlace} />
-      <View style={{ height: spacing.md }} />
-      {place === 'office' && (
-        <Card>
-          <InfoLine label="BestServe office" value={BESTSERVE_OFFICE_ADDRESS} />
-        </Card>
-      )}
-      {place === 'client' && (
-        <CrmTextField label="Client address" value={address} onChangeText={setAddress} placeholder="The client's address" maxLength={255} multiline />
-      )}
-      {place === 'other' && (
-        <>
-          <CrmTextField
-            label="Your current location"
-            value={currentAddress}
-            onChangeText={setCurrentAddress}
-            placeholder={locating ? 'Reading your location…' : 'Tap Refresh to read your location, or type an address'}
-            maxLength={255}
-            multiline
-          />
-          <View style={styles.addrActions}>
-            <Pressable onPress={() => setCurrentAddress('')} disabled={locating || !currentAddress} accessibilityRole="button" style={({ pressed }) => [styles.addrBtn, (locating || !currentAddress) && styles.addrBtnOff, pressed && { opacity: 0.8 }]}>
-              <Text style={styles.addrBtnText}>Clear</Text>
+      {/* Same as the lead form's address: locate (live GPS) and clear, as round icons on the field. */}
+      <CrmTextField
+        label="Lead location"
+        value={address}
+        onChangeText={setAddress}
+        placeholder={locating ? 'Reading your location…' : 'Where the visit is'}
+        icon={<PinIcon size={18} color={theme.textMuted} />}
+        maxLength={255}
+        multiline
+        boxStyle={styles.notesBox}
+        accessory={
+          <View style={styles.addrIcons}>
+            <Pressable
+              onPress={readCurrent}
+              disabled={locating}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Use my current location"
+              style={({ pressed }) => [styles.addrIcon, styles.addrIconLocate, pressed && { opacity: 0.7 }]}
+            >
+              {locating ? <ActivityIndicator size="small" color={theme.primary} /> : <LocateIcon size={17} color={theme.primary} />}
             </Pressable>
-            <Pressable onPress={readCurrent} disabled={locating} accessibilityRole="button" style={({ pressed }) => [styles.addrBtn, locating && styles.addrBtnOff, pressed && { opacity: 0.8 }]}>
-              <Text style={styles.addrBtnText}>{locating ? 'Reading…' : 'Refresh'}</Text>
-            </Pressable>
+            {!!address && !locating && (
+              <Pressable
+                onPress={() => setAddress('')}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Clear the location"
+                style={({ pressed }) => [styles.addrIcon, styles.addrIconClear, pressed && { opacity: 0.7 }]}
+              >
+                <CloseIcon size={14} color={theme.textSecondary} />
+              </Pressable>
+            )}
           </View>
-        </>
-      )}
-      <NotesField label="Meeting notes" value={notes} onChangeText={setNotes} placeholder="What should be discussed or inspected?" />
+        }
+      />
+      <NotesField label="Follow-up notes" value={notes} onChangeText={setNotes} placeholder="What should be discussed or inspected?" />
       <ReminderField value={reminder} onChange={setReminder} forDate={date} forTime={time} />
 
-      <PeopleSheet visible={sheet === 'person'} onClose={() => setSheet(null)} people={people} selectedId={personId} meId={myIdNum} title="Sales person" onPick={(p) => { setPersonId(p.id); setSheet(null); }} />
       <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} onPick={(d) => { setDate(d); setSheet(null); }} />
       <TimeSheet visible={sheet === 'time'} onClose={() => setSheet(null)} value={time} allowNone={false} onPick={(t) => { setTime(t); setSheet(null); }} />
     </FormShell>
@@ -1005,8 +1081,8 @@ export function LeadMeetingRescheduleScreen() {
   const [sheet, setSheet] = useState<'date' | 'time' | null>(null);
 
   const onSave = () => {
-    if (!time) return setError('Choose the new meeting time.');
-    if (new Date(`${date}T${time}:00`).getTime() <= Date.now()) return setError('That time has already passed. Pick a later time for the meeting.');
+    if (!time) return setError('Choose the new follow-up time.');
+    if (new Date(`${date}T${time}:00`).getTime() <= Date.now()) return setError('That time has already passed. Pick a later time for the follow-up.');
     if (date === oldDate && time === oldTime.slice(0, 5)) return setError('Pick a different date or time.');
     const reminderError = reminderProblem(reminder);
     if (reminderError) return setError(reminderError);
@@ -1014,7 +1090,7 @@ export function LeadMeetingRescheduleScreen() {
   };
 
   return (
-    <FormShell title="Reschedule meeting" subtitle={title} error={error} submitLabel="Save new time" onSubmit={onSave} saving={saving}>
+    <FormShell title="Reschedule follow-up" subtitle={title} error={error} submitLabel="Save new time" onSubmit={onSave} saving={saving}>
       <Card>
         <InfoLine label="Now" value={`${fmtDateShort(oldDate)}, ${fmtTime(oldTime)}`} />
       </Card>
@@ -1025,7 +1101,7 @@ export function LeadMeetingRescheduleScreen() {
       </FieldRow>
       <NotesField label="Reason (optional)" value={reason} onChangeText={(v) => setReason(v.slice(0, 500))} placeholder="e.g. Customer asked for another day" />
       <ReminderField value={reminder} onChange={setReminder} forDate={date} forTime={time} />
-      <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} title="New meeting date" onPick={(d) => { setDate(d); setSheet(null); }} />
+      <DateSheet visible={sheet === 'date'} onClose={() => setSheet(null)} value={date} minDate={todayStr()} title="New follow-up date" onPick={(d) => { setDate(d); setSheet(null); }} />
       <TimeSheet visible={sheet === 'time'} onClose={() => setSheet(null)} value={time} allowNone={false} onPick={(t) => { setTime(t); setSheet(null); }} />
     </FormShell>
   );
@@ -1101,8 +1177,6 @@ export function LeadConvertScreen() {
   const manager = persona === 'sales_manager';
   const [owner, setOwner] = useState<Person | null>(null);
   const [creditTo, setCreditTo] = useState<number | null>(null);
-  // A one-time service or an AMC - asked here, when the deal is won.
-  const [contractType, setContractType] = useState<'ONE_TIME' | 'AMC' | null>(null);
   // The conversion date: today, unless the Managing Director / Personal Assistant picks the day the
   // customer really converted (customers converted before the app was in use).
   const { user } = useAuth();
@@ -1154,13 +1228,12 @@ export function LeadConvertScreen() {
       onSubmit={() => {
         const total = amount ? Number(amount) : undefined;
         if (total !== undefined && (!Number.isFinite(total) || total <= 0)) return setError('Enter a valid amount, or leave it empty.');
-        if (!contractType) return setError('Choose One-time or AMC.');
         if (askDate && convertedOn > today) return setError('The conversion date cannot be in the future.');
         submit(async () => {
           await api.convertLead(
             leadId,
             notes.trim(),
-            contractType,
+            null, // One-time / AMC was chosen on the quotation: the server takes it from there
             total,
             owner && creditTo !== null ? creditTo : undefined,
             askDate && convertedOn !== today ? convertedOn : undefined,
@@ -1175,7 +1248,6 @@ export function LeadConvertScreen() {
           <Text style={cs.heroTitle} numberOfLines={2}>
             {lead?.companyName || name}
           </Text>
-          {!!lead?.leadNumber && <Text style={cs.heroSub}>{lead.leadNumber}</Text>}
         </View>
       </View>
       {/* <View style={cs.warn}>
@@ -1184,7 +1256,7 @@ export function LeadConvertScreen() {
       </View> */}
 
       {!lead ? (
-        <CrmSkeleton height={260} radius={16} />
+        <BlockSkeleton height={260} radius={16} />
       ) : (
         <>
           {/* The closure amount - what this conversion adds to the target. */}
@@ -1209,45 +1281,6 @@ export function LeadConvertScreen() {
                 <Text style={cs.reqText}>{lead.notes}</Text>
               </View>
             )}
-          </View>
-
-          {/* One-time service or AMC */}
-          <View style={cs.card}>
-            <View style={cs.cardHead}>
-              <IconTile icon={<DocumentIcon />} color={theme.primary} size={32} />
-              <View style={cs.flex1}>
-                <Text style={cs.cardTitle}>Service type</Text>
-              </View>
-            </View>
-            <View style={cs.kindRow}>
-              {(
-                [
-                  { key: 'ONE_TIME', label: 'One-time', sub: 'A single service', Icon: ClockIcon, color: theme.warning },
-                  { key: 'AMC', label: 'AMC', sub: 'Annual contract', Icon: CalendarIcon, color: theme.accent },
-                ] as const
-              ).map((o) => {
-                const on = contractType === o.key;
-                return (
-                  <Pressable
-                    key={o.key}
-                    onPress={() => {
-                      setContractType(o.key);
-                      setError(null);
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: on }}
-                    style={({ pressed }) => [cs.kind, on && cs.choiceOn, pressed && cs.pressed]}
-                  >
-                    <View style={cs.kindTop}>
-                      <GlossyBadge color={o.color} size={36} icon={<o.Icon size={18} color={WHITE} />} />
-                      <View style={[cs.radio, on && cs.radioOn]}>{on && <View style={cs.radioDot} />}</View>
-                    </View>
-                    <Text style={[cs.choiceTitle, on && cs.kindTitleOn]}>{o.label}</Text>
-                    <Text style={cs.choiceSub}>{o.sub}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
           </View>
 
           {/* The conversion date - Managing Director / Personal Assistant only. */}
@@ -1590,7 +1623,7 @@ export function LeadFeedbackScreen() {
   return (
     <FormShell title="Feedback to provider" subtitle={name} error={error} submitLabel="Send feedback" onSubmit={onSave} saving={saving}>
       <Text style={styles.help}>The lead provider will see this message. Do not include internal notes or pricing.</Text>
-      <NotesField label="Message" value={message} onChangeText={setMessage} placeholder="e.g. Customer contacted, meeting scheduled" />
+      <NotesField label="Message" value={message} onChangeText={setMessage} placeholder="e.g. Customer contacted, follow-up scheduled" />
     </FormShell>
   );
 }

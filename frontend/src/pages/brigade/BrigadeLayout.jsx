@@ -11,6 +11,7 @@ import {
   HiOutlineDocumentText,
   HiOutlineBanknotes,
   HiOutlineArrowUpTray,
+  HiOutlineWrenchScrewdriver,
   HiOutlineReceiptPercent,
   HiOutlineChartBar,
   HiOutlineChevronDown,
@@ -49,7 +50,8 @@ const NAV = [
   { path: "/brigade/pos", label: "PO", icon: HiOutlineDocumentText, tone: "teal" },
   { path: "/brigade/billing", label: "Billing", icon: HiOutlineBanknotes, tone: "emerald" },
   { path: "/brigade/invoices", label: "Issued Invoices", icon: HiOutlineReceiptPercent, tone: "indigo" },
-  { path: "/brigade/import", label: "Import", icon: HiOutlineArrowUpTray, tone: "pink" },
+  { path: "/brigade/import", label: "Import", exact: true, icon: HiOutlineArrowUpTray, tone: "pink" },
+  { path: "/brigade/import-fixes", label: "Import fixes", badge: "fixes", icon: HiOutlineWrenchScrewdriver, tone: "rose" },
   { path: "/brigade/report", label: "Report", icon: HiOutlineChartBar, tone: "slate" },
   MASTERS,
 ];
@@ -75,7 +77,20 @@ export default function BrigadeLayout() {
       .catch(() => {});
     return () => { live = false; };
   }, [location.pathname]);
-  const badgeOf = (item) => (item.badge === "noPo" && noPo > 0 ? (noPo > 99 ? "99+" : noPo) : null);
+  // Rows the import held back that are still open (the badge on "Import fixes").
+  const [fixes, setFixes] = useState(0);
+  useEffect(() => {
+    let live = true;
+    brigadeRequest("/api/brigade/import-fixes?summary=1")
+      .then((d) => live && setFixes((d?.counts || []).filter((c) => c.status === "OPEN").reduce((s, c) => s + c.n, 0)))
+      .catch(() => {});
+    return () => { live = false; };
+  }, [location.pathname]);
+  const countOf = (item) => (item.badge === "noPo" ? noPo : item.badge === "fixes" ? fixes : 0);
+  const badgeOf = (item) => {
+    const n = countOf(item);
+    return n > 0 ? (n > 99 ? "99+" : n) : null;
+  };
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -120,7 +135,7 @@ export default function BrigadeLayout() {
       >
         <span className="bgl-ico" aria-hidden="true"><Icon /></span>
         <span className="bgl-text">{item.label}</span>
-        {badgeOf(item) && <span className="bgn-nav-badge" aria-label={`${noPo} waiting`}>{badgeOf(item)}</span>}
+        {badgeOf(item) && <span className="bgn-nav-badge" aria-label={`${countOf(item)} waiting`}>{badgeOf(item)}</span>}
       </button>
     );
   }

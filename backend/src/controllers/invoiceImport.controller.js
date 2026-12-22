@@ -4,8 +4,11 @@ const {
   getImport,
   listImports,
   deleteImport,
+  getUndoInfo,
+  undoImport,
   confirmImport,
   buildErrorRowsCsv,
+  buildUploadedFile,
   buildTemplate,
 } = require("../services/InvoiceImport.service");
 
@@ -67,6 +70,38 @@ async function removeImport(req, res) {
   }
 }
 
+async function undoInfo(req, res) {
+  try {
+    res.json(await getUndoInfo(req.params.id, req.user));
+  } catch (err) {
+    fail(res, err, "Failed to check the upload");
+  }
+}
+
+async function undoUpload(req, res) {
+  try {
+    res.json(await undoImport(req.params.id, req.user, req, req.body?.mode || "strict"));
+  } catch (err) {
+    fail(res, err, "Failed to undo the upload");
+  }
+}
+
+async function downloadUploadedFile(req, res) {
+  try {
+    const { fileName, buffer } = await buildUploadedFile(req.params.id, req.user);
+    // A plain ASCII name for older clients, plus the exact (UTF-8) name for browsers that read filename*.
+    const asciiName = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`
+    );
+    res.send(Buffer.from(buffer));
+  } catch (err) {
+    fail(res, err, "Failed to download the file");
+  }
+}
+
 async function downloadErrorRows(req, res) {
   try {
     const { fileName, content } = await buildErrorRowsCsv(req.params.id, req.user);
@@ -103,6 +138,9 @@ module.exports = {
   getImportPreview,
   listImportHistory,
   removeImport,
+  undoInfo,
+  undoUpload,
+  downloadUploadedFile,
   downloadErrorRows,
   confirmInvoiceImport,
   downloadTemplate,

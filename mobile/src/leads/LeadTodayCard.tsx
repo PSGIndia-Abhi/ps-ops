@@ -51,7 +51,7 @@ export function LeadTodayCard() {
   return (
     <View style={styles.wrap}>
       <View style={styles.row}>
-        <HomeTile icon={<CalendarIcon size={18} color={WHITE} />} value={data.today.length} label="Today's Meetings" tone="info" onPress={openMeetings} />
+        <HomeTile icon={<CalendarIcon size={18} color={WHITE} />} value={data.today.length} label="Today's Follow-ups" tone="info" onPress={openMeetings} />
         <HomeTile icon={<ClockIcon size={18} color={WHITE} />} value={data.upcomingCount} label="Upcoming" tone="accent" onPress={openMeetings} />
         <HomeTile
           icon={<DocumentIcon size={18} color={WHITE} />}
@@ -65,14 +65,14 @@ export function LeadTodayCard() {
       <SectionTitle title="Lead Quick Actions" icon="actions" subtitle="Jump straight to your work" />
       <View style={styles.row}>
         <QuickAction icon={<ClockIcon size={19} color={WHITE} />} label="Follow-ups" tone="warning" count={data.summary.todayFollowUpsCount} onPress={() => navigation.navigate('LeadTasks')} />
-        <QuickAction icon={<CalendarIcon size={19} color={WHITE} />} label="Meetings" tone="accent" count={data.today.length} onPress={openMeetings} />
+        <QuickAction icon={<CalendarIcon size={19} color={WHITE} />} label="Follow-ups" tone="accent" count={data.today.length} onPress={openMeetings} />
         <QuickAction icon={<CheckCircleIcon size={19} color={WHITE} />} label="Converted" tone="success" count={data.converted} onPress={() => navigation.navigate('LeadList', { group: 'won' })} />
         <QuickAction icon={<ChartIcon size={19} color={WHITE} />} label="Performance" tone="info" onPress={() => navigation.navigate('LeadPerformance')} />
       </View>
 
       {data.today.length > 0 && (
         <>
-          <SectionTitle title={`Today's Meetings (${data.today.length})`} icon="meetings" subtitle="Your visits and meetings today" onViewAll={openMeetings} />
+          <SectionTitle title={`Today's Follow-ups (${data.today.length})`} icon="meetings" subtitle="Your visits and follow-ups today" onViewAll={openMeetings} />
           {data.today.slice(0, MAX_ROWS).map((m) => (
             <AgendaRow key={m.id} meeting={m} title={data.names.get(m.leadId) || m.address || 'Meeting'} onPress={() => navigation.navigate('LeadMeeting', { meetingId: m.id })} />
           ))}

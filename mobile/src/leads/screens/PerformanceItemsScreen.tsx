@@ -2,53 +2,79 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ChevronRightIcon } from '../../components/icons';
+import { CalendarIcon, ClockIcon, DocumentIcon, PinIcon } from '../../components/icons';
+import { GlossyBadge } from '../../components/GlossyBadge';
 import { formatINR } from '../../crm/format';
-import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SearchIcon } from '../../crm/ui/crmIcons';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
-import { MONTHS_LONG } from '../../tasks/format';
+import { initials, MONTHS_LONG } from '../../tasks/format';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import { STAGE_META } from '../stage';
 import { teamItems } from '../teamTotals';
-import type { PipelineStage } from '../types';
-import { StageBadge, useLoad, LeadScreen, LeadTopBar } from '../ui';
+import type { PipelineLead, PipelineStage } from '../types';
+import { LeadRow, StageBadge, useLoad, LeadScreen, LeadTopBar } from '../ui';
+import { LeadListSkeleton, RowListSkeleton } from '../skeletons';
+
+/** Numbers that count leads: their rows are the Leads list's own lead cards. */
+const LEAD_METRICS: api.PerformanceMetric[] = ['hotLeads', 'warmLeads', 'coldLeads', 'leadsGenerated', 'genuineLeads', 'leadsConverted', 'leadsLost'];
 
 const factory = (t: CrmTheme) => ({
   list: { padding: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
-  period: { ...typography.caption, color: t.textMuted, marginBottom: spacing.md },
-  card: {
+  periodBar: {
     flexDirection: 'row' as const,
-    backgroundColor: t.surface,
-    borderRadius: radii.lg,
+    alignItems: 'center' as const,
+    gap: 10,
+    marginBottom: spacing.md,
+    paddingVertical: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: t.border,
-    marginBottom: spacing.sm,
-    overflow: 'hidden' as const,
+    backgroundColor: t.surface,
+  },
+  periodIcon: { width: 30, height: 30, borderRadius: 9, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
+  periodText: { flex: 1, ...typography.captionMedium, fontSize: 13.5, fontWeight: '700' as const, color: t.textPrimary },
+  countPill: { flexDirection: 'row' as const, alignItems: 'baseline' as const, gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill, backgroundColor: t.primarySoftBg },
+  countNum: { fontSize: 14, fontWeight: '800' as const, color: t.primary },
+  countWord: { fontSize: 12, fontWeight: '600' as const, color: t.primary },
+  pressed: { opacity: 0.9 },
+  // A record: the Leads list's card, with what happened in a tinted strip
+  rCard: {
+    backgroundColor: t.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: t.border,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+    marginBottom: spacing.sm + 2,
     ...t.cardShadow,
   },
-  pressed: { opacity: 0.9 },
-  accent: { width: 4 },
-  body: { flex: 1, paddingVertical: spacing.md, paddingLeft: spacing.md, paddingRight: spacing.sm },
-  top: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
-  company: { ...typography.bodyMedium, fontSize: 16, color: t.textPrimary, flex: 1 },
-  amount: { ...typography.bodyMedium, color: t.textPrimary },
-  detail: { ...typography.body, color: t.textSecondary, marginTop: 2 },
-  bottom: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginTop: spacing.sm },
-  when: { ...typography.caption, color: t.textMuted, flex: 1 },
-  chevron: { justifyContent: 'center' as const, paddingRight: spacing.sm },
-  chevronDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: t.primarySoftBg,
+  rTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2 },
+  rInitials: { ...typography.captionMedium, fontSize: 13, fontWeight: '800' as const, color: '#fff' },
+  rHead: { flex: 1, minWidth: 0 },
+  rCompany: { ...typography.bodyMedium, fontSize: 16, fontWeight: '700' as const, color: t.textPrimary },
+  rWhen: { ...typography.caption, color: t.textMuted, marginTop: 1 },
+  rAmount: { ...typography.subtitle, fontWeight: '800' as const, color: t.textPrimary },
+  rStrip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, marginTop: spacing.sm + 2, padding: 8, borderRadius: 12 },
+  rStripIcon: { width: 28, height: 28, borderRadius: 8, backgroundColor: t.isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF', alignItems: 'center' as const, justifyContent: 'center' as const },
+  rStripText: { flex: 1, ...typography.caption, fontSize: 13, lineHeight: 18, fontWeight: '600' as const, color: t.textSecondary },
+  rBottom: {
+    flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    justifyContent: 'center' as const,
+    gap: spacing.sm,
+    marginTop: spacing.sm + 2,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: t.border,
   },
+  rBy: { flex: 1, ...typography.bodyMedium, fontSize: 14, fontWeight: '700' as const, color: t.textSecondary },
   // Search and stage chips, fixed above the list.
   tools: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
   chips: { gap: spacing.xs, paddingBottom: spacing.sm },
@@ -69,6 +95,16 @@ const factory = (t: CrmTheme) => ({
   chipCount: { ...typography.caption, color: t.textMuted },
   dot: { width: 8, height: 8, borderRadius: 4 },
 });
+
+/** Each kind of record's icon and colours for its strip. */
+type RecordKind = { Icon: React.ComponentType<{ size?: number; color?: string }>; fg: string; bg: string };
+const RECORD_KIND: Partial<Record<api.PerformanceMetric, RecordKind>> = {
+  visitsCompleted: { Icon: PinIcon, fg: '#7C3AED', bg: '#F4EFFF' },
+  meetingsScheduled: { Icon: CalendarIcon, fg: '#DB2777', bg: '#FDF0F7' },
+  quotationsSent: { Icon: DocumentIcon, fg: '#2563EB', bg: '#EEF4FF' },
+  followUpsDue: { Icon: ClockIcon, fg: '#D97706', bg: '#FFF7E6' },
+};
+const DEFAULT_KIND: RecordKind = { Icon: DocumentIcon, fg: '#2563EB', bg: '#EEF4FF' };
 
 /** "17 Oct, 11:00 AM" - or just "17 Oct" for a day (a follow-up's due date). */
 function whenText(iso: string, dayOnly: boolean): string {
@@ -95,6 +131,12 @@ export function PerformanceItemsScreen() {
     [metric, from, to, employeeId, team],
   );
   const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load the list.');
+  // For lead numbers: the leads themselves, so each row is the same card as on the Leads list.
+  const leadCards = LEAD_METRICS.includes(metric);
+  const leadsLoader = useCallback(() => (leadCards ? api.listLeads().catch(() => [] as PipelineLead[]) : Promise.resolve([] as PipelineLead[])), [leadCards]);
+  const { data: leads } = useLoad(leadsLoader, '');
+  const leadById = useMemo(() => new Map((leads ?? []).map((l) => [l.id, l])), [leads]);
+  const cardsReady = !leadCards || !!leads;
   const [query, setQuery] = useState('');
   const [stage, setStage] = useState<PipelineStage | null>(null);
 
@@ -155,27 +197,34 @@ export function PerformanceItemsScreen() {
         )}
       </View>
       <FlatList
-        data={shown}
+        data={cardsReady ? shown : []}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(item, i) => `${item.leadId}-${item.at}-${i}`}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} />}
         ListHeaderComponent={
           <>
-            <Text style={styles.period}>
-              {periodLabel}
-              {data
-                ? narrowed
-                  ? `  ·  ${shown.length} of ${data.length}`
-                  : `  ·  ${data.length} ${data.length === 1 ? 'record' : 'records'}`
-                : ''}
-            </Text>
+            {/* The period on the left, how many on the right - one neat strip */}
+            <View style={styles.periodBar}>
+              <View style={styles.periodIcon}>
+                <CalendarIcon size={15} color={theme.primary} />
+              </View>
+              <Text style={styles.periodText} numberOfLines={1}>
+                {periodLabel}
+              </Text>
+              {!!data && (
+                <View style={styles.countPill}>
+                  <Text style={styles.countNum}>{narrowed ? `${shown.length}/${data.length}` : data.length}</Text>
+                  <Text style={styles.countWord}>{leadCards ? (data.length === 1 && !narrowed ? 'lead' : 'leads') : data.length === 1 && !narrowed ? 'record' : 'records'}</Text>
+                </View>
+              )}
+            </View>
             <CrmErrorBanner message={error} onRetry={reload} />
           </>
         }
         ListEmptyComponent={
-          loading && !data ? (
-            <CrmSkeleton height={260} radius={radii.lg} />
+          (loading && !data) || !cardsReady ? (
+            leadCards ? <LeadListSkeleton count={4} /> : <RowListSkeleton count={5} />
           ) : !error ? (
             <CrmEmptyState
               title={narrowed ? 'No matches' : 'Nothing here'}
@@ -184,42 +233,58 @@ export function PerformanceItemsScreen() {
           ) : undefined
         }
         renderItem={({ item }) => {
+          const lead = leadCards ? leadById.get(item.leadId) : undefined;
+          if (lead) return <LeadRow lead={lead} onPress={() => navigation.navigate('LeadDetail', { leadId: item.leadId })} />;
           const tone: Tone = item.stage ? STAGE_META[item.stage]?.tone ?? 'neutral' : 'neutral';
           // A follow-up is a planned day; everything else happened at a moment.
           const when = whenText(item.at, metric === 'followUpsDue');
-          const line = [item.by, item.detail, when].filter(Boolean).join('  ·  ');
+          const kind = RECORD_KIND[metric] ?? DEFAULT_KIND;
+          const company = item.company || item.contact || 'Lead';
+          // The status sits top right - or, when the money is there, at the end of the strip.
+          // Quotations show no number (as elsewhere in the app), just that one was sent.
+          const hasAmount = item.amount !== null;
+          const stripText = metric === 'quotationsSent' ? 'Quotation' : item.detail;
           return (
+            // The same card as a lead on the Leads list, with what happened in a tinted strip.
             <Pressable
               onPress={() => navigation.navigate('LeadDetail', { leadId: item.leadId })}
               accessibilityRole="button"
-              accessibilityLabel={`${item.company}${item.detail ? `, ${item.detail}` : ''}`}
-              style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+              accessibilityLabel={`${company}${item.detail ? `, ${item.detail}` : ''}${when ? `, ${when}` : ''}`}
+              style={({ pressed }) => [styles.rCard, pressed && styles.pressed]}
             >
-              <View style={[styles.accent, { backgroundColor: toneColors(theme, tone).fg }]} />
-              <View style={styles.body}>
-                <View style={styles.top}>
-                  <Text style={styles.company} numberOfLines={1}>
-                    {item.company || item.contact || 'Lead'}
+              <View style={styles.rTop}>
+                <GlossyBadge color={toneColors(theme, tone).fg} size={42} icon={<Text style={styles.rInitials}>{initials(company)}</Text>} />
+                <View style={styles.rHead}>
+                  <Text style={styles.rCompany} numberOfLines={1}>
+                    {company}
                   </Text>
-                  {item.amount !== null && <Text style={styles.amount}>{formatINR(item.amount)}</Text>}
+                  {!!when && (
+                    <Text style={styles.rWhen} numberOfLines={1}>
+                      {when}
+                    </Text>
+                  )}
                 </View>
-                {!!line && (
-                  <Text style={styles.detail} numberOfLines={2}>
-                    {line}
-                  </Text>
-                )}
-                <View style={styles.bottom}>
-                  <Text style={styles.when} numberOfLines={1}>
-                    {item.leadNumber ?? ''}
-                  </Text>
-                  {!!item.stage && <StageBadge stage={item.stage} />}
-                </View>
+                {hasAmount ? <Text style={styles.rAmount}>{formatINR(item.amount ?? 0)}</Text> : !!item.stage && <StageBadge stage={item.stage} />}
               </View>
-              <View style={styles.chevron}>
-                <View style={styles.chevronDot}>
-                  <ChevronRightIcon size={15} color={theme.primary} />
+              {(!!stripText || (hasAmount && !!item.stage)) && (
+                <View style={[styles.rStrip, { backgroundColor: softTint(theme, kind.fg, kind.bg, 0.14) }]}>
+                  <View style={styles.rStripIcon}>
+                    <kind.Icon size={15} color={kind.fg} />
+                  </View>
+                  <Text style={styles.rStripText} numberOfLines={2}>
+                    {stripText}
+                  </Text>
+                  {hasAmount && !!item.stage && <StageBadge stage={item.stage} />}
                 </View>
-              </View>
+              )}
+              {/* Team view: whose record it is */}
+              {!!item.by && (
+                <View style={styles.rBottom}>
+                  <Text style={styles.rBy} numberOfLines={1}>
+                    {item.by}
+                  </Text>
+                </View>
+              )}
             </Pressable>
           );
         }}

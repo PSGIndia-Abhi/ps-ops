@@ -31,18 +31,27 @@ const factory = (t: CrmTheme) => ({
   rowPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
   rowStripPad: { paddingLeft: spacing.md, overflow: 'hidden' as const, borderWidth: 0 },
   // the list card: a little roomier, with a "Created by" footer
+  // A very light blue card (dark mode: the usual dark card) - calm, with the white icon tile popping on it
   taskCard: {
-    backgroundColor: t.surface,
-    borderRadius: radii.xl,
-    paddingVertical: spacing.md,
-    paddingRight: spacing.md,
-    paddingLeft: spacing.md + 4,
+    backgroundColor: t.isDark ? t.surface : '#F5F8FF',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: t.isDark ? t.border : '#DFE7FA',
+    paddingVertical: 14,
+    paddingHorizontal: 14,
     marginBottom: spacing.sm + 2,
-    overflow: 'hidden' as const,
     ...t.cardShadow,
   },
-  taskTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 4 },
-  taskTitle: { ...typography.bodyMedium, fontSize: 16, fontWeight: '700' as const, color: t.textPrimary },
+  stateTile: { width: 46, height: 46, borderRadius: 14, backgroundColor: t.isDark ? t.surfaceAlt : '#FFFFFF', alignItems: 'center' as const, justifyContent: 'center' as const },
+  stateTagRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, flexShrink: 0 },
+  dueRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: spacing.sm },
+  dueBlock: { marginTop: 10, gap: 2 },
+  stateDot: { width: 7, height: 7, borderRadius: 4 },
+  stateText: { fontSize: 12, fontWeight: '700' as const },
+  highTag: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, paddingHorizontal: 8, paddingVertical: 2, borderRadius: radii.pill, borderWidth: 1, borderColor: t.border },
+  highText: { fontSize: 11.5, fontWeight: '700' as const },
+  taskTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2 },
+  taskTitle: { ...typography.bodyMedium, fontSize: 15.5, lineHeight: 20, fontWeight: '700' as const, color: t.textPrimary },
   taskFoot: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -50,7 +59,7 @@ const factory = (t: CrmTheme) => ({
     marginTop: spacing.sm + 2,
     paddingTop: spacing.sm + 2,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: t.border,
+    borderTopColor: t.isDark ? t.border : '#E1E8F8',
   },
   footLeft: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, minWidth: 0 },
   footRight: { flexShrink: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, maxWidth: '50%' as const },
@@ -59,11 +68,11 @@ const factory = (t: CrmTheme) => ({
   footMe: { color: t.primary },
   footArrow: { ...typography.captionMedium, color: t.textMuted },
   strip: { position: 'absolute' as const, left: 0, top: 0, bottom: 0, width: 5 },
-  dueLine: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4 },
+  dueLine: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, flexShrink: 1 },
   rowBody: { flex: 1, gap: 2 },
   rowTitle: { ...typography.bodyMedium, color: t.textPrimary },
   rowRef: { ...typography.caption, color: t.textMuted },
-  rowDue: { ...typography.captionMedium },
+  rowDue: { ...typography.caption },
   rowRight: { alignItems: 'flex-end' as const, gap: spacing.xs },
   card: {
     backgroundColor: t.surface,
@@ -186,8 +195,9 @@ type TaskRowProps = { task: WorkTask; onPress: () => void; showAssignee?: boolea
 function TaskRowView({ task, onPress, showAssignee, index = 0, meId }: TaskRowProps) {
   const { styles, theme } = useCrmStyles(factory);
   const state = taskState(task);
-  const strip = toneSolid(theme, STATE_META[state].tone);
-  const dueColor = state === 'overdue' ? theme.dangerText : state === 'today' ? theme.warningText : theme.textSecondary;
+  const color = toneSolid(theme, STATE_META[state].tone);
+  // The due date in plain grey - the status on the right already says when it is late.
+  const dueColor = theme.textMuted;
   const isMine = meId !== undefined && task.created_by === meId;
   const enter = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -199,6 +209,7 @@ function TaskRowView({ task, onPress, showAssignee, index = 0, meId }: TaskRowPr
       useNativeDriver: true,
     }).start();
   }, [enter, index]);
+  const glyph = 20;
 
   return (
     <Animated.View style={{ opacity: enter, transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }}>
@@ -208,46 +219,72 @@ function TaskRowView({ task, onPress, showAssignee, index = 0, meId }: TaskRowPr
         accessibilityLabel={`${task.title}, ${STATE_META[state].label}`}
         style={({ pressed }) => [styles.taskCard, pressed && styles.rowPressed]}
       >
-        <View style={[styles.strip, { backgroundColor: strip }]} />
         <View style={styles.taskTop}>
-          <TaskIconSquare task={task} size={50} />
+          {/* A quiet neutral tile; only the icon carries the state's colour */}
+          <View style={styles.stateTile}>
+            {state === 'done' ? (
+              <CheckIcon size={glyph} color={color} />
+            ) : state === 'progress' ? (
+              <PlayIcon size={glyph} color={color} />
+            ) : state === 'paused' ? (
+              <PauseIcon size={glyph} color={color} />
+            ) : (
+              <ClipboardIcon size={glyph} color={color} />
+            )}
+          </View>
+          {/* The task name, centred beside the icon */}
           <View style={styles.rowBody}>
-            <Text style={styles.taskTitle} numberOfLines={1}>
+            <Text style={styles.taskTitle} numberOfLines={2}>
               {task.title}
             </Text>
-            <View style={styles.dueLine}>
-              <ClockIcon size={12} color={dueColor} />
-              <Text style={[styles.rowDue, { color: dueColor }]} numberOfLines={1}>
-                {state === 'overdue' && task.due_date && task.due_date < todayStr() ? dueInfo(task).text : dueLabel(task.due_date, task.due_time)}
-              </Text>
+          </View>
+        </View>
+        {/* Below: the due date, with the status on the same line at the right */}
+        <View style={styles.dueBlock}>
+            <View style={styles.dueRow}>
+              <View style={styles.dueLine}>
+                <ClockIcon size={12} color={dueColor} />
+                <Text style={[styles.rowDue, { color: dueColor }]} numberOfLines={1}>
+                  {dueLabel(task.due_date, task.due_time)}
+                </Text>
+              </View>
+              <View style={styles.stateTagRow}>
+                <View style={[styles.stateDot, { backgroundColor: color }]} />
+                <Text style={[styles.stateText, { color }]} numberOfLines={1}>
+                  {STATE_META[state].label}
+                  {state === 'overdue' && !!task.due_date && task.due_date < todayStr() ? ` · ${dueInfo(task).text.replace('Overdue by ', '')}` : ''}
+                </Text>
+              </View>
             </View>
             {!!missedText(task) && (
               <Text style={[styles.rowDue, { color: theme.dangerText }]} numberOfLines={1}>
                 ⚠ {missedText(task)}
               </Text>
             )}
-          </View>
-          <View style={styles.rowRight}>
-            <TaskStatePill task={task} />
-          </View>
         </View>
-        {/* who made it (you in blue), and who it is for when that is someone else */}
+        {/* who made it (you in blue), who it is for when that is someone else, and a High flag */}
         <View style={styles.taskFoot}>
           <View style={styles.footLeft}>
-            <Text style={styles.footLabel}>Created by</Text>
+            <Text style={styles.footLabel}>By</Text>
             <Text style={[styles.footName, isMine && styles.footMe]} numberOfLines={1}>
               {isMine ? 'You' : task.created_by_name || 'Someone'}
             </Text>
+            {showAssignee && task.assigned_to_name ? (
+              <>
+                <Text style={styles.footArrow}>→</Text>
+                <Avatar name={task.assigned_to_name} id={task.assigned_to} size={20} />
+                <Text style={styles.footName} numberOfLines={1}>
+                  {task.assigned_to_name}
+                </Text>
+              </>
+            ) : null}
           </View>
-          {showAssignee && task.assigned_to_name ? (
-            <View style={styles.footRight}>
-              <Text style={styles.footArrow}>→</Text>
-              <Avatar name={task.assigned_to_name} id={task.assigned_to} size={20} />
-              <Text style={styles.footName} numberOfLines={1}>
-                {task.assigned_to_name}
-              </Text>
+          {task.priority === 'HIGH' && (
+            <View style={styles.highTag}>
+              <View style={[styles.stateDot, { backgroundColor: theme.danger }]} />
+              <Text style={[styles.highText, { color: theme.dangerText }]}>High</Text>
             </View>
-          ) : null}
+          )}
         </View>
       </Pressable>
     </Animated.View>

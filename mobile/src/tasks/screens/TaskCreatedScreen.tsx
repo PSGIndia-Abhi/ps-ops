@@ -20,6 +20,7 @@ const BADGE = 104;
 
 const factory = (t: CrmTheme) => ({
   screen: { flex: 1, backgroundColor: t.background },
+  safe: { flex: 1 },
   body: { flex: 1, justifyContent: 'center' as const, padding: spacing.lg },
   hero: { alignSelf: 'center' as const, width: BADGE * 1.9, height: BADGE * 1.9, alignItems: 'center' as const, justifyContent: 'center' as const },
   pulse: {
@@ -181,8 +182,10 @@ export function TaskCreatedScreen() {
   const forMe = !task || task.assigned_to === viewer.id;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <CrmBackgroundWash />
+    // The wash fills the whole screen (behind the phone's bars too); the content keeps to the safe area.
+    <View style={styles.screen}>
+    <CrmBackgroundWash />
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <ConfettiBurst burstKey={burst} originY={0.25} />
       <View style={styles.body}>
         <View style={styles.hero}>
@@ -265,5 +268,6 @@ export function TaskCreatedScreen() {
         </View>
       </View>
     </SafeAreaView>
+    </View>
   );
 }

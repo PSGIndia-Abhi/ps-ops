@@ -726,7 +726,7 @@ function VisitDetails({ v, compact = false }) {
       )}
       {!compact && !!v.address && <p className="ft-iw-addr">{v.address}</p>}
       <Link className="ft-iw-link" to={`${LEADS_HOME}/${v.leadId}`}>
-        Open lead {v.leadNumber ? `(${v.leadNumber})` : ""} <FiExternalLink />
+        Open lead <FiExternalLink />
       </Link>
     </div>
   );
@@ -1038,7 +1038,6 @@ function ExecutiveDay({ userId, date }) {
         tone: v.unplanned ? "violet" : "info",
         text: `Punched in at ${v.company}`,
         sub: [
-          v.leadNumber,
           v.unplanned ? "Unplanned visit" : "Planned visit",
           v.distanceFromLeadM !== null ? `${metersText(v.distanceFromLeadM)} from the client's location` : "Client location not saved",
         ].filter(Boolean).join(" · "),

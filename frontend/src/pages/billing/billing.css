@@ -458,24 +458,32 @@
   .nc-lines.priced .nc-line > span:empty { display: none; }
 }
 
-/* Group based contract, step 4: one line per ticked company - item name | bill value | quantity | amount. */
+/* Group based contract, step 4: one line per ticked company - item name | quantity | bill value | amount. */
 /* the services done at the outlets: service | amount per outlet | ✕, "+ Add service" and the total under them */
 .nc-grp-svcs { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.nc-grp-svcrow { display: grid; grid-template-columns: minmax(0, 1fr) 160px 32px; gap: 8px; align-items: center; }
+.nc-grp-svcs.all { margin: 12px 0; }
+.nc-grp-svcs.own { margin: 6px 0 4px 28px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+.nc-grp-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.nc-grp-mode .bl-seg2 { width: auto; }
+.nc-grp-svcrow { display: grid; grid-template-columns: minmax(0, 1fr) 104px 160px 32px; gap: 8px; align-items: center; }
 .nc-grp-svcrow .ac-select, .nc-grp-svcrow .ac-input { min-width: 0; height: 40px; }
 .nc-grp-svchead { font-size: 13px; font-weight: 600; color: #334155; }
 .nc-grp-svcfoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .nc-grp-svcsum { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; }
 .nc-grp-svcsum b { color: #0f172a; }
+.nc-grp-bill { display: inline-flex; align-items: center; gap: 8px; }
+.nc-grp-bill .ac-input { width: 160px; height: 38px; font-weight: 600; }
+.nc-grp-off { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; color: #b45309; }
 .nc-grp-addsvc { background: none; border: 0; color: #2563eb; font-weight: 600; font-size: 12.5px; padding: 2px 0; cursor: pointer; }
 .nc-grp-addsvc:hover { text-decoration: underline; }
 @media (max-width: 480px) {
-  .nc-grp-svcrow { grid-template-columns: minmax(0, 1fr) 104px 28px; gap: 6px; }
+  .nc-grp-svcrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; gap: 6px; }
+  .nc-grp-svcrow > .ac-select, .nc-grp-svchead > span:first-child { grid-column: 1 / -1; }
 }
-/* Sized by the card, not the screen: narrow = item name on its own line, then bill value |
-   quantity | amount; wide (640px+) = one row per company. */
+/* Sized by the card, not the screen: narrow = item name on its own line, then quantity |
+   bill value | amount; wide (640px+) = one row per company. */
 .nc-lines.priced.grp { container-type: inline-size; }
-.nc-lines.priced.grp .nc-line { grid-template-columns: minmax(0, 1fr) auto minmax(72px, auto); column-gap: 10px; row-gap: 6px; }
+.nc-lines.priced.grp .nc-line { grid-template-columns: auto minmax(0, 1fr) minmax(72px, auto); column-gap: 10px; row-gap: 6px; }
 .nc-lines.priced.grp .nc-line > .nc-pickcell,
 .nc-lines.priced.grp .nc-head > span:first-child { grid-column: 1 / -1; }
 .nc-lines.priced.grp .nc-line > .ac-input { min-width: 0; height: 38px; }
@@ -483,12 +491,15 @@
 .nc-lines.priced.grp .nc-head > span:nth-child(2) { text-align: left; }
 .nc-lines.priced.grp .nc-head > span:nth-child(3) { text-align: left; }
 @container (min-width: 640px) {
-  .nc-lines.priced.grp .nc-line { grid-template-columns: minmax(0, 1fr) 140px 132px 110px; }
+  .nc-lines.priced.grp .nc-line { grid-template-columns: minmax(0, 1fr) 124px 140px 110px; }
   .nc-lines.priced.grp .nc-line > .nc-pickcell,
   .nc-lines.priced.grp .nc-head > span:first-child { grid-column: auto; }
-  .nc-lines.priced.grp .nc-head > span:nth-child(3) { text-align: center; }
+  .nc-lines.priced.grp .nc-head > span:nth-child(2) { text-align: center; }
   .nc-lines.priced.grp .sp-stp { justify-self: center; }
 }
+.nc-grp-qty { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.nc-grp-useqty { background: none; border: 0; padding: 0; color: #2563eb; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.nc-grp-useqty:hover { text-decoration: underline; }
 .nc-lines.priced.grp .nc-line-wrap { padding: 10px 0; border-bottom: 1px solid #eef2f7; }
 .nc-lines.priced.grp .nc-line:not(.nc-head) { align-items: start; }
 .nc-lines.priced.grp .nc-pickcell { align-items: flex-start; }
@@ -1621,6 +1632,9 @@
 .nc-group-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: start; max-height: 440px; overflow-y: auto; }
 .nc-group-co { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; cursor: pointer; }
 .nc-group-co.on { border-color: #2563eb; background: #f5f8ff; }
+.nc-group-co.taken { background: #f1f5f9; cursor: not-allowed; }
+.nc-group-co.taken b { color: #64748b; font-weight: 600; }
+.nc-group-co.taken .nc-group-taken { color: #b45309; }
 .nc-group-co .bl-cb { margin-top: 2px; flex: 0 0 auto; }
 .nc-group-co-text { display: grid; gap: 2px; min-width: 0; }
 .nc-group-co-text .ac-sub { font-size: 12px; overflow-wrap: anywhere; }
@@ -1636,6 +1650,8 @@
 .sos-money { text-align: right; font-size: 14px; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sos-money b { color: #0f172a; font-weight: 700; }
 .sos-page .sos-thead > .sos-money { text-align: right; font-size: 11px; color: #64748b; }
+.sos-grandtot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; margin-bottom: 14px; border: 1px solid #e5e7eb; border-radius: 14px; background: #f8fafc; font-weight: 700; color: #0f172a; }
+.sos-grandtot > b { font-size: 16px; text-align: right; }
 .sos-grp-calc { display: none; }
 .sos-grp-calc b { color: #0f172a; }
 .sos-page .sos-item.sos-grp-tot { background: #f8fafc; border-top: 1px solid #e5e7eb; padding-top: 12px; padding-bottom: 12px; }

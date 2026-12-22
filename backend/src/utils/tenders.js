@@ -9,7 +9,7 @@ const STAGES = ["DRAFT", "WITH_PA", "PREPARING", "SUBMITTED", "IN_REVIEW", "WON"
 const FINAL_STAGES = ["WON", "LOST", "NOT_BIDDING", "CANCELLED"];
 const STAGE_LABEL = {
   DRAFT: "Draft",
-  WITH_PA: "With PA",
+  WITH_PA: "Received",
   PREPARING: "Preparing",
   SUBMITTED: "Submitted",
   IN_REVIEW: "In Review",

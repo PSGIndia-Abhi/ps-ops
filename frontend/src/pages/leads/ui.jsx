@@ -43,7 +43,7 @@ const PROVIDER_LABEL = {
   TO_CALL: "Under Verification",
   NEED_MORE_INFO: "Under Verification",
   QUALIFIED: "Verified",
-  MEETING_SCHEDULED: "Meeting Scheduled",
+  MEETING_SCHEDULED: "Follow-up Scheduled",
   VISIT_COMPLETED: "Site Visit Done",
   QUOTATION_SENT: "Quotation Sent",
   WON: "Converted",
@@ -304,14 +304,18 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="lm-toasts" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`lm-toast${t.bad ? " bad" : ""}${t.leaving ? " leaving" : ""}`}>
-            {t.bad ? <FiAlertCircle /> : <FiCheckCircle />}
-            <span>{t.text}</span>
-          </div>
-        ))}
-      </div>
+      {/* Drawn inside .lm-root (like Alert), where the toast styles live - outside it they showed as plain text. */}
+      {createPortal(
+        <div className="lm-toasts" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={`lm-toast${t.bad ? " bad" : ""}${t.leaving ? " leaving" : ""}`}>
+              {t.bad ? <FiAlertCircle /> : <FiCheckCircle />}
+              <span>{t.text}</span>
+            </div>
+          ))}
+        </div>,
+        document.querySelector(".lm-root") || document.body,
+      )}
     </ToastContext.Provider>
   );
 }

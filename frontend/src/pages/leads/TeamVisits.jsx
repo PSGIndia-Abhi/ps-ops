@@ -262,7 +262,7 @@ export default function TeamVisits() {
           <select className="lm-select" value={type} onChange={(e) => setType(e.target.value)} aria-label="Filter by visit type">
             <option value="">All types</option>
             <option value="SITE_VISIT">Site visit</option>
-            <option value="MEETING">Office meeting</option>
+            <option value="MEETING">Office follow-up</option>
           </select>
           <div className="lm-tv-tools-end">
             {narrowed && (
@@ -343,8 +343,7 @@ export default function TeamVisits() {
                               <span className="lm-tv-main">
                                 <strong>{v.company || "Lead"}</strong>
                                 <small>
-                                  {v.type === "MEETING" ? "Office meeting" : "Site visit"}
-                                  {v.leadNumber ? ` · ${v.leadNumber}` : ""}
+                                  {v.type === "MEETING" ? "Office follow-up" : "Site visit"}
                                 </small>
                               </span>
                               <span className="lm-tv-chips">

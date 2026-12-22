@@ -20,6 +20,7 @@ import { GstRows, PoCheck } from "./PoCheck";
 import PoFiles from "./PoFiles";
 import PoInvoices from "./PoInvoices";
 import "./brigade.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // One client PO, shown the same way in two places:
 //  mode="manage" (PO section, /brigade/pos?po=): everything about the PO - details, files,
@@ -364,7 +365,7 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
       {loadError && <div className="bg-error">{loadError}</div>}
 
       {loading ? (
-        <section className="bgb-sheet"><div className="bg-loading bgb-pad">Loading PO…</div></section>
+        <section className="bgb-sheet"><BrandLoader label="Loading PO" /></section>
       ) : po && (
         <article className="bgb-sheet bgb-doc">
           <header className="bgb-doc-head">
@@ -867,7 +868,7 @@ function AddServicesModal({ exclude, onAdd, onClose }) {
           {error && <div className="bg-error">{error}</div>}
 
           {loading && !services.length ? (
-            <div className="bg-loading bgb-pad">Loading services…</div>
+            <BrandLoader variant="compact" label="Loading services" />
           ) : !list.length ? (
             <div className="bg-empty-state">
               <strong>No services without a PO</strong>

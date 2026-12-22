@@ -64,6 +64,7 @@ import ContactsPage from "./pages/contactsPage";
 import TemporaryWorkerHome from "./pages/TemporaryWorkerHome";
 import TrackingHistory from "./pages/TrackingHistory";
 import AdminAnalysis from "./pages/AdminAnalysis";
+import CompanyDashboard from "./pages/companyDashboard/CompanyDashboard";
 import AnalysisDataPage from "./pages/AnalysisDataPage";
 import UpcomingCalendarPage from "./pages/UpcomingCalendarPage";
 import AdminUserManagement from "./pages/AdminUserManagement";
@@ -105,6 +106,7 @@ import { FollowUps, LeadFollowUps, Meetings, Providers, SubmitLead } from "./pag
 import LeadsPerformance, { TargetsPage as LeadsTargets } from "./pages/leads/Performance";
 import LeadSources from "./pages/leads/LeadSources";
 import IndustryTypes from "./pages/leads/IndustryTypes";
+import ContactDesignations from "./pages/leads/ContactDesignations";
 import MySignature from "./pages/leads/MySignature";
 import QuoteMaster from "./pages/leads/QuoteMaster";
 import TeamVisits from "./pages/leads/TeamVisits";
@@ -127,6 +129,7 @@ import BrigadeInvoices from "./pages/brigade/BrigadeInvoices";
 import BrigadeBilling from "./pages/brigade/BrigadeBilling";
 import BrigadePos from "./pages/brigade/BrigadePos";
 import BrigadeImport from "./pages/brigade/BrigadeImport";
+import BrigadeImportFixes from "./pages/brigade/BrigadeImportFixes";
 import BrigadeNoPo from "./pages/brigade/BrigadeNoPo";
 import BrigadeHome from "./pages/brigade/BrigadeHome";
 // Customer Feedback desk + the customer's form — see pages/feedback/
@@ -146,6 +149,7 @@ import FeedbackRequests from "./pages/feedback/NumberRequests";
 import FeedbackSchedule from "./pages/feedback/ScheduleMaster";
 import FeedbackTemplatesSettings from "./pages/feedback/TemplatesSettings";
 import PublicFeedbackForm from "./pages/feedback/PublicFeedbackForm";
+import PublicQuotationAccept from "./pages/leads/PublicQuotationAccept";
 import FeedbackGate from "./pages/feedback/FeedbackGate";
 import { FEEDBACK_HOME } from "./pages/feedback/access";
 // Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/
@@ -196,6 +200,19 @@ const router = createBrowserRouter([
   },
 
   // -------------------------
+  // COMPANY OVERVIEW DASHBOARD — admin only, full screen (outside AdminLayout
+  // so it can fill a monitor or TV). The API checks the admin role too.
+  // -------------------------
+  {
+    path: "/company-dashboard",
+    element: (
+      <ProtectedRoute allowedRoles={["admin"]}>
+        <CompanyDashboard />
+      </ProtectedRoute>
+    ),
+  },
+
+  // -------------------------
   // ADMIN (protected)
   // -------------------------
   {
@@ -228,8 +245,8 @@ const router = createBrowserRouter([
       { path: "reports/accounts-executives", element: <AccountsReport /> },
       // Brigade: admin only (the server checks too).
       { path: "reports/brigade", element: <ProtectedRoute allowedRoles={["admin"]}><BrigadeReport /></ProtectedRoute> },
-      // Supervisor: admin (the server also allows the Managing Director).
-      { path: "reports/supervisors", element: <ProtectedRoute allowedRoles={["admin"]}><SupervisorReport /></ProtectedRoute> },
+      // Supervisor: admin, and admin assistant (own branch; the server also allows the Managing Director).
+      { path: "reports/supervisors", element: <ProtectedRoute allowedRoles={["admin", "admin_assistant"]}><SupervisorReport /></ProtectedRoute> },
       // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
       { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
       { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },
@@ -281,6 +298,7 @@ const router = createBrowserRouter([
       { path: "import", element: <BrigadeImport /> },
       // The Brigade report (requests, completed, paint, deep cleaning, invoice copies, floor guards).
       { path: "report", element: <BrigadeReport inPanel /> },
+      { path: "import-fixes", element: <BrigadeImportFixes /> },
       { path: "jobs/:jobId", element: <JobPage /> },
       { path: "profile", element: <ProfilePage /> },
     ],
@@ -452,6 +470,7 @@ const router = createBrowserRouter([
       { path: "targets", element: <LeadsTargets /> },
       { path: "sources", element: <LeadSources /> },
       { path: "industry-types", element: <IndustryTypes /> },
+      { path: "contact-designations", element: <ContactDesignations /> },
       { path: "my-signature", element: <MySignature /> },
       // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
       { path: "my-report", element: <SalesReport mine /> },
@@ -604,6 +623,11 @@ const router = createBrowserRouter([
   {
     path: "/feedback/:token",
     element: <PublicFeedbackForm />,
+  },
+  // The customer's "Accept quotation" page from the quotation PDF/email — no login, the signed link is the key.
+  {
+    path: "/quotation/accept/:id",
+    element: <PublicQuotationAccept />,
   },
 
   {

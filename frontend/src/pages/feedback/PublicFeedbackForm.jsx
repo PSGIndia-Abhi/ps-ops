@@ -4,6 +4,7 @@ import { FiArrowRight, FiCalendar, FiCheck, FiCheckCircle, FiClock, FiEdit2, FiL
 import logo from "../../assets/logo.png";
 import { getPublicForm, submitPublicForm } from "./feedbackApi";
 import "./feedback.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // The tone of common answer words: good (green), so-so (amber) or bad (red), each with an icon.
 // Labels come from Masters › Questions, so anything not recognised is shown in the brand blue.
@@ -159,7 +160,7 @@ export default function PublicFeedbackForm() {
         <Hero form={form} />
 
         {!form ? (
-          <div className="fb-pf-loading">Loading the form…</div>
+          <BrandLoader label="Loading the form" />
         ) : (
           <form className="fb-pf-body" onSubmit={send} noValidate>
             {/* stays at the top while scrolling */}

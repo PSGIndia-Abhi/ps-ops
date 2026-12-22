@@ -56,6 +56,9 @@ export interface Lead {
   longitude?: number | null;
   /** Who added the lead - shown to the roles that see everyone's leads. Empty for website leads. */
   createdByName?: string;
+  /** Who added the lead (user id), and when a residential lead was paid (ISO) - for Performance. */
+  createdById?: string | null;
+  paidAt?: string | null;
   /** Commercial only, all optional: who serves the customer now, their price, contract end, notes. */
   competitorName?: string;
   competitorAmount?: number | null;
@@ -74,6 +77,8 @@ export interface Lead {
   amount: number;
   coupon: string;
   location: string;
+  /** Commercial leads: the customer's 6-digit pincode ("" when not given - older leads). */
+  pincode?: string;
   source: LeadSource | null;
   /** Who referred this lead (free text). */
   referenceBy: string;

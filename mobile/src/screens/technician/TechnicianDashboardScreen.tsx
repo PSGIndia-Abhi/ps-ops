@@ -242,7 +242,6 @@ export function TechnicianDashboardScreen() {
           <>
             <SectionHeader title="In progress" />
             <JobCard
-              code={inProgressVisit.job_code}
               title={inProgressVisit.sub_service}
               site={inProgressVisit.companyname ?? inProgressVisit.sitename ?? undefined}
               address={inProgressVisit.address}

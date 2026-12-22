@@ -4,6 +4,7 @@ import { CATEGORY_LABEL } from "./format";
 import { Field, Msg } from "./ui";
 import { STATES } from "./states";
 import ServiceToField from "./ServiceToField";
+import BrandLoader from "../../components/BrandLoader";
 
 // Billing details of a customer (its billing profile): bill-to name, address, GSTIN, GST state and
 // payment terms. Shown on the contract page; a customer without them cannot be invoiced. They belong
@@ -100,7 +101,7 @@ export default function BillingProfileCard({ customer, canEdit, onSaved, group =
 
       {!customer.category && <div className="bl-msg err" style={{ marginBottom: 12 }}>Set the customer type (Corporate / Individual / RWA) on the customer first; it decides whether GST applies.</div>}
       {!form ? (
-        <div className="ac-sub">{msg.error ? "" : "Loading…"}</div>
+        msg.error ? null : <BrandLoader variant="compact" label="Loading billing profile" />
       ) : !editing ? (
         <dl className="bl-kv">
           <dt>Bill To</dt>

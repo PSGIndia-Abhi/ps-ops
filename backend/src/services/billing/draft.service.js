@@ -143,9 +143,10 @@ async function buildLines(db, contract, period, contractLines) {
       planned = 0;
       done = 0;
       for (const m of monthList) {
-        const s = (sos.get(m) || []).find((x) => x.contract_line_id === cl.id);
-        planned += s ? Number(s.assigned) : Number(cl.default_qty) || 0;
-        done += s && s.completed !== null ? Number(s.completed) : 0;
+        // (a company line of a group contract has one SOS row per service: added up)
+        const rows = (sos.get(m) || []).filter((x) => x.contract_line_id === cl.id);
+        planned += rows.length ? rows.reduce((t, s) => t + Number(s.assigned), 0) : Number(cl.default_qty) || 0;
+        done += rows.reduce((t, s) => t + (s.completed !== null ? Number(s.completed) : 0), 0);
       }
       quantity = fixed ? planned : done;
     } else if (cl.pricing_basis === "FIXED") {

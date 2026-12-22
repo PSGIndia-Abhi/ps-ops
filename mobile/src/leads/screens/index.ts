@@ -31,6 +31,7 @@ import { ReminderEditScreen, RemindersScreen, ReminderTimeScreen } from './Remin
 import { PerformanceItemsScreen } from './PerformanceItemsScreen';
 import { AchievementHistoryScreen, PerformanceScreen, TeamScreen } from './ReportScreens';
 import { ResidentialLeadsScreen } from './ResidentialLeadsScreen';
+import { ResidentialItemsScreen } from './ResidentialItemsScreen';
 import { TeamVisitsScreen } from './TeamVisitsScreen';
 import { ConversationScreen, MyDayScreen, UnplannedVisitScreen } from './FieldDayScreens';
 
@@ -80,6 +81,7 @@ export const LEAD_STACK_SCREENS: {
   { name: 'LeadConversation', component: ConversationScreen, modal: true },
   { name: 'LeadTeam', component: TeamScreen },
   { name: 'LeadResidential', component: ResidentialLeadsScreen },
+  { name: 'LeadResidentialItems', component: ResidentialItemsScreen },
   { name: 'LeadReminders', component: RemindersScreen },
   { name: 'LeadReminderEdit', component: ReminderEditScreen, modal: true },
   { name: 'LeadReminderTime', component: ReminderTimeScreen, modal: true },

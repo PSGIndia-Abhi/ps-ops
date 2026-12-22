@@ -14,7 +14,7 @@ import {
   UsersIcon,
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { StatusBadge, toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import { addDays, fmtDateShort, fmtTime, initials, todayStr } from '../../tasks/format';
 import { radii, spacing, typography } from '../../theme';
@@ -22,6 +22,7 @@ import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
 import { PlaceLine } from '../PlaceLine';
 import { useLoad } from '../ui';
+import { BlockSkeleton } from '../skeletons';
 
 type State = 'done' | 'progress' | 'missed' | 'upcoming' | 'cancelled';
 type Filter = 'all' | State;
@@ -228,7 +229,7 @@ function VisitItem({ v, last, now, onOpen }: { v: api.TeamVisit; last: boolean; 
         <View style={styles.metaRow}>
           <View style={styles.meta}>
             {v.type === 'OFFICE' ? <UsersIcon size={12} color={theme.textMuted} /> : <BriefcaseIcon size={12} color={theme.textMuted} />}
-            <Text style={styles.metaText}>{v.type === 'OFFICE' ? 'Office meeting' : 'Site visit'}</Text>
+            <Text style={styles.metaText}>{v.type === 'OFFICE' ? 'Office follow-up' : 'Site visit'}</Text>
           </View>
           {!!v.leadBy && (
             <View style={styles.meta}>
@@ -386,12 +387,12 @@ export function TeamVisitsScreen() {
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={reload} />
-          {loading && !data && [0, 1].map((i) => <CrmSkeleton key={i} height={260} radius={radii.xl} style={{ marginBottom: spacing.lg }} />)}
+          {loading && !data && [0, 1].map((i) => <BlockSkeleton key={i} height={260} radius={radii.xl} style={{ marginBottom: spacing.lg }} />)}
 
           {!!data && groups.length === 0 && !error && (
             <CrmEmptyState
               title={filter === 'all' ? `No visits ${date === todayStr() ? 'today' : 'on this day'}` : `No ${STATE_META[filter as State].label.toLowerCase()} visits`}
-              subtitle="Site visits and meetings scheduled for your team show up here."
+              subtitle="Site visits and follow-ups scheduled for your team show up here."
               icon={<CalendarIcon size={30} color={theme.textMuted} />}
             />
           )}

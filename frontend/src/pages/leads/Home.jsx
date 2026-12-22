@@ -29,7 +29,6 @@ import { useViewer, visibleLeads, visibleMeetings } from "./viewer";
 
 const QUEUE = ["NEW", "TO_CALL", "NEED_MORE_INFO"];
 const AFTER_QUALIFY = ["QUALIFIED", "MEETING_SCHEDULED", "VISIT_COMPLETED", "QUOTATION_SENT", "WON"];
-const AFTER_MEETING = ["MEETING_SCHEDULED", "VISIT_COMPLETED", "QUOTATION_SENT", "WON"];
 const AFTER_QUOTE = ["QUOTATION_SENT", "WON"];
 /** How many rows a dashboard card lists before "View all". */
 const ROWS = 6;
@@ -234,7 +233,7 @@ function TelecallerHome() {
       { label: "Calls logged", value: count("CALL_LOGGED"), tone: "info", icon: <FiPhoneCall /> },
       { label: "Marked genuine", value: mine.filter((a) => a.type === "QUALIFIED").length, tone: "success", icon: <FiUserCheck /> },
       { label: "Not genuine", value: count("REJECT"), tone: "danger", icon: <FiXCircle /> },
-      { label: "Meetings set", value: count("MEETING_SCHEDULED"), tone: "violet", icon: <FiCalendar /> },
+      { label: "Follow-ups set", value: count("MEETING_SCHEDULED"), tone: "violet", icon: <FiCalendar /> },
     ];
   }, [activities, viewer.me.id, date]);
 
@@ -252,7 +251,7 @@ function TelecallerHome() {
         sub={
           <>
             You have <strong>{plural(queue.length, "lead")} to verify</strong>, <strong>{plural(calls.length, "call")} due</strong> and{" "}
-            <strong>{awaiting.length} awaiting a meeting</strong>
+            <strong>{awaiting.length} awaiting a follow-up</strong>
             {date ? ` on ${longDay(date)}` : ""}.
           </>
         }
@@ -285,7 +284,7 @@ function TelecallerHome() {
           {!ready || (!date && !tasks) ? (
             <SkeletonRows rows={3} />
           ) : calls.length === 0 ? (
-            <Empty title="No calls due" text={date ? "No follow-up is due on this day." : "Promised calls show up here on their day."} icon={<FiCheckCircle />} />
+            <Empty title="No calls due" text={date ? "No call back is due on this day." : "Promised calls show up here on their day."} icon={<FiCheckCircle />} />
           ) : (
             <CallList rows={calls.slice(0, ROWS)} onOpen={openCall} />
           )}
@@ -293,12 +292,12 @@ function TelecallerHome() {
       </div>
 
       <div className="lm-grid two wide fill">
-        <Card title="Awaiting a Meeting" sub="Genuine leads with no sales visit yet" index={4} flush>
+        <Card title="Awaiting a Follow-up" sub="Genuine leads with no sales visit yet" index={4} flush>
           <div style={{ height: 8 }} />
           {!ready ? (
             <SkeletonRows rows={3} />
           ) : awaiting.length === 0 ? (
-            <Empty title="All scheduled" text="Every genuine lead has a meeting." icon={<FiCalendar />} />
+            <Empty title="All scheduled" text="Every genuine lead has a follow-up." icon={<FiCalendar />} />
           ) : (
             <div className="lm-agenda">
               {awaiting.slice(0, ROWS).map((l, i) => (
@@ -346,7 +345,7 @@ export function Agenda({ meetings, leads, showOwner = false, showDay = false }) 
           <button key={m.id} type="button" className="lm-slot" style={{ "--i": i }} onClick={() => navigate(`${LEADS_HOME}/${lead.id}`)}>
             <div className="lm-slot-time">
               {timeLabel(m.scheduledAt)}
-              <small>{showDay ? dayLabel(m.scheduledAt) : m.type === "SITE_VISIT" ? "Site Visit" : "Meeting"}</small>
+              <small>{showDay ? dayLabel(m.scheduledAt) : m.type === "SITE_VISIT" ? "Site Visit" : "Follow-up"}</small>
             </div>
             <div className="lm-slot-main">
               <strong>{lead.company}</strong>
@@ -402,7 +401,7 @@ function SalesHome() {
       <Hello
         sub={
           <>
-            You have <strong>{plural(today.length, "meeting")}</strong> {date ? `on ${longDay(date)}` : "today"}, <strong>{plural(calls.length, "call")} due</strong> and{" "}
+            You have <strong>{plural(today.length, "follow-up")}</strong> {date ? `on ${longDay(date)}` : "today"}, <strong>{plural(calls.length, "call")} due</strong> and{" "}
             <strong>{toQuote.length} waiting for a quotation</strong>.
           </>
         }
@@ -416,14 +415,14 @@ function SalesHome() {
       {/* `key` replays the numbers when the date changes. */}
       <div className="lm-grid kpi" key={date}>
         <Kpi index={0} label="My Leads" value={mine.filter((l) => date || thisMonth(l.createdAt)).length} icon={<FiUsers />} tone="info" foot={added || "This month"} onClick={() => navigate(`${LEADS_HOME}/all`)} />
-        <Kpi index={1} label={date ? "Meetings" : "Meetings Today"} value={today.length} icon={<FiCalendar />} tone="warn" foot={date ? `On ${longDay(date)}` : `${upcoming.length} upcoming`} onClick={() => navigate(`${LEADS_HOME}/meetings`)} />
+        <Kpi index={1} label={date ? "Follow-ups" : "Follow-ups Today"} value={today.length} icon={<FiCalendar />} tone="warn" foot={date ? `On ${longDay(date)}` : `${upcoming.length} upcoming`} onClick={() => navigate(`${LEADS_HOME}/meetings`)} />
         <Kpi index={2} label="Quotations Sent" value={mine.filter((l) => AFTER_QUOTE.includes(l.stage)).length} icon={<FiFileText />} tone="violet" foot={added || "All time"} onClick={() => navigate(`${LEADS_HOME}/all?tab=progress`)} />
         <Kpi index={3} label="Converted" value={mine.filter((l) => l.stage === "WON").length} icon={<FiAward />} tone="success" foot={`${compactMoney(wonValue)} won`} onClick={() => navigate(`${LEADS_HOME}/all?tab=closed`)} />
       </div>
 
       <div className="lm-grid two fill lm-row">
         <Card
-          title="My Meetings"
+          title="My Follow-ups"
           sub={date ? `On ${longDay(date)}` : undefined}
           index={2}
           flush
@@ -445,7 +444,7 @@ function SalesHome() {
           {!ready ? (
             <SkeletonRows rows={4} />
           ) : shown.length === 0 ? (
-            <Empty title={date ? "No meetings on this day" : range === "today" ? "No meetings today" : "Nothing upcoming"} text="Meetings scheduled by the telecaller appear here." icon={<FiCalendar />} />
+            <Empty title={date ? "No follow-ups on this day" : range === "today" ? "No follow-ups today" : "Nothing upcoming"} text="Follow-ups scheduled by the telecaller appear here." icon={<FiCalendar />} />
           ) : (
             <div key={date || range}>
               <Agenda meetings={shown.slice(0, ROWS)} leads={leads} showDay={!date && range === "upcoming"} />
@@ -458,7 +457,7 @@ function SalesHome() {
           {!ready || (!date && !tasks) ? (
             <SkeletonRows rows={3} />
           ) : calls.length === 0 ? (
-            <Empty title="No calls due" text={date ? "No follow-up is due on this day." : "Promised calls show up here on their day."} icon={<FiCheckCircle />} />
+            <Empty title="No calls due" text={date ? "No call back is due on this day." : "Promised calls show up here on their day."} icon={<FiCheckCircle />} />
           ) : (
             <CallList rows={calls.slice(0, ROWS)} onOpen={(r) => (r.leadId || r.lead) && navigate(`${LEADS_HOME}/${r.leadId || r.lead.id}`)} />
           )}
@@ -528,7 +527,14 @@ function ManagerHome() {
   const total = scoped.length;
   const n = (stages) => scoped.filter((l) => stages.includes(l.stage)).length;
   const awaitingMeeting = n(["QUALIFIED"]);
-  const met = n(AFTER_MEETING) + scoped.filter((l) => l.stage === "LOST").length;
+  // Meetings = the meetings actually booked on these leads (cancelled ones never arrive), the same
+  // count as the Meetings page and the Team Performance column - not a guess from the lead's stage.
+  const scopedMeetings = useMemo(() => {
+    const ids = new Set(scoped.map((l) => l.id));
+    return meetings.filter((m) => ids.has(m.leadId));
+  }, [scoped, meetings]);
+  const met = scopedMeetings.length;
+  const metDone = scopedMeetings.filter((m) => m.status === "COMPLETED").length;
   const quoted = n(AFTER_QUOTE);
   const won = n(["WON"]);
   const wonValue = scoped.filter((l) => l.stage === "WON").reduce((s, l) => s + l.quote, 0);
@@ -569,7 +575,7 @@ function ManagerHome() {
       <Hello
         sub={
           <>
-            Your team has <strong>{plural(total, "verified lead")}</strong>, <strong>{plural(met, "meeting")}</strong> and <strong>{won} converted</strong> - {scope}.
+            Your team has <strong>{plural(total, "verified lead")}</strong>, <strong>{plural(met, "follow-up")}</strong> and <strong>{won} converted</strong> - {scope}.
           </>
         }
       />
@@ -606,7 +612,7 @@ function ManagerHome() {
       <div key={`${period}:${date}:${member}`}>
         <div className="lm-grid kpi">
           <Kpi index={0} label="Verified Leads" value={total} icon={<FiInbox />} tone="info" foot={`${awaitingMeeting} awaiting a meeting`} onClick={() => navigate(withMember(`${LEADS_HOME}/all`))} />
-          <Kpi index={1} label="Meetings" value={met} icon={<FiCalendar />} tone="warn" foot={`${pct(met, total)}% of leads`} onClick={() => navigate(withMember(`${LEADS_HOME}/meetings`))} />
+          <Kpi index={1} label="Follow-ups" value={met} icon={<FiCalendar />} tone="warn" foot={`${metDone} completed · ${met - metDone} not done yet`} onClick={() => navigate(withMember(`${LEADS_HOME}/meetings`))} />
           <Kpi index={2} label="Quotations" value={quoted} icon={<FiFileText />} tone="violet" foot={`${pct(quoted, total)}% of leads`} onClick={() => navigate(withMember(`${LEADS_HOME}/all?tab=progress`))} />
           <Kpi index={3} label="Converted" value={won} icon={<FiAward />} tone="success" foot={`${pct(won, total)}% · ${compactMoney(wonValue)} won`} onClick={() => navigate(withMember(`${LEADS_HOME}/all?tab=closed`))} />
         </div>
@@ -626,7 +632,7 @@ function ManagerHome() {
                       <th>#</th>
                       <th>Sales Person</th>
                       <th>Leads</th>
-                      <th>Meetings</th>
+                      <th>Follow-ups</th>
                       <th>Quotes</th>
                       <th>Converted</th>
                       <th>Won Value</th>
@@ -671,7 +677,7 @@ function ManagerHome() {
             <Funnel
               steps={[
                 { label: "Verified leads", value: total, tone: "success" },
-                { label: "Meetings", value: met, tone: "warn" },
+                { label: "Follow-ups", value: met, tone: "warn" },
                 { label: "Quotations", value: quoted, tone: "violet" },
                 { label: "Converted", value: won, tone: "teal" },
               ]}

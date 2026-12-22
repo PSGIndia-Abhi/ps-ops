@@ -9,6 +9,7 @@ import { money } from "./format";
 import { daysOverdue, fetchTdsSettings, groupByCustomer, saveTdsSettingsForRow, savePayment, showDate, todayYmd, useAccountantData } from "./data";
 import { rescheduleFollowUp, showDue } from "./followups";
 import DateInput from "../../components/accountant/DateInput";
+import BrandLoader from "../../components/BrandLoader";
 
 const MODES = [
   ["CASH", "Cash"],
@@ -744,7 +745,7 @@ function CustomerTdsModal({ customer, onClose, onSaved }) {
           <p className="ac-sub" style={{ fontSize: 14, marginTop: 0 }}>Saved for all {customer.ids.length} customer records with this name.</p>
         )}
         {loadError && <div className="ac-info error" role="alert"><FiAlertCircle /><span>{loadError}</span></div>}
-        {!form && !loadError && <p className="ac-sub">Loading…</p>}
+        {!form && !loadError && <BrandLoader variant="compact" label="Loading" />}
         {form && (
           <>
             <label className="ac-checkline" style={{ marginBottom: 12 }}>

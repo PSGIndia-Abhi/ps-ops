@@ -40,25 +40,31 @@ const ACTION = {
 };
 const COLLECTORS_SHOWN = 6;
 
-/** Calls due per day of the month: done vs not done yet. */
-function byDay(calls, month) {
-  const [y, m] = month.split("-").map(Number);
-  const days = new Date(y, m, 0).getDate();
-  const rows = Array.from({ length: days }, (_, i) => ({ day: i + 1, done: 0, open: 0 }));
+/** Calls due per day of the period (from - to, YYYY-MM-DD): done vs not done yet. */
+function byDay(calls, from, to) {
+  const rows = [];
+  const index = new Map();
+  const oneMonth = from.slice(0, 7) === to.slice(0, 7);
+  for (let d = new Date(`${from}T00:00:00`); d <= new Date(`${to}T00:00:00`) && rows.length < 400; d.setDate(d.getDate() + 1)) {
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    index.set(date, rows.length);
+    // The axis shows the day number; across months, "15 Nov".
+    rows.push({ date, day: oneMonth ? String(d.getDate()) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }), done: 0, open: 0 });
+  }
   for (const c of calls) {
-    const d = Number(String(c.due_date || "").slice(8, 10));
-    if (!d || !rows[d - 1]) continue;
-    if (c.raw_status === "DONE") rows[d - 1].done += 1;
-    else rows[d - 1].open += 1;
+    const i = index.get(String(c.due_date || "").slice(0, 10));
+    if (i === undefined) continue;
+    if (c.raw_status === "DONE") rows[i].done += 1;
+    else rows[i].open += 1;
   }
   return rows;
 }
 
-function DayTip({ active, payload, label, month }) {
+function DayTip({ active, payload }) {
   if (!active || !payload?.length) return null;
   const done = payload.find((p) => p.dataKey === "done")?.value || 0;
   const open = payload.find((p) => p.dataKey === "open")?.value || 0;
-  const date = new Date(`${month}-${String(label).padStart(2, "0")}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+  const date = new Date(`${payload[0].payload.date}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
   return (
     <div className="fd-tip">
       <b>{date}</b>
@@ -93,7 +99,7 @@ function Ring({ value, label, size = 132, stroke = 14, color = "url(#fdRingGrad)
 function StatusDonut({ calls }) {
   const slices = STATUS.map(([k, label, color]) => ({ key: k, label, color, value: calls.filter((c) => c.raw_status === k).length }));
   const total = calls.length;
-  if (!total) return <div className="fd-empty">No calls this month</div>;
+  if (!total) return <div className="fd-empty">No calls in this period</div>;
   const shown = slices.filter((x) => x.value > 0);
   return (
     <div className="sd-donut">
@@ -244,7 +250,7 @@ const initials = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map((w)
  * boxes. "Not assigned" (calls with no collector) is a separate amber card: only how many wait.
  */
 function CollectorCards({ people, onViewCalls }) {
-  if (!people.length) return <div className="fd-empty">No collectors with calls this month</div>;
+  if (!people.length) return <div className="fd-empty">No collectors with calls in this period</div>;
   const collectors = people.filter((p) => p.id !== null);
   const waiting = people.find((p) => p.id === null);
   return (
@@ -306,7 +312,7 @@ function TicketsAllClear({ s, calls }) {
       <div className="fd-allclear-main">
         <span className="fd-allclear-badge" aria-hidden="true"><FiCheckCircle /></span>
         <div>
-          <b>All clear - no tickets this month</b>
+          <b>All clear - no tickets in this period</b>
           <span>Customers reported no issues that needed action.</span>
         </div>
       </div>
@@ -314,19 +320,19 @@ function TicketsAllClear({ s, calls }) {
         <div><b>0</b><span>tickets raised</span></div>
         <div><b>{s.good + s.issue + s.no_response}</b><span>calls with a result</span></div>
         <div><b>{s.satisfaction === null ? "—" : `${s.satisfaction}%`}</b><span>satisfaction</span></div>
-        <div><b>{calls.length}</b><span>calls this month</span></div>
+        <div><b>{calls.length}</b><span>calls in this period</span></div>
       </div>
     </div>
   );
 }
 
-export default function FeedbackDashboard({ data, month, mine, onOpenTab = () => {} }) {
+export default function FeedbackDashboard({ data, from, to, mine, onOpenTab = () => {} }) {
   const [allPeople, setAllPeople] = useState(false);
   const s = data.summary;
   const calls = data.calls;
   const tickets = data.complaints;
   const answered = s.good + s.issue + s.no_response;
-  const days = byDay(calls, month);
+  const days = byDay(calls, from, to);
   const hasDays = days.some((d) => d.done || d.open);
   const people = (data.collectors || []).filter((c) => c.scheduled > 0).sort((a, b) => {
     const rank = (x) => (x.id === null ? 2 : x.id === "other" ? 1 : 0); // real collectors first
@@ -342,7 +348,7 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
       <section className="fd-card sd-hero">
         <Ring value={pct(s.done, s.scheduled)} label="done" />
         <div className="sd-hero-main">
-          <span className="fd-hero-label">Feedback calls completed this month</span>
+          <span className="fd-hero-label">Feedback calls completed in this period</span>
           <b>{s.done}<small> of {s.scheduled} scheduled</small></b>
           <div className="sd-kpis">
             <div className="green"><i aria-hidden="true"><FiSmile /></i><b>{s.satisfaction === null ? "—" : `${s.satisfaction}%`}</b><span>satisfaction</span></div>
@@ -354,7 +360,7 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
       </section>
 
       <Card title="Calls by due date" sub="Done vs not done yet, per day" icon={FiTrendingUp} tone="blue" className="wide" actions={[toCalls]}>
-        {!hasDays ? <div className="fd-empty">No calls due this month</div> : (
+        {!hasDays ? <div className="fd-empty">No calls due in this period</div> : (
           <>
             <div className="fd-legend">
               <span><i style={{ background: C.done }} />Done</span>
@@ -369,7 +375,7 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
                 <CartesianGrid vertical={false} stroke={C.grid} strokeDasharray="4 4" />
                 <XAxis dataKey="day" tick={{ fontSize: 11, fill: C.axis }} tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={8} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: C.axis }} tickLine={false} axisLine={false} />
-                <Tooltip content={<DayTip month={month} />} cursor={{ fill: "rgba(37,99,235,.06)", radius: 6 }} />
+                <Tooltip content={<DayTip />} cursor={{ fill: "rgba(37,99,235,.06)", radius: 6 }} />
                 <Bar dataKey="done" stackId="d" fill="url(#fdDayDone)" stroke="#fff" strokeWidth={1} />
                 <Bar dataKey="open" stackId="d" fill="url(#fdDayOpen)" stroke="#fff" strokeWidth={1} radius={[5, 5, 0, 0]} />
               </BarChart>
@@ -380,7 +386,7 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
 
       {/* Calls overview: status donut + status chips + result tiles, side by side */}
       <Card title="Calls overview" sub={`${calls.length} calls · ${answered} with a result`} icon={FiPieChart} tone="indigo" className="wide" actions={[toCalls]}>
-        {!calls.length ? <EmptyStrip icon={<FiPhoneCall />} text="No feedback calls due this month" /> : (
+        {!calls.length ? <EmptyStrip icon={<FiPhoneCall />} text="No feedback calls due in this period" /> : (
           <div className="fd-ov">
             <div className="fd-ov-block">
               <h4>Call status</h4>
@@ -400,7 +406,7 @@ export default function FeedbackDashboard({ data, month, mine, onOpenTab = () =>
       </Card>
 
       {/* Tickets: summary + priority columns + actions, side by side */}
-      <Card title="Tickets" sub="Raised from feedback calls this month" icon={FiBarChart2} tone="rose" className="wide" actions={[toTickets]}>
+      <Card title="Tickets" sub="Raised from feedback calls in this period" icon={FiBarChart2} tone="rose" className="wide" actions={[toTickets]}>
         {!tickets.length ? <TicketsAllClear s={s} calls={calls} /> : (
           <div className="fd-tk2">
             {/* figures strip */}

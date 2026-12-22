@@ -5,6 +5,7 @@ import "./BookingsPage.css";
 import { roleBasePath } from "../auth/roleBasePath";
 import DeleteBookingDialog from "../components/DeleteBookingDialog";
 import "../components/DeleteBookingDialog.css";
+import { SkeletonCards } from "../components/Skeleton";
 
 function formatDate(value) {
   if (!value) return "-";
@@ -250,7 +251,7 @@ export default function BookingsPage() {
   );
 
   if (loading) {
-    return <div className="bookings-page">Loading bookings...</div>;
+    return <div className="bookings-page"><SkeletonCards count={5} label="Loading bookings" /></div>;
   }
 
   if (error) {

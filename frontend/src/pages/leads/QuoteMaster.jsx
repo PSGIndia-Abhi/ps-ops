@@ -1,7 +1,7 @@
 // The quotation master (crm_quote_*): what a commercial quotation is built from.
 //   Services     - each with its standard treatment rows (Defense Area / Material Used /
 //                  Location-Treatment Area / Frequency), copied into a quotation and edited there.
-//   Price Chart  - a price per service and plan; an empty cell = plan not offered for that service.
+//   Price        - one price per service visit; a quotation multiplies it by the plan's frequency.
 //   Plans        - one-time, monthly (services per month) or AMC (yearly, services per year).
 //                  A plan's name (Daily, Weekly Once, ...) is also a treatment row's Frequency.
 //   Clauses      - value-added services and terms & conditions; "default" ones start ticked.
@@ -14,16 +14,15 @@ import { FiArrowDown, FiArrowUp, FiCheck, FiEdit2, FiFileText, FiLayers, FiList,
 import { LEADS_HOME } from "./access";
 import { money } from "./format";
 import {
-  addQuoteClause, addQuotePlan, addQuoteService, getQuoteMaster, saveQuotePrices, saveQuoteSettings, saveQuoteTreatments,
+  addQuoteClause, addQuotePlan, addQuoteService, getQuoteMaster, saveQuoteServicePrices, saveQuoteSettings, saveQuoteTreatments,
   updateQuoteClause, updateQuotePlan, updateQuoteService,
 } from "./leadsApi";
 import { useToast } from "./hooks";
-import { frequencyNames, frequencyOptions } from "./quoteOptions";
+import { frequencyNames, frequencyOptions, sortPlans } from "./quoteOptions";
 import { Alert, Badge, Button, Card, Empty, Field, Modal, Note, SkeletonRows, Tabs } from "./ui";
 import { useViewer } from "./viewer";
 
 const BILLING_LABEL = { ONE_TIME: "One-time", MONTHLY: "Monthly", YEARLY: "AMC (Yearly)" };
-const PER_LABEL = { ONE_TIME: "one-time", MONTHLY: "per month", YEARLY: "per year" };
 const CLAUSE_KINDS = [
   { kind: "VALUE_ADDED", title: "Value Added Services", sub: "Shown under \"Value Added Services\" on the quotation." },
   { kind: "TERMS", title: "Terms & Conditions", sub: "Shown under \"Terms and Conditions\" on the quotation." },
@@ -260,38 +259,37 @@ function ServicesTab({ master, reload }) {
   );
 }
 
-/* ------------------------------------------------------------ price chart */
+/* ------------------------------------------------------------ price per service */
 
-const cellKey = (serviceId, planId) => `${serviceId}:${planId}`;
-
+// One price per service visit. A quotation prices a service as Frequency (the number of services in
+// the plan's period, e.g. Weekly Once = 4 a month) x this price.
 function PriceChart({ master, reload }) {
   const toast = useToast();
-  const plans = master.plans.filter((p) => p.is_active);
   const services = master.services;
-  const saved = useMemo(() => {
-    const map = {};
-    for (const s of services) for (const p of s.prices) map[cellKey(s.id, p.plan_id)] = String(p.price);
-    return map;
-  }, [services]);
+  const saved = useMemo(
+    () => Object.fromEntries(services.map((s) => [s.id, s.service_price === null || s.service_price === undefined ? "" : String(s.service_price)])),
+    [services],
+  );
   const [cells, setCells] = useState(saved);
   const [busy, setBusy] = useState(false);
   useEffect(() => setCells(saved), [saved]);
 
-  const changed = Object.keys({ ...saved, ...cells }).filter((k) => (saved[k] ?? "") !== (cells[k] ?? "").trim());
-  const invalid = changed.some((k) => {
-    const v = (cells[k] ?? "").trim();
+  const changed = services.map((s) => s.id).filter((id) => (saved[id] ?? "") !== (cells[id] ?? "").trim());
+  const invalid = changed.some((id) => {
+    const v = (cells[id] ?? "").trim();
     return v !== "" && !(Number(v) >= 0);
   });
+  // An example for the note: the first monthly plan with a number of services.
+  const example = sortPlans(master.plans.filter((p) => p.is_active && p.billing !== "ONE_TIME" && p.visits_per_month))[0];
 
   async function save() {
     if (busy || !changed.length) return;
     if (invalid) return toast("Prices must be numbers (or empty).", true);
     setBusy(true);
     try {
-      await saveQuotePrices(changed.map((k) => {
-        const [service_id, plan_id] = k.split(":");
-        const v = (cells[k] ?? "").trim();
-        return { service_id, plan_id, price: v === "" ? null : Number(v) };
+      await saveQuoteServicePrices(changed.map((id) => {
+        const v = (cells[id] ?? "").trim();
+        return { service_id: id, price: v === "" ? null : Number(v) };
       }));
       toast(`${changed.length} price${changed.length > 1 ? "s" : ""} saved`);
       reload();
@@ -305,8 +303,8 @@ function PriceChart({ master, reload }) {
   return (
     <>
       <Card
-        title="Price Chart"
-        sub="Rs. per service. One-time = a single charge; Monthly = per month; AMC = per year."
+        title="Price per Service"
+        sub="Rs. for one service visit. The quotation multiplies it by the plan's frequency."
         action={
           <span style={{ display: "flex", gap: 8 }}>
             {!!changed.length && <Button variant="ghost" onClick={() => setCells(saved)}>Discard</Button>}
@@ -320,57 +318,56 @@ function PriceChart({ master, reload }) {
         className="lm-detail"
       >
         <div style={{ height: 14 }} />
-        {!plans.length || !services.length ? (
-          <Empty title="Nothing to price yet" text="Add at least one active service and one active plan first." icon={<FiList />} />
+        {!services.length ? (
+          <Empty title="Nothing to price yet" text="Add at least one service first." icon={<FiList />} />
         ) : (
           <div className="lm-table-wrap">
             <table className="lm-table">
               <thead>
                 <tr>
                   <th>Service</th>
-                  {plans.map((p) => (
-                    <th key={p.id} style={{ minWidth: 140 }}>
-                      {p.name}
-                      <div style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}>{PER_LABEL[p.billing] || ""}</div>
-                    </th>
-                  ))}
+                  <th style={{ width: 220 }}>Price per service (Rs.)</th>
                 </tr>
               </thead>
               <tbody>
-                {services.map((s, i) => (
-                  <tr key={s.id} style={{ "--i": i, cursor: "default", opacity: s.is_active ? 1 : 0.6 }}>
-                    <td>
-                      <strong>{s.name}</strong>
-                      {!s.is_active && <div className="lm-hint">Inactive</div>}
-                    </td>
-                    {plans.map((p) => {
-                      const k = cellKey(s.id, p.id);
-                      const v = cells[k] ?? "";
-                      const dirty = (saved[k] ?? "") !== v.trim();
-                      return (
-                        <td key={p.id}>
-                          <input
-                            className={`lm-input${v.trim() !== "" && !(Number(v) >= 0) ? " bad" : ""}`}
-                            style={{ height: 38, textAlign: "right", background: dirty ? "#fffbea" : undefined }}
-                            inputMode="decimal"
-                            value={v}
-                            placeholder="Not offered"
-                            onChange={(e) => setCells((c) => ({ ...c, [k]: e.target.value }))}
-                            aria-label={`${s.name} - ${p.name} price`}
-                          />
-                          {!dirty && v !== "" && <div className="lm-hint" style={{ textAlign: "right" }}>{money(v)}</div>}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {services.map((s, i) => {
+                  const v = cells[s.id] ?? "";
+                  const dirty = (saved[s.id] ?? "") !== v.trim();
+                  return (
+                    <tr key={s.id} style={{ "--i": i, cursor: "default", opacity: s.is_active ? 1 : 0.6 }}>
+                      <td>
+                        <strong>{s.name}</strong>
+                        {!s.is_active && <div className="lm-hint">Inactive</div>}
+                      </td>
+                      <td>
+                        <input
+                          className={`lm-input${v.trim() !== "" && !(Number(v) >= 0) ? " bad" : ""}`}
+                          style={{ height: 38, textAlign: "right", background: dirty ? "#fffbea" : undefined }}
+                          inputMode="decimal"
+                          value={v}
+                          placeholder="Not set"
+                          onChange={(e) => setCells((c) => ({ ...c, [s.id]: e.target.value }))}
+                          aria-label={`${s.name} price per service`}
+                        />
+                        {!dirty && v !== "" && <div className="lm-hint" style={{ textAlign: "right" }}>{money(v)}</div>}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </Card>
       <Note tone="info">
-        These are the starting prices on a new quotation. The salesperson can still change the amount on each quotation. Leave a cell empty if that plan is not offered for the service.
+        On a quotation the salesperson picks a plan and its frequency (the number of services) fills in from the plan - it can be changed.
+        The price is frequency &times; the price per service
+        {example ? (
+          <>
+            , e.g. <b>{example.name}</b> = {example.visits_per_month} &times; the price, {example.billing === "YEARLY" ? "per year" : "per month"}
+          </>
+        ) : null}
+        .
       </Note>
     </>
   );
@@ -750,7 +747,7 @@ export default function QuoteMaster() {
   const reload = () => setVersion((v) => v + 1);
   const tabs = [
     { key: "services", label: "Services", count: master?.services.length },
-    { key: "prices", label: "Price Chart" },
+    { key: "prices", label: "Price per Service" },
     { key: "plans", label: "Plans", count: master?.plans.length },
     { key: "clauses", label: "Clauses", count: master?.clauses.length },
     { key: "discount", label: "Discount" },

@@ -320,7 +320,7 @@ router.get("/brigade", auth, async (req, res) => {
   try {
     if (!adminOnly(req, res)) return;
     const data = await loadReport(req);
-    if (req.query.format === "xlsx") return sendExcel(res, data, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendExcel(res, data, req.query.sheet);
     res.json(data);
   } catch (err) {
     console.error("Brigade report error:", err);

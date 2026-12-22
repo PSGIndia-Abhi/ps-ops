@@ -51,7 +51,7 @@ export function nextAction(lead) {
     case "NEED_MORE_INFO":
       return lead.nextFollowUpAt ? `Call ${dateTime(lead.nextFollowUpAt)}` : "Call again";
     case "QUALIFIED":
-      return "Schedule meeting";
+      return "Schedule follow-up";
     case "MEETING_SCHEDULED":
       return `Visit by ${userName(lead.salesId) || "sales"}`;
     case "VISIT_COMPLETED":

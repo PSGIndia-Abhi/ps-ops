@@ -73,6 +73,7 @@ function PoTable({ onOpen }) {
   const [query, setQuery] = useState("");
   const [view, setView] = useState("all");
   const [sort, setSort] = useState("newest");
+  const [property, setProperty] = useState("");
   const [newPo, setNewPo] = useState(null); // null | prefilled PO number
 
   useEffect(() => {
@@ -82,19 +83,27 @@ function PoTable({ onOpen }) {
       .finally(() => setLoading(false));
   }, []);
 
+  const properties = useMemo(() => [...new Set(pos.flatMap((p) => p.properties))].sort(), [pos]);
   const all = useMemo(() => pos.map((p) => ({ p, f: poFacts(p) })), [pos]);
-  const counts = useMemo(() => all.reduce((m, { f }) => { m[f.state] = (m[f.state] || 0) + 1; return m; }, {}), [all]);
+  const inProperty = useMemo(() => (property ? all.filter(({ p }) => p.properties.includes(property)) : all), [all, property]);
+  // "Not invoiced yet": a PO with a value and nothing invoiced on it.
+  const notInvoiced = (f) => f.amount !== null && f.amount !== undefined && f.invoiced <= 0.5;
+  const counts = useMemo(() => inProperty.reduce((m, { f }) => {
+    m[f.state] = (m[f.state] || 0) + 1;
+    if (notInvoiced(f)) m.uninvoiced = (m.uninvoiced || 0) + 1;
+    return m;
+  }, {}), [inProperty]);
   const term = query.trim().toLowerCase();
   const shown = useMemo(
     () =>
-      all
-        .filter(({ f }) => view === "all" || (view === "work" ? f.state === "work" : view === "used" ? f.state === "used" || f.state === "over" : f.state === view))
+      inProperty
+        .filter(({ f }) => view === "all" || (view === "uninvoiced" ? notInvoiced(f) : view === "work" ? f.state === "work" : view === "used" ? f.state === "used" || f.state === "over" : f.state === view))
         .filter(({ p }) => !term || [p.po_number, p.po_source, ...p.properties, ...p.flats].some((v) => String(v || "").toLowerCase().includes(term)))
         .sort(SORTS[sort][1]),
-    [all, view, term, sort]
+    [inProperty, view, term, sort]
   );
   // 25 a page; a new filter, search or sort starts again on page 1
-  const pageKey = JSON.stringify([view, term, sort]);
+  const pageKey = JSON.stringify([view, term, sort, property]);
   const [pageAt, setPageAt] = useState({ key: pageKey, n: 1 });
   const page = pageAt.key === pageKey ? pageAt.n : 1;
   const setPage = (n) => setPageAt({ key: pageKey, n });
@@ -110,6 +119,7 @@ function PoTable({ onOpen }) {
       balance: round2(withAmount.reduce((s, { f }) => s + (f.balance ?? 0), 0)),
       assigned: round2(all.reduce((s, { f }) => s + f.assigned, 0)),
       services: pos.reduce((s, p) => s + p.totals.services, 0),
+      imported: pos.filter((p) => p.po_source === "Imported from Excel").length,
       completed: pos.reduce((s, p) => s + (p.completed || 0), 0),
     };
   }, [all, pos]);
@@ -132,7 +142,7 @@ function PoTable({ onOpen }) {
           <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
           <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat"><span>Purchase orders</span><b>{pos.length.toLocaleString("en-IN")}</b><em>{summary.services.toLocaleString("en-IN")} services · {summary.completed.toLocaleString("en-IN")} completed</em></div>
+            <div className="bdz-hstat"><span>Purchase orders</span><b>{pos.length.toLocaleString("en-IN")}</b><em>{summary.services.toLocaleString("en-IN")} services · {summary.completed.toLocaleString("en-IN")} completed{summary.imported ? ` · ${summary.imported} from the Excel import` : ""}</em></div>
             <div className="bdz-hstat aqua"><span>Total PO value</span><b title={formatInr(summary.value)}>{shortInr(summary.value)}</b><em>{counts.none ? `${counts.none} PO${counts.none === 1 ? "" : "s"} without amount` : "incl. GST"}</em></div>
             <div className="bdz-hstat blue"><span>Invoiced</span><b title={formatInr(summary.invoiced)}>{shortInr(summary.invoiced)}</b><em>{pctOf(summary.invoiced, summary.value) ?? 0}% of PO value used</em></div>
             <div className={`bdz-hstat ${summary.balance < 0 ? "red" : ""}`}><span>Balance remaining</span><b title={formatInr(summary.balance)}>{shortInr(summary.balance)}</b><em>{shortInr(summary.assigned)} of work on POs</em></div>
@@ -145,11 +155,17 @@ function PoTable({ onOpen }) {
       <section className="bdz-panel bnp-panel">
         <div className="bnp-toolbar">
           <div className="bpm-seg" role="tablist" aria-label="Filter POs">
-            {[["all", "All", pos.length], ["ok", "Balance left", counts.ok || 0], ["work", "Needs revision", counts.work || 0], ["used", "Used up", (counts.used || 0) + (counts.over || 0)], ["none", "No amount", counts.none || 0]].map(([k, l, n]) => (
+            {[["all", "All", inProperty.length], ["uninvoiced", "Not invoiced yet", counts.uninvoiced || 0], ["ok", "Balance left", counts.ok || 0], ["work", "Needs revision", counts.work || 0], ["used", "Used up", (counts.used || 0) + (counts.over || 0)], ["none", "No amount", counts.none || 0]].map(([k, l, n]) => (
               <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l} <b>{n}</b></button>
             ))}
           </div>
           <div className="bpo-tools">
+            {properties.length > 1 && (
+              <select className="bpo-sort" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
+                <option value="">All properties</option>
+                {properties.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
             <select className="bpo-sort" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
               {Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
             </select>

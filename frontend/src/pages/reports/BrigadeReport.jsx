@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClock, FiDownload, FiDroplet, FiEdit3, FiFileText, FiHome, FiInbox, FiLayers, FiPieChart, FiSearch, FiTool, FiX } from "react-icons/fi";
+import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClock, FiDroplet, FiEdit3, FiFileText, FiHome, FiInbox, FiLayers, FiPieChart, FiSearch, FiTool, FiX } from "react-icons/fi";
 import { Cell, Pie, PieChart, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
-import { BarList, Card, FilterSelect, Pill, StatTile, Table } from "./reportParts";
-import { showDate } from "./reportUtils";
+import { BarList, Card, DownloadButtons, FilterSelect, PeriodPicker, Pill, StatTile, Table } from "./reportParts";
+import { downloadFile, showDate, usePeriod } from "./reportUtils";
 import "./ReportsHub.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Brigade (/admin/reports/brigade), admin only. For a period (from - to) and a property:
 //   Total requests (with / without PO, by request date), Completed requests (flat by flat, by
@@ -26,8 +27,8 @@ const stateOf = (s) => (s.not_booked ? "NOT_BOOKED" : s.done ? "DONE" : "PENDING
 // inPanel: opened from the Brigade panel (Brigade Executive) - no "All reports" link back to the admin hub.
 export default function BrigadeReport({ inPanel = false }) {
   const navigate = useNavigate();
-  const [from, setFrom] = useState(() => `${todayYmd().slice(0, 7)}-01`);
-  const [to, setTo] = useState(todayYmd);
+  const period = usePeriod(); // Month | Date range, same as every other report
+  const { from, to } = period;
   const [company, setCompany] = useState("");
   const [properties, setProperties] = useState([]);
   const [data, setData] = useState(null);
@@ -36,7 +37,6 @@ export default function BrigadeReport({ inPanel = false }) {
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const [busyInvoice, setBusyInvoice] = useState("");
-  const [downloading, setDownloading] = useState(false);
 
   const query = `?from=${from}&to=${to}${company ? `&company_id=${encodeURIComponent(company)}` : ""}`;
 
@@ -61,28 +61,8 @@ export default function BrigadeReport({ inPanel = false }) {
     return () => { live = false; };
   }, [query]);
 
-  async function download() {
-    setDownloading(true);
-    try {
-      const res = await apiFetch(`/api/reports/brigade${query}&format=xlsx${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`);
-      if (!res?.ok) throw new Error((await safeJson(res))?.error || "Could not download the report");
-      const blob = await res.blob();
-      const cd = res.headers.get("Content-Disposition") || "";
-      const name = decodeURIComponent((cd.match(/filename="?([^";]+)"?/) || [])[1] || `Brigade report${sheet ? ` - ${sheet}` : ""}.xlsx`);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const download = (format) =>
+    downloadFile(`/api/reports/brigade${query}&format=${format}${sheet ? `&sheet=${encodeURIComponent(sheet)}` : ""}`, `Brigade report${sheet ? ` - ${sheet}` : ""}.${format}`);
 
   // Ticks an invoice's copy as received (or not); the list and the tile update straight away.
   async function setCopy(inv, received) {
@@ -177,34 +157,18 @@ export default function BrigadeReport({ inPanel = false }) {
           )}
           <h2>{inPanel ? "Report" : "Brigade report"}</h2>
           <p className="rh-sub">
-            {showDate(from)} – {showDate(to)} · {data?.property || "All properties"} · requests by request date, completed by completion date
+            {period.label} · {data?.property || "All properties"} · requests by request date, completed by completion date
           </p>
         </div>
-        <span className="rp-export">
-          <button type="button" className="rp-export-btn" onClick={download} disabled={downloading || !data}>
-            <FiDownload aria-hidden="true" /> {downloading ? "Preparing…" : sheet ? `Download ${sheet}` : "Download full report"}
-          </button>
-        </span>
+        <DownloadButtons label={sheet || "Full report"} onDownload={download} disabled={!data} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          From
-          <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From date" />
-        </label>
-        <label className="rp-month">
-          To
-          <input type="date" value={to} min={from} max={todayYmd()} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To date" />
-        </label>
+        <PeriodPicker period={period} />
         <span className="brr-prop">
           <FilterSelect label="Property" value={company} onChange={setCompany} allLabel="All properties"
             options={properties.map((p) => [String(p.id), p.display_name || p.name])} />
         </span>
-        <label className="rp-search">
-          <FiSearch aria-hidden="true" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search flat, service, PO, invoice…" aria-label="Search" />
-          {search && <button type="button" onClick={() => setSearch("")} aria-label="Clear search"><FiX /></button>}
-        </label>
         <div className="rp-tabs brr-tabs" role="tablist">
           {TABS.map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
@@ -212,12 +176,19 @@ export default function BrigadeReport({ inPanel = false }) {
             </button>
           ))}
         </div>
+        {tab !== "dashboard" && (
+          <label className="rp-search">
+            <FiSearch aria-hidden="true" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search flat, service, PO, invoice…" aria-label="Search" />
+            {search && <button type="button" onClick={() => setSearch("")} aria-label="Clear search"><FiX /></button>}
+          </label>
+        )}
       </div>
 
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data && tab === "dashboard" ? (
         <BrigadeDashboard data={data} onOpenTab={(t) => { setSearch(""); setTab(t); }} />
       ) : data ? (

@@ -1,12 +1,13 @@
 // Reports > Service Coordinator (Admin panel). Read-only.
 //
-// GET /api/reports/service-coordinator?month=YYYY-MM
-//   sos    - one row per customer + outlet + service in the month's service plan: services
+// GET /api/reports/service-coordinator?from=YYYY-MM-DD&to=YYYY-MM-DD (or ?month=YYYY-MM)
+//   sos    - one row per customer + outlet + service in the month's service plan (a date range: every
+//            month it touches, each row with its month - an SOS is monthly): services
 //            planned (frequency), scheduled, not scheduled, done, pending and the technicians.
 //            Planned / done follow the Service Tracker (billing/tracker.service) so both agree.
-//   starts - billing contracts starting in the month: customer, start date, sales person,
+//   starts - billing contracts starting in the period: customer, start date, sales person,
 //            frequency, technicians, type of service, amount (rates, excl. GST), area.
-//   stops  - contracts ended or paused in the month: the same, plus the reason.
+//   stops  - contracts ended or paused in the period: the same, plus the reason.
 //
 // Access: admin (all branches) and admin assistant (own branch), like Reports > Technicians.
 
@@ -16,11 +17,12 @@ const auth = require("../middleware/auth.middleware");
 const { trackerForMonth, planFor } = require("../services/billing/tracker.service");
 const { todayIst, monthRange } = require("../services/billing/common");
 const { sendReportWorkbook, fmtDate, label } = require("../utils/reportExcel");
+const { reportPeriod } = require("../utils/reportPeriod");
 
 const router = express.Router();
-const ALLOWED = ["admin", "admin_assistant"];
+// Admin only (the admin assistant sees just the Technician and Supervisor reports).
+const ALLOWED = ["admin"];
 
-const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const FREQ = { 1: "Monthly", 3: "Quarterly", 4: "Every 4 months", 6: "Half-yearly", 12: "Yearly" };
 const TYPE = { AMC: "AMC", ONE_TIME: "One time", TERMITE: "Termite", CHEMICAL: "Chemical" };
 
@@ -32,7 +34,7 @@ async function access(req, res) {
   const perms = req.user?.permissions || [];
   const coordinator = role === "Service Coordinator" || perms.includes("MANAGE_SERVICE_PLANS");
   if (!ALLOWED.includes(role) && !coordinator) {
-    res.status(403).json({ error: "This report is for admin, admin assistant and service coordinators" });
+    res.status(403).json({ error: "This report is for admin and service coordinators" });
     return null;
   }
   if (role === "admin") return { companyIds: null };
@@ -181,6 +183,29 @@ async function sosPart(month, scope) {
   };
 }
 
+/**
+ * The SOS part for a period: the month's SOS, or for a date range every month it touches, each row
+ * with its month (YYYY-MM) and the summary added up over the months.
+ */
+async function sosForPeriod(months, scope) {
+  const parts = [];
+  for (const m of months) parts.push(await sosPart(m, scope)); // one month at a time: each reads the tracker
+  const rows = parts.flatMap((p, i) => p.rows.map((r) => ({ ...r, month: months[i] })));
+  const sum = (k) => parts.reduce((t, p) => t + p.summary[k], 0);
+  return {
+    summary: {
+      customers: new Set(rows.map((r) => String(r.company_id))).size,
+      planned: sum("planned"),
+      scheduled: sum("scheduled"),
+      not_scheduled: sum("not_scheduled"),
+      done: sum("done"),
+      pending: sum("pending"),
+      sos_submitted: sum("sos_submitted"),
+    },
+    rows,
+  };
+}
+
 /* ---------------- Service start / stop lists (billing contracts) ---------------- */
 async function contractRows(where, params, scope) {
   const [contracts] = await pool.query(
@@ -278,8 +303,11 @@ router.get("/service-coordinator", auth, async (req, res) => {
   try {
     const scope = await access(req, res);
     if (!scope) return;
-    const month = isMonth(req.query.month) ? req.query.month : todayIst().slice(0, 7);
-    const range = monthRange(month);
+    const period = reportPeriod(req.query);
+    const { month } = period;
+    const range = { start: period.start, next: period.next };
+    // SOS is read month by month; a longer range would make the report slow.
+    if (period.months.length > 12) return res.status(400).json({ error: "Choose a period of up to 12 months" });
 
     // Admin / admin assistant: everyone (default) or one coordinator (?user_id=).
     const people = scope.mine ? [] : await coordinatorsFor(req);
@@ -292,9 +320,9 @@ router.get("/service-coordinator", auth, async (req, res) => {
     }
 
     const [sos, starts, stops] = await Promise.all([
-      sosPart(month, scope),
+      sosForPeriod(period.months, scope),
       contractRows("bc.start_date >= ? AND bc.start_date < ?", [range.start, range.next], scope),
-      // Ended / paused in the month (by end date, or by when it was changed when no end date).
+      // Ended / paused in the period (by end date, or by when it was changed when no end date).
       contractRows(
         `(bc.end_date >= ? AND bc.end_date < ?)
           OR (bc.status IN ('ENDED','PAUSED') AND bc.end_date IS NULL AND bc.updated_at >= ? AND bc.updated_at < ?)`,
@@ -304,6 +332,11 @@ router.get("/service-coordinator", auth, async (req, res) => {
     ]);
     const payload = {
       month,
+      months: period.months,
+      from: period.from,
+      to: period.to,
+      period: period.label,
+      file_label: period.fileLabel,
       as_of: todayIst(),
       mine: Boolean(scope.mine),
       person: scope.person ? { id: scope.person, name: scope.personName } : null,
@@ -312,7 +345,7 @@ router.get("/service-coordinator", auth, async (req, res) => {
       starts,
       stops,
     };
-    if (req.query.format === "xlsx") return sendCoordinatorExcel(res, payload, req.query.sheet);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendCoordinatorExcel(res, payload, req.query.sheet);
     res.json(payload);
   } catch (err) {
     console.error("Service coordinator report error:", err);
@@ -352,12 +385,12 @@ function sendCoordinatorExcel(res, d, only = null) {
     };
   };
   const who = d.mine ? " (mine)" : d.person ? ` - ${d.person.name.replace(/[\\/:*?"<>|]/g, "")}` : "";
-  return sendReportWorkbook(res, `Service Coordinator report ${d.month}${who}.xlsx`, [
+  return sendReportWorkbook(res, `Service Coordinator report ${d.file_label}${who}.xlsx`, [
     {
       name: "Summary",
       columns: [{ header: "Figure", key: "k", width: 30 }, { header: "Value", key: "v", width: 16 }],
       rows: [
-        { k: "Month", v: d.month },
+        { k: "Period", v: d.period },
         { k: "Coordinator", v: d.mine ? "Me" : d.person ? d.person.name : "All coordinators" },
         { k: "Customers", v: s.customers },
         { k: "Services planned", v: s.planned },
@@ -373,6 +406,7 @@ function sendCoordinatorExcel(res, d, only = null) {
     {
       name: "SOS",
       columns: [
+        ...(d.months.length > 1 ? [{ header: "Month", key: "month", width: 10 }] : []),
         { header: "Client", key: "customer", width: 28 }, { header: "Outlet", key: "site", width: 22 },
         { header: "Service", key: "service", width: 28 }, { header: "Frequency", key: "frequency", width: 12 },
         { header: "Technicians", key: "technicians", width: 30 }, { header: "Scheduled", key: "scheduled", width: 11 },

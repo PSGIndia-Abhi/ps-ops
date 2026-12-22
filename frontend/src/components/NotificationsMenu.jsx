@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { FiBell } from "react-icons/fi";
 import { roleBasePath } from "../auth/roleBasePath";
 import useNotifications from "../hooks/useNotifications";
+import BrandLoader from "../components/BrandLoader";
 
 function formatNotificationTime(value) {
   if (!value) return "";
@@ -200,7 +201,7 @@ export default function NotificationsMenu({ iconOnly = false }) {
             </div>
 
             {loading ? (
-              <div className="notifications-empty">Loading notifications...</div>
+              <BrandLoader variant="compact" label="Loading notifications" />
             ) : notifications.length === 0 ? (
               <div className="notifications-empty">No notifications yet.</div>
             ) : (

@@ -1,4 +1,5 @@
-// Reports > Supervisor (admin and Managing Director).
+// Reports > Supervisor (admin and Managing Director: every supervisor; admin assistant: the
+// supervisors of their own branch, like the Technician report).
 //
 // GET /api/reports/supervisors?from=YYYY-MM-DD&to=YYYY-MM-DD[&user_id=<supervisor>][&format=xlsx]
 //   For each supervisor (or the one picked), for the period:
@@ -23,7 +24,7 @@ const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExcel");
 
 const router = express.Router();
-const ALLOWED = ["admin", "Managing Director"];
+const ALLOWED = ["admin", "Managing Director", "admin_assistant"];
 const CLOSED_TICKET = ["RESOLVED", "CLOSED"];
 
 const isYmd = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -82,19 +83,30 @@ function periodOf(req) {
 }
 
 /**
- * Who may open it: admin and the Managing Director (everyone, or one supervisor), and a supervisor
- * (their own report only - "My Report" in the Supervisor Panel; ?user_id= is ignored for them).
- * -> { mine } or null (a 403 has been sent).
+ * Who may open it (both branches' rules, merged):
+ *  - admin and the Managing Director: everyone, or one supervisor
+ *  - admin assistant: the supervisors of their own branch only
+ *  - a supervisor: their own report only ("My Report" in the Supervisor Panel; ?user_id= is ignored)
+ * -> { mine, branchId } (branchId null = every branch) or null (a 403 has been sent).
  */
-function access(req, res) {
+async function access(req, res) {
   const role = req.user?.role_name || req.user?.role;
-  if (ALLOWED.includes(role)) return { mine: false };
-  if (String(role || "").toLowerCase() === "supervisor") return { mine: true };
-  res.status(403).json({ error: "The Supervisor report is for admin, the Managing Director and supervisors" });
-  return null;
+  if (String(role || "").toLowerCase() === "supervisor") return { mine: true, branchId: null };
+  if (!ALLOWED.includes(role)) {
+    res.status(403).json({ error: "The Supervisor report is for admin, admin assistant, the Managing Director and supervisors" });
+    return null;
+  }
+  if (role !== "admin_assistant") return { mine: false, branchId: null };
+  const [[me]] = await pool.query("SELECT branch_id FROM users WHERE id = ?", [req.user.id]);
+  if (!me?.branch_id) {
+    res.status(403).json({ error: "Branch not assigned" });
+    return null;
+  }
+  return { mine: false, branchId: me.branch_id };
 }
 
-async function loadReport(req, scope = { mine: false }) {
+async function loadReport(req, scope = { mine: false, branchId: null }) {
+  const branchId = scope.branchId || null;
   const { from, to } = periodOf(req);
   const today = istToday();
 
@@ -104,7 +116,9 @@ async function loadReport(req, scope = { mine: false }) {
        LEFT JOIN roles r ON r.id = u.role_id
        LEFT JOIN branches b ON b.id = u.branch_id
       WHERE LOWER(COALESCE(r.name, u.role, '')) = 'supervisor' AND COALESCE(u.is_active, 1) = 1
-      ORDER BY u.name`
+        ${branchId ? "AND u.branch_id = ?" : ""}
+      ORDER BY u.name`,
+    branchId ? [branchId] : []
   );
   // A supervisor sees only themselves: the list holds just them and the pick is always them.
   const people = scope.mine ? allPeople.filter((p) => Number(p.id) === Number(req.user.id)) : allPeople;
@@ -518,10 +532,10 @@ function sendExcel(res, d) {
 
 router.get("/supervisors", auth, async (req, res) => {
   try {
-    const scope = access(req, res);
+    const scope = await access(req, res);
     if (!scope) return;
     const data = await loadReport(req, scope);
-    if (req.query.format === "xlsx") return sendExcel(res, data);
+    if (["xlsx", "pdf"].includes(req.query.format)) return sendExcel(res, data);
     res.json(data);
   } catch (err) {
     console.error("Supervisor report error:", err);

@@ -66,7 +66,7 @@ function MilestoneNode({ share, icon, tone }) {
 }
 
 /**
- * Lead journey: ONE group of leads - the leads created this month - and how many of those same
+ * Lead journey: ONE group of leads - the leads created in this period - and how many of those same
  * leads have reached each milestone so far, as a share of them (never above 100%).
  * A quotation can be sent without a meeting, so a later milestone can be bigger than the one before.
  */
@@ -74,11 +74,11 @@ function LeadJourney({ f }) {
   if (!f) {
     return <div className="fd-empty">The lead journey needs the updated server - refresh after the backend is rebuilt.</div>;
   }
-  if (!f.leads) return <div className="fd-empty">No new leads this month</div>;
+  if (!f.leads) return <div className="fd-empty">No new leads in this period</div>;
   const steps = [
-    ["Leads", f.leads, <FiUsers key="i" />, "blue", "new this month"],
+    ["Leads", f.leads, <FiUsers key="i" />, "blue", "new in this period"],
     ["Genuine", f.genuine, <FiCheckCircle key="i" />, "teal", "marked genuine"],
-    ["Meetings", f.met, <FiMapPin key="i" />, "violet", "had a meeting"],
+    ["Follow-ups", f.met, <FiMapPin key="i" />, "violet", "had a follow-up"],
     ["Quotations", f.quoted, <FiFileText key="i" />, "amber", "got a quotation"],
     ["Won", f.won, <FiAward key="i" />, "green", "converted"],
   ];
@@ -152,22 +152,22 @@ function SmallRing({ value, color, text }) {
   );
 }
 
-/** This month's activity: three compact cards in a row, each a ring + two figures side by side. */
+/** This period's activity: three compact cards in a row, each a ring + two figures side by side. */
 function ActivityCards({ s }) {
   const meetBase = Math.max(s.meetings_scheduled, s.visits_completed);
   const quality = s.genuine + s.lost;
   const cards = [
     {
-      tone: "violet", color: "#7c3aed", icon: <FiMapPin key="i" />, title: "Meetings",
+      tone: "violet", color: "#7c3aed", icon: <FiMapPin key="i" />, title: "Follow-ups",
       ring: pct(s.visits_completed, meetBase), ringText: s.visits_completed,
       figs: [["scheduled", s.meetings_scheduled], ["visits done", s.visits_completed]],
-      note: "Visits done include meetings booked earlier",
+      note: "Visits done include follow-ups booked earlier",
     },
     {
-      tone: "blue", color: "#2563eb", icon: <FiClipboard key="i" />, title: "Follow-ups",
+      tone: "blue", color: "#2563eb", icon: <FiClipboard key="i" />, title: "Call Backs",
       ring: pct(s.followups_done, s.followups_due), ringText: s.followups_due ? `${pct(s.followups_done, s.followups_due)}%` : "—",
       figs: [["done", `${s.followups_done}/${s.followups_due}`], ["overdue", s.followups_overdue, s.followups_overdue > 0]],
-      note: s.followups_due ? "Lead follow-ups due this month" : "No follow-ups due this month",
+      note: s.followups_due ? "Lead call backs due in this period" : "No call backs due in this period",
     },
     {
       tone: "teal", color: "#0d9488", icon: <FiUsers key="i" />, title: "Lead quality",
@@ -204,7 +204,7 @@ const NAME_TINT = ["#6366f1", "#ec4899", "#0ea5e9", "#f59e0b", "#10b981", "#8b5c
 // [field, label, light, dark, icon] - each series is drawn with a light -> dark gradient.
 const ACT_SERIES = [
   ["leads_generated", "Leads", "#a5b4fc", "#6366f1", <FiUsers key="i" />],
-  ["meetings_scheduled", "Meetings", "#67e8f9", "#0891b2", <FiMapPin key="i" />],
+  ["meetings_scheduled", "Follow-ups", "#67e8f9", "#0891b2", <FiMapPin key="i" />],
   ["quotations", "Quotes", "#fcd34d", "#f59e0b", <FiFileText key="i" />],
   ["converted", "Won", "#86efac", "#16a34a", <FiAward key="i" />],
 ];
@@ -294,11 +294,11 @@ function ExecActivityStack({ execs, showAll }) {
           </ResponsiveContainer>
         </div>
       ) : (
-        <div className="fd-empty">No sales activity this month</div>
+        <div className="fd-empty">No sales activity in this period</div>
       )}
       {idle.length > 0 && data.length > 0 && (
         <div className="sl-stk-idle">
-          <span className="lbl">No activity this month</span>
+          <span className="lbl">No activity in this period</span>
           {idle.map((d, i) => (
             <span key={d.name + i} className="chip" style={{ "--c": NAME_TINT[(active.length + i) % NAME_TINT.length] }}>
               <i>{initials(d.name)}</i>{d.name}
@@ -321,7 +321,7 @@ export default function SalesDashboard({ data, single, onOpenTab = () => {} }) {
       <section className="fd-card sd-hero sl-hero">
         <Ring value={ring} label={s.achievement !== null ? "of target" : "quotes won"} />
         <div className="sd-hero-main">
-          <span className="fd-hero-label">Business won this month</span>
+          <span className="fd-hero-label">Business won in this period</span>
           <b>{money(s.converted_value)}<small>{s.target ? ` of ${money(s.target)} target` : " · no target set"}</small></b>
           <div className="sd-kpis">
             <div className="green"><i aria-hidden="true"><FiAward /></i><b>{s.converted}</b><span>leads converted</span></div>
@@ -332,28 +332,28 @@ export default function SalesDashboard({ data, single, onOpenTab = () => {} }) {
         </div>
       </section>
 
-      <Card title="Lead journey" sub="Where this month's new leads have got to so far" icon={FiTarget} tone="indigo" className="wide"
+      <Card title="Lead journey" sub="Where this period's new leads have got to so far" icon={FiTarget} tone="indigo" className="wide"
         actions={[s.quotations > 0 && { label: "View quotations", onClick: () => onOpenTab("quotations") }, s.converted > 0 && { label: "View conversions", onClick: () => onOpenTab("conversions") }]}>
         <LeadJourney f={data.funnel} />
       </Card>
 
       {/* Pipeline (today) + activity (this month), side by side in one card - no empty space */}
-      <Card title="Pipeline & activity" sub="Open leads today · work done this month" icon={FiClipboard} tone="violet" className="wide"
-        actions={[s.meetings_scheduled > 0 && { label: "View meetings", onClick: () => onOpenTab("meetings") }, s.lost > 0 && { label: "View lost leads", onClick: () => onOpenTab("lost") }]}>
+      <Card title="Pipeline & activity" sub="Open leads today · work done in this period" icon={FiClipboard} tone="violet" className="wide"
+        actions={[s.meetings_scheduled > 0 && { label: "View follow-ups", onClick: () => onOpenTab("meetings") }, s.lost > 0 && { label: "View lost leads", onClick: () => onOpenTab("lost") }]}>
         <div className="sl-pa sl-pa2">
           <div className="fd-ov-block">
             <h4>Open pipeline <small>leads still in progress today</small></h4>
             <PipelineDonut pipeline={data.pipeline} />
           </div>
           <div className="fd-ov-block">
-            <h4>Activity <small>this month</small></h4>
+            <h4>Activity <small>in this period</small></h4>
             <ActivityCards s={s} />
           </div>
         </div>
       </Card>
 
       {!single && (
-        <Card title="Sales executives" sub="Leads, meetings, quotes and won this month" icon={FiAward} tone="amber" className="wide"
+        <Card title="Sales executives" sub="Leads, follow-ups, quotes and won in this period" icon={FiAward} tone="amber" className="wide"
           actions={[
             execs.length > EXECS_SHOWN + 2 && { label: allExecs ? "Show fewer" : `View all ${execs.length} executives`, onClick: () => setAllExecs((v) => !v), expanded: allExecs, primary: true },
             execs.length > 0 && { label: "Open executive table", onClick: () => onOpenTab("executives") },

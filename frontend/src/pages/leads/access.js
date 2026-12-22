@@ -24,7 +24,7 @@ export const PERSONAS = {
     key: "sales",
     label: "Sales Executive",
     area: "Lead Management",
-    blurb: "Your leads, meetings and follow-ups",
+    blurb: "Your leads, follow-ups and call backs",
   },
   sales_manager: {
     key: "sales_manager",

@@ -9,6 +9,7 @@ import {
   FiCalendar,
   FiCheckSquare,
   FiChevronDown,
+  FiChevronRight,
   FiClock,
   FiFileText,
   FiGrid,
@@ -22,11 +23,13 @@ import {
   FiPhoneCall,
   FiPlusCircle,
   FiSearch,
+  FiSettings,
   FiTag,
   FiEdit3,
   FiThumbsDown,
   FiTarget,
   FiTrendingUp,
+  FiUser,
   FiUserCheck,
   FiX,
   FiXCircle,
@@ -63,6 +66,11 @@ const NOTE_ICON = {
   LEAD_FOLLOW_UP_DUE: <FiPhoneCall />,
   LEAD_MEETING_DUE: <FiCalendar />,
   LEAD_PROVIDER_UPDATE: <FiBell />,
+  // Hot / Warm / Cold cooling (jobs/leadTemperature.cron.js)
+  LEAD_TURNS_WARM_TOMORROW: <FiTrendingUp />,
+  LEAD_TURNS_COLD_TOMORROW: <FiTrendingUp />,
+  LEAD_TURNED_WARM: <FiTrendingUp />,
+  LEAD_TURNED_COLD: <FiTrendingUp />,
 };
 const NOTE_TONE = {
   LEAD_NEW: "info",
@@ -80,6 +88,10 @@ const NOTE_TONE = {
   LEAD_FOLLOW_UP_DUE: "warn",
   LEAD_MEETING_DUE: "violet",
   LEAD_PROVIDER_UPDATE: "info",
+  LEAD_TURNS_WARM_TOMORROW: "warn",
+  LEAD_TURNS_COLD_TOMORROW: "warn",
+  LEAD_TURNED_WARM: "warn",
+  LEAD_TURNED_COLD: "danger",
 };
 
 const COLLAPSE_KEY = "lm.sideCollapsed";
@@ -107,16 +119,16 @@ function navFor(persona, counts) {
       return [
         home,
         { to: `${LEADS_HOME}/all`, label: "Leads", icon: <FiList />, count: counts.queue },
-        { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
-        { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/meetings`, label: "Follow-ups", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/follow-ups`, label: "Call Backs", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/performance`, label: "My Performance", icon: <FiTrendingUp /> },
       ];
     case "sales":
       return [
         home,
         { to: `${LEADS_HOME}/all`, label: "My Leads", icon: <FiList />, count: counts.leads },
-        { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
-        { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar />, count: counts.today },
+        { to: `${LEADS_HOME}/meetings`, label: "Follow-ups", icon: <FiCalendar />, count: counts.today },
+        { to: `${LEADS_HOME}/follow-ups`, label: "Call Backs", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/targets`, label: "My Target", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "My Performance", icon: <FiTrendingUp /> },
         { to: `${LEADS_HOME}/my-report`, label: "My report", icon: <FiBarChart2 /> },
@@ -126,16 +138,25 @@ function navFor(persona, counts) {
       return [
         { ...home, label: "Sales Performance", icon: <FiBarChart2 /> },
         { to: `${LEADS_HOME}/all`, label: "All Leads", icon: <FiList />, count: counts.leads },
-        { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
-        { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/meetings`, label: "Follow-ups", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/follow-ups`, label: "Call Backs", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/team-visits`, label: "Team Visits", icon: <FiMapPin /> },
         { to: `${LEADS_HOME}/field-tracking`, label: "Field Tracking", icon: <FiNavigation /> },
-        { to: `${LEADS_HOME}/sources`, label: "Lead Sources", icon: <FiTag /> },
-        { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
-        { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
-        { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "Team Report", icon: <FiTrendingUp /> },
-        { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
+        // Set-up pages in one collapsible "Master" group, so the menu stays short.
+        {
+          to: "master",
+          label: "Master",
+          icon: <FiSettings />,
+          children: [
+            { to: `${LEADS_HOME}/sources`, label: "Lead Sources", icon: <FiTag /> },
+            { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
+            { to: `${LEADS_HOME}/contact-designations`, label: "Contact Designations", icon: <FiUser /> },
+            { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
+            { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
+            { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
+          ],
+        },
       ];
   }
 }
@@ -325,6 +346,26 @@ export default function LeadsLayout() {
     ...(LEAD_ROLES.includes(role) || LEAD_MANAGER_ROLES.includes(role) ? [{ to: TASKPRO_HOME, label: "Task Management", icon: <FiCheckSquare /> }] : []),
   ];
 
+  // "Master" group: open while one of its pages is showing (and opens by itself on arriving at one).
+  // A desktop sidebar folded to icons can't show a sub-menu, so there its pages are listed as icons.
+  const inGroup = (item) => item.children?.some((c) => location.pathname.startsWith(c.to));
+  const groupActive = nav.some(inGroup);
+  const [groupOpen, setGroupOpen] = useState(groupActive);
+  const [wasInGroup, setWasInGroup] = useState(groupActive);
+  if (groupActive !== wasInGroup) {
+    setWasInGroup(groupActive);
+    if (groupActive) setGroupOpen(true);
+  }
+  const iconsOnly = collapsed && !window.matchMedia("(max-width: 860px)").matches;
+  const shownNav = iconsOnly ? nav.flatMap((item) => item.children || [item]) : nav;
+  const renderLink = (item, i, sub = false) => (
+    <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `lm-nav-item${sub ? " lm-nav-subitem" : ""}${isActive ? " active" : ""}`} style={{ "--i": i }} onClick={() => setNavOpen(false)} data-tip={item.label}>
+      <span className="lm-nav-icon">{item.icon}</span>
+      <span className="lm-nav-label">{item.label}</span>
+      {item.count > 0 && <span className="lm-nav-count">{item.count}</span>}
+    </NavLink>
+  );
+
   return (
     <ViewerContext.Provider value={viewer}>
       <ToastProvider>
@@ -354,13 +395,27 @@ export default function LeadsLayout() {
 
             {/* `key` restarts the menu's entrance when the dashboard being viewed changes. */}
             <nav className="lm-nav" key={`${persona}-${residential}`} aria-label="Lead management">
-              {nav.map((item, i) => (
-                <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `lm-nav-item${isActive ? " active" : ""}`} style={{ "--i": i }} onClick={() => setNavOpen(false)} data-tip={item.label}>
-                  <span className="lm-nav-icon">{item.icon}</span>
-                  <span className="lm-nav-label">{item.label}</span>
-                  {item.count > 0 && <span className="lm-nav-count">{item.count}</span>}
-                </NavLink>
-              ))}
+              {shownNav.map((item, i) =>
+                item.children ? (
+                  <div key={item.to} className="lm-nav-parent-wrap">
+                    <button
+                      type="button"
+                      className={`lm-nav-item lm-nav-parent${inGroup(item) ? " has-active" : ""}`}
+                      style={{ "--i": i }}
+                      onClick={() => setGroupOpen((open) => !open)}
+                      aria-expanded={groupOpen}
+                      data-tip={item.label}
+                    >
+                      <span className="lm-nav-icon">{item.icon}</span>
+                      <span className="lm-nav-label">{item.label}</span>
+                      <FiChevronRight className={`lm-nav-chev${groupOpen ? " open" : ""}`} aria-hidden="true" />
+                    </button>
+                    {groupOpen && <div className="lm-nav-subs">{item.children.map((c, j) => renderLink(c, j, true))}</div>}
+                  </div>
+                ) : (
+                  renderLink(item, i)
+                )
+              )}
             </nav>
 
             <div className="lm-side-foot">
@@ -437,7 +492,7 @@ export default function LeadsLayout() {
                       <div className="lm-bell-list">
                         {bellTab === "updates" ? (
                           notes.items.length === 0 ? (
-                            <div className="lm-pop-empty">No updates yet. New leads, verifications, meetings and results appear here.</div>
+                            <div className="lm-pop-empty">No updates yet. New leads, verifications, follow-ups and results appear here.</div>
                           ) : (
                             notes.items.map((n, i) => (
                               <button key={n.id} type="button" className={`lm-note${n.read ? "" : " unread"}`} style={{ "--i": i }} onClick={() => openNote(n)}>

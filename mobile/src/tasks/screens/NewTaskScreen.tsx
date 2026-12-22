@@ -138,6 +138,12 @@ const factory = (t: CrmTheme) => ({
     gap: spacing.sm,
     marginBottom: spacing.sm,
   },
+  recBlock: {
+    marginBottom: spacing.lg,
+    paddingBottom: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: t.border,
+  },
   optIcon: {
     width: 40,
     height: 40,
@@ -645,7 +651,8 @@ export function NewTaskScreen() {
                   </View>
 
                   {repeat && (
-                    <View>
+                    // The repeat settings, set apart from the Reminder row below by space and a thin line.
+                    <View style={styles.recBlock}>
                       <Segmented
                         options={FREQUENCIES.map(f => [
                           f,

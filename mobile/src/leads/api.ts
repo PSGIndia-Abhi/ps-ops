@@ -62,9 +62,13 @@ function toLead(row: Row): PipelineLead {
     services: Array.isArray(row.services_requested) ? (row.services_requested as unknown[]).map(String) : [],
     createdAt: str(row.created_at),
     contractType: row.contract_type === 'AMC' || row.contract_type === 'ONE_TIME' ? row.contract_type : null,
+    quotedAmount: row.latest_quoted_amount === null || row.latest_quoted_amount === undefined ? null : Number(row.latest_quoted_amount) || null,
     temperature: row.lead_temperature === 'HOT' || row.lead_temperature === 'WARM' || row.lead_temperature === 'COLD' ? row.lead_temperature : null,
     temperatureBy: str(row.temperature_set_by_name),
+    pincode: str(row.pincode),
     temperatureAt: idOrNull(row.temperature_set_at),
+    temperaturePicked: row.temperature_picked === 'HOT' || row.temperature_picked === 'WARM' || row.temperature_picked === 'COLD' ? row.temperature_picked : null,
+    temperatureChangesOn: idOrNull(row.temperature_changes_on),
   };
 }
 
@@ -154,6 +158,12 @@ const toQuotation = (r: Row): Quotation => ({
   fileName: str(r.file_name) || proposalFileName(str(r.client_name)),
   hasContent: !!r.has_content,
   createdBy: str(r.created_by),
+  emailedAt: idOrNull(r.last_emailed_at),
+  emailedBy: str(r.last_emailed_by),
+  acceptedAt: idOrNull(r.accepted_at),
+  acceptedName: str(r.accepted_name),
+  acceptedDesignation: str(r.accepted_designation),
+  acceptUrl: str(r.accept_url),
 });
 
 export async function getQuotations(id: string): Promise<Quotation[]> {
@@ -174,6 +184,9 @@ export type Agreement = {
   hasSigned: boolean;
   fileName: string;
   signedFileName: string;
+  /** Last emailed to the customer ('YYYY-MM-DD HH:MM:SS'), and by whom - from the lead's history. */
+  emailedAt: string | null;
+  emailedBy: string;
 };
 
 /** The customer's one final agreement: the uploaded signed copy. */
@@ -197,6 +210,8 @@ export async function getAgreements(id: string): Promise<Agreements> {
       hasSigned: !!r.has_signed,
       fileName: str(r.file_name) || 'Agreement.pdf',
       signedFileName: str(r.signed_file_name) || 'Agreement_signed.pdf',
+      emailedAt: str(r.last_emailed_at) || null,
+      emailedBy: str(r.last_emailed_by),
     })),
     final: f
       ? {
@@ -209,6 +224,20 @@ export async function getAgreements(id: string): Promise<Agreements> {
       : null,
     canUpload: !!data.can_manage,
   };
+}
+
+/**
+ * POST /api/crm/leads/:id/agreements/:aid/send-email - the server emails the agreement to the customer
+ * from info@bestserve.in (the quotation email's design, agreement wording, PDF attached - the signed
+ * copy once uploaded), with the signed-in user in CC. Logged in the lead's history.
+ */
+export async function sendAgreementEmail(leadId: string, agreementId: string): Promise<{ to: string[]; cc: string[]; signed: boolean }> {
+  const { data } = await httpClient.post<{ to?: string[]; cc?: string[]; signed?: boolean }>(
+    `/api/crm/leads/${leadId}/agreements/${agreementId}/send-email`,
+    {},
+    { timeout: 120000 },
+  );
+  return { to: data?.to ?? [], cc: data?.cc ?? [], signed: !!data?.signed };
 }
 
 /** POST /api/crm/leads/:id/agreements/final - THE final (signed) agreement as a PDF; replaces the earlier one. */
@@ -324,7 +353,8 @@ export async function markLost(id: string, reason: string, lossReasonId?: number
 export async function convertLead(
   id: string,
   notes: string,
-  contractType: 'ONE_TIME' | 'AMC',
+  /** Not sent (null): the server takes the latest quotation's One-time / AMC. */
+  contractType: 'ONE_TIME' | 'AMC' | null,
   amount?: number,
   creditTo?: number,
   /** "YYYY-MM-DD" - the day it really converted (MD / PA only); not sent = today. */
@@ -332,7 +362,7 @@ export async function convertLead(
 ): Promise<Conversion> {
   const { data } = await httpClient.post<Row>(`/api/crm/leads/${id}/convert-to-customer`, {
     notes,
-    contract_type: contractType,
+    contract_type: contractType ?? undefined,
     amount,
     credit_to: creditTo,
     ...(convertedOn ? { converted_on: convertedOn } : {}),
@@ -683,6 +713,44 @@ export async function completeMeeting(
   });
   return toMeeting(data);
 }
+
+// --- Site visit photos (at least one is needed to end a started site visit; up to 5) ---
+
+export const MAX_VISIT_PHOTOS = 5;
+
+export interface VisitPhoto {
+  id: string;
+  fileName: string;
+}
+
+/** GET /api/crm/meetings/:id/photos - oldest first. */
+export async function listVisitPhotos(meetingId: string): Promise<VisitPhoto[]> {
+  const { data } = await httpClient.get<{ id: string; file_name: string }[]>(`/api/crm/meetings/${meetingId}/photos`);
+  return data.map((p) => ({ id: p.id, fileName: p.file_name }));
+}
+
+/** POST /api/crm/meetings/:id/photos - one photo per request; `ref` makes a retry safe. */
+export async function uploadVisitPhoto(
+  meetingId: string,
+  photo: { ref: string; uri: string; name: string; type: string },
+): Promise<VisitPhoto> {
+  const form = new FormData();
+  form.append('client_ref', photo.ref);
+  // RN's FormData streams this {uri,name,type} shape from the uri.
+  form.append('file', { uri: photo.uri, name: photo.name, type: photo.type } as unknown as Blob);
+  const { data } = await httpClient.post<{ id: string; file_name: string }>(`/api/crm/meetings/${meetingId}/photos`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
+  });
+  return { id: data.id, fileName: data.file_name };
+}
+
+export async function deleteVisitPhoto(meetingId: string, photoId: string): Promise<void> {
+  await httpClient.delete(`/api/crm/meetings/${meetingId}/photos/${photoId}`);
+}
+
+/** Relative path - the viewer adds API_BASE_URL and the Bearer header itself. */
+export const visitPhotoViewPath = (meetingId: string, photoId: string) => `/api/crm/meetings/${meetingId}/photos/${photoId}/view`;
 
 export async function rescheduleMeeting(
   id: string,

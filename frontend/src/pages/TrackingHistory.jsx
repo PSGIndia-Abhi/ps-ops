@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import Map from "../components/maps/Map";
+import BrandLoader from "../components/BrandLoader";
 
 function formatDateTime(value) {
   if (!value) return "-";
@@ -209,7 +210,7 @@ export default function TrackingHistory() {
   }, [shift, visitSummaries]);
 
   if (loading) {
-    return <div>Loading...</div>;
+    return <BrandLoader variant="page" label="Loading tracking history" />;
   }
 
   return (

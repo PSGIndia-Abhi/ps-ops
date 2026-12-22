@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CalendarIcon, UsersIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { Option } from '../../crm/types';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
 import { DateSheet, Sheet } from '../../tasks/ui/sheets';
@@ -21,6 +21,9 @@ import { AchievementCard } from '../AchievementCard';
 import { TargetCard, targetPercent, type ContractKind, type PeriodFigures } from '../TargetCard';
 import { TeamMemberRow, TeamSummary } from '../TeamReportParts';
 import { teamHistory, teamItems, teamPerformance, teamTarget } from '../teamTotals';
+import { BlockSkeleton, ReportSkeleton } from '../skeletons';
+import { useLeads } from '../../crm/LeadsContext';
+import { RESIDENTIAL_METRIC_LABEL, residentialFigures, type ResidentialMetric } from '../residentialStats';
 
 const factory = (t: CrmTheme) => ({
   body: { padding: spacing.lg, paddingBottom: spacing.xxl },
@@ -66,6 +69,9 @@ const factory = (t: CrmTheme) => ({
   dateBoxValue: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
   dateBoxText: { ...typography.bodyMedium, fontWeight: '600' as const, color: t.textPrimary },
   tileRow: { flexDirection: 'row' as const, gap: spacing.sm, marginBottom: spacing.sm },
+  resiHead: { marginTop: spacing.lg, marginBottom: spacing.sm },
+  resiTitle: { ...typography.subtitle, fontWeight: '800' as const, color: t.textPrimary },
+  resiSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
   summarySkeleton: { marginBottom: spacing.lg },
   teamHeading: { ...typography.overline, color: t.textMuted, marginBottom: spacing.sm },
 });
@@ -221,16 +227,28 @@ const METRICS: { key: api.PerformanceMetric; label: string; tone: Tone }[][] = [
     { key: 'genuineLeads', label: 'Genuine leads', tone: 'success' },
   ],
   [
-    { key: 'meetingsScheduled', label: 'Meetings scheduled', tone: 'accent' },
+    { key: 'meetingsScheduled', label: 'Follow-ups scheduled', tone: 'accent' },
     { key: 'visitsCompleted', label: 'Visits completed', tone: 'accent' },
   ],
   [
     { key: 'quotationsSent', label: 'Quotations sent', tone: 'warning' },
-    { key: 'followUpsDue', label: 'Follow-ups due', tone: 'warning' },
+    { key: 'followUpsDue', label: 'Call backs due', tone: 'warning' },
   ],
   [
     { key: 'leadsConverted', label: 'Converted', tone: 'success' },
     { key: 'leadsLost', label: 'Lost', tone: 'danger' },
+  ],
+];
+
+/** The Performance page's Residential tiles: count, count; then money, money. */
+const RESIDENTIAL_TILES: { key: ResidentialMetric; tone: Tone; money?: boolean }[][] = [
+  [
+    { key: 'added', tone: 'info' },
+    { key: 'converted', tone: 'success' },
+  ],
+  [
+    { key: 'collected', tone: 'success', money: true },
+    { key: 'pending', tone: 'warning', money: true },
   ],
 ];
 
@@ -301,6 +319,16 @@ export function PerformanceScreen() {
   const shortDate = (d: string) => (d.slice(0, 4) === thisYear ? fmtDateShort(d).replace(/,?\s*\d{4}$/, '') : fmtDateShort(d));
   const barLabel = range === 'lifetime' ? 'All time' : from === to ? shortDate(from) : `${shortDate(from)} - ${shortDate(to)}`;
   const period = target ? periodFigures(range, target, history ?? null, converted ?? null, { from, to }) : undefined;
+  // Residential: worked out from the residential leads already loaded - this person's, or the team's.
+  const { leads: residentialLeads, loading: residentialLoading } = useLeads();
+  const residentialWho = useMemo(
+    () => (team ? team.map((m) => String(m.id)) : [String(employeeId ?? myIdNum)]),
+    [team, employeeId, myIdNum],
+  );
+  const residential = useMemo(
+    () => residentialFigures(residentialLeads, from, to, residentialWho),
+    [residentialLeads, from, to, residentialWho],
+  );
   // A tile opens the records behind its number, for the same person and period.
   const openTile = (metric: api.PerformanceMetric, label: string) =>
     navigation.navigate('LeadPerformanceItems', { metric, label, from, to, employeeId, team, name: params?.name ?? 'My performance', periodLabel });
@@ -333,7 +361,7 @@ export function PerformanceScreen() {
         )}
         <CrmErrorBanner message={error} onRetry={reload} />
         {loading && !data ? (
-          <CrmSkeleton height={360} radius={radii.lg} />
+          <ReportSkeleton />
         ) : (
           !!data &&
           METRICS.map((row, i) => (
@@ -343,6 +371,38 @@ export function PerformanceScreen() {
               ))}
             </View>
           ))
+        )}
+        {/* Residential (home-service) leads: their own numbers, not counted in the target. */}
+        {(persona === 'sales' || persona === 'sales_manager') && !residentialLoading && (
+          <>
+            <View style={styles.resiHead}>
+              <Text style={styles.resiTitle}>Residential</Text>
+              <Text style={styles.resiSub}>Home services · not counted in the target</Text>
+            </View>
+            {RESIDENTIAL_TILES.map((row, i) => (
+              <View key={i} style={styles.tileRow}>
+                {row.map((m) => (
+                  <StatTile
+                    key={m.key}
+                    label={RESIDENTIAL_METRIC_LABEL[m.key]}
+                    value={m.money ? formatINR(residential[m.key]) : residential[m.key]}
+                    tone={m.tone}
+                    onPress={() =>
+                      navigation.navigate('LeadResidentialItems', {
+                        metric: m.key,
+                        label: RESIDENTIAL_METRIC_LABEL[m.key],
+                        from,
+                        to,
+                        who: residentialWho,
+                        name: params?.name ?? 'My performance',
+                        periodLabel,
+                      })
+                    }
+                  />
+                ))}
+              </View>
+            ))}
+          </>
         )}
       </CrmScreen>
       <DateFilterSheet
@@ -438,7 +498,7 @@ export function AchievementHistoryScreen() {
       <TopBar title="Achievement history" subtitle={params?.name} onBack={() => navigation.goBack()} />
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
-        {loading && !data ? <CrmSkeleton height={320} radius={radii.lg} /> : !!data && <AchievementCard history={data} initiallyOpen />}
+        {loading && !data ? <BlockSkeleton height={320} radius={radii.lg} /> : !!data && <AchievementCard history={data} initiallyOpen />}
       </CrmScreen>
     </LeadScreen>
   );
@@ -533,14 +593,14 @@ export function TeamScreen() {
                 onPress={() => navigation.navigate('LeadPerformance', { team: data.members, name: 'All team' })}
               />
             ) : loading ? (
-              <CrmSkeleton height={200} radius={radii.xl} style={styles.summarySkeleton} />
+              <BlockSkeleton height={200} radius={radii.xl} style={styles.summarySkeleton} />
             ) : null}
             {ranked.length > 0 && <Text style={styles.teamHeading}>LEADERBOARD · THIS MONTH</Text>}
           </>
         }
         ListEmptyComponent={
           loading ? (
-            <CrmSkeleton height={96} radius={radii.xl} />
+            <BlockSkeleton height={96} radius={radii.xl} />
           ) : error ? undefined : (
             <CrmEmptyState title="No team members" subtitle="People who work leads will be listed here." icon={<UsersIcon size={30} color={theme.textMuted} />} />
           )

@@ -13,6 +13,7 @@ import {
 } from "./brigadeShared";
 import PoFiles from "./PoFiles";
 import "./brigade.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Brigade booking, in two steps.
 //  Booking (no forFlat, or a booked flat to prefill): Property, flat number + BHK, the
@@ -599,7 +600,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                         : "No jobs yet for this flat"}
                     </span>
                   ) : null}
-                  {lookingUpFlat && <span>Loading prices…</span>}
+                  {lookingUpFlat && <BrandLoader variant="inline" label="Loading prices" />}
                 </div>
                 {flatLookupError && <span className="bg-field-error">{flatLookupError}</span>}
               </section>
@@ -777,7 +778,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
               {!site ? (
                 <div className="bg-field-hint">Choose the property first.</div>
               ) : loadingContacts ? (
-                <div className="bg-field-hint">Loading contacts…</div>
+                <div className="bg-field-hint"><BrandLoader variant="inline" label="Loading contacts" /></div>
               ) : contacts.length === 0 ? (
                 <div className="bg-field-hint">No contacts for this property yet — create one below.</div>
               ) : (

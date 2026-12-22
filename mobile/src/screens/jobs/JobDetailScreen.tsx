@@ -471,7 +471,7 @@ export function JobDetailScreen({ route, navigation }: Props) {
     isBrigadeJob && primaryVisit?.status === 'IN_PROGRESS' && !(photoStatus?.before_done && photoStatus?.after_done);
 
   // Technician layout: before the visit starts, Location sits on top (they need to get there);
-  // once started, Activity (photos / voice / updates) moves up and Location drops to the bottom.
+  // once started they are already on site, so Location is hidden and Activity (photos / voice / updates) leads.
   const visitStarted =
     isTechnician &&
     !!primaryVisit &&
@@ -647,7 +647,7 @@ export function JobDetailScreen({ route, navigation }: Props) {
                 {company.name}
               </Text>
             )}
-            <Text style={styles.heroCode}>Job ID: {job.code}</Text>
+            {!isTechnician && <Text style={styles.heroCode}>Job ID: {job.code}</Text>}
             {isTechnician && (
               <View style={styles.heroChip}>
                 <CalendarIcon size={13} color={colors.textOnPrimary} />
@@ -739,7 +739,6 @@ export function JobDetailScreen({ route, navigation }: Props) {
                 {activitySection}
                 {visitsSection}
                 {notesSection}
-                {locationSection}
               </>
             ) : (
               <>

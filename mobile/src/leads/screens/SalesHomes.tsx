@@ -7,34 +7,46 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getUnreadNotificationCount } from '../../api/notifications';
 import { useAuth } from '../../auth/AuthContext';
 import {
+  BellIcon,
   BriefcaseIcon,
+  InboxIcon,
   CalendarIcon,
   ChartIcon,
-  ClockIcon,
   DocumentIcon,
   PinIcon,
+  TrophyIcon,
   UsersIcon,
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { ClipboardListIcon } from '../../crm/ui/crmIcons';
-import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import { todayStr } from '../../tasks/format';
-import { radii, spacing } from '../../theme';
+import { spacing } from '../../theme';
 import * as api from '../api';
-import { HomeBand, QuickAction, SectionTitle, TILE_OVERLAP } from '../homeParts';
+import { HomeBand, QuickAction, SectionTitle, TILE_OVERLAP, type QuickActionProps } from '../homeParts';
+import { useTicketsTab } from '../../feedback/ticketsTabContext';
+import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { NewLeadFab } from '../NewLeadFab';
 import type { LeadRootStackParamList, LeadTabParamList } from '../navigation';
 import { countByGroup, type StageGroup } from '../stage';
 import type { LeadTask } from '../types';
 import { TeamVisitsTimeline } from '../TeamVisitsTimeline';
 import { ShiftCard } from './FieldDayScreens';
-import { LeadRow, LeadWash, useLoad, useMe } from '../ui';
+import { LeadWash, useLoad, useMe } from '../ui';
 import { targetPercent } from '../TargetCard';
-import { MyPulseCard, TeamPeopleRow, TeamPulseCard, TeamPulseSkeleton, type TeamPerson } from '../TeamHomeParts';
+import { MyPulseCard, MyPulseSkeleton, TeamPeopleRow, type TeamPerson } from '../TeamHomeParts';
 import { loadTeam } from './ReportScreens';
+import { QuickRowSkeleton, TeamRowSkeleton } from '../skeletons';
 
-const RECENT_LIMIT = 3;
 const WHITE = '#FFFFFF';
+
+/** [a, b, c, d] -> [[a, b, c], [d]] */
+function chunk<T>(list: T[], size: number): T[][] {
+  const rows: T[][] = [];
+  for (let i = 0; i < list.length; i += size) rows.push(list.slice(i, i + size));
+  return rows;
+}
 
 const factory = (t: CrmTheme) => ({
   screen: { flex: 1, backgroundColor: t.background },
@@ -42,11 +54,13 @@ const factory = (t: CrmTheme) => ({
   tiles: { flexDirection: 'row' as const, gap: spacing.sm, paddingHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
   body: { paddingHorizontal: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   section: { marginTop: spacing.lg },
-  shift: { marginBottom: spacing.xs },
+  sectionWide: { marginTop: spacing.xxl },
+  shift: { marginTop: spacing.md, marginBottom: spacing.xs },
+  quickRowNext: { marginTop: spacing.sm },
+  // Room under the shift card so the floating "+" never sits on it.
+  bodyFab: { paddingBottom: 96 },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
-  pulse: { marginHorizontal: spacing.md, marginTop: -TILE_OVERLAP },
   firstSection: { marginTop: 0 },
-  skeleton: { marginBottom: spacing.sm },
 });
 
 type HomeNav = CompositeNavigationProp<BottomTabNavigationProp<LeadTabParamList, 'Home'>, NativeStackNavigationProp<LeadRootStackParamList>>;
@@ -69,17 +83,21 @@ function useHomeBasics() {
   return { navigation, band, actionError, setActionError };
 }
 
-const followUpsOf = (tasks: LeadTask[]) =>
-  tasks.filter((t) => t.taskType !== 'LEAD_MEETING').sort((a, b) => (a.dueTime ?? '99').localeCompare(b.dueTime ?? '99'));
-
 // ---------------------------------------------------------------------------
-// Sales executive: the field day (shift) first; visits are on My day
+// Sales executive: my month on top, then the thumb-scan shift; visits are on My day
 // ---------------------------------------------------------------------------
 
 export function SalesExecHome() {
-  const { navigation, band, actionError } = useHomeBasics();
+  const { navigation, band: baseBand, actionError } = useHomeBasics();
   const { styles, theme } = useCrmStyles(factory);
-  const { myIdNum } = useMe();
+  const { myId, myIdNum } = useMe();
+  const insets = useSafeAreaInsets();
+  const { canSwitch, openSwitcher } = useAppSwitch();
+  const tickets = useTicketsTab();
+  const help = useHelpRow('Sales home');
+  // No tab bar for the sales executive: the avatar opens More (profile, switch app, sign out) as a page.
+  const openMore = () => navigation.navigate('LeadMore');
+  const band = { ...baseBand, onProfile: canSwitch ? () => openSwitcher(openMore) : openMore, onLogo: canSwitch ? () => openSwitcher(openMore) : undefined };
 
   const loader = useCallback(async () => {
     const [leads, tasks, unread, targets] = await Promise.all([
@@ -92,12 +110,26 @@ export function SalesExecHome() {
     const mine = targets.find((t) => t.userId === myIdNum) ?? targets[0] ?? null;
     return { leads, tasks, unread, mine };
   }, [myIdNum]);
-  const { data, loading, refreshing, error, refresh, reload } = useLoad(loader, 'Could not load your leads.');
+  const { data, error, refreshing, refresh, reload } = useLoad(loader, 'Could not load your leads.');
+  // The target card and the Shift card come in together: each waits for the other to load.
+  const [shiftLoaded, setShiftLoaded] = useState(false);
+  const onShiftLoaded = useCallback(() => setShiftLoaded(true), []);
+  const ready = (!!data || !!error) && shiftLoaded;
 
   const leads = useMemo(() => data?.leads ?? [], [data]);
   const counts = useMemo(() => countByGroup(leads), [leads]);
-  const followUps = useMemo(() => followUpsOf(data?.tasks ?? []), [data]);
-  const openGroup = (group: StageGroup) => navigation.navigate('Leads', { group, at: Date.now() });
+  // Pushed pages (with a back arrow), since there is no tab bar to come back by.
+  const openGroup = (group: StageGroup) => navigation.navigate('LeadList', { group });
+  const shortcuts: QuickActionProps[] = [
+    { icon: <CalendarIcon size={19} color={WHITE} />, label: 'Follow-ups', tone: 'accent', onPress: () => navigation.navigate('LeadFollowUpsList') },
+    { icon: <ClipboardListIcon size={19} color={WHITE} />, label: 'All Leads', tone: 'info', count: counts.all, onPress: () => openGroup('all') },
+    { icon: <ChartIcon size={19} color={WHITE} />, label: 'Performance', tone: 'success', onPress: () => navigation.navigate('LeadPerformance') },
+    { icon: <BellIcon size={19} color={WHITE} />, label: 'Reminders', tone: 'warning', onPress: () => navigation.navigate('LeadReminders') },
+    ...(tickets.show
+      ? [{ icon: <InboxIcon size={19} color={WHITE} />, label: 'Tickets', tone: 'danger' as const, count: tickets.count || undefined, onPress: () => navigation.navigate('FeedbackTickets') }]
+      : []),
+    { icon: <help.Icon size={19} color={WHITE} />, label: help.label === 'Help & Support' ? 'Help' : help.label, tone: 'info', count: help.badge || undefined, onPress: help.open },
+  ];
 
   return (
     <View style={styles.screen}>
@@ -106,56 +138,62 @@ export function SalesExecHome() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} />}
       >
-        <HomeBand {...band} role="Sales" alerts={data?.unread ?? 0} />
-
-        {/* My month - the same card as the team card on the manager's Home; opens My performance */}
-        <View style={styles.pulse}>
-          {data ? (
+        {/* A light header with my month in it, so the blue Shift card below stands out; the card opens My performance. */}
+        <HomeBand {...band} role="Sales" alerts={data?.unread ?? 0} greeting={null} light>
+          {data && ready ? (
             <MyPulseCard
               month={data.mine?.month}
               achieved={data.mine?.achieved ?? 0}
               target={data.mine?.target ?? 0}
               onPress={() => navigation.navigate('LeadPerformance')}
               stats={[
-                { value: counts.won, label: 'won', onPress: () => openGroup('won') },
-                { value: counts.meeting, label: counts.meeting === 1 ? 'meeting' : 'meetings', onPress: () => openGroup('meeting') },
-                { value: counts.quoted, label: counts.quoted === 1 ? 'quotation' : 'quotations', onPress: () => openGroup('quoted') },
+                { value: counts.won, label: 'won', icon: TrophyIcon, tint: '#D97706', onPress: () => openGroup('won') },
+                { value: counts.meeting, label: counts.meeting === 1 ? 'follow-up' : 'follow-ups', icon: CalendarIcon, tint: '#DB2777', onPress: () => openGroup('meeting') },
+                { value: counts.quoted, label: counts.quoted === 1 ? 'quote' : 'quotes', icon: DocumentIcon, tint: '#0891B2', onPress: () => openGroup('quoted') },
               ]}
             />
           ) : (
-            <TeamPulseSkeleton />
+            <MyPulseSkeleton />
           )}
-        </View>
+        </HomeBand>
 
-        <View style={styles.body}>
+        <View style={[styles.body, styles.bodyFab]}>
           <CrmErrorBanner message={error} onRetry={reload} />
           <CrmErrorBanner message={actionError} />
 
-          {/* Field day: Start / End Shift, and the way into My Day (visits, unplanned visit). */}
+          {/* The shortcuts (icons only, no card behind them), three to a row, then the thumb-scan shift. */}
+          {ready ? (
+            chunk(shortcuts, 3).map((row, i) => (
+              <View key={i} style={[styles.quickRow, i > 0 && styles.quickRowNext]}>
+                {row.map((a) => (
+                  <QuickAction key={a.label} plain {...a} />
+                ))}
+                {/* Keep a short last row's icons in the same columns as the row above. */}
+                {Array.from({ length: 3 - row.length }, (_, k) => (
+                  <View key={`pad${k}`} style={styles.flex1} />
+                ))}
+              </View>
+            ))
+          ) : (
+            <>
+              <QuickRowSkeleton />
+              <View style={styles.quickRowNext}>
+                <QuickRowSkeleton />
+              </View>
+            </>
+          )}
+
+          {/* Field day: the thumb-scan Start / End Shift. ("My day" link hidden for now - not required;
+              put showMyDayLink back to show it again.) */}
           <View style={styles.shift}>
-            <ShiftCard showMyDayLink />
-          </View>
-
-          <View style={styles.section}>
-            <SectionTitle title="Recent Leads" icon="leads" subtitle="Your newest leads" onViewAll={leads.length > 0 ? () => openGroup('all') : undefined} />
-            {loading && !data && [0, 1, 2].map((i) => <CrmSkeleton key={i} height={92} radius={radii.lg} style={styles.skeleton} />)}
-            {!!data && leads.length === 0 && !error && <CrmEmptyState title="No leads yet" subtitle="Leads you add or are given will appear here." />}
-            {leads.slice(0, RECENT_LIMIT).map((lead) => (
-              <LeadRow key={lead.id} lead={lead} onPress={() => navigation.navigate('LeadDetail', { leadId: lead.id })} />
-            ))}
-          </View>
-
-          <View style={styles.section}>
-            <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
-            <View style={styles.quickRow}>
-              <QuickAction icon={<ClockIcon size={19} color={WHITE} />} label="Follow-ups" tone="warning" count={followUps.length} onPress={() => navigation.navigate('Tasks')} />
-              <QuickAction icon={<CalendarIcon size={19} color={WHITE} />} label="Meetings" tone="accent" onPress={() => navigation.navigate('LeadMeetings')} />
-              <QuickAction icon={<ClipboardListIcon size={19} color={WHITE} />} label="All Leads" tone="info" count={counts.all} onPress={() => openGroup('all')} />
-              <QuickAction icon={<ChartIcon size={19} color={WHITE} />} label="Performance" tone="success" onPress={() => navigation.navigate('LeadPerformance')} />
-            </View>
+            <ShiftCard holdSkeleton={!ready} onLoaded={onShiftLoaded} />
           </View>
         </View>
       </ScrollView>
+
+      {/* New lead: one red floating button, always in reach - they can drag it where they like. */}
+      {/* Commercial or residential: picked in the form's Segment (Residential, or a business type). */}
+      <NewLeadFab userId={myId} bottom={insets.bottom + spacing.lg} onPress={() => navigation.navigate('LeadNew')} />
     </View>
   );
 }
@@ -230,21 +268,27 @@ export function SalesManagerHome() {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} progressViewOffset={40} />}
       >
-        <HomeBand {...band} role={role} alerts={data?.unread ?? 0} />
-
-        {/* The team's month - the same numbers as Team performance; opens it */}
-        <View style={styles.pulse}>
+        {/* As on the sales executive's home: a light header with the team's month in it (the same
+            numbers as Team performance; the card opens it). */}
+        <HomeBand {...band} role={role} alerts={data?.unread ?? 0} greeting={null} light>
           {data ? (
-            <TeamPulseCard
-              {...data.summary}
-              people={data.people.length}
+            <MyPulseCard
+              heading="Team target"
+              plainStats
+              month={data.summary.month}
+              achieved={data.summary.achieved}
+              target={data.summary.target}
               onPress={() => navigation.navigate('LeadPerformance', { team: data.members, name: 'All team' })}
-              onVisits={openVisits}
+              stats={[
+                { value: data.summary.converted, label: 'won', icon: TrophyIcon, tint: '#D97706', onPress: () => openGroup('won') },
+                { value: data.people.length, label: data.people.length === 1 ? 'person' : 'people', icon: UsersIcon, tint: '#4F46E5', onPress: () => navigation.navigate('LeadTeam') },
+                { value: data.summary.visitsToday, label: data.summary.visitsToday === 1 ? 'visit' : 'visits', icon: PinIcon, tint: '#DB2777', onPress: openVisits },
+              ]}
             />
           ) : (
-            <TeamPulseSkeleton />
+            <MyPulseSkeleton />
           )}
-        </View>
+        </HomeBand>
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={reload} />
@@ -252,9 +296,9 @@ export function SalesManagerHome() {
 
           {/* Each person's progress - opens their performance */}
           <View style={styles.firstSection}>
-            <SectionTitle title="My team" icon="leads" subtitle="This month, best first" onViewAll={() => navigation.navigate('LeadTeam')} />
+            <SectionTitle title="My team" icon="leads" onViewAll={() => navigation.navigate('LeadTeam')} />
             {loading && !data ? (
-              <CrmSkeleton height={190} radius={radii.xl} />
+              <TeamRowSkeleton />
             ) : data && data.people.length > 0 ? (
               <TeamPeopleRow people={data.people} onOpen={(p) => navigation.navigate('LeadPerformance', { employeeId: p.id, name: p.name })} />
             ) : (
@@ -263,13 +307,13 @@ export function SalesManagerHome() {
           </View>
 
           {/* Today's team visits at a glance */}
-          <View style={styles.section}>
-            <SectionTitle title="Team visits today" icon="visits" subtitle="Who is out on visits right now" />
+          <View style={styles.sectionWide}>
+            <SectionTitle title="Team visits today" icon="visits" />
             <TeamVisitsTimeline visits={data ? data.visits : null} onPress={openVisits} />
           </View>
 
           <View style={styles.section}>
-            <SectionTitle title="Quick Actions" icon="actions" subtitle="Jump straight to your work" />
+            <SectionTitle title="Quick Actions" icon="actions" />
             <View style={styles.quickRow}>
               <QuickAction icon={<PinIcon size={19} color={WHITE} />} label="Team visits" tone="accent" onPress={openVisits} />
               <QuickAction icon={<DocumentIcon size={19} color={WHITE} />} label="Quoted" tone="info" count={counts.quoted} onPress={() => openGroup('quoted')} />

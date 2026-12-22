@@ -4,15 +4,18 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
 import Svg, { Path } from 'react-native-svg';
 import { GlossyBadge } from '../../components/GlossyBadge';
-import { CheckCircleIcon, DocumentIcon, EyeIcon, UploadIcon } from '../../components/icons';
+import { CheckCircleIcon, DocumentIcon, EmailIcon, EyeIcon, UploadIcon } from '../../components/icons';
+import { formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState, CrmErrorBanner, CrmScreen, CrmSkeleton } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
-import { savedAgreementPdf, saveToDownloads } from '../quotation';
+import { openPdf, savedAgreementPdf, saveToDownloads } from '../quotation';
 import { QuotationPdfDialog } from '../QuotationDialogs';
 import { errorMessage, useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { DocListSkeleton } from '../skeletons';
+import { BrandLoaderOverlay } from '../../components/BrandLoader';
 
 // A customer's service agreements (sales managers only), in two parts so they are never confused:
 //  - FINAL AGREEMENT: the one uploaded signed copy (tagged Latest) - download it, or upload / replace it;
@@ -43,6 +46,9 @@ export function LeadAgreementsScreen() {
   const [pdf, setPdf] = useState<Doc | null>(null);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Email: the one being sent, and the last "sent to ..." confirmation.
+  const [mailing, setMailing] = useState<string | null>(null);
+  const [sentNote, setSentNote] = useState<string | null>(null);
   // Downloads: the one in progress, and the ones done (a tick on their button).
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
@@ -56,12 +62,33 @@ export function LeadAgreementsScreen() {
     setMessage(null);
     setDownloading(doc.key);
     try {
-      await saveToDownloads(await savedAgreementPdf(leadId, doc.agreementId, doc.fileName, doc.signed));
+      const path = await savedAgreementPdf(leadId, doc.agreementId, doc.fileName, doc.signed);
+      await saveToDownloads(path);
       setDownloaded((d) => ({ ...d, [doc.key]: true }));
+      // Saved: open it straight away (a phone without a PDF viewer keeps the saved copy).
+      await openPdf(path).catch(() => setMessage('Saved to Downloads. No app on this phone can open PDF files.'));
     } catch (err) {
       setMessage(errorMessage(err, 'Could not save the PDF to Downloads.'));
     } finally {
       setDownloading(null);
+    }
+  };
+
+  // The server emails the agreement to the customer straight away (the signed copy once uploaded),
+  // with you in CC - the same designed email as the quotation, with the agreement's own wording.
+  const email = async (agreementId: string) => {
+    if (mailing) return;
+    setMessage(null);
+    setSentNote(null);
+    setMailing(agreementId);
+    try {
+      const sent = await api.sendAgreementEmail(leadId, agreementId);
+      setSentNote(`${sent.signed ? 'Signed agreement' : 'Agreement'} emailed to ${sent.to.join(', ')}.${sent.cc.length ? ' A copy was sent to you.' : ''}`);
+      reload();
+    } catch (err) {
+      setMessage(errorMessage(err, 'Could not send the email. Try again.'));
+    } finally {
+      setMailing(null);
     }
   };
 
@@ -122,10 +149,7 @@ export function LeadAgreementsScreen() {
         <CrmErrorBanner message={error} onRetry={reload} />
 
         {loading && !data ? (
-          <>
-            <CrmSkeleton height={110} radius={18} />
-            <CrmSkeleton height={110} radius={18} />
-          </>
+          <DocListSkeleton count={2} />
         ) : list.length === 0 ? (
           <CrmEmptyState
             title="No agreements yet"
@@ -173,6 +197,12 @@ export function LeadAgreementsScreen() {
               </View>
             </View>
             {!!message && <Text style={styles.message}>{message}</Text>}
+            {!!sentNote && (
+              <View style={styles.sentNote}>
+                <CheckCircleIcon size={16} color={theme.successText} />
+                <Text style={styles.sentNoteText}>{sentNote}</Text>
+              </View>
+            )}
 
             {/* ---------- every agreement made: only the newest is active ---------- */}
             <View style={styles.sectionRow}>
@@ -193,6 +223,14 @@ export function LeadAgreementsScreen() {
                         {a.fileName}
                       </Text>
                       <Text style={styles.sub}>{a.number}</Text>
+                      {!!a.emailedAt && (
+                        <View style={styles.emailed}>
+                          <EmailIcon size={12} color={theme.successText} />
+                          <Text style={styles.emailedText} numberOfLines={1}>
+                            {`Emailed ${formatLeadWhen(a.emailedAt)}${a.emailedBy ? ` · ${a.emailedBy}` : ''}`}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                     <View style={[styles.status, { backgroundColor: cancelled ? theme.surfaceAlt : theme.accentBg }]}>
                       <View style={[styles.dot, { backgroundColor: cancelled ? theme.textMuted : theme.accent }]} />
@@ -202,6 +240,17 @@ export function LeadAgreementsScreen() {
                   <View style={styles.actions}>
                     {pillButton(`view-${a.id}`, 'View', () => setPdf(doc), { bg: theme.accentBg, fg: theme.accentText }, <EyeIcon size={16} color={theme.accentText} />)}
                     {downloadButton(doc, theme.surfaceAlt)}
+                    {/* Email it to the customer (the signed copy once uploaded); emailed once shows Resend. */}
+                    {!cancelled &&
+                      pillButton(
+                        `mail-${a.id}`,
+                        mailing === a.id ? 'Sending' : a.emailedAt ? 'Resend' : 'Email',
+                        () => email(a.id),
+                        a.emailedAt ? { bg: theme.surfaceAlt, fg: theme.primary } : { bg: theme.primary, fg: '#fff' },
+                        <EmailIcon size={16} color={a.emailedAt ? theme.primary : '#fff'} />,
+                        mailing === a.id,
+                        !!mailing && mailing !== a.id,
+                      )}
                   </View>
                 </View>
               );
@@ -209,6 +258,8 @@ export function LeadAgreementsScreen() {
           </>
         )}
       </CrmScreen>
+
+      <BrandLoaderOverlay visible={!!downloading || uploading} message={uploading ? 'Uploading the signed copy' : 'Preparing the PDF'} />
 
       {pdf && (
         <QuotationPdfDialog
@@ -274,5 +325,9 @@ const factory = (t: CrmTheme) => ({
   btnText: { ...typography.captionMedium },
   disabled: { opacity: 0.5 },
   message: { ...typography.caption, color: t.danger },
+  sentNote: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, padding: spacing.sm + 2, borderRadius: radii.md, backgroundColor: t.successBg },
+  sentNoteText: { ...typography.caption, color: t.successText, flex: 1 },
+  emailed: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, marginTop: 3 },
+  emailedText: { ...typography.caption, fontSize: 11.5, color: t.successText, flexShrink: 1 },
   pressed: { opacity: 0.8 },
 });

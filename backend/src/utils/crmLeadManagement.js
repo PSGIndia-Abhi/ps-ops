@@ -229,8 +229,14 @@ const BUILT_IN_INDUSTRY_TYPES = [
   { code: "it", name: "IT", agreement_word: "IT", sort_order: 40, is_active: true },
   { code: "qsr", name: "QSR", agreement_word: "QSR", sort_order: 50, is_active: true },
   { code: "builder", name: "Builder", agreement_word: "Builder", sort_order: 60, is_active: true },
+  { code: "residential", name: "Residence", agreement_word: "Residence", sort_order: 990, is_active: true },
   { code: "other", name: "Other", agreement_word: "Company", sort_order: 999, is_active: true },
 ];
+
+// "Residence": a fixed row of the master. On the app's New Lead form it opens the residential
+// (home-service) form instead, so it is never a commercial lead's industry. It can be moved and
+// switched off, not renamed (migration 20261220_industry_type_residence).
+const RESIDENCE_INDUSTRY = "residential";
 
 /** Every industry type (switched-off ones too), in dropdown order: [{ id, code, name, agreement_word, sort_order, is_active }]. */
 async function loadIndustryTypes(executor) {
@@ -251,6 +257,7 @@ async function loadIndustryTypes(executor) {
  */
 async function isAllowedIndustryType(executor, code, currentCode = null) {
   if (code === null || code === undefined || code === "") return true;
+  if (code === RESIDENCE_INDUSTRY) return false;
   if (currentCode && code === currentCode) return true;
   const types = await loadIndustryTypes(executor);
   return types.some((t) => t.code === code && t.is_active);
@@ -316,19 +323,22 @@ async function resolveLeadServices(executor, list) {
 // ---- Hot / Warm / Cold (migration 20261118_lead_temperature.sql) ----------------------------
 // Picked by hand by the people who own leads (heads of sales on any lead they can see, a sales
 // executive on their own), then it cools down by itself when the lead is not converted. One
-// timeline, counted in days from the day it was picked (IST):
-//   days 0-4   Hot   (to be converted within 4 days)
-//   days 4-10  Warm
-//   after 10   Cold
-//   picked HOT  -> Hot, Warm from day 4, Cold from day 10   (Hot on 1 Dec: Warm 5 Dec, Cold 11 Dec)
-//   picked WARM -> Warm, Cold from day 10
+// timeline, counted in working days (Monday to Saturday - Sundays do not count) from the day it was
+// picked (IST), that day being day 1 (picked on a Sunday: the Monday is day 1):
+//   working days 1-4    Hot   (to be converted within 4 working days)
+//   working days 5-10   Warm
+//   working day 11 on   Cold
+//   picked HOT  -> Hot, Warm on working day 5, Cold on working day 11
+//                  (Hot on Thu 3 Dec 2026: Warm Tue 8 Dec, Cold Tue 15 Dec - Sundays 6 and 13 skipped)
+//   picked WARM -> Warm, Cold on working day 11
 //   picked COLD -> Cold
+// A lead never changes on a Sunday.
 // Picking again starts the count again. Closed leads (converted, lost, not genuine) show none.
 // Worked out on every read from lead_temperature (what was picked) and temperature_set_at (when).
 const LEAD_TEMPERATURES = ["HOT", "WARM", "COLD"];
 const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
-const HOT_DAYS = 4; // Hot turns Warm on this day after it was picked
-const COLD_FROM_DAY = 10; // Hot or Warm turns Cold on this day after it was picked
+const HOT_DAYS = 4; // Hot turns Warm this many working days after it was picked
+const COLD_FROM_DAY = 10; // Hot or Warm turns Cold this many working days after it was picked
 const TEMPERATURE_CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
 
 const IST_PARTS = { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" };
@@ -347,6 +357,26 @@ const istNowSql = () => {
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
 /** YYYY-MM-DD plus `n` days. */
 const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+/** True when YYYY-MM-DD is a Sunday. */
+const isSunday = (ymd) => new Date(`${ymd}T00:00:00Z`).getUTCDay() === 0;
+
+// Sundays up to a day, counted from 1970-01-04 (a Sunday): floor(days since then / 7). The same
+// formula is used in SQL (temperatureSql), so the lists, reports and notices always agree.
+const SUNDAY_ZERO = "1970-01-04";
+const sundaysUpTo = (ymd) => Math.floor(daysBetween(SUNDAY_ZERO, ymd) / 7);
+
+/**
+ * Working days (Monday to Saturday) from `from` to `to` - 0 on the day itself, 1 the next working
+ * day. Sundays are skipped; picked on a Sunday, the Monday is 0 (the Sunday itself -1).
+ */
+const workDaysBetween = (from, to) => daysBetween(from, to) - (sundaysUpTo(to) - sundaysUpTo(addDays(from, -1)));
+
+/** The first day that is `n` working days after `from` (never a Sunday). */
+function addWorkDays(from, n) {
+  let day = from;
+  while (isSunday(day) || workDaysBetween(from, day) < n) day = addDays(day, 1);
+  return day;
+}
 
 /**
  * What a pick has become today: { temperature, changesOn } - `changesOn` is the day it cools to the
@@ -355,9 +385,9 @@ const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864000
 function temperatureToday(picked, pickedOn, today = istTodayYmd()) {
   if (!LEAD_TEMPERATURES.includes(picked)) return { temperature: null, changesOn: null };
   if (!pickedOn || picked === "COLD") return { temperature: picked, changesOn: null };
-  const days = daysBetween(pickedOn, today);
-  if (picked === "HOT" && days < HOT_DAYS) return { temperature: "HOT", changesOn: addDays(pickedOn, HOT_DAYS) };
-  if (days < COLD_FROM_DAY) return { temperature: "WARM", changesOn: addDays(pickedOn, COLD_FROM_DAY) };
+  const days = workDaysBetween(pickedOn, today);
+  if (picked === "HOT" && days < HOT_DAYS) return { temperature: "HOT", changesOn: addWorkDays(pickedOn, HOT_DAYS) };
+  if (days < COLD_FROM_DAY) return { temperature: "WARM", changesOn: addWorkDays(pickedOn, COLD_FROM_DAY) };
   return { temperature: "COLD", changesOn: null };
 }
 
@@ -368,7 +398,11 @@ function temperatureToday(picked, pickedOn, today = istTodayYmd()) {
  */
 function temperatureSql(alias = "l") {
   const today = istTodayYmd(); // YYYY-MM-DD from Intl, safe to put in the SQL
-  const days = `DATEDIFF('${today}', DATE(${alias}.temperature_set_at))`;
+  // Working days since it was picked: calendar days less the Sundays from the pick day to today
+  // (workDaysBetween, in SQL).
+  const picked = `DATE(${alias}.temperature_set_at)`;
+  const sundays = (day) => `FLOOR(DATEDIFF(${day}, '${SUNDAY_ZERO}') / 7)`;
+  const days = `(DATEDIFF('${today}', ${picked}) - (${sundays(`'${today}'`)} - ${sundays(`${picked} - INTERVAL 1 DAY`)}))`;
   return `(CASE ${alias}.lead_temperature
       WHEN 'HOT' THEN (CASE WHEN ${alias}.temperature_set_at IS NULL OR ${days} < ${HOT_DAYS} THEN 'HOT'
                             WHEN ${days} < ${COLD_FROM_DAY} THEN 'WARM' ELSE 'COLD' END)
@@ -482,7 +516,8 @@ async function leadPincodes(executor, leadIds) {
 module.exports = {
   readPincode, saveLeadPincode, leadPincodes, loadQuoteSettings, discountLimitProblem,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
-  loadIndustryTypes, isAllowedIndustryType, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
+  HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,
+  loadIndustryTypes, isAllowedIndustryType, RESIDENCE_INDUSTRY, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
   uuid, isValidDate, logLeadHistory, nextLeadNumber, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead,
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, PIPELINE_STAGES,
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,

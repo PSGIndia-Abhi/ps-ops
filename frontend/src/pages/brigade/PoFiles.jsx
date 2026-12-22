@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { deletePoFile, formatBytes, listPoFiles, openPoFile, poFileProblem, uploadPoFile } from "./brigadeShared";
+import BrandLoader from "../../components/BrandLoader";
 
 // "Upload files" for a client PO. Any format, up to 3 MB each.
 //
@@ -100,7 +101,7 @@ export default function PoFiles({ poNumber, pending, onPendingChange, disabledHi
       {error && <div className="bg-field-error">{error}</div>}
 
       {loading ? (
-        <div className="bg-files-empty">Loading files…</div>
+        <BrandLoader variant="compact" label="Loading files" />
       ) : readOnly && !list.length ? (
         <div className="bg-files-empty">No files on this PO</div>
       ) : (

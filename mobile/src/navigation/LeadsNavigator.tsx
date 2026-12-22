@@ -95,7 +95,9 @@ function LeadTabs() {
     },
     tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
   };
-
+  // The sales executive works from Home alone (its shortcuts, the floating "+" and the avatar for
+  // More), so no tab bar. The tabs stay mounted underneath: they keep the reminders armed.
+  if (persona === 'sales') screenOptions.tabBarStyle = { display: 'none' };
   return (
     <Tab.Navigator screenOptions={screenOptions}>
       <Tab.Screen name="Home" component={LeadHomeScreen} options={{ tabBarIcon: homeIcon }} />
@@ -106,12 +108,12 @@ function LeadTabs() {
           name="NewLeadTab"
           component={NewLeadPlaceholder}
           options={{ title: 'New Lead', tabBarLabel: () => null, tabBarButton: RaisedNewLeadButton }}
-          listeners={({ navigation }) => ({
+          listeners={{
             tabPress: (event) => {
               event.preventDefault();
-              navigation.getParent<NativeStackNavigationProp<LeadRootStackParamList>>()?.navigate('LeadNew');
+              stackNavigation.navigate('LeadNew');
             },
-          })}
+          }}
         />
       )}
       {/* Follow-ups live here, not in Task Management: their own (and their reminders), or for the
@@ -138,6 +140,8 @@ export function LeadsNavigator() {
         <Stack.Screen name="LeadTabs" component={LeadTabs} />
         {/* Customer Feedback tickets for a salesperson (More > Tickets). */}
         <Stack.Screen name="FeedbackTickets" component={FeedbackTicketsPage} />
+        {/* The sales executive's More (no tab bar): opened from the avatar on Home. */}
+        <Stack.Screen name="LeadMore" component={CrmMoreScreen} />
         {LEAD_STACK_SCREENS.map((s) => (
           <Stack.Screen key={s.name} name={s.name} component={s.component} options={s.modal ? { animation: 'slide_from_bottom' } : undefined} />
         ))}

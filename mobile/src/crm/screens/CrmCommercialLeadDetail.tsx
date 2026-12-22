@@ -259,6 +259,7 @@ export function CommercialLeadDetail({
   extra,
   afterActions,
   contractType,
+  quoted,
 }: {
   lead: Lead;
   stage?: React.ReactNode;
@@ -272,6 +273,8 @@ export function CommercialLeadDetail({
   afterActions?: React.ReactNode;
   /** One-time or AMC: a tag on the card's corner (the Lead Management app). */
   contractType?: 'ONE_TIME' | 'AMC' | null;
+  /** The latest quotation's total (not cancelled), shown as "Quoted" until the deal closes. */
+  quoted?: number | null;
 }) {
   const navigation = useNavigation<NativeStackNavigationProp<CrmStackParamList>>();
   const manage = onManage ?? (() => navigation.navigate('LeadWork', { leadId: lead.id }));
@@ -320,6 +323,8 @@ export function CommercialLeadDetail({
     ...(lead.location || hasPoint
       ? [{ key: 'addr', icon: <PinIcon size={17} color={iconColor} />, label: 'Address', value: lead.location || 'Open in Maps', onPress: openMaps }]
       : []),
+    // Always shown - "Not added" when empty, so Edit can fill it in.
+    { key: 'pincode', icon: <PinIcon size={17} color={iconColor} />, label: 'Pincode', value: lead.pincode || 'Not added', empty: !lead.pincode },
     ...(lead.designation ? [{ key: 'desig', icon: <PersonIcon size={17} color={iconColor} />, label: 'Designation', value: lead.designation }] : []),
     // Always shown - "Not added" when empty (e.g. a lead added on the web), so Edit can fill them in.
     { key: 'industry', icon: <BriefcaseIcon size={17} color={iconColor} />, label: 'Industry', value: industry, empty: !industry },
@@ -365,10 +370,18 @@ export function CommercialLeadDetail({
             </View>
           </View>
 
-          <View style={styles.quoteRow}>
-            <Text style={styles.quoteLabel}>Approx. quote</Text>
-            <Text style={styles.quote}>{formatINR(lead.amount)}</Text>
-          </View>
+          {/* A converted lead's deal value, else the latest quotation's total; the pincode lives in Details. */}
+          {lead.leadStatus === 'converted' && lead.amount > 0 ? (
+            <View style={styles.quoteRow}>
+              <Text style={styles.quoteLabel}>Deal value</Text>
+              <Text style={styles.quote}>{formatINR(lead.amount)}</Text>
+            </View>
+          ) : quoted && quoted > 0 ? (
+            <View style={styles.quoteRow}>
+              <Text style={styles.quoteLabel}>Quoted</Text>
+              <Text style={styles.quote}>{formatINR(quoted)}</Text>
+            </View>
+          ) : null}
 
           <View style={styles.reach}>
             <ReachButton icon={<PhoneIcon size={16} color="#FFFFFF" />} label="Call" color={theme.primary} onPress={() => call(lead.phone)} />

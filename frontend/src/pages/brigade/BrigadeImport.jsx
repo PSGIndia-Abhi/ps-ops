@@ -1,19 +1,22 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { checkImportFile, formatDate, listImports, startImportFile, undoImport } from "./brigadeShared";
+import { checkImportFile, formatDate, formatInr, listImports, startImportFile, undoImport } from "./brigadeShared";
 import KpiTile from "./KpiTile";
 import "./brigade.css";
 
 // Brigade bulk import (/brigade/import): the client's Excel tracker (one sheet per
-// property, one row per flat) into BestServe.
-//   1. Choose the file -> Check: nothing is saved; every sheet is matched to a
-//      property, site and requested-by contact, and every problem is listed.
-//   2. Fix the Excel (or the mapping) and check again until there are no errors.
-//   3. Import: completed services become completed jobs, services still to do go to
-//      Pending. It runs in the background; an import can be undone from the history.
+// property, one row per flat) and the invoice report into BestServe.
+//   1. Choose the files -> Check: nothing is saved; every sheet is matched to a
+//      property, site and requested-by contact, and every row is sorted into Ready or
+//      Needs fixing (a whole PO waits when one of its rows is wrong).
+//   2. Import: Ready rows come in (completed jobs, Pending flats, POs, invoice records);
+//      the rest goes to Import fixes to be corrected there. It runs in the background;
+//      an import can be undone from the history.
 export default function BrigadeImport() {
   const inputRef = useRef(null);
+  const invoicesRef = useRef(null);
   const [file, setFile] = useState(null);
+  const [invoicesFile, setInvoicesFile] = useState(null);
   const [mapping, setMapping] = useState({});
   const [report, setReport] = useState(null);
   const [checkedMapping, setCheckedMapping] = useState("");
@@ -46,6 +49,15 @@ export default function BrigadeImport() {
   function pickFile(e) {
     const f = e.target.files?.[0] || null;
     setFile(f);
+    resetCheck();
+  }
+
+  function pickInvoices(e) {
+    setInvoicesFile(e.target.files?.[0] || null);
+    resetCheck();
+  }
+
+  function resetCheck() {
     setReport(null);
     setMapping({});
     setCheckedMapping("");
@@ -59,7 +71,7 @@ export default function BrigadeImport() {
     setError("");
     setNotice("");
     try {
-      const data = await checkImportFile(file, useMapping);
+      const data = await checkImportFile(file, useMapping, invoicesFile);
       const next = {};
       for (const s of data.sheets) if (s.is_project) next[s.name] = s.mapping;
       setReport(data);
@@ -78,11 +90,13 @@ export default function BrigadeImport() {
     setStarting(true);
     setError("");
     try {
-      await startImportFile(file, mapping);
-      setNotice("Import started. You can follow it below; it keeps running if you leave this page.");
+      await startImportFile(file, mapping, invoicesFile);
+      setNotice("Import started. You can follow it below; it keeps running if you leave this page. Rows that need fixing are in Import fixes.");
       setReport(null);
       setFile(null);
+      setInvoicesFile(null);
       if (inputRef.current) inputRef.current.value = "";
+      if (invoicesRef.current) invoicesRef.current.value = "";
       loadHistory();
     } catch (err) {
       if (err.data?.totals) setReport((r) => ({ ...r, ...err.data }));
@@ -98,7 +112,8 @@ export default function BrigadeImport() {
     setError("");
     try {
       const res = await undoImport(target.id);
-      setNotice(`Import undone: removed ${res.removed.jobs} jobs and ${res.removed.pending} Pending flats.`);
+      const r = res.removed;
+      setNotice(`Import undone: removed ${r.jobs} jobs, ${r.pending} Pending flats, ${r.pos || 0} POs, ${r.invoices || 0} invoice records and ${r.held || 0} rows waiting in Import fixes.`);
       loadHistory();
     } catch (err) {
       setError(err.message || "Could not undo the import");
@@ -119,7 +134,8 @@ export default function BrigadeImport() {
             <p>
             Bring existing Brigade work from the project tracker into BestServe. One sheet per property, one row per flat.
             "Yes" means the service is done and becomes a completed job; a service listed in PO Items but not marked Yes goes to
-            Pending. Checking saves nothing.
+            Pending. Invoices from the invoice report are saved as records on their PO - nothing is generated. Only clean rows are
+            imported; the rest goes to Import fixes. Checking saves nothing.
             </p>
           </div>
         </div>
@@ -132,31 +148,61 @@ export default function BrigadeImport() {
         <div className="bgx-step-head">
           <span className="bgx-step-no">1</span>
           <div>
-            <h3>Choose the Excel file</h3>
-            <p>The .xlsx tracker as the client keeps it. Filters and hidden rows are ignored: every row is read.</p>
+            <h3>Choose the files</h3>
+            <p>The .xlsx tracker as the client keeps it (filters and hidden rows are ignored: every row is read), and the invoice report (Sale Report) to bring in what is already billed.</p>
           </div>
         </div>
-        <div className="bgx-file-row">
-          <input ref={inputRef} type="file" accept=".xlsx" onChange={pickFile} aria-label="Excel file" />
+        <div className="bgx-files">
+          <label className={`bgx-file ${file ? "has-file" : ""}`}>
+            <span className="bgx-file-label">Status tracker <em>required</em></span>
+            <input ref={inputRef} type="file" accept=".xlsx" onChange={pickFile} aria-label="Status tracker Excel file" />
+          </label>
+          <label className={`bgx-file ${invoicesFile ? "has-file" : ""}`}>
+            <span className="bgx-file-label">Invoice report <em>optional</em></span>
+            <input ref={invoicesRef} type="file" accept=".xlsx" onChange={pickInvoices} aria-label="Invoice report Excel file" />
+          </label>
           <button type="button" className="primary" disabled={!file || checking} onClick={() => runCheck({})}>
-            {checking && !report ? "Checking…" : report ? "Check from scratch" : "Check file"}
+            {checking && !report ? "Checking…" : report ? "Check from scratch" : "Check files"}
           </button>
         </div>
+        {file && !invoicesFile && (
+          <p className="bgx-file-hint">Without the invoice report no invoices are brought in, so PO balances will not show what is already billed.</p>
+        )}
       </section>
 
       {report && (
         <>
           <section className="bgk-grid" aria-label="Check summary">
-            <KpiTile icon="home" tone="blue" label="Flats" value={totals.flats} note={`${totals.sheets} sheet${totals.sheets === 1 ? "" : "s"} · ${totals.nothing_to_import} with nothing to import`} />
-            <KpiTile icon="check" tone="green" label="Completed jobs" value={totals.completed} note={totals.already ? `${totals.already} already in BestServe - skipped` : "New completed jobs"} />
-            <KpiTile icon="calendar" tone="violet" label="To Pending" value={totals.pending_flats} note={`${totals.pending_services} service${totals.pending_services === 1 ? "" : "s"} still to do`} />
+            <KpiTile
+              icon="check"
+              tone="green"
+              label="Ready to import"
+              value={`${totals.ready_rows} rows`}
+              note={`${totals.completed} completed jobs · ${totals.pending_flats} Pending flats · ${totals.ready_pos} POs${totals.already ? ` · ${totals.already} jobs already in BestServe` : ""}`}
+            />
             <KpiTile
               icon="alert"
-              tone={totals.errors ? "red" : totals.warnings ? "amber" : "green"}
-              label="Errors · warnings"
-              value={`${totals.errors} · ${totals.warnings}`}
-              note={totals.errors ? "Fix the errors, then check again" : "No errors - warnings do not block"}
-              noteTone={totals.errors ? "bad" : undefined}
+              tone={totals.held_rows ? "red" : "green"}
+              label="Needs fixing"
+              value={`${totals.held_rows} rows`}
+              note={totals.held_rows ? `${totals.held_pos} PO${totals.held_pos === 1 ? "" : "s"} held together - they go to Import fixes` : "Every row is clean"}
+              noteTone={totals.held_rows ? "bad" : undefined}
+            />
+            <KpiTile
+              icon="calendar"
+              tone="violet"
+              label="Invoice records"
+              value={report.invoice_report ? totals.invoices_ready : "—"}
+              note={report.invoice_report
+                ? `${formatInr(totals.invoiced_amount)} billed${totals.invoices_cancelled ? ` · ${totals.invoices_cancelled} cancelled` : ""} · ${totals.invoices_held} to Import fixes${totals.invoices_already ? ` · ${totals.invoices_already} already in BestServe` : ""}`
+                : "No invoice report chosen"}
+            />
+            <KpiTile
+              icon="home"
+              tone="blue"
+              label="Flats · warnings"
+              value={`${totals.flats} · ${totals.warnings}`}
+              note={`${totals.sheets} sheet${totals.sheets === 1 ? "" : "s"} · warnings are imported as described`}
             />
           </section>
 
@@ -172,11 +218,11 @@ export default function BrigadeImport() {
                 <p>
                   {dirty
                     ? "The sheet matching changed - check again before importing."
-                    : totals.errors
-                      ? `Fix the ${totals.errors} error${totals.errors === 1 ? "" : "s"} in the Excel and check again. Nothing is imported while there are errors.`
+                    : totals.blocking
+                      ? "Choose the property, site and requested-by contact for every sheet (step 2) and check again."
                       : !report.can_import
                         ? "Nothing new to import."
-                        : `Creates ${totals.completed} completed job${totals.completed === 1 ? "" : "s"} and ${totals.pending_flats} Pending flat${totals.pending_flats === 1 ? "" : "s"}. No notifications are sent.`}
+                        : `${importSummary(totals, report)} No notifications are sent.`}
                 </p>
               </div>
               <button type="button" className="primary bgx-import-btn" disabled={!canImport} onClick={() => setConfirmImport(true)}>
@@ -192,7 +238,7 @@ export default function BrigadeImport() {
       <ConfirmDialog
         open={confirmImport}
         title="Import this file?"
-        message={totals ? `This creates ${totals.completed} completed jobs and ${totals.pending_flats} Pending flats from ${report.file_name}. You can undo it from the import history until any of it is invoiced or scheduled.` : ""}
+        message={totals ? `${importSummary(totals, report)} You can undo it from the import history until any of it is invoiced or scheduled.` : ""}
         confirmLabel="Yes, import"
         onConfirm={runImport}
         onCancel={() => setConfirmImport(false)}
@@ -200,13 +246,22 @@ export default function BrigadeImport() {
       <ConfirmDialog
         open={Boolean(undoTarget)}
         title="Undo this import?"
-        message={undoTarget ? `This removes the ${undoTarget.counts.jobs} jobs and ${undoTarget.counts.pending} Pending flats created by ${undoTarget.file_name}. It cannot be undone.` : ""}
+        message={undoTarget ? `This removes the ${undoTarget.counts.jobs} jobs, ${undoTarget.counts.pending} Pending flats, ${undoTarget.counts.pos} POs and ${undoTarget.counts.invoices} invoice records created by ${undoTarget.file_name}, and its ${undoTarget.counts.held_rows + undoTarget.counts.held_invoices} rows waiting in Import fixes. It cannot be undone.` : ""}
         confirmLabel="Yes, undo import"
         onConfirm={runUndo}
         onCancel={() => setUndoTarget(null)}
       />
     </div>
   );
+}
+
+// "Imports 722 ready rows: ... 108 rows and 112 invoices go to Import fixes."
+function importSummary(t, report) {
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const parts = [plural(t.completed, "completed job"), plural(t.pending_flats, "Pending flat"), plural(t.ready_pos, "PO")];
+  if (report.invoice_report) parts.push(plural(t.invoices_ready, "invoice record"));
+  const held = [t.held_rows ? plural(t.held_rows, "row") : "", t.invoices_held ? plural(t.invoices_held, "invoice") : ""].filter(Boolean);
+  return `Imports ${plural(t.ready_rows, "ready row")}: ${parts.join(", ")}.${held.length ? ` ${held.join(" and ")} go to Import fixes.` : ""}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -256,9 +311,10 @@ function SheetMapping({ report, mapping, setMapping, dirty, checking, onRecheck 
               <th>Site</th>
               <th>Requested by</th>
               <th className="num">Flats</th>
+              <th className="num">Ready</th>
+              <th className="num">Needs fixing</th>
               <th className="num">Completed</th>
               <th className="num">Pending</th>
-              <th className="num">Errors</th>
               <th className="num">Warnings</th>
               <th>Import</th>
             </tr>
@@ -292,9 +348,10 @@ function SheetMapping({ report, mapping, setMapping, dirty, checking, onRecheck 
                     </select>
                   </td>
                   <td className="num">{s.flats}</td>
+                  <td className="num">{skip ? "—" : s.ready_rows}</td>
+                  <td className={`num ${s.held_rows ? "bgx-bad" : ""}`}>{skip ? "—" : s.held_rows}</td>
                   <td className="num">{skip ? "—" : s.completed}</td>
                   <td className="num">{skip ? "—" : s.pending_flats}</td>
-                  <td className={`num ${s.errors ? "bgx-bad" : ""}`}>{skip ? "—" : s.errors}</td>
                   <td className={`num ${s.warnings ? "bgx-warn" : ""}`}>{skip ? "—" : s.warnings}</td>
                   <td>
                     <input
@@ -310,7 +367,7 @@ function SheetMapping({ report, mapping, setMapping, dirty, checking, onRecheck 
                 {s.notes?.length > 0 && !skip && (
                   <tr className="bgx-notes-row">
                     <td />
-                    <td colSpan={9}>{s.notes.join(" · ")}</td>
+                    <td colSpan={10}>{s.notes.join(" · ")}</td>
                   </tr>
                 )}
                 </Fragment>
@@ -335,7 +392,12 @@ function SheetMapping({ report, mapping, setMapping, dirty, checking, onRecheck 
 // "Flat L-0136 is in this sheet 2 times (rows 12, 40)" -> one group for every duplicate.
 const groupKey = (msg) =>
   msg
-    .replace(/(?<!like )[A-Z]-\d{4}/g, "…")
+    .replace(/^Invoice [^:]+: /, "Invoice: ")
+    .replace(/[A-Z]{2,}[A-Z/]*\d{2}-\d{2}\/\d+/g, "…")
+    .replace(/₹[\d,.]+/g, "₹…")
+    .replace(/\b\d{6,}\b/g, "…")
+    .replace(/\(…(, …)*\)/g, "")
+    .replace(/(?<!like )[A-Z]-(\d{4}|\d{3}[A-Z])\b/g, "…")
     .replace(/\(rows [^)]*\)/, "")
     .replace(/row \d+/g, "another row")
     .replace(/\d+ times/, "more than once")
@@ -364,7 +426,7 @@ function Issues({ issues, fileName }) {
   function download() {
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [["Level", "Sheet", "Row", "Flat", "Problem"].join(",")];
-    for (const i of issues) lines.push([i.level, i.sheet, i.row ?? "", i.flat ?? "", i.message].map(esc).join(","));
+    for (const i of issues) lines.push([i.level === "error" ? "Needs fixing" : "Warning", i.sheet, i.row ?? "", i.flat ?? "", i.message].map(esc).join(","));
     const url = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
@@ -380,8 +442,8 @@ function Issues({ issues, fileName }) {
       <div className="bgx-step-head">
         <span className="bgx-step-no">3</span>
         <div>
-          <h3>Problems in the file</h3>
-          <p>Errors stop the import - fix them in the Excel. Warnings are imported as described.</p>
+          <h3>What needs fixing</h3>
+          <p>These rows are not imported now - they go to Import fixes, where they can be corrected and imported later. Warnings are imported as described.</p>
         </div>
         <button type="button" className="bgb-btn-ghost" disabled={!issues.length} onClick={download}>
           Download list (.csv)
@@ -389,7 +451,7 @@ function Issues({ issues, fileName }) {
       </div>
       <div className="bgb-sheet-toolbar">
         <div className="bgb-tabs" role="tablist" aria-label="Problem level">
-          {[["error", "Errors"], ["warning", "Warnings"]].map(([key, label]) => (
+          {[["error", "Needs fixing"], ["warning", "Warnings"]].map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={level === key} className={`bgb-tab ${level === key ? "active" : ""}`} onClick={() => { setLevel(key); setOpen(null); }}>
               {label}
               <span>{counts[key]}</span>
@@ -399,8 +461,8 @@ function Issues({ issues, fileName }) {
       </div>
       {!groups.length ? (
         <div className="bg-empty-state">
-          <strong>{level === "error" ? "No errors" : "No warnings"}</strong>
-          {level === "error" ? "The file can be imported." : "Nothing to note."}
+          <strong>{level === "error" ? "Nothing needs fixing" : "No warnings"}</strong>
+          {level === "error" ? "Every row can be imported." : "Nothing to note."}
         </div>
       ) : (
         <ul className="bgx-groups">
@@ -448,7 +510,7 @@ function Issues({ issues, fileName }) {
 /* Import history, progress and undo                                  */
 /* ------------------------------------------------------------------ */
 
-const STATUS_LABEL = { RUNNING: "Running", DONE: "Done", FAILED: "Failed", UNDONE: "Undone" };
+const STATUS_LABEL = { RUNNING: "Running", DONE: "Done", FAILED: "Stopped", UNDONE: "Undone" };
 
 function ImportHistory({ history, onUndo }) {
   if (!history.length) return null;
@@ -457,7 +519,7 @@ function ImportHistory({ history, onUndo }) {
       <div className="bgx-step-head">
         <div>
           <h3>Import history</h3>
-          <p>An import can be undone while none of its jobs is invoiced and none of its Pending flats is scheduled.</p>
+          <p>An import can be undone while none of its jobs is invoiced since and none of its Pending flats is scheduled. A stopped import can be undone too - it removes what it saved before it stopped.</p>
         </div>
       </div>
       <div className="bg-table-wrap">
@@ -470,6 +532,9 @@ function ImportHistory({ history, onUndo }) {
               <th>Status</th>
               <th className="num">Completed jobs</th>
               <th className="num">Pending flats</th>
+              <th className="num">POs</th>
+              <th className="num">Invoices</th>
+              <th className="num">To fixes</th>
               <th>Notes</th>
               <th aria-label="Actions" />
             </tr>
@@ -477,7 +542,8 @@ function ImportHistory({ history, onUndo }) {
           <tbody>
             {history.map((h) => {
               const s = h.summary || {};
-              const pct = s.flats_total ? Math.round((100 * (s.flats_done || 0)) / s.flats_total) : 0;
+              const steps = (s.flats_total || 0) + (s.pos_total || 0);
+              const pct = steps ? Math.round((100 * ((s.flats_done || 0) + (s.pos_done || 0))) / steps) : 0;
               return (
                 <tr key={h.id}>
                   <td><strong>{h.file_name}</strong></td>
@@ -488,19 +554,22 @@ function ImportHistory({ history, onUndo }) {
                     {h.status === "RUNNING" && (
                       <div className="bgx-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
                         <span style={{ width: `${pct}%` }} />
-                        <em>{s.flats_done || 0} / {s.flats_total || 0} flats</em>
+                        <em>{s.flats_done || 0} / {s.flats_total || 0} flats{s.pos_total ? ` · ${s.pos_done || 0} / ${s.pos_total} POs` : ""}</em>
                       </div>
                     )}
                   </td>
                   <td className="num">{h.counts.jobs}</td>
                   <td className="num">{h.counts.pending}</td>
+                  <td className="num">{h.counts.pos ?? 0}</td>
+                  <td className="num">{h.counts.invoices ?? 0}</td>
+                  <td className="num">{(h.counts.held_rows ?? 0) + (h.counts.held_invoices ?? 0)}</td>
                   <td className="bgx-small">
                     {h.status === "FAILED" && h.error}
-                    {s.failed?.length > 0 && `${s.failed.length} flat${s.failed.length === 1 ? "" : "s"} failed: ${s.failed.slice(0, 3).map((f) => `${f.sheet} ${f.flat}`).join(", ")}${s.failed.length > 3 ? "…" : ""}`}
+                    {s.failed?.length > 0 && `${s.failed.length} failed: ${s.failed.slice(0, 3).map((f) => (f.po ? `PO ${f.po}` : `${f.sheet} ${f.flat}`)).join(", ")}${s.failed.length > 3 ? "…" : ""}`}
                     {h.status === "UNDONE" && `Undone ${formatDate(h.undone_at)}${h.undone_by ? ` by ${h.undone_by}` : ""}`}
                   </td>
                   <td className="num">
-                    {h.status === "DONE" && (
+                    {(h.status === "DONE" || h.status === "FAILED") && (
                       <button type="button" className="bg-link-btn" onClick={() => onUndo(h)}>Undo</button>
                     )}
                   </td>

@@ -1,24 +1,20 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClipboard, FiDownload, FiMessageSquare, FiRefreshCw, FiSearch, FiUsers, FiX } from "react-icons/fi";
+import { FiAlertCircle, FiArrowLeft, FiCheckCircle, FiClipboard, FiMessageSquare, FiRefreshCw, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
-import { PersonPicker, Pill, Table } from "./reportParts";
-import { showDate, showDateTime } from "./reportUtils";
+import { DownloadButtons, PersonPicker, PeriodPicker, Pill, Table } from "./reportParts";
+import { downloadFile, showDate, showDateTime, usePeriod } from "./reportUtils";
 import SupervisorDashboard from "./SupervisorDashboard";
 import SupervisorPerformance from "./SupervisorPerformance";
 import { AuditPdfButtons } from "./svParts";
 import "./ReportsHub.css";
 import "./SupervisorReport.css";
+import BrandLoader from "../../components/BrandLoader";
 
 // Reports > Supervisor (/admin/reports/supervisors): for a period and one supervisor (or all) -
 //   Overview (one row per supervisor), Approvals (waiting now / approved with time taken), Site audits,
 //   Complaints, Feedback follow-ups and Reschedules. Excel downloads all of it.
 // API: GET /api/reports/supervisors?from=&to=[&user_id=][&format=xlsx]
-const pad = (n) => String(n).padStart(2, "0");
-const todayYmd = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
 const hrs = (h) => (h === null || h === undefined ? "—" : h < 24 ? `${Math.round(h)} h` : `${Math.round((h / 24) * 10) / 10} days`);
 const TICKET = { OPEN: ["Open", "warn"], IN_PROGRESS: ["In progress", "info"], VISIT_SCHEDULED: ["Visit scheduled", "info"], RESOLVED: ["Resolved", "ok"], CLOSED: ["Closed", "ok"] };
 const FOLLOW = { DONE: ["Done", "ok"], PENDING: ["Pending", "warn"], OVERDUE: ["Overdue", "bad"] };
@@ -87,15 +83,14 @@ function Strip({ items }) {
  */
 export default function SupervisorReport({ mine = false }) {
   const navigate = useNavigate();
-  const [from, setFrom] = useState(() => `${todayYmd().slice(0, 7)}-01`);
-  const [to, setTo] = useState(todayYmd);
+  const period = usePeriod(); // Month | Date range, same as every other report
+  const { from, to } = period;
   const [person, setPerson] = useState(null); // null = all supervisors
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
-  const [downloading, setDownloading] = useState(false);
 
   const query = `?from=${from}&to=${to}${person ? `&user_id=${encodeURIComponent(person)}` : ""}`;
 
@@ -113,28 +108,7 @@ export default function SupervisorReport({ mine = false }) {
     return () => { live = false; };
   }, [query]);
 
-  async function download() {
-    setDownloading(true);
-    try {
-      const res = await apiFetch(`/api/reports/supervisors${query}&format=xlsx`);
-      if (!res?.ok) throw new Error((await safeJson(res))?.error || "Could not download the report");
-      const blob = await res.blob();
-      const cd = res.headers.get("Content-Disposition") || "";
-      const name = decodeURIComponent((cd.match(/filename="?([^";]+)"?/) || [])[1] || "Supervisor report.xlsx");
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const download = (format) => downloadFile(`/api/reports/supervisors${query}&format=${format}`, `Supervisor report.${format}`);
 
   const q = search.trim().toLowerCase();
   const match = (...vals) => !q || vals.some((v) => String(v || "").toLowerCase().includes(q));
@@ -166,7 +140,7 @@ export default function SupervisorReport({ mine = false }) {
           )}
           <h2>{mine ? "My report" : data?.person ? `Supervisor report · ${data.person.name}` : "Supervisor report"}</h2>
           <p className="rh-sub">
-            {showDate(from)} – {showDate(to)} ·{" "}
+            {period.label} ·{" "}
             {mine
               ? "your team's visits, approvals, site audits, complaints and follow-ups"
               : data?.person
@@ -174,20 +148,11 @@ export default function SupervisorReport({ mine = false }) {
                 : "every supervisor: team performance, approvals, audits, complaints and follow-ups"}
           </p>
         </div>
-        <button type="button" className="rh-back" onClick={download} disabled={downloading || !data}>
-          <FiDownload aria-hidden="true" /> {downloading ? "Preparing…" : "Excel"}
-        </button>
+        <DownloadButtons onDownload={download} disabled={!data} />
       </div>
 
       <div className="rp-toolbar">
-        <label className="rp-month">
-          From
-          <input type="date" value={from} max={to} onChange={(e) => e.target.value && setFrom(e.target.value)} aria-label="From date" />
-        </label>
-        <label className="rp-month">
-          To
-          <input type="date" value={to} min={from} max={todayYmd()} onChange={(e) => e.target.value && setTo(e.target.value)} aria-label="To date" />
-        </label>
+        <PeriodPicker period={period} />
         {!mine && <PersonPicker people={data?.people || []} value={person} allLabel="All supervisors" onChange={(id) => setPerson(id)} />}
         <div className="rp-tabs" role="tablist">
           {tabs.map(([k, l, n]) => (
@@ -208,7 +173,7 @@ export default function SupervisorReport({ mine = false }) {
       {error && <div className="rp-error">{error}</div>}
 
       {loading && !data ? (
-        <div className="rp-loading">Loading report…</div>
+        <BrandLoader label="Loading report" />
       ) : data ? (
         <>
           {/* List tabs: a small summary strip for that tab (Dashboard and Performance have their own views). */}

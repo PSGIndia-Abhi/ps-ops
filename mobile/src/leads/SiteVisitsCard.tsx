@@ -57,17 +57,28 @@ const when = (at: string) => formatLeadWhen(at.replace(' ', 'T'));
  * whether it happened (start / end time and the GPS position captured at each), and the outcome.
  * Folded away at first (the newest visit is named on the fold); a tap on a visit opens the meeting.
  */
-export function SiteVisitsCard({ visits, onOpen }: { visits: LeadVisit[]; onOpen: (meetingId: string) => void }) {
+export function SiteVisitsCard({
+  visits,
+  onOpen,
+  bare = false,
+}: {
+  visits: LeadVisit[];
+  onOpen: (meetingId: string) => void;
+  /** Just the list, always open, with no card or fold of its own (inside the lead page's Visits tab). */
+  bare?: boolean;
+}) {
   const { styles, theme } = useCrmStyles(factory);
   const [all, setAll] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [folded, setOpen] = useState(false);
+  const open = bare || folded;
   if (visits.length === 0) return null;
   const shown = all ? visits : visits.slice(0, PREVIEW);
   const newest = visits[0];
   const newestMeta = newest.status === 'SCHEDULED' && !!newest.checkInAt ? 'In progress' : MEETING_STATUS_META[newest.status].label;
 
   return (
-    <View style={styles.card}>
+    <View style={bare ? undefined : styles.card}>
+      {!bare && (
       <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: open }} style={styles.foldHead}>
         <GlossyBadge color={theme.accent} size={38} icon={<BriefcaseIcon size={17} color="#fff" />} />
         <View style={styles.foldText}>
@@ -85,12 +96,13 @@ export function SiteVisitsCard({ visits, onOpen }: { visits: LeadVisit[]; onOpen
           <ChevronRightIcon size={18} color={theme.textMuted} />
         </View>
       </Pressable>
+      )}
       {open && shown.map((v, i) => {
         const inProgress = v.status === 'SCHEDULED' && !!v.checkInAt;
         const meta: { label: string; tone: Tone } = inProgress ? { label: 'In progress', tone: 'warning' } : MEETING_STATUS_META[v.status];
         const office = v.type === 'OFFICE';
         return (
-          <Pressable key={v.id} onPress={() => onOpen(v.id)} accessibilityRole="button" style={[styles.visit, styles.divider, i === 0 && styles.firstVisit]}>
+          <Pressable key={v.id} onPress={() => onOpen(v.id)} accessibilityRole="button" style={[styles.visit, (!bare || i > 0) && styles.divider, i === 0 && !bare && styles.firstVisit]}>
             <View style={styles.icon}>{office ? <UsersIcon size={18} color={theme.accent} /> : <BriefcaseIcon size={18} color={theme.accent} />}</View>
             <View style={styles.body}>
               <View style={styles.top}>
@@ -102,7 +114,7 @@ export function SiteVisitsCard({ visits, onOpen }: { visits: LeadVisit[]; onOpen
               <View style={styles.meta}>
                 <PersonIcon size={13} color={theme.textMuted} />
                 <Text style={styles.metaText} numberOfLines={1}>
-                  {office ? 'Office meeting' : 'Site visit'}
+                  {office ? 'Office follow-up' : 'Site visit'}
                   {v.salesName ? ` · ${v.salesName}` : ''}
                 </Text>
               </View>

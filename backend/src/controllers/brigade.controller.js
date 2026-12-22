@@ -34,7 +34,7 @@ const PERMISSIONS = require("../access/permissions");
 const { brigadeDashboard, dashboardOptions } = require("../services/brigadeDashboard.service");
 
 const FLAT_FORMAT_MESSAGE =
-  "Flat number must be one capital letter, a hyphen and 4 digits (e.g. L-0123)";
+  "Flat number must be one capital letter, a hyphen and 4 digits (e.g. L-0123), or 3 digits and a capital letter (e.g. L-012P)";
 
 function sendError(res, err, fallback) {
   if (err?.status) {
@@ -1422,8 +1422,11 @@ async function loadPendingByPo(db, number = null) {
         value: 0,
         flats: [],
       });
+      for (const k of ["po_source", "po_date", "po_amount"]) {
+        if ((e.header[k] === null || e.header[k] === undefined || e.header[k] === "") && r[k] !== null && r[k] !== undefined && r[k] !== "") e.header[k] = r[k];
+      }
       e.value = round2(e.value + Number(r.value || 0));
-      e.flats.push({ request_id: r.id, property: r.property, flat_number: r.flat_number, bhk: r.bhk, value: Number(r.value || 0), services: services[r.id] || [] });
+      e.flats.push({ request_id: r.id, property: r.property, flat_number: r.flat_number, bhk: r.bhk, value: Number(r.value || 0), po_amount: r.po_amount === null ? null : Number(r.po_amount), services: services[r.id] || [] });
     }
     return map;
   } catch (err) {
@@ -1565,9 +1568,24 @@ async function listPos({ allStatuses = false } = {}) {
   }
 
   const invoicedBy = await loadInvoicedTotals(pool);
+  // Services already on an issued invoice: what is left to invoice is counted per service, not as
+  // "work value - invoiced amount" (an invoice can be for a different amount than the services).
+  const [onInvoice] = await pool.query(
+    `SELECT DISTINCT l.job_id FROM billing_invoice_lines l
+       JOIN billing_invoices i ON i.id = l.invoice_id AND i.source = 'BRIGADE' AND i.status = 'ISSUED'
+      WHERE l.job_id IS NOT NULL`
+  ).catch((err) => (err.code === "ER_NO_SUCH_TABLE" ? [[]] : Promise.reject(err)));
+  const invoicedJobs = new Set(onInvoice.map((r) => r.job_id));
   const list = [...byPo.values()].map(({ header, services, pending }) => {
     const poAmount = toAmount(header?.po_amount);
     const poNo = header?.po_number || services[0]?.po_number;
+    const notOnInvoice = services.filter((s) => !invoicedJobs.has(s.job_id));
+    const value = (list) => round2(list.reduce((t, s) => t + (s.amount || 0), 0));
+    const totals = billingTotals(poAmount, services, pending?.value || 0, invoicedBy.get(String(poNo || "").trim().toLowerCase()) || 0);
+    // incl. GST: services not on an invoice yet / of those, the completed ones (ready to invoice)
+    totals.uninvoiced_incl = gstOn(value(notOnInvoice)).total;
+    totals.ready_incl = gstOn(value(notOnInvoice.filter((s) => s.status === "COMPLETED"))).total;
+    totals.ready_services = notOnInvoice.filter((s) => s.status === "COMPLETED").length;
     return {
       po_number: header?.po_number || services[0]?.po_number,
       header_from: header?.header_from || null,
@@ -1576,7 +1594,7 @@ async function listPos({ allStatuses = false } = {}) {
       properties: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.property).filter(Boolean))],
       flats: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.flat_number).filter(Boolean))],
       updated_at: header?.updated_at ?? null,
-      totals: billingTotals(poAmount, services, pending?.value || 0, invoicedBy.get(String(poNo || "").trim().toLowerCase()) || 0),
+      totals,
       pending_flats: pending?.flats.length || 0,
       // How far the work has got: services done vs assigned (PO tab).
       completed: services.filter((s) => s.status === "COMPLETED").length,
@@ -1633,6 +1651,16 @@ async function getDashboard(req, res) {
       const names = new Set(data.properties.map((p) => p.property));
       pos = pos.filter((p) => (p.properties || []).some((n) => names.has(n)));
     }
+    // A chosen period takes the POs dated in it: the PO date (YYYY-MM-DD), else the day it was entered.
+    const { from: poFrom, to: poTo } = data.filters;
+    const dayOf = (p) => {
+      if (p.po_date) return String(p.po_date).slice(0, 10);
+      const d = p.updated_at ? new Date(p.updated_at) : null;
+      return d && !Number.isNaN(d.getTime()) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : null;
+    };
+    if (poFrom || poTo) {
+      pos = pos.filter((p) => { const d = dayOf(p); return d && (!poFrom || d >= poFrom) && (!poTo || d <= poTo); });
+    }
     const alerts = [];
     for (const p of pos) {
       const amount = p.totals.po_amount;
@@ -1647,7 +1675,7 @@ async function getDashboard(req, res) {
     const order = { OVER: 0, USED_UP: 1, NEARLY_USED: 2, NO_AMOUNT: 3 };
     alerts.sort((a, b) => order[a.kind] - order[b.kind] || String(a.po_number).localeCompare(String(b.po_number)));
     // Every PO with its money (all incl. GST): amount, invoiced, on the PO but not invoiced yet
-    // (services on it + pending flats, with GST, less what is invoiced), balance (amount - invoiced)
+    // (its services not on an invoice + pending flats, with GST), balance (amount - invoiced)
     // and what is free after the work already on it.
     const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
     const state = (amount, balance, free) =>
@@ -1656,8 +1684,8 @@ async function getDashboard(req, res) {
     const poList = pos.map((p) => {
       const amount = p.totals.po_amount;
       const invoiced = r2(p.totals.invoiced);
-      const onPo = r2((p.totals.billed_incl ?? 0) + (p.totals.pending_incl || 0));
-      const notInvoiced = r2(Math.max(onPo - invoiced, 0));
+      // Work on the PO not invoiced yet: its services not on an invoice + its pending flats (incl. GST).
+      const notInvoiced = r2((p.totals.uninvoiced_incl ?? 0) + (p.totals.pending_incl || 0));
       const balance = amount === null || amount === undefined ? null : r2(amount - invoiced);
       const free = balance === null ? null : r2(balance - notInvoiced);
       return {
@@ -1681,7 +1709,7 @@ async function getDashboard(req, res) {
       nearly: poList.filter((p) => p.state === "NEARLY_USED").length,
       over_committed: poList.filter((p) => p.state === "OVER_COMMITTED").length,
     };
-    res.json({ ...data, pos: { count: pos.length, value: summary.po_amount, alerts, summary, list: poList } });
+    res.json({ ...data, pos: { count: pos.length, value: summary.po_amount, by_po_date: Boolean(poFrom || poTo), alerts, summary, list: poList } });
   } catch (err) {
     sendBillingError(res, err, "Failed to load the dashboard");
   }

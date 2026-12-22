@@ -12,6 +12,7 @@
 // Filters and hidden rows in Excel are ignored: every row is read.
 
 const ExcelJS = require("exceljs");
+const { evaluateFormula } = require("./excelFormula");
 
 // Service column groups: the header that starts the group, our service name, the
 // columns that follow it.
@@ -73,6 +74,19 @@ function cellValue(v) {
   return v;
 }
 
+/**
+ * A cell's value; a formula the file has no saved value for is worked out like Excel would
+ * (No. of x 1200, IF(...)), following the cells it refers to. null when it cannot be worked out.
+ */
+function sheetValue(ws, address, depth = 0) {
+  const cell = ws.getCell(address);
+  const v = cellValue(cell.value);
+  if (v !== null) return v instanceof Date ? isoDate(v) : v;
+  if (depth > 8 || cell.type !== ExcelJS.ValueType.Formula || !cell.formula) return null;
+  const out = evaluateFormula(cell.formula, (ref) => sheetValue(ws, ref, depth + 1));
+  return out === null || out === undefined ? null : out;
+}
+
 function text(v) {
   if (v === null || v === undefined) return "";
   if (v instanceof Date) return isoDate(v);
@@ -123,16 +137,21 @@ function readNumber(v) {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
 }
 
-/** "l-123" / "L 0123" / "I-0206," -> "L-0123". null when it cannot be a flat number. */
+/**
+ * "l-123" / "L 0123" / "I-0206," -> "L-0123"; "P-108P" / "p 12p" -> "P-108P" / "P-012P" (3 digits and
+ * a letter). null when it cannot be a flat number.
+ */
 function normalizeFlat(raw) {
   const s = text(raw).toUpperCase().replace(/\s+/g, "").replace(/[,.;:]+$/, "");
-  const m = s.match(/^([A-Z])-?(\d{1,4})$/);
-  return m ? `${m[1]}-${m[2].padStart(4, "0")}` : null;
+  let m = s.match(/^([A-Z])-?(\d{1,4})$/);
+  if (m) return `${m[1]}-${m[2].padStart(4, "0")}`;
+  m = s.match(/^([A-Z])-?(\d{1,3})([A-Z])$/);
+  return m ? `${m[1]}-${m[2].padStart(3, "0")}${m[3]}` : null;
 }
 
-/** "2 bhk" / "2BHK" -> "2 BHK"; "1rk" -> "1 RK"; "villa" -> "Villa". */
+/** "2 bhk" / "2BHK" / "2 bhk'" -> "2 BHK"; "1rk" -> "1 RK"; "villa" -> "Villa". */
 function normalizeBhk(raw) {
-  const s = text(raw);
+  const s = text(raw).replace(/^['"`.,;:]+|['"`.,;:]+$/g, "").trim();
   if (!s) return "";
   const compact = s.toLowerCase().replace(/\s+/g, "");
   let m = compact.match(/^(\d+(?:\.\d+)?)bhk$/);
@@ -145,7 +164,8 @@ function normalizeBhk(raw) {
 
 /** The PO cell: { number } | { none: true, note } | { error } */
 function readPo(raw) {
-  const s = text(raw);
+  // "#4500074382" -> "4500074382": the "#" in front is not part of the number
+  const s = text(raw).replace(/^[#\s]+/, "").replace(/\/\s*#/g, "/");
   if (!s) return { none: true };
   if (/^pending$|^yet\s*to|^not\s*received/i.test(s)) return { none: true, note: `PO "${s}" read as no PO yet` };
   if (/[/,;&]|\s/.test(s)) return { error: `Two PO numbers in one cell ("${s}") - keep one PO per row` };
@@ -173,6 +193,27 @@ function headerMap(ws) {
     if (key && !map[key]) map[key] = col;
   });
   return map;
+}
+
+/** The sheet's column headings as written (row 1), up to the last heading. */
+function headerLabels(ws) {
+  let last = 0;
+  ws.getRow(1).eachCell({ includeEmpty: false }, (cell, col) => {
+    if (text(cellValue(cell.value))) last = Math.max(last, col);
+  });
+  const labels = [];
+  for (let c = 1; c <= last; c++) labels.push(text(cellValue(ws.getRow(1).getCell(c).value)));
+  return labels;
+}
+
+/** One row's values, one per heading, as shown in Excel (formulas worked out, dates as YYYY-MM-DD). */
+function rowCells(ws, row, count) {
+  const out = [];
+  for (let c = 1; c <= count; c++) {
+    const v = sheetValue(ws, row.getCell(c).address);
+    out.push(v === null || v === undefined ? "" : typeof v === "number" ? v : text(v));
+  }
+  return out;
 }
 
 /**
@@ -211,14 +252,18 @@ function readProjectSheet(ws, head, flatCol, groups) {
   const cPoValue = col("povalue");
   const cItems = col("poitems", "poitem");
   const cRemarks = col("remarks");
+  const cBill = col("billvalue");
+  const headers = headerLabels(ws);
+  const cells = {}; // row number -> its values (kept for rows that go to Import fixes)
 
   const issues = [];
   const notes = [];
   const flats = [];
   const unknownCodes = new Map();
   const stats = { rows: 0, emptyRows: 0, hiddenRows: 0, filterOn: Boolean(ws.autoFilter) };
-  const addIssue = (row, flat, level, message) => {
-    if (issues.length < MAX_ISSUES_PER_SHEET) issues.push({ sheet: ws.name, row, flat, level, message });
+  // column: the 1-based Excel column the problem is in (null = the whole row)
+  const addIssue = (row, flat, level, message, column = null) => {
+    if (issues.length < MAX_ISSUES_PER_SHEET) issues.push({ sheet: ws.name, row, flat, level, message, column });
   };
 
   for (let r = 2; r <= ws.rowCount; r++) {
@@ -231,16 +276,17 @@ function readProjectSheet(ws, head, flatCol, groups) {
     }
     stats.rows++;
     if (row.hidden) stats.hiddenRows++;
+    cells[r] = rowCells(ws, row, headers.length);
 
     const flat = normalizeFlat(flatRaw);
     if (!flat) {
-      addIssue(r, flatRaw, "error", `Flat number "${flatRaw}" is not like L-0123`);
+      addIssue(r, flatRaw, "error", `Flat number "${flatRaw}" is not like L-0123 or L-012P`, flatCol);
       continue;
     }
 
     const po = readPo(get(cPo));
-    if (po.error) addIssue(r, flat, "error", po.error);
-    if (po.note) addIssue(r, flat, "warning", po.note);
+    if (po.error) addIssue(r, flat, "error", po.error, cPo);
+    if (po.note) addIssue(r, flat, "warning", po.note, cPo);
 
     const items = readPoItems(get(cItems));
     for (const u of items.unknown) unknownCodes.set(u, (unknownCodes.get(u) || 0) + 1);
@@ -251,10 +297,13 @@ function readProjectSheet(ws, head, flatCol, groups) {
       g.cols.forEach((name, i) => { cell[name] = get(g.start + i); });
       const flag = readFlag(cell.flag);
       const date = g.cols.includes("date") ? readDate(cell.date) : null;
-      const amount = readNumber(cell.amount);
+      // A formula with no saved value (No. of x 1200, IF on the BHK, ...) is worked out here.
+      const amountCol = g.cols.includes("amount") ? g.start + g.cols.indexOf("amount") : null;
+      const amount = readNumber(cell.amount ?? (amountCol ? sheetValue(ws, row.getCell(amountCol).address) : null));
       const count = g.cols.includes("count") ? readNumber(cell.count) : null;
 
-      if (date?.bad) addIssue(r, flat, "warning", `${g.service}: date "${date.bad}" could not be read - left empty`);
+      const dateCol = g.cols.includes("date") ? g.start + g.cols.indexOf("date") : null;
+      if (date?.bad) addIssue(r, flat, "warning", `${g.service}: date "${date.bad}" could not be read - left empty`, dateCol);
       const hasDate = Boolean(date?.date);
 
       let status = "skip";
@@ -283,6 +332,7 @@ function readProjectSheet(ws, head, flatCol, groups) {
         amount: amount && amount > 0 ? amount : null,
         count: count && count > 0 ? count : null,
         type: g.cols.includes("type") ? text(cell.type) || null : null,
+        amountCol,
       });
     }
 
@@ -294,6 +344,8 @@ function readProjectSheet(ws, head, flatCol, groups) {
       poNumber: po.number || null,
       poError: Boolean(po.error),
       poValue: readNumber(get(cPoValue)),
+      // Bill Value filled = this row is already invoiced (sheets without the column: undefined)
+      billValue: cBill ? readNumber(get(cBill)) : undefined,
       remarks: text(get(cRemarks)) || null,
       services,
     });
@@ -308,7 +360,8 @@ function readProjectSheet(ws, head, flatCol, groups) {
   }
   if (groups.some((g) => g.service === "TV Unit")) notes.push("TV Unit has no completed-date column - TV Unit jobs are imported with the date unknown.");
 
-  return { name: ws.name, isProject: true, flats, issues, notes, stats };
+  const columns = { flat: flatCol, bhk: cBhk || null, po: cPo || null, poValue: cPoValue || null, bill: cBill || null };
+  return { name: ws.name, isProject: true, flats, issues, notes, stats, headers, cells, columns, hasBillValue: Boolean(cBill) };
 }
 
 const fmtDate = (d) => {
@@ -384,4 +437,117 @@ function checkRepeatedFlats(flats, addIssue) {
   }
 }
 
-module.exports = { readWorkbook, normalizeFlat, normalizeBhk, readDate, readFlag, readPoItems, SERVICE_GROUPS };
+/* ------------------------------------------------------------------ */
+/* Invoice report (Vyapar "Sale Report"): one row per invoice           */
+/* ------------------------------------------------------------------ */
+
+// Report heading -> field. The heading row is found by its "Invoice No" heading.
+const REPORT_FIELDS = {
+  date: ["date", "invoicedate"],
+  order: ["orderno", "ponumber", "pono"],
+  number: ["invoiceno", "invoicenumber"],
+  party: ["partyname", "party"],
+  gstin: ["gstin"],
+  type: ["transactiontype", "type"],
+  total: ["totalamount", "total", "amount"],
+  paymentType: ["paymenttype"],
+  received: ["receivedpaidamount", "receivedamount", "received"],
+  balance: ["balancedue", "balance"],
+  due: ["duedate"],
+  status: ["status"],
+};
+
+/** Order No "#4500068283-1" -> PO "4500068283" (a "-1" after the PO marks a second bill on it). */
+function poFromOrder(raw) {
+  return text(raw).replace(/^[#\s]+/, "").replace(/-\d{1,2}$/, "").trim();
+}
+
+/**
+ * Reads the invoice report buffer. Returns { sheet, headers, invoices: [...], issues: [...] }.
+ * Each invoice: { row, number, date, order, po, party, gstin, type, cancelled, total, paymentType,
+ *                 received, balance, due, status, cells }
+ */
+async function readInvoiceReport(buffer) {
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    const err = new Error("The invoice report is not a readable Excel (.xlsx) file");
+    err.status = 400;
+    throw err;
+  }
+  for (const ws of wb.worksheets) {
+    let headRow = 0;
+    for (let r = 1; r <= Math.min(ws.rowCount, 15) && !headRow; r++) {
+      ws.getRow(r).eachCell({ includeEmpty: false }, (cell) => {
+        if (["invoiceno", "invoicenumber"].includes(norm(text(cellValue(cell.value))))) headRow = r;
+      });
+    }
+    if (!headRow) continue;
+
+    const head = {};
+    const headers = [];
+    ws.getRow(headRow).eachCell({ includeEmpty: true }, (cell, col) => {
+      const label = text(cellValue(cell.value));
+      headers[col - 1] = label;
+      const key = norm(label);
+      if (key && !head[key]) head[key] = col;
+    });
+    for (let i = 0; i < headers.length; i++) headers[i] = headers[i] || "";
+    const colOf = Object.fromEntries(Object.entries(REPORT_FIELDS).map(([f, names]) => [f, names.map((n) => head[n]).find(Boolean) || null]));
+
+    const invoices = [];
+    const issues = [];
+    const seen = new Map();
+    for (let r = headRow + 1; r <= ws.rowCount; r++) {
+      const row = ws.getRow(r);
+      const get = (f) => (colOf[f] ? cellValue(row.getCell(colOf[f]).value) : null);
+      const number = text(get("number"));
+      if (!number) continue;
+      const cells = [];
+      for (let c = 1; c <= headers.length; c++) {
+        const v = cellValue(row.getCell(c).value);
+        cells.push(v === null || v === undefined ? "" : typeof v === "number" ? v : text(v));
+      }
+      const problems = [];
+      const date = readDate(get("date"));
+      if (!date?.date) problems.push({ column: colOf.date, message: date?.bad ? `Invoice date "${date.bad}" could not be read` : "Invoice date is empty" });
+      const due = readDate(get("due"));
+      const type = text(get("type"));
+      const cancelled = /cancel/i.test(type);
+      const total = readNumber(get("total"));
+      if (total === null && !cancelled) problems.push({ column: colOf.total, message: "Total amount is empty" });
+      const order = text(get("order"));
+      const po = poFromOrder(order);
+      if (!po && !cancelled) problems.push({ column: colOf.order, message: "Order No (PO) is empty" });
+      if (number.length > 30) problems.push({ column: colOf.number, message: "Invoice number is too long" });
+      if (seen.has(number.toLowerCase())) problems.push({ column: colOf.number, message: `Invoice number is also on row ${seen.get(number.toLowerCase())}` });
+      else seen.set(number.toLowerCase(), r);
+      invoices.push({
+        row: r,
+        number,
+        date: date?.date || null,
+        order,
+        po: po || null,
+        party: text(get("party")) || null,
+        gstin: text(get("gstin")) || null,
+        type: type || null,
+        cancelled,
+        total: total ?? 0,
+        paymentType: text(get("paymentType")) || null,
+        received: readNumber(get("received")),
+        balance: readNumber(get("balance")),
+        due: due?.date || null,
+        status: text(get("status")) || null,
+        cells,
+        problems,
+      });
+    }
+    return { sheet: ws.name, headers, columns: colOf, invoices, issues };
+  }
+  const err = new Error('The invoice report has no "Invoice No" column');
+  err.status = 400;
+  throw err;
+}
+
+module.exports = { readWorkbook, readInvoiceReport, poFromOrder, normalizeFlat, normalizeBhk, readDate, readFlag, readPoItems, SERVICE_GROUPS };

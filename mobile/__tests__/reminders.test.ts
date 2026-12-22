@@ -76,7 +76,7 @@ describe('alarmFor', () => {
   it('rings at 9:00 on the day for an item with no time', () => {
     const alarm = alarmFor({ ...meeting, time: null }, DEFAULT_SETTINGS, new Date(2030, 0, 15, 7, 0).getTime())!;
     expect(alarm.fireAt).toBe(new Date(2030, 0, 15, 9, 0).getTime());
-    expect(alarm.title).toBe('Meeting today');
+    expect(alarm.title).toBe('Follow-up today');
   });
 
   it('skips an alarm whose moment has passed', () => {

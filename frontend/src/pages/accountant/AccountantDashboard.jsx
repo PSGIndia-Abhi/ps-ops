@@ -24,6 +24,7 @@ import { Badge, DataError, EmptyRow, Skeleton } from "./ui";
 import { money } from "./format";
 import { BUCKETS, NO_GROUP, bucketKeyOf, byDue, customerGroups, daysOverdue, groupByCustomer, nameKey, showDate, sortGroups, todayYmd, ymd, useAccountantData } from "./data";
 import { showDue } from "./followups";
+import BrandLoader from "../../components/BrandLoader";
 
 // Y-axis labels in lakhs (1L = 1,00,000), e.g. 500000 -> "5L".
 const lakhs = (v) => (v === 0 ? "0" : `${Number((v / 100000).toFixed(1))}L`);
@@ -402,7 +403,7 @@ export default function AccountantDashboard() {
                     <span className="ac-bucket-amt">{money(c.amount)}</span>
                   </button>
                 </li>
-              )) : <li className="ac-bucket-empty">{loading ? "Loading…" : "Nothing in this bucket"}</li>}
+              )) : <li className="ac-bucket-empty">{loading ? <BrandLoader variant="inline" label="Loading" /> : "Nothing in this bucket"}</li>}
             </ol>
             {b.customers.length > BUCKET_PREVIEW && (
               <button type="button" className="ac-bucket-more" onClick={() => navigate("/accountant/payments/customer-outstanding", { state: { bucket: b.key } })}>
@@ -501,7 +502,7 @@ export default function AccountantDashboard() {
               })}
             </ul>
           ) : (
-            <p className="ac-empty" style={{ padding: "24px 8px" }}>{loading ? "Loading…" : "No follow-ups due today"}</p>
+            <p className="ac-empty" style={{ padding: "24px 8px" }}>{loading ? <BrandLoader variant="inline" label="Loading follow-ups" /> : "No follow-ups due today"}</p>
           )}
         </div>
       </div>

@@ -5,8 +5,8 @@ import { ChevronRightIcon, ClockIcon, PinIcon } from './icons';
 import { colors, radii, shadows, spacing, typography } from '../theme';
 
 interface JobCardProps {
-  /** e.g. "JOB #1024" */
-  code: string;
+  /** e.g. "JOB #1024" - omitted on technician screens, where the job ID is noise. */
+  code?: string;
   /** e.g. job type / sub-service - "Pest Control Service" */
   title: string;
   /** site/company name - "ABC Office" */
@@ -51,9 +51,11 @@ export function JobCard({
     >
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
-          <Text style={styles.code} numberOfLines={1}>
-            {code}
-          </Text>
+          {!!code && (
+            <Text style={styles.code} numberOfLines={1}>
+              {code}
+            </Text>
+          )}
           {highlighted && (
             <View style={styles.highlightTag}>
               <Text style={styles.highlightTagText}>{highlightLabel}</Text>

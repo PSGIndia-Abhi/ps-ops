@@ -4,7 +4,7 @@ import type { DocCategory, TenderStage } from './types';
 /** Each stage's label and colour - the same everywhere in the app. */
 export const STAGE_META: Record<TenderStage, { label: string; tone: Tone }> = {
   DRAFT: { label: 'Draft', tone: 'neutral' },
-  WITH_PA: { label: 'With PA', tone: 'info' },
+  WITH_PA: { label: 'Received', tone: 'info' },
   PREPARING: { label: 'Preparing', tone: 'warning' },
   SUBMITTED: { label: 'Submitted', tone: 'accent' },
   IN_REVIEW: { label: 'In Review', tone: 'accent' },
@@ -19,7 +19,7 @@ export const isFinal = (s: TenderStage) => FINAL_STAGES.includes(s);
 
 /** The main road a tender travels, for the progress bar on its detail screen. */
 export const STAGE_STEPS: { key: TenderStage; label: string }[] = [
-  { key: 'WITH_PA', label: 'With PA' },
+  { key: 'WITH_PA', label: 'Received' },
   { key: 'PREPARING', label: 'Preparing' },
   { key: 'SUBMITTED', label: 'Submitted' },
   { key: 'IN_REVIEW', label: 'In Review' },
