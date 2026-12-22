@@ -1461,10 +1461,10 @@ const PROBLEM_SOURCES = [
     red: "DATEDIFF(CURDATE(), t.due_date) >= 3",
   },
   {
-    module: "Meetings", tag: "MTG", team: "Sales Team", next: "Update or rebook the meeting",
+    module: "Follow-ups", tag: "MTG", team: "Sales Team", next: "Update or rebook the follow-up",
     from: `FROM crm_lead_meetings m LEFT JOIN crm_leads l ON l.id = m.lead_id LEFT JOIN users u ON u.id = m.sales_employee_id
           WHERE m.scheduled_at < NOW() - INTERVAL 1 DAY AND m.check_in_at IS NULL AND m.status NOT IN ('CANCELLED','COMPLETED')`,
-    what: "'Sales meeting missed'", customer: "l.customer_name",
+    what: "'Sales follow-up missed'", customer: "l.customer_name",
     owner: "u.name", since: "DATE(m.scheduled_at)", days: "DATEDIFF(CURDATE(), m.scheduled_at)",
     red: "DATEDIFF(CURDATE(), m.scheduled_at) >= 3",
   },

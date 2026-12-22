@@ -43,7 +43,7 @@ const PROVIDER_LABEL = {
   TO_CALL: "Under Verification",
   NEED_MORE_INFO: "Under Verification",
   QUALIFIED: "Verified",
-  MEETING_SCHEDULED: "Meeting Scheduled",
+  MEETING_SCHEDULED: "Follow-up Scheduled",
   VISIT_COMPLETED: "Site Visit Done",
   QUOTATION_SENT: "Quotation Sent",
   WON: "Converted",

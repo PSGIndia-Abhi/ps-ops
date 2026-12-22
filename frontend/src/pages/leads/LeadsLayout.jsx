@@ -28,6 +28,7 @@ import {
   FiThumbsDown,
   FiTarget,
   FiTrendingUp,
+  FiUser,
   FiUserCheck,
   FiX,
   FiXCircle,
@@ -64,6 +65,11 @@ const NOTE_ICON = {
   LEAD_FOLLOW_UP_DUE: <FiPhoneCall />,
   LEAD_MEETING_DUE: <FiCalendar />,
   LEAD_PROVIDER_UPDATE: <FiBell />,
+  // Hot / Warm / Cold cooling (jobs/leadTemperature.cron.js)
+  LEAD_TURNS_WARM_TOMORROW: <FiTrendingUp />,
+  LEAD_TURNS_COLD_TOMORROW: <FiTrendingUp />,
+  LEAD_TURNED_WARM: <FiTrendingUp />,
+  LEAD_TURNED_COLD: <FiTrendingUp />,
 };
 const NOTE_TONE = {
   LEAD_NEW: "info",
@@ -81,6 +87,10 @@ const NOTE_TONE = {
   LEAD_FOLLOW_UP_DUE: "warn",
   LEAD_MEETING_DUE: "violet",
   LEAD_PROVIDER_UPDATE: "info",
+  LEAD_TURNS_WARM_TOMORROW: "warn",
+  LEAD_TURNS_COLD_TOMORROW: "warn",
+  LEAD_TURNED_WARM: "warn",
+  LEAD_TURNED_COLD: "danger",
 };
 
 const COLLAPSE_KEY = "lm.sideCollapsed";
@@ -108,16 +118,16 @@ function navFor(persona, counts) {
       return [
         home,
         { to: `${LEADS_HOME}/all`, label: "Leads", icon: <FiList />, count: counts.queue },
-        { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
-        { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/meetings`, label: "Follow-ups", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/follow-ups`, label: "Call Backs", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/performance`, label: "My Performance", icon: <FiTrendingUp /> },
       ];
     case "sales":
       return [
         home,
         { to: `${LEADS_HOME}/all`, label: "My Leads", icon: <FiList />, count: counts.leads },
-        { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
-        { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar />, count: counts.today },
+        { to: `${LEADS_HOME}/meetings`, label: "Follow-ups", icon: <FiCalendar />, count: counts.today },
+        { to: `${LEADS_HOME}/follow-ups`, label: "Call Backs", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/targets`, label: "My Target", icon: <FiTarget /> },
         { to: `${LEADS_HOME}/performance`, label: "My Performance", icon: <FiTrendingUp /> },
         { to: `${LEADS_HOME}/my-report`, label: "My report", icon: <FiBarChart2 /> },
@@ -127,8 +137,8 @@ function navFor(persona, counts) {
       return [
         { ...home, label: "Sales Performance", icon: <FiBarChart2 /> },
         { to: `${LEADS_HOME}/all`, label: "All Leads", icon: <FiList />, count: counts.leads },
-        { to: `${LEADS_HOME}/follow-ups`, label: "Follow-ups", icon: <FiPhoneCall />, count: counts.followUps },
-        { to: `${LEADS_HOME}/meetings`, label: "Meetings", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/meetings`, label: "Follow-ups", icon: <FiCalendar /> },
+        { to: `${LEADS_HOME}/follow-ups`, label: "Call Backs", icon: <FiPhoneCall />, count: counts.followUps },
         { to: `${LEADS_HOME}/team-visits`, label: "Team Visits", icon: <FiMapPin /> },
         { to: `${LEADS_HOME}/field-tracking`, label: "Field Tracking", icon: <FiNavigation /> },
         { to: `${LEADS_HOME}/performance`, label: "Team Report", icon: <FiTrendingUp /> },
@@ -140,6 +150,7 @@ function navFor(persona, counts) {
           children: [
             { to: `${LEADS_HOME}/sources`, label: "Lead Sources", icon: <FiTag /> },
             { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
+            { to: `${LEADS_HOME}/contact-designations`, label: "Contact Designations", icon: <FiUser /> },
             { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
             { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
             { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
@@ -494,7 +505,7 @@ export default function LeadsLayout() {
                       <div className="lm-bell-list">
                         {bellTab === "updates" ? (
                           notes.items.length === 0 ? (
-                            <div className="lm-pop-empty">No updates yet. New leads, verifications, meetings and results appear here.</div>
+                            <div className="lm-pop-empty">No updates yet. New leads, verifications, follow-ups and results appear here.</div>
                           ) : (
                             notes.items.map((n, i) => (
                               <button key={n.id} type="button" className={`lm-note${n.read ? "" : " unread"}`} style={{ "--i": i }} onClick={() => openNote(n)}>

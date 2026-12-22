@@ -16,7 +16,8 @@ export type LeadStackParamList = {
   LeadAgreements: { leadId: string; name: string };
   /** A lead's quotations on their own page (opened from Manage lead). */
   LeadQuotations: { leadId: string; name: string };
-  LeadList: { group?: StageGroup } | undefined;
+  /** `kind: 'residential'` opens on the Residential tab. */
+  LeadList: { group?: StageGroup; kind?: 'commercial' | 'residential' } | undefined;
   LeadNew: undefined;
   /** `canQualify`: the lead is at a stage where the call can also mark it genuine / not genuine. */
   LeadCall: { leadId: string; name: string; contact: string; stage: PipelineStage; canQualify: boolean };
@@ -28,11 +29,15 @@ export type LeadStackParamList = {
   /** One lead's follow-ups (like the web's follow-up page): the open ones and their history. */
   LeadFollowUpHistory: { leadId: string; name: string; number: string | null; phone: string; leadType?: 'commercial' | 'consumer' };
   /** The Follow-ups screen pushed from More - the Residential app's (residential leads' follow-ups). */
-  LeadFollowUpsList: { leadType: 'consumer' };
+  /** Also the sales executive's Follow-ups (commercial) from Home - they have no tab bar. */
+  LeadFollowUpsList: { leadType?: 'consumer' } | undefined;
+  /** The sales executive's More page (profile, switch app, sign out) - opened from the avatar on Home. */
+  LeadMore: undefined;
   /** Sales manager: give the lead to a sales executive, a telecaller or themselves. */
   LeadAssign: { leadId: string; name: string; salesId: string | null; telecallerId: string | null };
   /** Residential lead: log a call and set the next one. */
-  LeadResidentialCall: { leadId: string; name: string };
+  /** `outcome`: opened as "Mark as lost" - Not interested already chosen. */
+  LeadResidentialCall: { leadId: string; name: string; outcome?: 'NOT_INTERESTED' };
   /** Residential lead: it became a customer. `amount` pre-fills the final amount. */
   LeadResidentialConvert: { leadId: string; name: string; amount: number };
   LeadClose: { leadId: string; name: string; mode: 'reject' | 'lost' };
@@ -88,13 +93,23 @@ export type LeadStackParamList = {
     name: string;
     periodLabel: string;
   };
+  /** The residential leads behind a Performance tile: `who` = whose leads (user ids; none = everyone I see). */
+  LeadResidentialItems: {
+    metric: import('./residentialStats').ResidentialMetric;
+    label: string;
+    from: string;
+    to: string;
+    who?: string[];
+    name: string;
+    periodLabel: string;
+  };
 };
 
 /** "NewLeadTab" is the raised centre action and never renders a screen (it opens LeadNew). */
 export type LeadTabParamList = {
   Home: undefined;
   /** `at` changes on every navigation so re-opening with the same group still re-applies it. */
-  Leads: { group?: StageGroup; at?: number } | undefined;
+  Leads: { group?: StageGroup; at?: number; kind?: 'commercial' | 'residential' } | undefined;
   NewLeadTab: undefined;
   Tasks: undefined;
   More: undefined;

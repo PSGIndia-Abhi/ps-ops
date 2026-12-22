@@ -138,7 +138,7 @@ export function LeadNotificationsScreen() {
           ) : error ? undefined : (
             <CrmEmptyState
               title="No notifications yet"
-              subtitle="New leads, meetings, visits and quotations on your leads will show up here."
+              subtitle="New leads, follow-ups, visits and quotations on your leads will show up here."
               icon={<BellIcon size={30} color={theme.textMuted} />}
             />
           )

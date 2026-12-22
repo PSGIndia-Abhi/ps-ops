@@ -1,5 +1,5 @@
 import React, { forwardRef, useState } from 'react';
-import { Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { radii, spacing, touchTarget, typography } from '../../theme';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import { CheckIcon } from './crmIcons';
@@ -72,6 +72,8 @@ interface CrmTextFieldProps extends TextInputProps {
   accessory?: React.ReactNode;
   /** Fixed text shown before the input, e.g. "+91". */
   prefix?: string;
+  /** Extra style for the field's box (e.g. a white, bordered box on a tinted page). */
+  boxStyle?: StyleProp<ViewStyle>;
   /** Shows a green tick: the value has been checked and is good. */
   valid?: boolean;
 }
@@ -88,6 +90,7 @@ export const CrmTextField = forwardRef<
     accessory,
     prefix,
     valid,
+    boxStyle,
     style,
     multiline,
     ...inputProps
@@ -104,6 +107,7 @@ export const CrmTextField = forwardRef<
         style={[
           styles.row,
           multiline && styles.rowMultiline,
+          boxStyle,
           focused && styles.rowFocused,
           !!error && styles.rowError,
         ]}

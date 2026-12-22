@@ -11,7 +11,8 @@ export type QuoteDraft = {
   savedAt: number;
   customer: { name: string; address: string; phone: string };
   order: string[];
-  picks: Record<string, { planId: string; price: string; rows: TreatmentRow[]; open: boolean }>;
+  /** visits: the Frequency typed (missing in drafts saved before it was asked). */
+  picks: Record<string, { planId: string; visits?: string; rate?: string; price: string; rows: TreatmentRow[]; open: boolean }>;
   mode: 'PER_SERVICE' | 'PACKAGE';
   pkg: { amount: string; billing: Billing; planLabel: string; description: string };
   table: PriceTable | null;

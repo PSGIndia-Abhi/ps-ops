@@ -10,8 +10,8 @@ import type { LeadTemperature, PipelineLead } from './types';
 // Hot / Warm / Cold - how interested the customer is (separate from the stage). Set by the people
 // who own leads: a sales executive on their own leads; the sales manager, MD, PA and admin on any.
 // Then, while the lead is not converted, it cools by itself (the server works it out), counted from
-// the day it was marked: Hot days 0-4, Warm days 4-10, Cold after 10 days. Marking again restarts
-// the count. Every change lands in the lead's history. Also here: the "Send quotation" tag.
+// the day it was marked, in working days (Sundays do not count; that day is day 1): Hot 1-4, Warm 5-10,
+// Cold from 11. Marking again restarts the count. Every change lands in the lead's history. Also here: the "Send quotation" tag.
 
 export const TEMPERATURES: LeadTemperature[] = ['HOT', 'WARM', 'COLD'];
 export const TEMPERATURE_LABEL: Record<LeadTemperature, string> = { HOT: 'Hot', WARM: 'Warm', COLD: 'Cold' };
@@ -52,8 +52,8 @@ export function canSetTemperature(lead: PipelineLead, role: string | undefined |
 }
 
 // What each one means - shown in the "?" popup.
-/** How long each lasts while the lead is not converted (counted from the day it was marked). */
-const DAYS: Record<LeadTemperature, string> = { HOT: 'Days 0-4, then Warm', WARM: 'Days 4-10, then Cold', COLD: 'After 10 days' };
+/** How long each lasts while the lead is not converted (working days from the day it was marked). */
+const DAYS: Record<LeadTemperature, string> = { HOT: 'Working days 1-4, then Warm', WARM: 'Working days 5-10, then Cold', COLD: 'From working day 11' };
 const MEANING: Record<LeadTemperature, { title: string; text: string; next: string }> = {
   HOT: { title: 'Ready to take the service', text: 'Wants to start soon, asked for the quotation or the price is agreed.', next: 'Call again tomorrow' },
   WARM: { title: 'Interested, not yet ready', text: 'Likes the service but is comparing prices or asked to call back later.', next: 'Call again in 3–7 days' },
@@ -275,7 +275,7 @@ function TemperatureHelp({ visible, onClose, status }: { visible: boolean; onClo
                 );
               })}
             </View>
-            <Text style={styles.sheetNote}>Marking it again starts the days again.</Text>
+            <Text style={styles.sheetNote}>Sundays are not counted. Marking it again starts the days again.</Text>
             <Pressable onPress={onClose} accessibilityRole="button" style={({ pressed }) => [styles.gotIt, pressed && styles.pressed]}>
               <Text style={styles.gotItText}>Got it</Text>
             </Pressable>

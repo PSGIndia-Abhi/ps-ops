@@ -79,7 +79,7 @@ const MODULES = [
           tone: "warn",
         },
         { scope: "period", label: "Converted", value: await count(`SELECT COUNT(*) n FROM crm_leads WHERE lead_type = 'commercial' AND pipeline_stage IN ('WON','CONVERTED')${c.sql}`, c.params), tone: "ok" },
-        { scope: "period", label: "Meetings", value: await count(`SELECT COUNT(*) n FROM crm_lead_meetings WHERE status <> 'CANCELLED'${c.sql}`, c.params) },
+        { scope: "period", label: "Follow-ups", value: await count(`SELECT COUNT(*) n FROM crm_lead_meetings WHERE status <> 'CANCELLED'${c.sql}`, c.params) },
         { scope: "period", label: "Follow-ups", value: await count(`SELECT COUNT(*) n FROM work_tasks WHERE task_type = 'LEAD_FOLLOW_UP'${c.sql}`, c.params) },
       ];
     },

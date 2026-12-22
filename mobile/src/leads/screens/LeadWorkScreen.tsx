@@ -46,8 +46,7 @@ import * as api from '../api';
 import type { LeadRootStackParamList, LeadStackParamList } from '../navigation';
 import { SiteVisitsCard } from '../SiteVisitsCard';
 import { actionLabel, isConvertedStage, isTerminal, leadActions, STAGE_META, type LeadAction } from '../stage';
-import { TemperaturePicker, canSetTemperature } from '../Temperature';
-import type { LeadTemperature, PipelineLead, PipelineStage, TimelineEntry } from '../types';
+import type { PipelineLead, PipelineStage, TimelineEntry } from '../types';
 import { errorMessage, GradientFill, meetingWhen, personTone, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { LeadPageSkeleton, RowListSkeleton } from '../skeletons';
 
@@ -163,7 +162,7 @@ const factory = (t: CrmTheme) => ({
   // Every other step: one list card
   row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12, paddingHorizontal: spacing.md, paddingVertical: 10, minHeight: 58 },
   rowDivider: { height: 1, backgroundColor: t.border, marginLeft: spacing.md + 38 + 12 },
-  grid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm },
+  grid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm, marginBottom: spacing.lg },
   tile: {
     width: '48.6%' as const,
     minHeight: 58,
@@ -178,7 +177,6 @@ const factory = (t: CrmTheme) => ({
     backgroundColor: t.surface,
     ...t.cardShadow,
   },
-  tileWide: { width: '100%' as const },
   tileIcon: { width: 38, height: 38, borderRadius: 11, backgroundColor: t.isDark ? 'rgba(255,255,255,0.08)' : '#FFFFFF', alignItems: 'center' as const, justifyContent: 'center' as const },
   tileTitle: { flex: 1, ...typography.caption, fontSize: 13.5, lineHeight: 18, fontWeight: '700' as const, color: t.textPrimary },
   rowIcon: { width: 38, height: 38, borderRadius: 11, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
@@ -186,21 +184,6 @@ const factory = (t: CrmTheme) => ({
   rowHint: { ...typography.caption, fontSize: 12, color: t.textMuted, marginTop: 1 },
   count: { minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 11, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
   countText: { ...typography.captionMedium, fontSize: 12, color: t.primary },
-  closeRow: { flexDirection: 'row' as const, gap: spacing.sm },
-  closeBtn: {
-    flex: 1,
-    height: 44,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: 6,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: `${t.danger}40`,
-    backgroundColor: `${t.danger}0A`,
-  },
-  closePressed: { backgroundColor: `${t.danger}1F` },
-  closeText: { ...typography.captionMedium, fontSize: 14, fontWeight: '700' as const, color: t.dangerText },
   waiting: { ...typography.body, color: t.textSecondary, textAlign: 'center' as const, padding: spacing.lg },
 
   // One-time / AMC not set (customers converted before it was asked)
@@ -293,10 +276,10 @@ type IconFn = (c: string) => React.ReactNode;
 const ACTION_META: Record<LeadAction, { title: string; hint: string; tone: Tone; icon: IconFn }> = {
   claim: { title: 'Start Verification', hint: 'Take this lead to call and verify', tone: 'info', icon: (c) => <PersonIcon size={20} color={c} /> },
   call: { title: 'Log a Call', hint: 'Save how the call went', tone: 'info', icon: (c) => <PhoneIcon size={20} color={c} /> },
-  genuine: { title: 'Mark as Genuine', hint: 'Qualified - ready for a sales meeting', tone: 'success', icon: (c) => <CheckCircleIcon size={20} color={c} /> },
+  genuine: { title: 'Mark as Genuine', hint: 'Qualified - ready for a sales follow-up', tone: 'success', icon: (c) => <CheckCircleIcon size={20} color={c} /> },
   needInfo: { title: 'Need More Info', hint: 'Keep it open and call again later', tone: 'warning', icon: (c) => <AlertCircleIcon size={20} color={c} /> },
-  meeting: { title: 'Schedule Meeting', hint: 'Pick the sales person and the time', tone: 'accent', icon: (c) => <CalendarIcon size={20} color={c} /> },
-  followUp: { title: 'Follow-up', hint: 'Set a reminder to get back to them', tone: 'warning', icon: (c) => <ClockIcon size={20} color={c} /> },
+  meeting: { title: 'Follow-up', hint: 'Pick the sales person and the time', tone: 'accent', icon: (c) => <ClockIcon size={20} color={c} /> },
+  followUp: { title: 'Call back', hint: 'Set a reminder to get back to them', tone: 'warning', icon: (c) => <ClockIcon size={20} color={c} /> },
   quote: { title: 'Create Quotation', hint: 'Pick services, plan and price - the PDF is made for you', tone: 'accent', icon: (c) => <DocumentIcon size={20} color={c} /> },
   convert: { title: 'Convert to Customer', hint: 'Creates the customer record', tone: 'success', icon: (c) => <UsersIcon size={20} color={c} /> },
   lost: { title: 'Mark as Lost', hint: 'Close with a reason', tone: 'danger', icon: (c) => <CloseIcon size={20} color={c} /> },
@@ -315,6 +298,8 @@ const TILE_TINT: Partial<Record<LeadAction, { bg: string; line: string; fg: stri
   genuine: { bg: '#ECFDF5', line: '#C9F0DE', fg: '#059669' },
   needInfo: { bg: '#FFF7E6', line: '#FCE3B0', fg: '#D97706' },
   feedback: { bg: '#EEF0FF', line: '#D9DCFD', fg: '#4F46E5' },
+  lost: { bg: '#FEF2F2', line: '#FAD4D4', fg: '#DC2626' },
+  reject: { bg: '#FEF2F2', line: '#FAD4D4', fg: '#DC2626' },
 };
 const DEFAULT_TINT = { bg: '#EEF4FF', line: '#D6E4FF', fg: '#2563EB' };
 
@@ -324,7 +309,7 @@ const RECOMMENDED: Partial<Record<PipelineStage, LeadAction[]>> = {
   TO_CALL: ['call'],
   NEED_MORE_INFO: ['call'],
   QUALIFIED: ['meeting'],
-  MEETING_SCHEDULED: ['followUp', 'call'],
+  MEETING_SCHEDULED: ['meeting', 'call'],
   VISIT_COMPLETED: ['quote'],
   QUOTATION_SENT: ['convert'],
 };
@@ -347,19 +332,22 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   CALL_LOGGED: { title: 'Call logged', tone: 'info', icon: (c) => <PhoneIcon size={15} color={c} /> },
   QUALIFY: { title: 'Verified as genuine', tone: 'success', icon: (c) => <CheckCircleIcon size={15} color={c} /> },
   REJECT: { title: 'Marked not genuine', tone: 'danger', icon: (c) => <CloseIcon size={15} color={c} /> },
-  MEETING_SCHEDULED: { title: 'Meeting scheduled', tone: 'accent', icon: (c) => <CalendarIcon size={15} color={c} /> },
-  MEETING_RESCHEDULED: { title: 'Meeting moved', tone: 'accent', icon: (c) => <CalendarIcon size={15} color={c} /> },
-  MEETING_CANCELLED: { title: 'Meeting cancelled', tone: 'neutral', icon: (c) => <CloseIcon size={15} color={c} /> },
+  MEETING_SCHEDULED: { title: 'Follow-up scheduled', tone: 'accent', icon: (c) => <CalendarIcon size={15} color={c} /> },
+  MEETING_RESCHEDULED: { title: 'Follow-up moved', tone: 'accent', icon: (c) => <CalendarIcon size={15} color={c} /> },
+  MEETING_CANCELLED: { title: 'Follow-up cancelled', tone: 'neutral', icon: (c) => <CloseIcon size={15} color={c} /> },
   VISIT_CHECK_IN: { title: 'Visit started', tone: 'accent', icon: (c) => <PinIcon size={15} color={c} /> },
   VISIT_COMPLETED: { title: 'Visit completed', tone: 'accent', icon: (c) => <PinIcon size={15} color={c} /> },
-  FOLLOW_UP_SCHEDULED: { title: 'Follow-up set', tone: 'warning', icon: (c) => <ClockIcon size={15} color={c} /> },
+  FOLLOW_UP_SCHEDULED: { title: 'Call back set', tone: 'warning', icon: (c) => <ClockIcon size={15} color={c} /> },
+  FOLLOW_UP_DELETED: { title: 'Call back cancelled', tone: 'neutral', icon: (c) => <CloseIcon size={15} color={c} /> },
   QUOTATION_SENT: { title: 'Quotation sent', tone: 'info', icon: (c) => <SendIcon size={14} color={c} /> },
   QUOTATION_EMAILED: { title: 'Quotation emailed to client', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
+  QUOTATION_ACCEPTED: { title: 'Quotation accepted by customer', tone: 'success', icon: (c) => <CheckCircleIcon size={15} color={c} /> },
   CONVERTED: { title: 'Converted to customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_CREATED: { title: 'Agreement created', tone: 'accent', icon: (c) => <DocumentIcon size={15} color={c} /> },
   CONTRACT_TYPE_SET: { title: 'One-time / AMC set', tone: 'success', icon: (c) => <TagIcon size={15} color={c} /> },
   CONVERSION_DATE_CHANGED: { title: 'Conversion date changed', tone: 'success', icon: (c) => <CalendarIcon size={15} color={c} /> },
   CONVERSION_CREDIT_CHANGED: { title: 'Conversion counted for someone else', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
+  AGREEMENT_EMAILED: { title: 'Agreement emailed to customer', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
   AGREEMENT_SIGNED: { title: 'Signed agreement uploaded', tone: 'success', icon: (c) => <UploadIcon size={15} color={c} /> },
   MARK_LOST: { title: 'Marked lost', tone: 'danger', icon: (c) => <CloseIcon size={15} color={c} /> },
   // Hot / Warm / Cold - the note says which ("Hot", "Warm (was Hot)", "Cleared (was Cold)"); see historyMeta.
@@ -526,19 +514,6 @@ export function LeadWorkScreen() {
 
   const open = (url: string, fail: string) => Linking.openURL(url).catch(() => setActionError(fail));
 
-  // Hot / Warm / Cold: saved straight away (no confirmation - it can be changed back any time).
-  const pickTemperature = async (next: LeadTemperature | null): Promise<boolean> => {
-    setActionError(null);
-    try {
-      await api.setLeadTemperature(leadId, next);
-      reload();
-      return true;
-    } catch (err) {
-      setActionError(errorMessage(err, 'Could not save Hot / Warm / Cold. Please try again.'));
-      return false;
-    }
-  };
-
   // One-time or AMC - chosen at conversion, else the latest standing quotation's.
   const quotedType = page?.quotations.find((q) => q.status !== 'CANCELLED' && q.contractType)?.contractType ?? null;
   const contractType = page?.conversion?.contractType ?? lead?.contractType ?? quotedType;
@@ -571,26 +546,30 @@ export function LeadWorkScreen() {
   // "Converted on" is for the heads of sales; a sales executive already sees it in Activity.
   const showConversion = !!conversion && lead?.stage === 'CONVERTED' && (manager || canEditConversion);
   const openMeeting = page?.openMeeting ?? null;
+  // "Follow-up" is the (renamed) meeting: booked from Qualified on. Before that, and for customers,
+  // the lead gets a "Call back" (the work-task follow-up) instead - never both.
   const baseActions = lead ? leadActions(lead, persona, myId) : [];
-  // An open meeting is always reachable from here (as "View meeting"), whoever runs the visit.
-  const actions: LeadAction[] = openMeeting && !baseActions.includes('meeting') ? ['meeting', ...baseActions] : baseActions;
+  const withMeeting: LeadAction[] = openMeeting && !baseActions.includes('meeting') ? ['meeting', ...baseActions] : baseActions;
+  const actions: LeadAction[] = withMeeting.includes('meeting') ? withMeeting.filter((a) => a !== 'followUp') : withMeeting;
+  // The follow-up (or the call back) is the big card whenever it is open to this person.
   const recommended = lead
-    ? openMeeting && lead.stage === 'MEETING_SCHEDULED'
+    ? actions.includes('meeting')
       ? 'meeting'
-      : (RECOMMENDED[lead.stage] ?? []).find((a) => actions.includes(a)) ?? actions.find((a) => !CLOSING.includes(a))
+      : actions.includes('followUp')
+        ? 'followUp'
+        : (RECOMMENDED[lead.stage] ?? []).find((a) => actions.includes(a)) ?? actions.find((a) => !CLOSING.includes(a))
     : undefined;
-  /** An action's title and hint - "Schedule meeting" reads "View meeting" once one is set. */
+  /** An action's title and hint - "Follow-up" reads "View follow-up" once one is set. */
   const metaOf = (action: LeadAction) =>
     action === 'meeting' && openMeeting
       ? {
           ...ACTION_META.meeting,
-          title: openMeeting.started ? 'Visit in progress' : 'View meeting',
-          hint: `${fmtDateShort(openMeeting.date)}${openMeeting.time ? `, ${fmtTime(openMeeting.time)}` : ''}${openMeeting.salesName ? ` · ${openMeeting.salesName}` : ''}`,
+          title: openMeeting.started ? 'Visit in progress' : 'View follow-up',
+          hint: `${fmtDateShort(openMeeting.date)}${openMeeting.time ? `, ${fmtTime(openMeeting.time)}` : ''}`,
         }
       : ACTION_META[action];
-  // The open meeting has its own banner, so it is not repeated in the list.
-  const others = actions.filter((a) => a !== recommended && !CLOSING.includes(a) && !(a === 'meeting' && openMeeting));
-  const closing = actions.filter((a) => CLOSING.includes(a));
+  // Every other step - Mark as Lost / Reject last - two to a row under the big card.
+  const others = [...actions.filter((a) => a !== recommended && !CLOSING.includes(a)), ...actions.filter((a) => CLOSING.includes(a))];
 
   const journeyIndex = lead ? JOURNEY.findIndex((s) => s.stages.includes(lead.stage)) : -1;
   const closedBadly = !!lead && isTerminal(lead.stage) && journeyIndex === -1;
@@ -828,14 +807,14 @@ export function LeadWorkScreen() {
           </View>
         )}
 
-        {/* The meeting that is still open */}
-        {!!openMeeting && (
+        {/* The meeting that is still open - only when the Next step card below does not already show it */}
+        {!!openMeeting && (isCustomer || recommended !== 'meeting') && (
           <Pressable onPress={() => navigation.navigate('LeadMeeting', { meetingId: openMeeting.id })} accessibilityRole="button" style={({ pressed }) => [styles.meet, pressed && styles.pressed]}>
             <View style={styles.meetIcon}>
               <CalendarIcon size={20} color="#FFFFFF" />
             </View>
             <View style={styles.flex1}>
-              <Text style={styles.meetKicker}>{openMeeting.started ? 'VISIT IN PROGRESS' : openMeeting.type === 'OFFICE' ? 'OFFICE MEETING' : 'SITE VISIT'}</Text>
+              <Text style={styles.meetKicker}>{openMeeting.started ? 'VISIT IN PROGRESS' : openMeeting.type === 'OFFICE' ? 'OFFICE FOLLOW-UP' : 'SITE VISIT'}</Text>
               <Text style={styles.meetWhen} numberOfLines={1}>
                 {meetingWhen(openMeeting)}
                 {openMeeting.salesName ? ` · ${openMeeting.salesName}` : ''}
@@ -845,9 +824,6 @@ export function LeadWorkScreen() {
             <ChevronRightIcon size={16} color={theme.primary} />
           </Pressable>
         )}
-
-        {/* Hot / Warm / Cold - sales executives (own leads) and the heads of sales; others just see it */}
-        <TemperaturePicker lead={lead} canSet={canSetTemperature(lead, user?.role, myId)} onPick={pickTemperature} />
 
         {!isCustomer && (
           <>
@@ -891,7 +867,7 @@ export function LeadWorkScreen() {
             </View>
           )}
           <View style={styles.grid}>
-            {others.map((action, i) => {
+            {others.map((action) => {
               const meta = metaOf(action);
               const tint = TILE_TINT[action] ?? DEFAULT_TINT;
               return (
@@ -904,7 +880,6 @@ export function LeadWorkScreen() {
                   style={({ pressed }) => [
                     styles.tile,
                     { backgroundColor: softTint(theme, tint.fg, tint.bg, 0.14), borderColor: theme.isDark ? softTint(theme, tint.fg, tint.line, 0.3) : tint.line },
-                    others.length % 2 === 1 && i === others.length - 1 && styles.tileWide,
                     pressed && styles.pressed,
                     busy === action && styles.busy,
                   ]}
@@ -918,16 +893,6 @@ export function LeadWorkScreen() {
             })}
           </View>
           </>
-        )}
-        {closing.length > 0 && (
-          <View style={styles.closeRow}>
-            {closing.map((action) => (
-              <Pressable key={action} onPress={() => onAction(action, lead)} disabled={busy !== null} accessibilityRole="button" style={({ pressed }) => [styles.closeBtn, pressed && styles.closePressed]}>
-                <CloseIcon size={16} color={theme.dangerText} />
-                <Text style={styles.closeText}>{ACTION_META[action].title}</Text>
-              </Pressable>
-            ))}
-          </View>
         )}
 
         {askType && (

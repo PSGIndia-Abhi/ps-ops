@@ -73,10 +73,11 @@ function AuthImage({ path, alt, className }) {
 }
 
 /** The "Service card" button; opens the dialog. Green once every outlet has an approved card
- * (`count` = { outlets, approved }, optional). */
-export function ServiceCardButton({ companyId, month, count, className = "" }) {
+ * (`count` = { outlets, approved }, optional). With `siteId` the dialog shows that one outlet only,
+ * and `approved` (true/false) makes the button green. */
+export function ServiceCardButton({ companyId, month, count, siteId = null, approved = false, className = "" }) {
   const [open, setOpen] = useState(false);
-  const all = count && count.outlets > 0 && count.approved >= count.outlets;
+  const all = siteId ? approved : count && count.outlets > 0 && count.approved >= count.outlets;
   return (
     <>
       <button
@@ -86,12 +87,16 @@ export function ServiceCardButton({ companyId, month, count, className = "" }) {
           e.stopPropagation();
           setOpen(true);
         }}
-        title={all ? "Service cards approved for every outlet - view or download" : "View or download the service cards of this month"}
+        title={
+          siteId
+            ? all ? "Service card approved for this outlet - view or download" : "View or download this outlet's service card for this month"
+            : all ? "Service cards approved for every outlet - view or download" : "View or download the service cards of this month"
+        }
       >
         {all ? <FiCheckCircle /> : <LuClipboardCheck />} Service card
       </button>
       {/* Drawn on document.body, so the table cell it sits in (nowrap, click handlers) cannot affect it. */}
-      {open && createPortal(<div className="bl-app"><ServiceCardDialog companyId={companyId} month={month} onClose={() => setOpen(false)} /></div>, document.body)}
+      {open && createPortal(<div className="bl-app"><ServiceCardDialog companyId={companyId} month={month} siteId={siteId} onClose={() => setOpen(false)} /></div>, document.body)}
     </>
   );
 }
@@ -102,8 +107,11 @@ const STATUS = {
   REJECTED: { label: "Rejected", cls: "err", Icon: FiXCircle },
 };
 
-export default function ServiceCardDialog({ companyId, month, onClose }) {
-  const [data, setData] = useState(null);
+// siteId (optional): show only that outlet (the per-outlet button on the SOS entry page).
+export default function ServiceCardDialog({ companyId, month, siteId = null, onClose }) {
+  const [raw, setData] = useState(null);
+  const data = raw && siteId ? { ...raw, outlets: raw.outlets.filter((o) => o.site_id === siteId) } : raw;
+  if (data && siteId) data.approved = data.outlets.filter((o) => o.cards.some((c) => c.status === "APPROVED")).length;
   const [error, setError] = useState("");
   const [msg, setMsg] = useState({});
   const [viewer, setViewer] = useState(null); // { outlet, card, index }
@@ -174,10 +182,18 @@ export default function ServiceCardDialog({ companyId, month, onClose }) {
           {!data && !error && <div className="scard-loading">Loading the service cards…</div>}
           {data && (
             <>
-              <div className="scard-summary">
-                <b>{data.approved}</b> of <b>{data.outlets.length}</b> outlet{data.outlets.length === 1 ? "" : "s"} have an approved service card for {data.label}.
-              </div>
-              {data.outlets.length === 0 && <div className="scard-empty">This customer has no outlets for {data.label}.</div>}
+              {siteId ? (
+                data.outlets.length > 0 && (
+                  <div className="scard-summary">
+                    {data.approved ? "This outlet has an approved service card" : "This outlet has no approved service card yet"} for {data.label}.
+                  </div>
+                )
+              ) : (
+                <div className="scard-summary">
+                  <b>{data.approved}</b> of <b>{data.outlets.length}</b> outlet{data.outlets.length === 1 ? "" : "s"} have an approved service card for {data.label}.
+                </div>
+              )}
+              {data.outlets.length === 0 && <div className="scard-empty">{siteId ? `No service card for this outlet in ${data.label}.` : `This customer has no outlets for ${data.label}.`}</div>}
               <div className="scard-outlets">
                 {data.outlets.map((o) => {
                   const approved = o.cards.find((c) => c.status === "APPROVED");
@@ -186,7 +202,7 @@ export default function ServiceCardDialog({ companyId, month, onClose }) {
                     <div key={o.site_id} className={`scard-outlet${approved ? " done" : ""}`}>
                       <div className="scard-outlet-head">
                         <div style={{ minWidth: 0 }}>
-                          <div className="scard-outlet-name">{o.name}</div>
+                          <div className="scard-outlet-name">{o.customer_name || o.name}</div>
                           {o.city && <div className="scard-outlet-city">{o.city}</div>}
                         </div>
                         <div className="scard-outlet-actions">

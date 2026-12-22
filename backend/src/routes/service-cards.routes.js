@@ -811,17 +811,22 @@ async function sosOutlets(companyIds, month) {
   const allSites = [...new Set([...map.values()].flatMap((s) => [...s]))];
   const info = new Map();
   if (allSites.length) {
-    const [rows] = await pool.query("SELECT id, name, city FROM sites WHERE id IN (?)", [allSites]);
+    // customer_name: the name of the customer the outlet belongs to (companies.name), shown as the outlet's title.
+    const [rows] = await pool.query(
+      "SELECT s.id, s.name, s.city, co.name AS customer_name FROM sites s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id IN (?)",
+      [allSites]
+    );
     for (const r of rows) info.set(r.id, r);
   }
+  const title = (o) => String(o.customer_name || o.name || "");
   const out = new Map();
   for (const [companyId, set] of map) {
     out.set(
       companyId,
       [...set]
         .filter((id) => info.has(id))
-        .map((id) => ({ site_id: id, name: info.get(id).name, city: info.get(id).city }))
-        .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+        .map((id) => ({ site_id: id, name: info.get(id).name, customer_name: info.get(id).customer_name || null, city: info.get(id).city }))
+        .sort((a, b) => title(a).localeCompare(title(b)))
     );
   }
   return out;

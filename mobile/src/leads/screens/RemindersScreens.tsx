@@ -103,8 +103,8 @@ const factory = (t: CrmTheme) => ({
 
 const KIND_LOOK: Record<ReminderKind, { label: string; tone: Tone; icon: (c: string) => React.ReactNode }> = {
   personal: { label: 'My reminder', tone: 'info', icon: (c) => <BellIcon size={18} color={c} /> },
-  meeting: { label: 'Meeting', tone: 'accent', icon: (c) => <BriefcaseIcon size={18} color={c} /> },
-  followup: { label: 'Follow-up', tone: 'warning', icon: (c) => <PhoneIcon size={18} color={c} /> },
+  meeting: { label: 'Follow-up', tone: 'accent', icon: (c) => <BriefcaseIcon size={18} color={c} /> },
+  followup: { label: 'Call back', tone: 'warning', icon: (c) => <PhoneIcon size={18} color={c} /> },
   task: { label: 'Task', tone: 'success', icon: (c) => <CheckCircleIcon size={18} color={c} /> },
   payment: { label: 'Payment', tone: 'danger', icon: (c) => <ClockIcon size={18} color={c} /> },
 };
@@ -284,7 +284,7 @@ export function RemindersScreen({ embedded = false }: { embedded?: boolean } = {
           </View>
         ) : (
           !!data &&
-          shownCount > 0 && <Text style={styles.intro}>Your reminders, meetings, follow-ups and task reminders ring at their time.</Text>
+          shownCount > 0 && <Text style={styles.intro}>Your reminders, follow-ups, call backs and task reminders ring at their time.</Text>
         )}
         {loading && !data && <RowListSkeleton count={4} />}
 

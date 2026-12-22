@@ -20,7 +20,7 @@ const money = (n) => (n === null || n === undefined ? "—" : inr.format(n));
 const pct = (a, b) => (b ? Math.round((a * 100) / b) : 0);
 const pretty = (s) => String(s || "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const MEETING_STATUS = { SCHEDULED: ["Scheduled", "info"], COMPLETED: ["Completed", "ok"], CANCELLED: ["Cancelled", "muted"] };
-const MEETING_TYPE = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office meeting", OFFICE: "Office meeting", CALL: "Call" };
+const MEETING_TYPE = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office follow-up", OFFICE: "Office follow-up", CALL: "Call" };
 
 // mine: the Sales Executive's own report (Lead Management > My report) - the server limits it to them.
 export default function SalesReport({ mine = false }) {
@@ -61,14 +61,14 @@ export default function SalesReport({ mine = false }) {
   const tabs = [
     ["dashboard", "Dashboard"],
     ...(single ? [] : [["executives", "By executive", data ? allExecs.length : undefined]]),
-    ["meetings", "Meetings", count(meetings.length, allMeetings.length)],
+    ["meetings", "Follow-ups", count(meetings.length, allMeetings.length)],
     ["quotations", "Quotations", count(quotes.length, allQuotes.length)],
     ["conversions", "Conversions", count(won.length, allWon.length)],
     ["lost", "Lost", count(lost.length, allLost.length)],
   ];
   // A tile opens the list behind its number.
   const openList = (t) => { setSearch(""); setF(NO_F); setTab(t); };
-  const listOf = { meetings: [meetings, allMeetings, "meetings"], quotations: [quotes, allQuotes, "quotations"], conversions: [won, allWon, "conversions"], lost: [lost, allLost, "leads"] }[tab];
+  const listOf = { meetings: [meetings, allMeetings, "follow-ups"], quotations: [quotes, allQuotes, "quotations"], conversions: [won, allWon, "conversions"], lost: [lost, allLost, "leads"] }[tab];
   const execOptions = uniqSorted((listOf ? listOf[1] : []).map((r) => r.executive)).map((n) => [n, n]);
 
   return (
@@ -82,10 +82,10 @@ export default function SalesReport({ mine = false }) {
           )}
           <h2>{mine ? "My report" : personName ? `Sales Executive report · ${personName}` : "Sales Executive report"}</h2>
           <p className="rh-sub">
-            {period.label} · {personName ? `${personName}'s leads, meetings, quotations and conversions` : "All sales executives: leads, meetings, quotations, conversions and targets"}
+            {period.label} · {personName ? `${personName}'s leads, follow-ups, quotations and conversions` : "All sales executives: leads, follow-ups, quotations, conversions and targets"}
           </p>
         </div>
-        {tab === "petrol" ? <PetrolDownload petrol={petrol} /> : <ExportButton path="/api/reports/sales" period={period} userId={person} sheet={{ executives: "By executive", meetings: "Meetings", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name={mine ? "My sales report" : "Sales Executive report"} />}
+        {tab === "petrol" ? <PetrolDownload petrol={petrol} /> : <ExportButton path="/api/reports/sales" period={period} userId={person} sheet={{ executives: "By executive", meetings: "Follow-ups", quotations: "Quotations", conversions: "Conversions", lost: "Lost" }[tab] || null} name={mine ? "My sales report" : "Sales Executive report"} />}
       </div>
 
       <div className="rp-toolbar">
@@ -129,7 +129,7 @@ export default function SalesReport({ mine = false }) {
         <>
           <div className="rp-tiles six">
             <StatTile onClick={single ? null : () => openList("executives")} tone="blue" icon={FiUsers} label="Leads generated" value={s.leads_generated} note={`${s.genuine} genuine`} />
-            <StatTile onClick={() => openList("meetings")} tone="violet" icon={FiMapPin} label="Meetings" value={s.meetings_scheduled} note={`${s.visits_completed} visits completed`} />
+            <StatTile onClick={() => openList("meetings")} tone="violet" icon={FiMapPin} label="Follow-ups" value={s.meetings_scheduled} note={`${s.visits_completed} visits completed`} />
             <StatTile onClick={() => openList("quotations")} tone="amber" icon={FiFileText} label="Quotations" value={s.quotations} note={money(s.quotation_value)} />
             <StatTile onClick={() => openList("conversions")} tone="green" icon={FiAward} label="Converted" value={s.converted} note={`${money(s.converted_value)} won · ${s.win_rate === null ? "no quotes" : `${s.win_rate}% of quotes won`}`} />
             <StatTile onClick={single ? null : () => openList("executives")} tone="teal" icon={FiCheckCircle} label="Target achieved" value={s.achievement === null ? "—" : `${s.achievement}%`}
@@ -157,7 +157,7 @@ export default function SalesReport({ mine = false }) {
           {tab === "executives" && (
             <Table
               empty="No sales executives"
-              head={["Sales executive", "Leads", "Genuine", "Meetings", "Visits", "Quotations", "Converted", "Value won", "Lost", "Follow-ups", "Target", "Achieved", "Open leads"]}
+              head={["Sales executive", "Leads", "Genuine", "Follow-ups", "Visits", "Quotations", "Converted", "Value won", "Lost", "Call Backs", "Target", "Achieved", "Open leads"]}
               num={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]}
               rows={execs.map((e) => [
                 <span key="n" className="rp-name"><b>{e.name}</b><small>{e.quotations ? `${pct(e.converted, e.quotations)}% of quotes won` : "no quotations"}</small></span>,
@@ -175,7 +175,7 @@ export default function SalesReport({ mine = false }) {
           )}
           {tab === "meetings" && (
             <Table
-              empty="No meetings in this period"
+              empty="No follow-ups in this period"
               head={["Scheduled", "Lead", "Sales executive", "Type", "Status", "Checked in", "Outcome"]}
               rows={meetings.map((m) => [
                 showDateTime(m.scheduled_at),

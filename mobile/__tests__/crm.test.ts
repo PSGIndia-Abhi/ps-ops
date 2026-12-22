@@ -8,7 +8,8 @@ import { getHouseTypes, getPlans, getPrice, getServices, type ServiceMasterRow }
 import { computeLeadStats } from '../src/crm/stats';
 import { isCommercial, type Lead } from '../src/crm/types';
 import { canSwitchToSales } from '../src/auth/role';
-import { cleanPhoneInput, normalizePhone, parseAmount, phoneError, pincodeIn, validateCommercialLead, validateLead, type CommercialLeadFormValues, type LeadFormValues } from '../src/crm/validation';
+import { cleanPhoneInput, normalizePhone, parseAmount, phoneError, pincodeIn, validateCommercialLead, validateExtraContact, validateLead, type CommercialLeadFormValues, type LeadFormValues } from '../src/crm/validation';
+import { composeRemarks, emptyContact, sourceChoice, sourceToSave, splitDesignation, splitRemarks } from '../src/crm/commercialLeadForm';
 
 describe('formatINR', () => {
   it('uses Indian digit grouping', () => {
@@ -301,11 +302,14 @@ describe('commercial leads', () => {
     address: '',
     customerName: 'Ramesh Kumar',
     designation: '',
+    designationOther: '',
     phone: '9876543210',
     alternatePhone: '',
-    email: '',
+    email: 'ramesh@skyline.com',
     source: 'google',
+    sourceOther: '',
     referenceBy: '',
+    temperature: null,
     services: ['gpc', 'rodent_control'],
     amount: '150000',
     pincode: '560068',
@@ -401,5 +405,80 @@ describe('computeCommercialAchievements', () => {
     expect(computeCommercialAchievements([], now)).toEqual({
       monthLeads: 0, convertedLeads: 0, newLeads: 0, quoted: 0, convertedPercent: 0,
     });
+  });
+});
+
+describe('commercial lead form: temperature, designation, sources, contacts', () => {
+  const base: CommercialLeadFormValues = {
+    industryType: 'builder', companyName: 'Skyline Builders', address: '', customerName: 'Ramesh Kumar',
+    designation: '', designationOther: '', phone: '9876543210', alternatePhone: '', email: 'ramesh@skyline.com',
+    source: 'cold_call', sourceOther: '', referenceBy: '', temperature: null, services: ['gpc'], amount: '',
+    pincode: '560068', notes: '',
+  };
+
+  it('leaves the email optional, but checks one that is typed', () => {
+    expect(validateCommercialLead({ ...base, email: '' }, true).email).toBeUndefined();
+    expect(validateCommercialLead({ ...base, email: 'name@' }, true).email).toBeDefined();
+  });
+
+  it('asks Hot / Warm / Cold only when told to', () => {
+    expect(validateCommercialLead(base, true).temperature).toBeUndefined();
+    expect(validateCommercialLead(base, true, { askTemperature: true }).temperature).toBeDefined();
+    expect(validateCommercialLead({ ...base, temperature: 'WARM' }, true, { askTemperature: true })).toEqual({});
+  });
+
+  it('needs the typed text for an Other designation or source', () => {
+    expect(validateCommercialLead({ ...base, designation: 'Other' }, true).designationOther).toBeDefined();
+    expect(validateCommercialLead({ ...base, source: 'other' }, true).sourceOther).toBeDefined();
+    expect(validateCommercialLead({ ...base, designation: 'Other', designationOther: 'Estate head', source: 'other', sourceOther: 'Expo' }, true)).toEqual({});
+  });
+
+  it('asks a Cold lead for the basics only - no source or services', () => {
+    const cold = { ...base, temperature: 'COLD' as const, source: null, services: [] };
+    expect(validateCommercialLead(cold, true, { askTemperature: true, basic: true })).toEqual({});
+    expect(Object.keys(validateCommercialLead(cold, true, { askTemperature: true })).sort()).toEqual(['services', 'source']);
+  });
+
+  it('needs the contract end date once a service provider is named', () => {
+    expect(validateCommercialLead(base, true, { competitorName: 'ABC Pest', competitorEnd: null }).competitorEnd).toBeDefined();
+    expect(validateCommercialLead(base, true, { competitorName: 'ABC Pest', competitorEnd: '2027-03-31' })).toEqual({});
+    expect(validateCommercialLead(base, true, { competitorName: ' ', competitorEnd: null })).toEqual({});
+  });
+
+  it('checks an extra contact: name and phone needed, email optional', () => {
+    const c = { ...emptyContact(), name: 'Suresh', phone: '9123456780' };
+    expect(validateExtraContact(c)).toEqual({});
+    expect(Object.keys(validateExtraContact(emptyContact())).sort()).toEqual(['name', 'phone']);
+    expect(validateExtraContact({ ...c, email: 'bad' }).email).toBeDefined();
+  });
+
+  it('saves Cold call / Telecall in the master spelling, referral and other as codes', () => {
+    expect(sourceToSave('cold_call', ['Cold Call', 'Website'])).toBe('Cold Call');
+    expect(sourceToSave('telecall', ['Tele-calling'])).toBe('Tele-calling');
+    expect(sourceToSave('telecall', null)).toBe('Telecall');
+    expect(sourceToSave('referral', ['Referral'])).toBe('referral');
+    expect(sourceChoice('Cold Call')).toBe('cold_call');
+    expect(sourceChoice('referral')).toBe('referral');
+    expect(sourceChoice('Google')).toBe('Google');
+  });
+
+  it('splits a stored designation into the dropdown and the typed text', () => {
+    expect(splitDesignation('facility manager')).toEqual({ designation: 'Facility Manager', designationOther: '' });
+    expect(splitDesignation('Estate head')).toEqual({ designation: 'Other', designationOther: 'Estate head' });
+    expect(splitDesignation('')).toEqual({ designation: '', designationOther: '' });
+  });
+
+  it('keeps the typed source and extra contacts in the remarks, and reads them back', () => {
+    const contacts = [
+      { name: 'Suresh', designation: 'Purchase Manager', designationOther: '', phone: '9123456780', alternatePhone: '', email: 's@x.com' },
+      { name: 'Anita', designation: 'Other', designationOther: 'Estate head', phone: '9000000001', alternatePhone: '9000000002', email: '' },
+    ];
+    const notes = composeRemarks('Wants a visit on Monday', 'Expo stall', contacts);
+    expect(notes).toBe(
+      'Source: Expo stall\nWants a visit on Monday\nOther contacts:\n- Suresh | Purchase Manager | 9123456780 |  | s@x.com\n- Anita | Estate head | 9000000001 | 9000000002 | ',
+    );
+    expect(splitRemarks(notes, true)).toEqual({ remarks: 'Wants a visit on Monday', sourceOther: 'Expo stall', contacts });
+    expect(splitRemarks('Just a note', false)).toEqual({ remarks: 'Just a note', sourceOther: '', contacts: [] });
+    expect(composeRemarks('', '', [])).toBe('');
   });
 });

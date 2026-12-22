@@ -54,8 +54,8 @@ const SCOPE = 'reminders';
 const ALL_DAY_HOUR = 9;
 
 const KIND_TEXT: Record<ReminderKind, { soon: string; dueToday: string; isNew: string }> = {
-  meeting: { soon: 'Meeting', dueToday: 'Meeting today', isNew: 'New meeting scheduled' },
-  followup: { soon: 'Follow-up', dueToday: 'Follow-up due today', isNew: 'New follow-up for you' },
+  meeting: { soon: 'Follow-up', dueToday: 'Follow-up today', isNew: 'New follow-up scheduled' },
+  followup: { soon: 'Call back', dueToday: 'Call back due today', isNew: 'New call back for you' },
   task: { soon: 'Task due', dueToday: 'Task due today', isNew: 'New task assigned' },
   payment: { soon: 'Payment reminder', dueToday: 'Payment reminder today', isNew: 'New payment reminder' },
   personal: { soon: 'Reminder', dueToday: 'Reminder', isNew: 'New reminder' },
@@ -113,8 +113,8 @@ export function alarmFor(item: ReminderItem, settings: ReminderSettings, now = D
 const DUE_TITLE: Partial<Record<ReminderKind, string>> = {
   payment: 'Payment reminder',
   // A meeting / follow-up rings only through a reminder set on it - at the reminder's time.
-  meeting: '⏰ Meeting reminder',
-  followup: '⏰ Follow-up reminder',
+  meeting: '⏰ Follow-up reminder',
+  followup: '⏰ Call back reminder',
   personal: '⏰',
   task: '⏰ Task reminder',
 };
@@ -151,7 +151,7 @@ async function ensurePermission(): Promise<boolean> {
   asked = true;
   const res = await PermissionsAndroid.request(perm, {
     title: 'Allow reminders',
-    message: 'BestServe rings before your meetings, follow-ups and tasks, and lets you know when one is set for you.',
+    message: 'BestServe rings before your follow-ups, call backs and tasks, and lets you know when one is set for you.',
     buttonPositive: 'Allow',
     buttonNegative: 'Not now',
   });

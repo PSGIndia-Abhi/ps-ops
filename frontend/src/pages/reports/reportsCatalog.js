@@ -48,7 +48,7 @@ export const REPORTS = [
     icon: FiTrendingUp,
     tone: "indigo",
     ready: true,
-    summary: "Leads, meetings, quotations, conversions and targets, per sales executive.",
+    summary: "Leads, follow-ups, quotations, conversions and targets, per sales executive.",
     metrics: [],
   },
   {

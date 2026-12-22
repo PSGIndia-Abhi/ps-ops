@@ -1,9 +1,9 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useNavigation, useRoute, type NavigationProp } from '@react-navigation/native';
 import { useAuth } from '../../auth/AuthContext';
 import { displayRole, roleLabel, useRawRole, useUserRole } from '../../auth/role';
-import { ChartIcon, ChevronRightIcon, ClockIcon, LogoutIcon, PersonIcon, SettingsIcon } from '../../components/icons';
+import { BellIcon, ChartIcon, ChevronRightIcon, ClockIcon, LogoutIcon, PersonIcon, SettingsIcon } from '../../components/icons';
 import type { LeadStackParamList } from '../../leads/navigation';
 import { leadPersonaForRole } from '../../leads/stage';
 import { GradientFill } from '../../leads/ui';
@@ -11,6 +11,7 @@ import { radii, spacing, typography } from '../../theme';
 import { initialsOf } from '../format';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import { CrmScreen } from '../ui/CrmScreen';
+import { TopBar } from '../ui/TopBar';
 import { toneColors, type Tone } from '../ui/StatusBadge';
 import { GlossyBadge } from '../../components/GlossyBadge';
 import { MyAvatar } from '../../components/ProfilePhoto';
@@ -179,6 +180,8 @@ export function CrmMoreScreen() {
   const performance = !telecaller && !residentialApp;
   const openProfile = () => leadNavigation.navigate('LeadProfile');
   const tickets = useTicketsTab();
+  // Opened as a page (the sales executive's avatar) rather than as a tab: a back arrow.
+  const asPage = useRoute().name === 'LeadMore';
   const help = useHelpRow(`More menu · ${APP_NAMES[current] ?? 'Sales'}`);
   const staffForms = useStaffFormRows();
 
@@ -193,7 +196,16 @@ export function CrmMoreScreen() {
       hint: 'Calls and reminders that are due',
       onPress: () => leadNavigation.navigate('LeadFollowUpsList', { leadType: 'consumer' }),
     });
-  } /* Commercial: follow-ups and reminders are in the Follow-ups tab. */
+  } else {
+    // Commercial: follow-ups are in the Follow-ups tab; reminders live here.
+    work.push({
+      icon: BellIcon,
+      tone: 'accent',
+      label: 'Reminders',
+      hint: 'Your reminders and alarms',
+      onPress: () => leadNavigation.navigate('LeadReminders'),
+    });
+  }
   if (manager) {
     work.push({
       icon: ChartIcon,
@@ -218,14 +230,14 @@ export function CrmMoreScreen() {
       icon: ChartIcon,
       tone: 'success',
       label: 'My performance',
-      hint: 'Your leads, meetings and wins',
+      hint: 'Your leads, follow-ups and wins',
       onPress: () => leadNavigation.navigate('LeadPerformance'),
     });
   }
 
   return (
     <CrmScreen>
-      <Text style={styles.title}>More</Text>
+      {asPage ? <TopBar title="More" onBack={() => leadNavigation.goBack()} /> : <Text style={styles.title}>More</Text>}
 
       {/* Who is signed in */}
       <View style={styles.hero}>

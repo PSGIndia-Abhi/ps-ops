@@ -13,7 +13,6 @@ import {
   FiCopy,
   FiEdit2,
   FiFileText,
-  FiHash,
   FiMail,
   FiMapPin,
   FiMessageCircle,
@@ -43,14 +42,14 @@ import {
   ScheduleMeetingModal,
   VisitModal,
 } from "./dialogs";
-import { canSetConversionDate, canSetTemperature, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
+import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
 import { useToast } from "./hooks";
-import { TemperaturePicker } from "./temperature";
+import { TemperatureBadge } from "./temperature";
 import { dateTime, dayLabel, money, stageOf } from "./format";
-import { Alert, Badge, Button, Card, Empty, StageBadge, Tabs, Who } from "./ui";
+import { Alert, Badge, Button, Card, Empty, SkeletonRows, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
 import { ReminderPopup } from "./Reminders";
 import { SiteVisitsTab } from "./visits";
@@ -79,7 +78,7 @@ const EVENT = {
 const JOURNEY = [
   { key: "submitted", label: "Submitted" },
   { key: "verified", label: "Verification" },
-  { key: "meeting", label: "Meeting" },
+  { key: "meeting", label: "Follow-up" },
   { key: "visit", label: "Site Visit" },
   { key: "quotation", label: "Quotation" },
   { key: "closed", label: "Converted" },
@@ -208,7 +207,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
     setWording(q.id);
     try {
       const content = await getQuotationContent(lead.id, q.id);
-      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName });
+      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName, acceptUrl: q.acceptUrl });
     } catch (err) {
       toast(err.message || "Could not make the Word file.", true);
     } finally {
@@ -266,7 +265,22 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                 <td className="num">{money(q.total)}</td>
                 <td className="muted">{dateTime(q.sentAt)}</td>
                 <td>
-                  {q.status === "CANCELLED" ? <Badge tone="neutral">Cancelled</Badge> : <Badge tone="violet">{q.status === "SENT" ? "Sent" : q.status}</Badge>}
+                  {q.status === "CANCELLED" ? (
+                    <Badge tone="neutral">Cancelled</Badge>
+                  ) : q.acceptedAt ? (
+                    <Badge tone="success">
+                      <FiCheck aria-hidden="true" /> Accepted
+                    </Badge>
+                  ) : (
+                    <Badge tone="violet">{q.status === "SENT" ? "Sent" : q.status}</Badge>
+                  )}
+                  {/* Accepted by the customer on the online Accept page (button in the PDF / email). */}
+                  {!!q.acceptedAt && (
+                    <div className="muted" style={{ marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={q.acceptedDesignation || undefined}>
+                      By {q.acceptedName}
+                      {q.acceptedDesignation ? ` (${q.acceptedDesignation})` : ""} · {dateTime(q.acceptedAt)}
+                    </div>
+                  )}
                   {/* Emailed to the client from the app - from the lead's history, the same for everyone. */}
                   {!!q.emailedAt && (
                     <div className="muted" style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={q.emailedBy ? `Emailed by ${q.emailedBy}` : undefined}>
@@ -554,6 +568,7 @@ function DetailsPanel({ lead, provider, onCall }) {
     <div className="lm-info-grid">
       <InfoSection icon={<FiUser />} title="Contact">
         <Info label="Contact person">{lead.contact}</Info>
+        {!!lead.designation && <Info label="Designation">{lead.designation}</Info>}
         <Info label="Phone">
           {lead.phone ? (
             provider ? (
@@ -577,11 +592,12 @@ function DetailsPanel({ lead, provider, onCall }) {
 
       <InfoSection icon={<FiBriefcase />} title="Requirement">
         <Info label="Source of lead">{lead.source || "Not added"}</Info>
-        <Info label="Industry type">{industryLabel(lead.industry) || "Not added"}</Info>
+        {!!lead.referenceBy && <Info label="Referred by">{lead.referenceBy}</Info>}
+        <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
         <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
         <Info label="Address">{lead.address}</Info>
         <Info label="Pincode">{lead.pincode || "Not added"}</Info>
-        <Info label="Requirement">
+        <Info label="Remarks">
           <span style={{ whiteSpace: "pre-line" }}>{lead.requirement}</span>
         </Info>
       </InfoSection>
@@ -600,7 +616,6 @@ function DetailsPanel({ lead, provider, onCall }) {
       {provider ? (
         // The provider sees what they sent, never how the lead is progressing.
         <InfoSection icon={<FiClock />} title="Submission">
-          <Info label="Lead number">{lead.number}</Info>
           <Info label="Submitted">{dateTime(lead.createdAt)}</Info>
         </InfoSection>
       ) : (
@@ -627,7 +642,7 @@ function DetailsPanel({ lead, provider, onCall }) {
                 {lead.priority === "HIGH" ? "High" : "Normal"}
               </Badge>
             </Info>
-            <Info label="Next follow-up">{lead.nextFollowUpAt ? dateTime(lead.nextFollowUpAt) : null}</Info>
+            <Info label="Next call back">{lead.nextFollowUpAt ? dateTime(lead.nextFollowUpAt) : null}</Info>
             <Info label="Created">{dateTime(lead.createdAt)}</Info>
             <Info label="Last updated">{dateTime(lead.updatedAt)}</Info>
           </InfoSection>
@@ -637,12 +652,43 @@ function DetailsPanel({ lead, provider, onCall }) {
   );
 }
 
+/** While the leads load: the hero, the tab bar and a few rows, shaped like the page. */
+function LeadDetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading lead">
+      <div className="lm-skel" style={{ width: 70, height: 16, margin: "4px 0 16px" }} />
+      <section className="lm-hero lm-hero-skel">
+        <div style={{ display: "flex", gap: 8 }}>
+          <div className="lm-skel" style={{ width: 96, height: 26, borderRadius: 999 }} />
+          <div className="lm-skel" style={{ width: 74, height: 26, borderRadius: 999 }} />
+        </div>
+        <div className="lm-skel" style={{ width: "42%", height: 30, marginTop: 14 }} />
+        <div className="lm-skel" style={{ width: "58%", height: 16, marginTop: 12 }} />
+        <div style={{ display: "flex", gap: 10, marginTop: 22 }}>
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="lm-skel" style={{ width: 110, height: 38 }} />
+          ))}
+        </div>
+        <div className="lm-skel" style={{ height: 64, marginTop: 22 }} />
+      </section>
+      <Card flush index={1} className="lm-detail lm-lead-tabs">
+        <div className="lm-tabs">
+          {[86, 104, 92, 84].map((w, i) => (
+            <div key={i} className="lm-skel" style={{ width: w, height: 34, borderRadius: 10 }} />
+          ))}
+        </div>
+        <SkeletonRows rows={5} />
+      </Card>
+    </div>
+  );
+}
+
 export default function LeadDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const viewer = useViewer();
   const { persona } = viewer;
-  const { leads, activities, meetings, me } = useLeadData();
+  const { ready, leads, activities, meetings, me } = useLeadData();
   const [tab, setTab] = useState("details");
   const [dialog, setDialog] = useState(null); // "call" | "meeting" | "edit" | "won" | "lost" | { visit | move | cancel: meeting }
 
@@ -650,6 +696,9 @@ export default function LeadDetail() {
   const lead = useMemo(() => visibleLeads(leads, viewer).find((l) => l.id === id), [leads, viewer, id]);
   const timeline = useMemo(() => activities.filter((a) => a.leadId === id).sort((a, b) => new Date(a.at) - new Date(b.at)), [activities, id]);
   const leadMeetings = useMemo(() => meetings.filter((m) => m.leadId === id).sort((a, b) => new Date(b.scheduledAt) - new Date(a.scheduledAt)), [meetings, id]);
+
+  // Still loading (e.g. the page was refreshed): the page's shape, not "Lead not found".
+  if (!lead && !ready) return <LeadDetailSkeleton />;
 
   if (!lead) {
     return (
@@ -694,11 +743,11 @@ export default function LeadDetail() {
     ? [{ key: "details", label: "Details" }]
     : [
         { key: "details", label: "Details" },
-        { key: "activity", label: "Activities", count: events.length },
-        { key: "meetings", label: "Site Visits", count: leadMeetings.length },
         { key: "quotations", label: "Quotations" },
         // A customer's service agreements - sales managers only (sales executives never see them).
         ...(lead.stage === "WON" && seesAgreements ? [{ key: "agreements", label: "Agreements" }] : []),
+        { key: "activity", label: "Activities", count: events.length },
+        { key: "meetings", label: "Site Visits", count: leadMeetings.length },
       ];
 
   // Back to wherever the lead was opened from; a page opened directly goes to the lead list.
@@ -720,12 +769,15 @@ export default function LeadDetail() {
         )}
         <div className="lm-hero-top">
           <div>
-            {!provider && <StageBadge stage={lead.stage} />}
+            {!provider && (
+              <div className="lm-hero-badges">
+                <StageBadge stage={lead.stage} />
+                {/* Hot / Warm / Cold: click for when it was marked and when it cooled; "?" for what they mean. */}
+                <TemperatureBadge lead={lead} history={timeline} />
+              </div>
+            )}
             <h1 style={{ marginTop: provider ? 0 : 10 }}>{lead.company}</h1>
             <div className="lm-hero-meta">
-              <span>
-                <FiHash /> {lead.number}
-              </span>
               <span>
                 <FiPhone /> {lead.contact} · {lead.phone}
               </span>
@@ -777,11 +829,6 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
 
-      {/* Hot / Warm / Cold: picked by sales executives (own leads) and the heads of sales, then cools by itself. */}
-      {!provider && (
-        <TemperaturePicker lead={lead} canSet={canSetTemperature(lead, { role: localStorage.getItem("role"), myId, isHead })} />
-      )}
-
       {!provider && !closed && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
           {canVerify && ["NEW", "TO_CALL", "NEED_MORE_INFO"].includes(lead.stage) && (
@@ -794,7 +841,7 @@ export default function LeadDetail() {
             // lead of their own (their own leads start verified, with no telecaller in between).
             // The second case: the only meeting was cancelled, so the lead needs a new one.
             <Button icon={<FiCalendar />} onClick={() => setDialog("meeting")}>
-              Schedule Meeting
+              Schedule Follow-up
             </Button>
           )}
           {canSell && myOpenMeeting && (
@@ -812,7 +859,7 @@ export default function LeadDetail() {
               {/* One open meeting per lead: another is set once this one is done or cancelled. */}
               {!openMeeting && (
                 <Button variant="ghost" icon={<FiCalendar />} onClick={() => setDialog("meeting")}>
-                  Schedule Another Meeting
+                  Schedule Another Follow-up
                 </Button>
               )}
             </>
@@ -850,7 +897,7 @@ export default function LeadDetail() {
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
           {canManage && (
             <Button variant="ghost" icon={<FiClock />} onClick={() => setDialog("followup")}>
-              Add Follow-up
+              Add Call Back
             </Button>
           )}
           {headOnCustomer && (
@@ -861,7 +908,7 @@ export default function LeadDetail() {
         </div>
       )}
 
-      <Card flush index={1} className="lm-detail">
+      <Card flush index={1} className="lm-detail lm-lead-tabs">
         {!provider && <Tabs tabs={tabs} value={tab} onChange={setTab} />}
         {/* `key` replays the panel entrance when the tab changes. */}
         <div className="lm-card-body" key={tab} style={{ animation: "lm-rise .4s var(--lm-ease) both" }}>

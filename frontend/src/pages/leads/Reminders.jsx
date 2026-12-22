@@ -205,7 +205,7 @@ export default function Reminders() {
         ) : state.error ? (
           <Empty title="Could not load your reminders" text={state.error} icon={<FiBell />} />
         ) : items.length === 0 ? (
-          <Empty title="Nothing coming up" text="Your lead meetings and follow-ups appear here, with the reminders you set yourself." icon={<FiBell />} />
+          <Empty title="Nothing coming up" text="Your lead follow-ups and call backs appear here, with the reminders you set yourself." icon={<FiBell />} />
         ) : (
           <div className="lm-reminders">
             {days.map((day) => (

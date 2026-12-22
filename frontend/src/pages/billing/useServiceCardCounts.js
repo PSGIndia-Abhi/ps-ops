@@ -14,6 +14,26 @@ export async function getJson(path, init) {
   return data;
 }
 
+/** The outlets (site ids) of one customer that have an approved card that month: a Set
+ * (empty while loading or when it fails). For the per-outlet buttons on the SOS entry page. */
+export function useApprovedOutlets(companyId, month) {
+  const [approved, setApproved] = useState(() => new Set());
+  useEffect(() => {
+    let alive = true;
+    if (!companyId || !month) return undefined;
+    getJson(`${CARDS_API}/sos/${encodeURIComponent(companyId)}?month=${month}`)
+      .then((data) => {
+        if (!alive) return;
+        setApproved(new Set((data.outlets || []).filter((o) => o.cards.some((c) => c.status === "APPROVED")).map((o) => o.site_id)));
+      })
+      .catch(() => alive && setApproved(new Set()));
+    return () => {
+      alive = false;
+    };
+  }, [companyId, month]);
+  return approved;
+}
+
 /** "approved / outlets" for each SOS row ({ company_id, sos_month }); key `${company_id}|${month}`. */
 export default function useServiceCardCounts(rows) {
   const [counts, setCounts] = useState({});

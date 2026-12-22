@@ -192,6 +192,28 @@ const BLANK = { name: "", phone: "", email: "", location: "", houseType: "", ser
 export function ResidentialNewLead() {
   const allowed = useResidentialAccess();
   const navigate = useNavigate();
+  if (!allowed) return <Navigate to={LEADS_HOME} replace />;
+  return (
+    <>
+      <div className="lm-head">
+        <div>
+          <h1>Add Residential Lead</h1>
+          <p>A home-service customer. Online payment is taken in the app; here the payment is recorded as Cash.</p>
+        </div>
+      </div>
+      <Card index={0}>
+        <ResidentialLeadForm onSaved={(created) => navigate(`${RESIDENTIAL_HOME}/${created.id}`, { replace: true })} onCancel={() => navigate(-1)} />
+      </Card>
+    </>
+  );
+}
+
+/**
+ * The residential lead's details and its save - on its own page, and inside the new-lead form when
+ * the Segment is "Residential" (as in the app). `beforeSave`: the outer form's own checks (false
+ * stops the save); `onSaved(created)`: after it is saved.
+ */
+export function ResidentialLeadForm({ beforeSave, onSaved, onCancel }) {
   const toast = useToast();
   const [services, setServices] = useState(null);
   const [values, setValues] = useState(BLANK);
@@ -258,7 +280,9 @@ export function ResidentialNewLead() {
 
   async function save(e) {
     e.preventDefault();
-    if (busy || !validate()) return;
+    if (busy) return;
+    const outerOk = beforeSave ? beforeSave() : true;
+    if (!validate() || !outerOk) return;
     setBusy(true);
     setSaveError("");
     try {
@@ -289,7 +313,7 @@ export function ResidentialNewLead() {
         // storage unavailable: the next form simply opens empty
       }
       toast(`Lead saved - ${values.name.trim()}`);
-      navigate(`${RESIDENTIAL_HOME}/${created.id}`, { replace: true });
+      await onSaved?.(created);
     } catch (err) {
       setSaveError(err.message || "Could not save the lead.");
     } finally {
@@ -297,19 +321,10 @@ export function ResidentialNewLead() {
     }
   }
 
-  if (!allowed) return <Navigate to={LEADS_HOME} replace />;
   const cls = (key) => `lm-input${errors[key] ? " bad" : ""}`;
   const sel = (key) => `lm-select${errors[key] ? " bad" : ""}`;
 
   return (
-    <>
-      <div className="lm-head">
-        <div>
-          <h1>Add Residential Lead</h1>
-          <p>A home-service customer. Online payment is taken in the app; here the payment is recorded as Cash.</p>
-        </div>
-      </div>
-      <Card index={0}>
         <form onSubmit={save} noValidate style={{ display: "grid", gap: 16 }}>
           {saveError && <Note tone="warn">{saveError}</Note>}
           <h3 className="lm-form-title"><FiUser /> Customer</h3>
@@ -375,12 +390,10 @@ export function ResidentialNewLead() {
             </Field>
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-            <Button variant="ghost" onClick={() => navigate(-1)}>Cancel</Button>
+            {onCancel && <Button variant="ghost" onClick={onCancel}>Cancel</Button>}
             <Button type="submit" busy={busy} icon={<FiSave />}>Save Lead</Button>
           </div>
         </form>
-      </Card>
-    </>
   );
 }
 
@@ -481,6 +494,7 @@ export function ResidentialLeadPage() {
             </div>
             <Button icon={<FiPhoneCall />} onClick={() => setLogging(true)}>{next ? "Log call & set next" : "Log call"}</Button>
             <Button variant="success" icon={<FiCheckCircle />} onClick={() => setConverting(true)}>Convert to customer</Button>
+            <Button variant="danger" icon={<FiXCircle />} onClick={() => setLogging("lost")}>Mark as lost</Button>
           </div>
         )}
         {!!calls?.history?.length && (
@@ -533,6 +547,7 @@ export function ResidentialLeadPage() {
         <LogCallModal
           leadId={l.id}
           name={l.customer_name}
+          markLost={logging === "lost"}
           onClose={() => setLogging(false)}
           onSaved={() => {
             setLogging(false);
@@ -597,9 +612,10 @@ function ConvertModal({ lead, onClose, onSaved }) {
 }
 
 /** Log a residential call: how it went, and the next call (or close the lead when not interested). */
-function LogCallModal({ leadId, name, onClose, onSaved }) {
+function LogCallModal({ leadId, name, markLost = false, onClose, onSaved }) {
   const toast = useToast();
-  const [outcome, setOutcome] = useState("");
+  // "Mark as lost" opens it with Not interested already chosen.
+  const [outcome, setOutcome] = useState(markLost ? "NOT_INTERESTED" : "");
   const [note, setNote] = useState("");
   const [date, setDate] = useState(tomorrowKey());
   const [time, setTime] = useState("10:00");
@@ -633,7 +649,7 @@ function LogCallModal({ leadId, name, onClose, onSaved }) {
           ...(!closing && remind ? { reminderDate: remindDate, reminderTime: remindTime } : {}),
         },
       });
-      toast(closing ? "Lead closed - not interested" : "Call saved - next call set");
+      toast(closing ? "Lead marked as lost" : "Call saved - next call set");
       onSaved();
     } catch (err) {
       setError(err.message || "Could not save the call.");
@@ -643,14 +659,14 @@ function LogCallModal({ leadId, name, onClose, onSaved }) {
 
   return (
     <Modal
-      title="Log call"
+      title={markLost ? "Mark as lost" : "Log call"}
       sub={name}
       onClose={onClose}
       footer={(close) => (
         <>
           <Button variant="ghost" onClick={close}>Cancel</Button>
           <Button variant={closing ? "danger" : "primary"} busy={busy} icon={closing ? <FiXCircle /> : <FiSave />} onClick={save}>
-            {closing ? "Close lead" : "Save call & next call"}
+            {closing ? "Mark as lost" : "Save call & next call"}
           </Button>
         </>
       )}

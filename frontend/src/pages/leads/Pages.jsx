@@ -59,7 +59,7 @@ export function SubmitLead() {
             {[
               ["Submitted", "Your lead reaches our telecalling team straight away."],
               ["Verified", "A telecaller calls the customer to confirm the requirement."],
-              ["Sales visit", "Genuine leads get a meeting with our sales team."],
+              ["Sales visit", "Genuine leads get a follow-up with our sales team."],
             ].map(([title, text], i) => (
               <li key={title} className="lm-event" style={{ "--i": i }}>
                 <span className="lm-event-dot tone-info" style={{ "--i": i }}>
@@ -123,7 +123,7 @@ export function FollowUps() {
       })
       .catch((err) => {
         setRows((cur) => cur || []);
-        setError(err.message || "Could not load the follow-ups.");
+        setError(err.message || "Could not load the call backs.");
       });
   }, [team]);
   // Read again whenever the leads change (a call logged or a follow-up added from a dialog here).
@@ -147,16 +147,16 @@ export function FollowUps() {
   const fresh = (id) => leads.find((l) => l.id === id);
   const leadLink = (f) => (f.lead_type === "commercial" ? `${LEADS_HOME}/${f.lead_id}` : `${LEADS_HOME}/residential/${f.lead_id}`);
 
-  // The same steps as a task in Task Management: Start, then Done (Resume first when paused).
+  // A call back is simply marked Done (no Start / Pause); a paused one is resumed first.
   async function step(f) {
-    const action = f.status === "OPEN" ? "start" : f.status === "PAUSED" ? "resume" : "complete";
     setBusy(f.id);
     try {
-      await followUpStep(f.id, action);
-      toast({ start: "Follow-up started", resume: "Follow-up resumed", complete: "Follow-up done" }[action]);
+      if (f.status === "PAUSED") await followUpStep(f.id, "resume");
+      await followUpStep(f.id, "complete");
+      toast("Call back done");
       load();
     } catch (err) {
-      toast(err.message || "Could not update the follow-up.", true);
+      toast(err.message || "Could not update the call back.", true);
     } finally {
       setBusy("");
     }
@@ -166,11 +166,11 @@ export function FollowUps() {
     <Only personas={["telecaller", "sales", "sales_manager"]}>
       <div className="lm-head">
         <div>
-          <h1>Follow-ups</h1>
-          <p>{team ? "Your team's follow-ups, in the order they fall due." : "Calls promised to customers, in the order they fall due."}</p>
+          <h1>Call Backs</h1>
+          <p>{team ? "Your team's call backs, in the order they fall due." : "Calls promised to customers, in the order they fall due."}</p>
         </div>
         {team && people.length > 1 && (
-          <select className="lm-select" value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Whose follow-ups" style={{ minWidth: 200 }}>
+          <select className="lm-select" value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Whose call backs" style={{ minWidth: 200 }}>
             <option value="">Whole team</option>
             {people.map(([id, name]) => (
               <option key={id} value={id}>
@@ -195,11 +195,11 @@ export function FollowUps() {
         {rows === null ? (
           <SkeletonRows />
         ) : error && rows.length === 0 ? (
-          <Empty title="Could not load the follow-ups" text={error} />
+          <Empty title="Could not load the call backs" text={error} />
         ) : shown.length === 0 ? (
           <Empty
-            title={{ overdue: "Nothing overdue", today: "Nothing due today", upcoming: "No upcoming follow-ups", done: "Nothing done in the last 7 days" }[tab]}
-            text="Add a follow-up from a lead and it shows here - it rings on the phone at its time."
+            title={{ overdue: "Nothing overdue", today: "Nothing due today", upcoming: "No upcoming call backs", done: "Nothing done in the last 7 days" }[tab]}
+            text="Add a call back from a lead and it shows here - it rings on the phone at its time."
             icon={<FiCheckCircle />}
           />
         ) : (
@@ -219,18 +219,17 @@ export function FollowUps() {
                       <strong>{f.company_name || f.customer_name}</strong>
                     </Link>
                     <small>
-                      {[f.lead_type === "commercial" ? f.lead_number : "Residential", f.phone, team ? (mine ? "for me" : `for ${f.assigned_to_name}`) : null].filter(Boolean).join(" · ")}
+                      {[f.lead_type === "commercial" ? null : "Residential", f.phone, team ? (mine ? "for me" : `for ${f.assigned_to_name}`) : null].filter(Boolean).join(" · ")}
                     </small>
                     {!!f.description && <small>{f.description}</small>}
                     {lead && followUpCount(activities, lead.id) > 0 && (
                       <Link className="lm-fu-link" to={`${LEADS_HOME}/follow-ups/lead/${lead.id}`}>
-                        {followUpCount(activities, lead.id)} follow-up{followUpCount(activities, lead.id) === 1 ? "" : "s"} so far <FiChevronRight />
+                        {followUpCount(activities, lead.id)} call back{followUpCount(activities, lead.id) === 1 ? "" : "s"} so far <FiChevronRight />
                       </Link>
                     )}
                   </div>
                   <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     {!done && <Badge tone={{ overdue: "danger", today: "warn" }[tab] || "info"}>{{ overdue: "Overdue", today: "Due today" }[tab] || "Scheduled"}</Badge>}
-                    {!done && f.status !== "OPEN" && <Badge tone={WORK_STATUS[f.status]?.tone || "neutral"}>{WORK_STATUS[f.status]?.label || f.status}</Badge>}
                     {!done && lead && (
                       <Button size="sm" icon={<FiPhoneCall />} onClick={() => setCalling(lead)}>
                         {VERIFYING.includes(lead.stage) ? "Call & Verify" : "Call"}
@@ -242,14 +241,8 @@ export function FollowUps() {
                       </a>
                     )}
                     {!done && mine && (
-                      <Button
-                        size="sm"
-                        variant={f.status === "IN_PROGRESS" ? "primary" : "ghost"}
-                        icon={f.status === "IN_PROGRESS" ? <FiCheckCircle /> : <FiPlay />}
-                        busy={busy === f.id}
-                        onClick={() => step(f)}
-                      >
-                        {f.status === "IN_PROGRESS" ? "Done" : f.status === "PAUSED" ? "Resume" : "Start"}
+                      <Button size="sm" variant="ghost" icon={<FiCheckCircle />} busy={busy === f.id} disabled={!!busy} onClick={() => step(f)}>
+                        Done
                       </Button>
                     )}
                   </span>
@@ -402,11 +395,11 @@ export function LeadFollowUps() {
     setBusy(t.id);
     try {
       await followUpStep(t.id, action, body);
-      toast({ start: "Follow-up started", pause: "Follow-up paused", resume: "Follow-up resumed", complete: "Follow-up done" }[action]);
+      toast({ start: "Call back started", pause: "Call back paused", resume: "Call back resumed", complete: "Call back done" }[action]);
       await loadTasks();
       return true;
     } catch (err) {
-      toast(err.message || "Could not update the follow-up.", true);
+      toast(err.message || "Could not update the call back.", true);
       return false;
     } finally {
       setBusy("");
@@ -416,7 +409,7 @@ export function LeadFollowUps() {
   const story = useMemo(() => (tasks ? followUpStory(activities, tasks, id) : []), [activities, tasks, id]);
   const back = (
     <Link className="lm-crumb" to={`${LEADS_HOME}/follow-ups`}>
-      <FiArrowLeft /> Follow-ups
+      <FiArrowLeft /> Call Backs
     </Link>
   );
 
@@ -436,30 +429,22 @@ export function LeadFollowUps() {
   const later = openTasks.slice(1);
   const late = (t) => !!t.due_date && new Date(`${t.due_date}T${String(t.due_time || "23:59").slice(0, 5)}`) < new Date();
 
-  /** Start, then Pause / Completed, or Resume - the same steps as a task in Task Management. */
+  /** A call back is simply marked done (no Start / Pause); a paused one is resumed first. */
+  async function markDone(t) {
+    if (t.status === "PAUSED") {
+      try {
+        await followUpStep(t.id, "resume");
+      } catch (err) {
+        toast(err.message || "Could not update the call back.", true);
+        return;
+      }
+    }
+    await work(t, "complete");
+  }
   const stepButtons = (t, size) => (
-    <>
-      {t.status === "OPEN" && (
-        <Button size={size} icon={<FiPlay />} busy={busy === t.id} onClick={() => work(t, "start")}>
-          Start
-        </Button>
-      )}
-      {t.status === "IN_PROGRESS" && (
-        <>
-          <Button size={size} variant="ghost" icon={<FiPause />} disabled={!!busy} onClick={() => setPausing(t)}>
-            Pause
-          </Button>
-          <Button size={size} icon={<FiCheckCircle />} busy={busy === t.id} onClick={() => work(t, "complete")}>
-            Completed
-          </Button>
-        </>
-      )}
-      {t.status === "PAUSED" && (
-        <Button size={size} icon={<FiPlay />} busy={busy === t.id} onClick={() => work(t, "resume")}>
-          Resume
-        </Button>
-      )}
-    </>
+    <Button size={size} icon={<FiCheckCircle />} busy={busy === t.id} disabled={!!busy} onClick={() => markDone(t)}>
+      Mark as done
+    </Button>
   );
   const telecaller = lead?.telecallerId ? userName(String(lead.telecallerId)) : "";
   const sales = lead?.salesId ? userName(String(lead.salesId)) : "";
@@ -476,7 +461,7 @@ export function LeadFollowUps() {
           <div className="lm-head">
             <div>
               <h1>{lead.company}</h1>
-              <p>Follow-up history - every call promised to this customer.</p>
+              <p>Call back history - every call promised to this customer.</p>
             </div>
             <div className="lm-head-actions">
               <Button variant="ghost" icon={<FiExternalLink />} onClick={() => navigate(`${LEADS_HOME}/${lead.id}`)}>
@@ -488,19 +473,16 @@ export function LeadFollowUps() {
           <div className="lm-grid two wide">
             <div className="lm-fu-main">
             {later.length > 0 && (
-              <Card flush title="Later follow-ups" sub={`${later.length} more planned on this lead`} index={0}>
+              <Card flush title="Later call backs" sub={`${later.length} more planned on this lead`} index={0}>
                 <ul className="lm-fu-open">
                   {later.map((t) => {
                     const mine = String(t.assigned_to) === myId;
-                    const status = WORK_STATUS[t.status] || { label: t.status, tone: "neutral" };
                     return (
                       <li key={t.id}>
                         <div className="lm-fu-open-main">
                           <strong>{dueText(t) || "Any day"}</strong>
                           {!!t.description && <p className="lm-fu-note">{t.description}</p>}
                           <div className="lm-fu-open-meta">
-                            <Badge tone={status.tone}>{status.label}</Badge>
-                            {!!t.started_at && <small>Worked {workedText(workedMs(t))}</small>}
                             {!mine && !!t.assigned_to_name && <small>For {t.assigned_to_name}</small>}
                           </div>
                         </div>
@@ -522,7 +504,7 @@ export function LeadFollowUps() {
               {tasks === null ? (
                 <SkeletonRows rows={3} />
               ) : story.length === 0 ? (
-                <Empty title="No follow-ups yet" text="Follow-ups set on this lead appear here." icon={<FiClock />} />
+                <Empty title="No call backs yet" text="Call backs set on this lead appear here." icon={<FiClock />} />
               ) : (
                 <ol className="lm-fu-story">
                   {story.map((e, i) => {
@@ -532,7 +514,7 @@ export function LeadFollowUps() {
                         <span className="lm-fu-dot">{e.kind === "done" ? <FiCheckCircle /> : e.kind === "start" ? <FiPlay /> : <FiClock />}</span>
                         <div className="lm-fu-body">
                           <div className="lm-fu-top">
-                            <strong>{e.kind === "done" ? "Follow-up done" : e.kind === "start" ? "Follow-up started" : `Call due ${e.due || "-"}`}</strong>
+                            <strong>{e.kind === "done" ? "Call back done" : e.kind === "start" ? "Call back started" : `Call due ${e.due || "-"}`}</strong>
                             {status && <Badge tone={status.tone}>{status.label}</Badge>}
                           </div>
                           {e.kind !== "set" && !!e.due && <small>Due {e.due}</small>}
@@ -552,16 +534,14 @@ export function LeadFollowUps() {
             </div>
 
             <div className="lm-fu-side">
-              <Card title="Next follow-up" index={1}>
+              <Card title="Next call back" index={1}>
                 {next ? (
                   <div className="lm-fu-next">
                     <strong>{next.due_time ? clockText(next.due_time) : "Any time"}</strong>
                     <span>{next.due_date === localDay() ? "Today" : shortDay(next.due_date)}</span>
                     {!!next.description && <p className="lm-fu-note">{next.description}</p>}
                     <div className="lm-fu-open-meta">
-                      <Badge tone={(WORK_STATUS[next.status] || {}).tone || "neutral"}>{(WORK_STATUS[next.status] || {}).label || next.status}</Badge>
                       {late(next) && <Badge tone="danger">Overdue</Badge>}
-                      {!!next.started_at && <small>Worked {workedText(workedMs(next))}</small>}
                       {String(next.assigned_to) !== myId && !!next.assigned_to_name && <small>For {next.assigned_to_name}</small>}
                     </div>
                   </div>
@@ -572,7 +552,7 @@ export function LeadFollowUps() {
                     <Badge tone={isPast(due) ? "danger" : isToday(due) ? "warn" : "info"}>{isPast(due) ? "Overdue" : isToday(due) ? "Due today" : "Scheduled"}</Badge>
                   </div>
                 ) : (
-                  <p className="lm-fu-none">No follow-up is open on this lead.</p>
+                  <p className="lm-fu-none">No call back is open on this lead.</p>
                 )}
                 {!!next && String(next.assigned_to) === myId && <div className="lm-fu-actions">{stepButtons(next)}</div>}
                 <div className="lm-fu-actions">
@@ -586,7 +566,7 @@ export function LeadFollowUps() {
                   ) : (
                     !next && (
                       <Button variant="ghost" icon={<FiCalendar />} onClick={() => setDialog("followup")}>
-                        {due ? "Change Time" : "Add Follow-up"}
+                        {due ? "Change Time" : "Add Call Back"}
                       </Button>
                     )
                   )}
@@ -660,7 +640,7 @@ function PauseFollowUpModal({ task, onPause, onClose }) {
   }
   return (
     <Modal
-      title="Pause Follow-up"
+      title="Pause Call Back"
       sub={`Due ${dueText(task) || "-"} - the timer stops until you resume; the due date does not change`}
       onClose={onClose}
       footer={(close) => (
@@ -714,13 +694,13 @@ export function Meetings() {
     <Only personas={["telecaller", "sales", "sales_manager"]}>
       <div className="lm-head">
         <div>
-          <h1>Meetings</h1>
+          <h1>Follow-ups</h1>
           <p>
             {salesPerson
-              ? `${userName(salesPerson) || "This sales person"}'s sales meetings and site visits.`
+              ? `${userName(salesPerson) || "This sales person"}'s sales follow-ups and site visits.`
               : everyone
-                ? "Sales meetings and site visits across the team."
-                : "Your sales meetings and site visits."}
+                ? "Sales follow-ups and site visits across the team."
+                : "Your sales follow-ups and site visits."}
           </p>
         </div>
         {salesPerson && (
@@ -744,7 +724,7 @@ export function Meetings() {
         {!ready ? (
           <SkeletonRows />
         ) : groups[tab].length === 0 ? (
-          <Empty title="No meetings here" text="Meetings appear once a telecaller schedules one for a genuine lead." icon={<FiCalendar />} />
+          <Empty title="No follow-ups here" text="Follow-ups appear once a telecaller schedules one for a genuine lead." icon={<FiCalendar />} />
         ) : (
           <div key={tab}>
             <Agenda meetings={groups[tab]} leads={visibleLeads(leads, viewer)} showOwner={everyone} showDay={tab !== "today"} />

@@ -119,6 +119,7 @@ const LeadsPerformance = lazyNamed(loadPerformance, "default");
 const LeadsTargets = lazyNamed(loadPerformance, "TargetsPage");
 const LeadSources = lazy(() => import("./pages/leads/LeadSources"));
 const IndustryTypes = lazy(() => import("./pages/leads/IndustryTypes"));
+const ContactDesignations = lazy(() => import("./pages/leads/ContactDesignations"));
 const MySignature = lazy(() => import("./pages/leads/MySignature"));
 const QuoteMaster = lazy(() => import("./pages/leads/QuoteMaster"));
 const TeamVisits = lazy(() => import("./pages/leads/TeamVisits"));
@@ -161,6 +162,7 @@ const FeedbackRequests = lazy(() => import("./pages/feedback/NumberRequests"));
 const FeedbackSchedule = lazy(() => import("./pages/feedback/ScheduleMaster"));
 const FeedbackTemplatesSettings = lazy(() => import("./pages/feedback/TemplatesSettings"));
 const PublicFeedbackForm = lazy(() => import("./pages/feedback/PublicFeedbackForm"));
+const PublicQuotationAccept = lazy(() => import("./pages/leads/PublicQuotationAccept"));
 import FeedbackGate from "./pages/feedback/FeedbackGate";
 import { FEEDBACK_HOME } from "./pages/feedback/access";
 // Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/
@@ -480,6 +482,7 @@ const router = createBrowserRouter([
       { path: "targets", element: <LeadsTargets /> },
       { path: "sources", element: <LeadSources /> },
       { path: "industry-types", element: <IndustryTypes /> },
+      { path: "contact-designations", element: <ContactDesignations /> },
       { path: "my-signature", element: <MySignature /> },
       // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
       { path: "my-report", element: <SalesReport mine /> },
@@ -632,6 +635,11 @@ const router = createBrowserRouter([
   {
     path: "/feedback/:token",
     element: <PublicFeedbackForm />,
+  },
+  // The customer's "Accept quotation" page from the quotation PDF/email — no login, the signed link is the key.
+  {
+    path: "/quotation/accept/:id",
+    element: <PublicQuotationAccept />,
   },
 
   {

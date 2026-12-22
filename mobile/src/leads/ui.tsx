@@ -17,6 +17,7 @@ import {
   DocumentIcon,
   PhoneIcon,
   PinIcon,
+  HomeIcon,
   SparkleIcon,
   SunIcon,
   TagIcon,
@@ -25,7 +26,7 @@ import {
 import { GlossyBadge } from '../components/GlossyBadge';
 import { formatINR } from '../crm/format';
 import { useCrmStyles, useCrmTheme, type CrmTheme } from '../crm/theme';
-import { ClipboardListIcon } from '../crm/ui/crmIcons';
+import { ClipboardListIcon, RupeeIcon, WalletIcon } from '../crm/ui/crmIcons';
 import { StatusBadge, toneColors, type Tone } from '../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime, initials, todayStr } from '../tasks/format';
 import { radii, spacing, typography } from '../theme';
@@ -339,18 +340,22 @@ const TILE_ICONS: Record<string, IconType> = {
   'To call': PhoneIcon,
   Qualified: CheckCircleIcon,
   Closed: CloseIcon,
-  Meetings: CalendarIcon,
+  'Follow-ups': CalendarIcon,
   Quoted: DocumentIcon,
   'Leads generated': ClipboardListIcon,
   'Genuine leads': CheckCircleIcon,
-  'Meetings scheduled': CalendarIcon,
+  'Follow-ups scheduled': CalendarIcon,
   'Visits completed': PinIcon,
   'Hot leads': FlameIcon,
   'Warm leads': SunIcon,
   'Cold leads': SnowIcon,
   'Quotations sent': DocumentIcon,
-  'Follow-ups due': ClockIcon,
+  'Call backs due': ClockIcon,
   Lost: CloseIcon,
+  // Performance: the residential section
+  'Leads added': HomeIcon,
+  Collected: WalletIcon,
+  'To collect': RupeeIcon,
 };
 
 export function StatTile({ label, value, tone, onPress }: { label: string; value: number | string; tone: Tone; onPress?: () => void }) {
@@ -555,7 +560,7 @@ export function FieldRow({ children }: { children: [React.ReactNode, React.React
 }
 
 /** "Site visit" / "Meeting" with its icon: a briefcase for going to the customer, people for a meeting at the office. */
-function MeetingKind({ type, office = 'Meeting' }: { type: Meeting['type']; office?: string }) {
+function MeetingKind({ type, office = 'Follow-up' }: { type: Meeting['type']; office?: string }) {
   const { styles, theme } = useCrmStyles(factory);
   const Icon = type === 'OFFICE' ? UsersIcon : BriefcaseIcon;
   return (
@@ -624,7 +629,7 @@ export function MeetingRow({ meeting, title, onPress }: { meeting: Meeting; titl
           <Text style={styles.rowTitle} numberOfLines={1}>
             {title}
           </Text>
-          <MeetingKind type={meeting.type} office="Office meeting" />
+          <MeetingKind type={meeting.type} office="Office follow-up" />
         </View>
         {meta && <StatusBadge label={meta.label} tone={meta.tone} />}
       </View>

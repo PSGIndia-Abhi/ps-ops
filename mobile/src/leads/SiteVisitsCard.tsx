@@ -114,7 +114,7 @@ export function SiteVisitsCard({
               <View style={styles.meta}>
                 <PersonIcon size={13} color={theme.textMuted} />
                 <Text style={styles.metaText} numberOfLines={1}>
-                  {office ? 'Office meeting' : 'Site visit'}
+                  {office ? 'Office follow-up' : 'Site visit'}
                   {v.salesName ? ` · ${v.salesName}` : ''}
                 </Text>
               </View>

@@ -97,11 +97,14 @@ function toLead(row, closingNote) {
     contact: row.customer_name || "",
     phone: row.phone || "",
     altPhone: row.alternate_phone || "",
-    email: row.email || "",
+    email: row.email || row.customer_email || "",
     address: row.location || "",
     pincode: row.pincode || "",
     area: areaOf(row.location),
     source: sourceLabel(row.lead_source),
+    sourceRaw: row.lead_source || "", // as stored, for the edit form (Cold call / Referral / Telecall / Other)
+    designation: row.contact_designation || "", // the contact person's title
+    referenceBy: row.reference_by || "", // who referred it (source Referral)
     quote,
     requirement: row.notes || "",
     // Competitor details (optional): who serves the customer now, their price, contract end, notes.
@@ -197,11 +200,11 @@ function toActivity(row) {
     case "REJECT":
       return { ...base, type: "REJECTED", text: `Marked as Not Genuine${note ? ` - ${note}` : ""}` };
     case "MEETING_SCHEDULED":
-      return { ...base, type: "MEETING", text: note ? `${readableNote(note).replace(" for ", " on ")}` : "Meeting scheduled", note: by ? `Scheduled by ${by}` : "" };
+      return { ...base, type: "MEETING", text: note ? `${readableNote(note).replace(" for ", " on ").replace(/^Meeting /, "Follow-up ")}` : "Follow-up scheduled", note: by ? `Scheduled by ${by}` : "" };
     case "MEETING_RESCHEDULED":
-      return { ...base, type: "MEETING", text: `Meeting rescheduled${who}`, note: readableNote(note) };
+      return { ...base, type: "MEETING", text: `Follow-up rescheduled${who}`, note: readableNote(note).replace(/^Meeting /, "Follow-up ") };
     case "MEETING_CANCELLED":
-      return { ...base, type: "MEETING", text: "Meeting cancelled", note };
+      return { ...base, type: "MEETING", text: "Follow-up cancelled", note };
     case "VISIT_CHECK_IN":
       return { ...base, type: "VISIT", text: `Visit started${who}` };
     case "VISIT_COMPLETED":
@@ -218,8 +221,13 @@ function toActivity(row) {
       const [number, ...rest] = note.split(" emailed to ");
       return { ...base, type: "QUOTATION", text: `Quotation ${number} emailed to the client${who}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
     }
+    case "QUOTATION_ACCEPTED": {
+      // Saved as "QT-2026-000013 accepted online by Name (Designation)".
+      const [, ...rest] = note.split(" accepted online by ");
+      return { ...base, type: "WON", text: "Quotation accepted by the customer", note: rest.length ? `Accepted online by ${rest.join(" accepted online by ")}` : "" };
+    }
     case "FOLLOW_UP_SCHEDULED":
-      return { ...base, type: "STATUS", text: `Follow-up scheduled${who}`, note: readableNote(note) };
+      return { ...base, type: "STATUS", text: `Call back scheduled${who}`, note: readableNote(note) };
     case "FEEDBACK_SENT":
       return { ...base, type: "STATUS", text: "Feedback sent to the lead provider", note };
     case "MARK_LOST":
@@ -240,6 +248,12 @@ function toActivity(row) {
     case "CONVERSION_DATE_CHANGED":
     case "CONVERSION_CREDIT_CHANGED":
       return { ...base, type: "WON", text: `${note || "Conversion updated"}${who}` };
+    case "AGREEMENT_EMAILED": {
+      // Saved as "AG-2026-000001 emailed to a@x.com (CC ...)" or "AG-2026-000001 signed copy emailed to ...".
+      const [head, ...rest] = note.split(" emailed to ");
+      const signedCopy = head.endsWith(" signed copy");
+      return { ...base, type: "AGREEMENT", text: `${signedCopy ? "Signed agreement" : "Agreement"} ${head.replace(/ signed copy$/, "")} emailed to the customer${who}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
+    }
     case "AGREEMENT_SIGNED":
       return { ...base, type: "AGREEMENT", text: `Signed agreement ${note.split(":")[0]} uploaded${who}` };
     default:
@@ -255,7 +269,8 @@ async function loadStaff() {
     // The reason, source and industry pickers fall back to their own lists if these cannot be read.
     request("/api/crm/lead-loss-reasons").catch(() => []),
     request("/api/crm/lead-sources").catch(() => []),
-    request("/api/crm/industry-types").catch(() => []),
+    // ?residence=1: the master's Residence row too (its name, order and on/off for the Segment list).
+    request("/api/crm/industry-types?residence=1").catch(() => []),
   ]);
   setIndustryTypes(industryTypes);
 
@@ -340,7 +355,7 @@ async function loadProvider() {
     const lost = row.progress === "LOST";
     const steps = [
       ["verified", rejected ? "REJECTED" : "QUALIFIED", rejected ? "Verification complete - not taken forward" : "Verified as a genuine lead"],
-      ["meeting", "MEETING", "Sales meeting scheduled"],
+      ["meeting", "MEETING", "Sales follow-up scheduled"],
       ["visit", "VISIT", "Site visit completed"],
       ["quotation", "QUOTATION", "Quotation sent to the customer"],
       ["closed", lost ? "LOST" : "WON", lost ? "Closed - not proceeding" : "Converted to a customer"],
@@ -435,7 +450,7 @@ export async function assignLead(leadId, userId) {
 // ---- Hot / Warm / Cold ---------------------------------------------------------
 
 // Picked by hand, then cools by itself while the lead is not converted (the server works it out):
-// Hot days 0-4, Warm days 4-10, Cold after 10 days, counted from when it was picked. Picking again
+// Hot working days 1-4, Warm 5-10, Cold from 11 (Sundays do not count), from the day it was picked. Picking again
 // starts the count again.
 export const TEMPERATURE_KEYS = ["HOT", "WARM", "COLD"];
 export const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
@@ -555,6 +570,63 @@ export async function updateIndustryType(id, { name, word, order, active }) {
   await loadWorkspace();
 }
 
+// ---- contact designation master (sales manager / MD / PA / admin) -------------
+
+/**
+ * The Designation dropdown's titles: the master's active ones, in order ("Other" is added by the
+ * form). These built-in titles (the app's too) are used when the master cannot be read.
+ */
+export const BUILT_IN_DESIGNATIONS = ["Manager", "Owner", "Facility Manager", "Facility Head", "Security", "Purchase Manager", "Admin", "HR", "Security Manager"];
+let designationCache = null;
+export async function activeContactDesignations() {
+  if (designationCache) return designationCache;
+  try {
+    const rows = await request("/api/crm/contact-designations");
+    const names = (rows || [])
+      .filter((r) => r.is_active !== false)
+      .map((r) => String(r.name ?? "").trim())
+      .filter((n) => n && n.toLowerCase() !== "other");
+    designationCache = names.length ? names : BUILT_IN_DESIGNATIONS;
+  } catch {
+    return BUILT_IN_DESIGNATIONS;
+  }
+  return designationCache;
+}
+
+/** The lead source master's names (Cold call / Telecall are saved in its own spelling). */
+export const leadSourceNames = () => state.leadSources.map((s) => s.name);
+
+/** GET /contact-designations?all=1 - every title, switched-off ones too, with how many leads use each. */
+export async function listAllContactDesignations() {
+  const rows = await request("/api/crm/contact-designations?all=1");
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    order: Number(r.sort_order) || 0,
+    active: r.is_active !== false,
+    leads: Number(r.lead_count) || 0,
+  }));
+}
+
+/** POST /contact-designations - a new title, active straight away. */
+export async function addContactDesignation(name) {
+  designationCache = null; // the lead forms read the new list
+  await request("/api/crm/contact-designations", { method: "POST", body: { name: name.trim() } });
+}
+
+/** PATCH /contact-designations/{id} - rename, change the order, switch on or off. */
+export async function updateContactDesignation(id, { name, order, active }) {
+  designationCache = null;
+  await request(`/api/crm/contact-designations/${id}`, {
+    method: "PATCH",
+    body: {
+      ...(name !== undefined ? { name: name.trim() } : {}),
+      ...(order !== undefined ? { sort_order: order } : {}),
+      ...(active !== undefined ? { is_active: active } : {}),
+    },
+  });
+}
+
 // ---- my signature (printed on the quotations I generate) ----------------------
 
 /** GET /my-signature - { url (blob URL - revoke it when done), uploadedAt }, or null when none is uploaded. */
@@ -590,6 +662,8 @@ export const saveQuoteTreatments = (id, treatments) => request(`/api/crm/quote-s
 
 /** PUT /quote-prices - `[{ service_id, plan_id, price }]`; a null price takes the plan off that service. */
 export const saveQuotePrices = (prices) => request("/api/crm/quote-prices", { method: "PUT", body: { prices } });
+/** PUT /quote-service-prices - `[{ service_id, price }]`: one service visit's price (null clears it). */
+export const saveQuoteServicePrices = (prices) => request("/api/crm/quote-service-prices", { method: "PUT", body: { prices } });
 
 /** POST /quote-plans - `{ name, billing: ONE_TIME|MONTHLY, visits_per_month }`. */
 export const addQuotePlan = (body) => request("/api/crm/quote-plans", { method: "POST", body });
@@ -678,6 +752,8 @@ export async function submitLead(input, actor) {
         lead_source: input.source,
         amount: 0, // the approximate quote is no longer asked for
         notes: input.requirement?.trim() || "",
+        contact_designation: input.designation?.trim() || "",
+        reference_by: input.referenceBy?.trim() || "",
         industry_type: input.industry || null,
         services_requested: input.services || [],
         // Sales manager: who the lead goes to (a sales executive, or themselves).
@@ -741,7 +817,7 @@ export const FOLLOW_UP_OUTCOMES = ["NEED_MORE_INFO", "CALL_BACK", "NO_ANSWER"];
  * It becomes a task in Task Management for `assignedTo` (the signed-in person when not given).
  */
 export async function addFollowUp(leadId, { at, note, assignedTo, remindAt, taskId }) {
-  if (!at || new Date(at).getTime() < Date.now() - 60000) throw new Error("Choose a follow-up time in the future.");
+  if (!at || new Date(at).getTime() < Date.now() - 60000) throw new Error("Choose a call back time in the future.");
   const [date, time] = toWallClock(at).split("T");
   await request(`/api/crm/leads/${leadId}/follow-ups`, {
     method: "POST",
@@ -881,8 +957,8 @@ function reminderBody(remindAt) {
 }
 
 export async function scheduleMeeting(leadId, { salesId, scheduledAt, locationType, address, notes, remindAt }) {
-  if (!salesId) throw new Error("Choose the sales person for this meeting.");
-  if (!scheduledAt || new Date(scheduledAt).getTime() < Date.now() - 60000) throw new Error("Choose a meeting time in the future.");
+  if (!salesId) throw new Error("Choose the sales person for this follow-up.");
+  if (!scheduledAt || new Date(scheduledAt).getTime() < Date.now() - 60000) throw new Error("Choose a follow-up time in the future.");
   const meeting = await request(`/api/crm/leads/${leadId}/meetings`, {
     method: "POST",
     body: {
@@ -903,6 +979,36 @@ export async function completeVisit(meetingId, { outcome, notes }) {
   const extra = notes?.trim();
   await request(`/api/crm/meetings/${meetingId}/complete`, { method: "POST", body: { outcomeNotes: extra ? `${outcome}: ${extra}` : outcome } });
   await loadWorkspace();
+}
+
+// ---- site visit photos: at least one before a started site visit can end; up to 5 ----
+
+export const MAX_VISIT_PHOTOS = 5;
+
+/** GET /meetings/{id}/photos - [{ id, file_name }], oldest first. */
+export async function listVisitPhotos(meetingId) {
+  const rows = await request(`/api/crm/meetings/${meetingId}/photos`);
+  return (rows || []).map((p) => ({ id: p.id, fileName: p.file_name }));
+}
+
+/** POST /meetings/{id}/photos - one image per request; `ref` makes a retry safe. */
+export async function uploadVisitPhoto(meetingId, file, ref) {
+  const form = new FormData();
+  form.append("client_ref", ref);
+  form.append("file", file);
+  const p = await request(`/api/crm/meetings/${meetingId}/photos`, { method: "POST", form });
+  return { id: p.id, fileName: p.file_name };
+}
+
+export async function deleteVisitPhoto(meetingId, photoId) {
+  await request(`/api/crm/meetings/${meetingId}/photos/${photoId}`, { method: "DELETE" });
+}
+
+/** The photo as an object URL (the view needs the Bearer header, so an <img src> cannot load it directly). */
+export async function visitPhotoUrl(meetingId, photoId) {
+  const res = await apiFetch(`/api/crm/meetings/${meetingId}/photos/${photoId}/view`);
+  if (!res || !res.ok) throw new Error("Could not load the photo.");
+  return URL.createObjectURL(await res.blob());
 }
 
 /**
@@ -968,6 +1074,10 @@ export async function updateLead(leadId, input) {
         requirement: input.requirement.trim(),
         industry_type: input.industry || null,
         services_requested: input.services || [],
+        // The lead form's newer fields: sent only when the form has them.
+        ...(input.designation !== undefined ? { contact_designation: input.designation.trim() } : {}),
+        ...(input.referenceBy !== undefined ? { reference_by: input.referenceBy.trim() } : {}),
+        ...(input.source ? { lead_source: input.source } : {}),
         ...competitorBody(input),
       },
     });
@@ -989,7 +1099,7 @@ export async function rescheduleMeeting(meetingId, { scheduledAt, reason }) {
 
 /** POST /meetings/{id}/cancel - also cancels the sales person's task. A reason is required. */
 export async function cancelMeeting(meetingId, { reason }) {
-  if (!reason?.trim()) throw new Error("Say why the meeting is cancelled.");
+  if (!reason?.trim()) throw new Error("Say why the follow-up is cancelled.");
   await request(`/api/crm/meetings/${meetingId}/cancel`, { method: "POST", body: { reason: reason.trim() } });
   await loadWorkspace();
 }
@@ -1171,6 +1281,11 @@ const toQuotation = (row) => ({
   // When it was last emailed to the client (from the lead's history), and by whom; null if never.
   emailedAt: wall(row.last_emailed_at),
   emailedBy: row.last_emailed_by || "",
+  // Accepted by the customer on the online Accept page (from the PDF / email); null if not yet.
+  acceptedAt: wall(row.accepted_at),
+  acceptedName: row.accepted_name || "",
+  acceptedDesignation: row.accepted_designation || "",
+  acceptUrl: row.accept_url || "", // the customer's online Accept link (for the Word file)
 });
 
 /** POST /leads/{id}/quotations/{qid}/cancel - takes a quotation back; it is kept, marked Cancelled. */
@@ -1256,6 +1371,8 @@ const toAgreement = (r) => ({
   createdAt: wall(r.created_at),
   fileName: r.file_name,
   signedFileName: r.signed_file_name,
+  emailedAt: wall(r.last_emailed_at),
+  emailedBy: r.last_emailed_by || "",
 });
 
 /**
@@ -1270,6 +1387,18 @@ export async function listAgreements(leadId) {
     agreements: (data.agreements || []).map(toAgreement),
     final: f ? { agreementId: f.agreement_id, number: f.agreement_number, fileName: f.file_name, uploadedAt: wall(f.uploaded_at), uploadedBy: f.uploaded_by_name || "" } : null,
   };
+}
+
+/**
+ * POST /leads/{id}/agreements/{aid}/send-email - the server emails the agreement to the customer from
+ * info@bestserve.in (the quotation email's design, agreement wording, PDF attached - the signed copy
+ * once uploaded), with the signed-in user in CC. Logged in the lead's history.
+ * Returns { to: [], cc: [], emailedAt, emailedBy, signed }.
+ */
+export async function sendAgreementEmail(leadId, agreementId) {
+  const r = await request(`/api/crm/leads/${leadId}/agreements/${agreementId}/send-email`, { method: "POST", body: {} });
+  loadWorkspace().catch(() => {}); // brings the new history line into the lead's timeline
+  return { to: r?.to || [], cc: r?.cc || [], emailedAt: wall(r?.emailed_at), emailedBy: r?.emailed_by || "", signed: !!r?.signed };
 }
 
 /** GET /leads/{id}/agreements/prefill - the form filled from the customer and its latest quotation. */

@@ -229,7 +229,7 @@ function VisitItem({ v, last, now, onOpen }: { v: api.TeamVisit; last: boolean; 
         <View style={styles.metaRow}>
           <View style={styles.meta}>
             {v.type === 'OFFICE' ? <UsersIcon size={12} color={theme.textMuted} /> : <BriefcaseIcon size={12} color={theme.textMuted} />}
-            <Text style={styles.metaText}>{v.type === 'OFFICE' ? 'Office meeting' : 'Site visit'}</Text>
+            <Text style={styles.metaText}>{v.type === 'OFFICE' ? 'Office follow-up' : 'Site visit'}</Text>
           </View>
           {!!v.leadBy && (
             <View style={styles.meta}>
@@ -392,7 +392,7 @@ export function TeamVisitsScreen() {
           {!!data && groups.length === 0 && !error && (
             <CrmEmptyState
               title={filter === 'all' ? `No visits ${date === todayStr() ? 'today' : 'on this day'}` : `No ${STATE_META[filter as State].label.toLowerCase()} visits`}
-              subtitle="Site visits and meetings scheduled for your team show up here."
+              subtitle="Site visits and follow-ups scheduled for your team show up here."
               icon={<CalendarIcon size={30} color={theme.textMuted} />}
             />
           )}

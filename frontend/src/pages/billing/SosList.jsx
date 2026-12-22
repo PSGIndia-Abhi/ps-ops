@@ -286,6 +286,7 @@ export default function SosList() {
                       {r.billing_group ? (
                         <>
                           <b>{r.billing_group.group}</b>
+                          <div className="bl-sub">{r.billing_group.companies.join(", ")}</div>
                         </>
                       ) : <b>{r.customer}</b>}
                       {/* date view: rows can be SOS of different months */}

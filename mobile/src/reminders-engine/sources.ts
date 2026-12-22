@@ -66,7 +66,7 @@ export function taskToReminder(t: WorkTask, myId: string): ReminderItem {
     detail:
       kind === 'meeting'
         ? /^meeting/i.test(t.title)
-          ? 'Office meeting'
+          ? 'Office follow-up'
           : 'Site visit'
         : kind === 'followup'
         ? 'Call back'
