@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS `service_cards` (
   `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_sc_tech_site_month` (`technician_id`, `site_id`, `period_month`),
-  KEY `idx_sc_status_month` (`status`, `period_month`),
+  KEY `idx_sc_status
+  _month` (`status`, `period_month`),
   KEY `idx_sc_site_status` (`site_id`, `status`, `period_month`),
   KEY `idx_sc_company_month` (`company_id`, `period_month`),
   CONSTRAINT `fk_sc_technician`  FOREIGN KEY (`technician_id`) REFERENCES `users` (`id`),
