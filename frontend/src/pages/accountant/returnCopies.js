@@ -3,9 +3,10 @@
 // never blocks a payment.
 import { apiFetch, safeJson } from "../../api";
 
-export const MAX_RETURN_COPY_PHOTOS = 3;
 export const MAX_RETURN_COPY_NOTE = 300;
-const STATUS_BATCH = 500; // the server answers up to 500 ids per /status call
+// Ids go in the URL, so keep each /status call short: 500 UUIDs make an ~18.5 KB URL, which the
+// server rejects (431). 100 is ~3.7 KB, safe behind a proxy too. The server allows up to 500.
+const STATUS_BATCH = 100;
 const MAX_SIDE = 1600; // photos are shrunk to this many pixels on the longer side before upload
 
 // An Error that also carries the server's code (and, for ALREADY_ADDED, the invoices).

@@ -112,7 +112,7 @@ export default function InvoiceDetails() {
         <div className="ac-stat red"><div className="ac-stat-label">Due Date</div><div className="ac-stat-value">{dash(showDate(invoice?.due_date))}</div></div>
       </div>
 
-      <div className="ac-detail-grid">
+      <div className="ac-detail-grid ac-detail-grid-3">
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className="ac-card">
             <h3 className="ac-card-title">Invoice Information</h3>
@@ -123,8 +123,6 @@ export default function InvoiceDetails() {
             </dl>
             <p className="ac-sub" style={{ marginTop: 14 }}>No invoice file attached</p>
           </div>
-
-          {invoice && <ReturnCopyCard invoice={invoice} key={invoice.id} />}
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -182,6 +180,11 @@ export default function InvoiceDetails() {
               <p className="ac-sub">TDS is not applicable for this invoice.</p>
             )}
           </div>
+        </div>
+
+        {/* Third column, beside Payment History and TDS Information. */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {invoice && <ReturnCopyCard invoice={invoice} key={invoice.id} />}
         </div>
       </div>
 

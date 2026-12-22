@@ -4,7 +4,6 @@ import DateInput from "./DateInput";
 import { todayYmd } from "../../pages/accountant/data";
 import {
   MAX_RETURN_COPY_NOTE,
-  MAX_RETURN_COPY_PHOTOS,
   shrinkPhoto,
   uploadReturnCopy,
 } from "../../pages/accountant/returnCopies";
@@ -34,7 +33,6 @@ export default function ReturnCopyDialog({ invoices, onClose, onSaved }) {
   useEffect(() => () => photosRef.current.forEach((p) => URL.revokeObjectURL(p.url)), []);
 
   const today = todayYmd();
-  const room = MAX_RETURN_COPY_PHOTOS - photos.length;
 
   function toggle(id) {
     setTicked((prev) => {
@@ -51,8 +49,7 @@ export default function ReturnCopyDialog({ invoices, onClose, onSaved }) {
     setError("");
     const accepted = files.filter((f) => !f.type || /^image\/(jpeg|png|webp)$/i.test(f.type));
     if (accepted.length < files.length) setError("Only JPEG, PNG or WebP photos can be added.");
-    if (accepted.length > room) setError(`Up to ${MAX_RETURN_COPY_PHOTOS} photos per return copy.`);
-    const take = accepted.slice(0, Math.max(0, room));
+    const take = accepted;
     if (!take.length) return;
     setBusy(true);
     try {
@@ -61,7 +58,7 @@ export default function ReturnCopyDialog({ invoices, onClose, onSaved }) {
       const tooBig = shrunk.filter((f) => f.size > 10 * 1024 * 1024);
       if (tooBig.length) setError("Each photo must be 10 MB or less.");
       const ok = shrunk.filter((f) => f.size <= 10 * 1024 * 1024);
-      setPhotos((prev) => [...prev, ...ok.map((file) => ({ file, url: URL.createObjectURL(file) }))].slice(0, MAX_RETURN_COPY_PHOTOS));
+      setPhotos((prev) => [...prev, ...ok.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
     } finally {
       setBusy(false);
     }
@@ -147,7 +144,7 @@ export default function ReturnCopyDialog({ invoices, onClose, onSaved }) {
           </div>
 
           <div className="ac-field">
-            <label>Photos * <span className="rc-count">{photos.length} / {MAX_RETURN_COPY_PHOTOS}</span></label>
+            <label>Photos * <span className="rc-count">{photos.length}</span></label>
             <div className="rc-photos">
               {photos.map((p, i) => (
                 <div key={p.url} className="rc-thumb">
@@ -155,23 +152,19 @@ export default function ReturnCopyDialog({ invoices, onClose, onSaved }) {
                   <button type="button" className="rc-thumb-x" aria-label={`Remove photo ${i + 1}`} onClick={() => removePhoto(i)} disabled={busy}><FiX /></button>
                 </div>
               ))}
-              {room > 0 && (
-                <>
-                  <button type="button" className="rc-add" onClick={() => cameraRef.current?.click()} disabled={busy}>
-                    <FiCamera /><span>Take photo</span>
-                  </button>
-                  <button type="button" className="rc-add" onClick={() => fileRef.current?.click()} disabled={busy}>
-                    <FiImage /><span>Choose file</span>
-                  </button>
-                </>
-              )}
+              <button type="button" className="rc-add" onClick={() => cameraRef.current?.click()} disabled={busy}>
+                <FiCamera /><span>Take photo</span>
+              </button>
+              <button type="button" className="rc-add" onClick={() => fileRef.current?.click()} disabled={busy}>
+                <FiImage /><span>Choose file</span>
+              </button>
             </div>
             {/* On a phone the first opens the camera; on a computer both open the file picker. */}
             <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden
               onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
             <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden
               onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-            <span className="ac-sub">1 to {MAX_RETURN_COPY_PHOTOS} photos, JPEG, PNG or WebP.</span>
+            <span className="ac-sub">At least 1 photo, JPEG, PNG or WebP. Add as many as you need.</span>
           </div>
 
           <div className="ac-field">

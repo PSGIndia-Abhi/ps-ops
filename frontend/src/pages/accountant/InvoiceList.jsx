@@ -7,7 +7,8 @@ import { showDate, sortGroups, useAccountantData, usePaged } from "./data";
 import { exportCsv } from "./exportCsv";
 import DateInput from "../../components/accountant/DateInput";
 import MultiSelect from "../../components/accountant/MultiSelect";
-import { fetchReturnCopyStatus } from "./returnCopies";
+import { downloadInvoiceReturnCopy, fetchReturnCopyStatus } from "./returnCopies";
+import ReturnCopyViewer from "../../components/accountant/ReturnCopyViewer";
 
 const TABS = [
   { key: "ALL", label: "All Invoices", icon: <FiList /> },
@@ -50,6 +51,18 @@ export default function InvoiceList() {
     return () => { live = false; };
   }, [rcIds]);
   const hasCopy = (i) => Boolean(rcStatus?.[i.id]?.added);
+  const [rcViewing, setRcViewing] = useState(null); // the invoice whose return copy is open large
+  const [rcSaving, setRcSaving] = useState(null); // id of the invoice whose return copy is downloading
+  async function downloadCopy(inv) {
+    setRcSaving(inv.id);
+    try {
+      await downloadInvoiceReturnCopy(inv.id, inv.invoice_number);
+    } catch (err) {
+      window.alert(err.message || "Could not download the return copy.");
+    } finally {
+      setRcSaving(null);
+    }
+  }
 
   // "No Group" goes last.
   const groupOptions = useMemo(
@@ -156,7 +169,19 @@ export default function InvoiceList() {
                   <td><Badge value={i.status} /></td>
                   <td className="rc-col">
                     {!rcStatus ? "" : hasCopy(i)
-                      ? <span className="rc-tick" title={`Return copy added (received ${showDate(rcStatus[i.id].received_on)})`} aria-label="Return copy added"><FiCheck /></span>
+                      ? (
+                        <span className="rc-chip added rc-chip-actions" title={`Return copy added, received ${showDate(rcStatus[i.id].received_on)}`}>
+                          <FiCheck /> {showDate(rcStatus[i.id].received_on)}
+                          <button type="button" className="rc-chip-btn" onClick={() => setRcViewing(i)}
+                            title="View return copy" aria-label={`View return copy of ${i.invoice_number}`}>
+                            <FiEye />
+                          </button>
+                          <button type="button" className="rc-chip-btn" onClick={() => downloadCopy(i)} disabled={rcSaving === i.id}
+                            title="Download return copy" aria-label={`Download return copy of ${i.invoice_number}`}>
+                            <FiDownload />
+                          </button>
+                        </span>
+                      )
                       : <span className="rc-dash" title="No return copy" aria-label="No return copy">—</span>}
                   </td>
                   <td>
@@ -172,6 +197,7 @@ export default function InvoiceList() {
 
         <Pager total={rows.length} page={page} pageSize={pageSize} onPage={setPage} />
       </div>
+      {rcViewing && <ReturnCopyViewer invoice={rcViewing} onClose={() => setRcViewing(null)} />}
     </div>
   );
 }

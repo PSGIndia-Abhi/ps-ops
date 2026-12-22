@@ -1,7 +1,7 @@
 // Invoice return copies (/api/return-copies) - phase 1, optional.
 //
 //   POST /                         upload one copy for 1-20 invoices of one customer
-//                                  (multipart: invoice_ids JSON array, received_on, note, photos x1-3)   CREATE_PAYMENT
+//                                  (multipart: invoice_ids JSON array, received_on, note, photos x1 or more)   CREATE_PAYMENT
 //   GET  /status?invoice_ids=a,b   added / not added for up to 500 invoices; with &at=<ISO date-time>
 //                                  it answers for that moment (e.g. when a payment was recorded)           VIEW_INVOICE
 //   GET  /?customer_id= | ?invoice_id=   active copies with photos and invoices, newest first           VIEW_INVOICE
@@ -30,18 +30,15 @@ router.use(auth);
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: rc.MAX_FILE_BYTES, files: rc.MAX_PHOTOS, fields: 10 },
+  limits: { fileSize: rc.MAX_FILE_BYTES, fields: 10 }, // any number of photos
 });
 
 // multer errors -> the documented codes.
 function acceptPhotos(req, res, next) {
-  upload.array("photos", rc.MAX_PHOTOS)(req, res, (err) => {
+  upload.array("photos")(req, res, (err) => {
     if (!err) return next();
     if (err.code === "LIMIT_FILE_SIZE") {
       return res.status(413).json({ error: "Each photo must be 10 MB or less", code: "FILE_TOO_LARGE" });
-    }
-    if (err.code === "LIMIT_FILE_COUNT" || (err.code === "LIMIT_UNEXPECTED_FILE" && err.field === "photos")) {
-      return res.status(400).json({ error: `Up to ${rc.MAX_PHOTOS} photos per return copy`, code: "TOO_MANY_PHOTOS" });
     }
     return res.status(400).json({ error: "Send the photos in the 'photos' field", code: "BAD_REQUEST" });
   });

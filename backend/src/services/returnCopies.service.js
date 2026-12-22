@@ -17,7 +17,7 @@ const sharp = require("sharp");
 const { pool } = require("../../db");
 const minioClient = require("../lib/minio");
 
-const MAX_PHOTOS = 3;
+// No limit on how many photos one return copy has (each is still 10 MB at most).
 const MAX_INVOICES = 20; // per upload
 const MAX_STATUS_IDS = 500; // per /status call
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -181,11 +181,10 @@ async function visibleInvoiceSql(conn, req) {
 // ---------- photos ----------
 
 // Checks count, size and real type (from the content, with sharp). Returns
-// [{ buffer, mime, ext, fileName, size }]. Throws NO_PHOTOS / TOO_MANY_PHOTOS / FILE_TOO_LARGE / BAD_FILE_TYPE.
+// [{ buffer, mime, ext, fileName, size }]. Throws NO_PHOTOS / FILE_TOO_LARGE / BAD_FILE_TYPE.
 async function checkPhotos(files) {
   const list = Array.isArray(files) ? files : [];
   if (!list.length) throw new RcError(400, "NO_PHOTOS", "Add at least one photo of the return copy");
-  if (list.length > MAX_PHOTOS) throw new RcError(400, "TOO_MANY_PHOTOS", `Up to ${MAX_PHOTOS} photos per return copy`);
   const out = [];
   for (const f of list) {
     if (f.size > MAX_FILE_BYTES) throw new RcError(413, "FILE_TOO_LARGE", "Each photo must be 10 MB or less");
@@ -342,7 +341,6 @@ async function inTransaction(fn) {
 }
 
 module.exports = {
-  MAX_PHOTOS,
   MAX_STATUS_IDS,
   MAX_FILE_BYTES,
   RcError,
