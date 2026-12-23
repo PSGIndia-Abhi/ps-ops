@@ -40,7 +40,7 @@ export default function DashboardActions({
               onAssign?.();
             }}
           >
-            Assign Work Order
+            Reassign / Reschedule
           </button>
 
           <button className="sheet-close" onClick={onClose}>

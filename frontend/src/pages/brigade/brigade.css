@@ -5575,3 +5575,47 @@
 .bdz-tile.bdz-tile-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
 .bdz-tile.bdz-tile-link:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -18px rgba(15, 23, 42, .45); }
 .bdz-tile.bdz-tile-link:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+
+/* Assign team dialog: grey note in place of the visit date (AssignWorkOrderModal) */
+.awo-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f4f6fa;
+  font-size: 13.5px;
+  color: #5e6470;
+}
+
+/* "+N more" / "Clear all" after the selected-technician chips (Assign team, Reassign / Reschedule) */
+.awo-selected {
+  align-items: center;
+}
+.awo-selected-more {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+.awo-selected-clear {
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: #0284c7;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.awo-selected-clear:hover {
+  text-decoration: underline;
+}
+
+/* Reassign / Reschedule (and Jobs-page Assign): "Select all" + 3 technicians, then scroll */
+.awo-tech-list.rr-tech-list .awo-tech-row {
+  height: 44px;
+  box-sizing: border-box;
+}
+.awo-tech-list.rr-tech-list {
+  max-height: calc(44px * 4 + 2px);
+}

@@ -1,5 +1,8 @@
 import { STATUS_OPTIONS } from "../utils/jobFilters";
+import FilterSelect from "./FilterSelect";
 
+// Job list filters (Admin Jobs page, Supervisor dashboard). The dropdowns are FilterSelect, the
+// app's styled dropdown (same as Service Cards / Reports); long lists (company, people) are searchable.
 export default function JobFilters({
   filters,
   setFilters,
@@ -20,32 +23,23 @@ export default function JobFilters({
     <div className="job-filters">
       <div className="job-filter-field">
         <label>Status</label>
-        <select
+        <FilterSelect
           value={filters.status}
-          onChange={(e) => update("status", e.target.value)}
-        >
-          {statusOptions.map((opt) => (
-            <option key={opt.value || "all"} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          options={statusOptions}
+          onChange={(v) => update("status", v)}
+        />
       </div>
 
       {showCompany && (
         <div className="job-filter-field">
           <label>Company</label>
-          <select
+          <FilterSelect
             value={filters.companyId}
-            onChange={(e) => update("companyId", e.target.value)}
-          >
-            <option value="">All companies</option>
-            {companyOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={[{ value: "", label: "All companies" }, ...companyOptions]}
+            onChange={(v) => update("companyId", v)}
+            searchable
+            searchPlaceholder="Search company…"
+          />
         </div>
       )}
 
@@ -70,34 +64,27 @@ export default function JobFilters({
       {showSupervisor && (
         <div className="job-filter-field">
           <label>Supervisor</label>
-          <select
+          <FilterSelect
             value={filters.supervisorId}
-            onChange={(e) => update("supervisorId", e.target.value)}
-          >
-            <option value="">All supervisors</option>
-            {supervisorOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={[{ value: "", label: "All supervisors" }, ...supervisorOptions]}
+            onChange={(v) => update("supervisorId", v)}
+            searchable
+            searchPlaceholder="Search supervisor…"
+          />
         </div>
       )}
 
       {showTechnician && (
         <div className="job-filter-field">
           <label>Technician</label>
-          <select
+          <FilterSelect
             value={filters.technicianId}
-            onChange={(e) => update("technicianId", e.target.value)}
-          >
-            <option value="">All technicians</option>
-            {technicianOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={[{ value: "", label: "All technicians" }, ...technicianOptions]}
+            onChange={(v) => update("technicianId", v)}
+            searchable
+            searchPlaceholder="Search technician…"
+            className="align-right"
+          />
         </div>
       )}
 

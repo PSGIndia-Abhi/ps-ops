@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
+import { FiCheck, FiChevronDown } from "react-icons/fi";
 import JobRow from "../components/JobRow";
-import JobDetails from "../components/JobDetails";
-import DeleteBookingDialog from "../components/DeleteBookingDialog";
-import "../components/DeleteBookingDialog.css";
 import AssignWorkOrderModal from "../components/AssignWorkOrderModal";
+import ReassignRescheduleDialog from "../components/ReassignRescheduleDialog";
 import CreateBookingModal from "../components/CreateBookingModal";
 import BrigadeBookingModal from "./brigade/BrigadeBookingModal";
 import { apiFetch } from "../api";
@@ -50,6 +49,66 @@ async function withBrigadeFlats(jobs) {
   }
 }
 
+// The Jobs list's business dropdown (right of the status tabs). BestServe is the default.
+const JOB_SOURCES = [
+  { value: "all", label: "All jobs" },
+  { value: "bestserve", label: "BestServe" },
+  { value: "brigade", label: "Brigade" },
+];
+const matchesSource = (job, source) =>
+  source === "brigade" ? job.is_brigade : source === "bestserve" ? !job.is_brigade : true;
+
+// The business dropdown, drawn like the status tabs (a pill) with its own menu instead of the
+// browser's native list. Closes on outside click, Escape or a pick.
+function SourcePicker({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const current = JOB_SOURCES.find((s) => s.value === value) || JOB_SOURCES[1];
+
+  return (
+    <div className="dash-source" ref={ref}>
+      <button
+        type="button"
+        className={`dash-source-btn ${open ? "open" : ""}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Show jobs of: ${current.label}`}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {current.label}
+        <FiChevronDown className="dash-source-chev" aria-hidden="true" />
+      </button>
+      {open && (
+        <ul className="dash-source-menu" role="listbox" aria-label="Show jobs of">
+          {JOB_SOURCES.map((s) => (
+            <li key={s.value} role="option" aria-selected={s.value === value}>
+              <button
+                type="button"
+                className={s.value === value ? "selected" : ""}
+                onClick={() => { onChange(s.value); setOpen(false); }}
+              >
+                {s.label}
+                {s.value === value && <FiCheck aria-hidden="true" />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 const statusLabel = (value) => STATUS_OPTIONS.find((o) => o.value === value)?.label || value.replace(/_/g, " ");
 
 
@@ -63,6 +122,13 @@ export default function AdminDashboard() {
   const [toast, setToast] = useState(null);
   //Assign open  
   const [isAssignOpen, setIsAssignOpen] = useState(false);
+  // What the dialog changes: "reassign" (supervisor + technicians), "reschedule" (visit date & time),
+  // or "both" (the header menu's single action).
+  const [assignMode, setAssignMode] = useState("both");
+  const openAssign = (mode) => {
+    setAssignMode(mode);
+    setIsAssignOpen(true);
+  };
 
   //the create new booking -  form
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -70,12 +136,8 @@ export default function AdminDashboard() {
   // Multiple selection (checkboxes)
   const [selectedJobIds, setSelectedJobIds] = useState([]);
 
-  // Single expanded row (accordion)
-  const [expandedJobId, setExpandedJobId] = useState(null);
-
-  // The job being deleted (admin / branch admin take back a booking made by mistake).
-  const [deleting, setDeleting] = useState(null);
-  const canDelete = ["admin", "branch_admin", "admin_assistant"].includes(localStorage.getItem("role"));
+  // A job card has no expanded summary here: clicking it (or "View all") opens the job's page.
+  // Deleting a booking is done from the Bookings page.
   // The Brigade Executive sees this same dashboard (backend limits it to Brigade jobs)
   // and books through the Brigade form.
   const isBrigadeExecutive = localStorage.getItem("role") === "brigade_executive";
@@ -107,13 +169,22 @@ export default function AdminDashboard() {
   const [filters, setFiltersState] = useState(() => ({ ...defaultFilters, ...(savedView.filters || {}) }));
   const [search, setSearchState] = useState(() => (typeof savedView.search === "string" ? savedView.search : ""));
   const [page, setPage] = useState(() => Number(savedView.page) || 1);
+  // BestServe / Brigade / All. The Brigade Executive only ever gets Brigade jobs, so no dropdown for them.
+  const [jobSource, setJobSourceState] = useState(() =>
+    isBrigadeExecutive ? "all" : JOB_SOURCES.some((s) => s.value === savedView.jobSource) ? savedView.jobSource : "bestserve"
+  );
+  const setJobSource = (value) => {
+    setJobSourceState(value);
+    setPage(1);
+    setSelectedJobIds([]);
+  };
   useEffect(() => {
     try {
-      sessionStorage.setItem(viewKey, JSON.stringify({ filters, search, page }));
+      sessionStorage.setItem(viewKey, JSON.stringify({ filters, search, page, jobSource }));
     } catch {
       /* storage full or blocked: the list just won't be remembered */
     }
-  }, [viewKey, filters, search, page]);
+  }, [viewKey, filters, search, page, jobSource]);
   // Any filter change starts again from page 1.
   const setFilters = (next) => {
     setFiltersState(next);
@@ -150,7 +221,6 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     setSelectedJobIds([]);
-    setExpandedJobId(null);
   }, [jobs]);
 
   useEffect(() => {
@@ -191,7 +261,7 @@ export default function AdminDashboard() {
 
     setActionsConfig({
       onCreate: () => setIsCreateOpen(true),
-      onAssign: () => setIsAssignOpen(true),
+      onAssign: () => openAssign("both"),
       disableAssign: selectedJobIds.length === 0,
     });
 
@@ -218,13 +288,15 @@ export default function AdminDashboard() {
     return getTechnicianOptions(jobs);
   }, [technicians, jobs]);
 
-  const companyOptions = useMemo(() => getCompanyOptions(jobs), [jobs]);
+  // Everything below (tabs, counts, filters, list) works on the jobs of the chosen business only.
+  const sourceJobs = useMemo(() => jobs.filter((job) => matchesSource(job, jobSource)), [jobs, jobSource]);
+  const companyOptions = useMemo(() => getCompanyOptions(sourceJobs), [sourceJobs]);
   // Filtered by a date range: in job-date order, earliest first - the order the work happens.
   // Otherwise the newest-created job first, so a just-created booking shows at the top.
   const byDate = !!(filters.startDate || filters.endDate);
   const filteredJobs = useMemo(
     () =>
-      filterJobs(jobs, filters).filter((job) => matchesSearch(job, searchQuery)).sort((a, b) => {
+      filterJobs(sourceJobs, filters).filter((job) => matchesSearch(job, searchQuery)).sort((a, b) => {
         if (byDate) {
           const at = new Date(a.start_date || a.startDate || a.created_at).getTime() || 0;
           const bt = new Date(b.start_date || b.startDate || b.created_at).getTime() || 0;
@@ -236,20 +308,20 @@ export default function AdminDashboard() {
           String(b.code || "").localeCompare(String(a.code || ""), undefined, { numeric: true })
         );
       }),
-    [jobs, filters, byDate, searchQuery]
+    [sourceJobs, filters, byDate, searchQuery]
   );
 
   // Status tabs: counts under every other filter + search, so each tab shows
   // how many jobs it would list.
   const statusCounts = useMemo(() => {
     const counts = new Map();
-    for (const job of filterJobs(jobs, { ...filters, status: "" })) {
+    for (const job of filterJobs(sourceJobs, { ...filters, status: "" })) {
       if (!matchesSearch(job, searchQuery)) continue;
       const status = job.display_status || job.status || "";
       counts.set(status, (counts.get(status) || 0) + 1);
     }
     return counts;
-  }, [jobs, filters, searchQuery]);
+  }, [sourceJobs, filters, searchQuery]);
   const statusTabs = STATUS_OPTIONS.filter((o) => o.value && (statusCounts.get(o.value) || filters.status === o.value));
   const allCount = [...statusCounts.values()].reduce((sum, n) => sum + n, 0);
   const filtersActive = Boolean(
@@ -264,7 +336,6 @@ export default function AdminDashboard() {
 
   function goToPage(p) {
     setPage(p);
-    setExpandedJobId(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -277,12 +348,6 @@ export default function AdminDashboard() {
     );
   }
 
-  //  accordion open
-  function toggleJobExpansion(jobId) {
-    setExpandedJobId(prev =>
-      prev === jobId ? null : jobId
-    );
-  }
   //handle newbooking
 
   async function handleCreateBooking(form) {
@@ -331,7 +396,7 @@ export default function AdminDashboard() {
 
 
   // assign the job
-  async function handleAssign({ supervisorId, technicianIds, scope, rangeStart, rangeEnd }) {
+  async function handleAssign({ supervisorId, technicianIds, scope, rangeStart, rangeEnd, reason }) {
     const prevJobs = jobs;
     const today = new Date().toISOString().split("T")[0];
 
@@ -360,6 +425,7 @@ export default function AdminDashboard() {
         payload.rangeStart = rangeStart;
         payload.rangeEnd = rangeEnd;
       }
+      if (reason) payload.reason = reason;
 
       // const res = await apiFetch("/api/jobs/assign", {
       //   method: "POST",
@@ -407,6 +473,12 @@ export default function AdminDashboard() {
 
 
 
+  // "Select all": every job matching the current filters and search, on every page.
+  const selectedSet = new Set(selectedJobIds);
+  const matchingSelected = filteredJobs.reduce((n, job) => n + (selectedSet.has(job.id) ? 1 : 0), 0);
+  const allMatchingSelected = filteredJobs.length > 0 && matchingSelected === filteredJobs.length;
+  const someMatchingSelected = matchingSelected > 0;
+
   const firstShown = filteredJobs.length ? (currentPage - 1) * JOBS_PER_PAGE + 1 : 0;
   const lastShown = Math.min(currentPage * JOBS_PER_PAGE, filteredJobs.length);
 
@@ -420,8 +492,8 @@ export default function AdminDashboard() {
             <p>
               {loading
                 ? "Loading jobs…"
-                : `${jobs.length} job${jobs.length === 1 ? "" : "s"}${
-                    filteredJobs.length !== jobs.length ? ` · ${filteredJobs.length} match` : ""
+                : `${sourceJobs.length} job${sourceJobs.length === 1 ? "" : "s"}${
+                    filteredJobs.length !== sourceJobs.length ? ` · ${filteredJobs.length} match` : ""
                   }`}
             </p>
           </div>
@@ -434,13 +506,7 @@ export default function AdminDashboard() {
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Search jobs"
             />
-            <button
-              type="button"
-              disabled={selectedJobIds.length === 0}
-              onClick={() => setIsAssignOpen(true)}
-            >
-              Assign Work Order{selectedJobIds.length ? ` (${selectedJobIds.length})` : ""}
-            </button>
+            {/* Reassign / Reschedule lives in the selection row above the list (shown once jobs are ticked). */}
             <button type="button" className="primary" onClick={() => setIsCreateOpen(true)}>
               {isBrigadeExecutive ? "+ New Request" : "+ New Booking"}
             </button>
@@ -470,6 +536,7 @@ export default function AdminDashboard() {
               {statusLabel(o.value)} <span>{statusCounts.get(o.value) || 0}</span>
             </button>
           ))}
+          {!isBrigadeExecutive && <SourcePicker value={jobSource} onChange={setJobSource} />}
         </div>
 
         {/* FILTERS */}
@@ -489,18 +556,6 @@ export default function AdminDashboard() {
             showCompany
           />
         </div>
-
-        {selectedJobIds.length > 0 && (
-          <div className="dash-selbar" role="status">
-            <strong>{selectedJobIds.length} selected</strong>
-            <button type="button" className="primary" onClick={() => setIsAssignOpen(true)}>
-              Assign Work Order
-            </button>
-            <button type="button" onClick={() => setSelectedJobIds([])}>
-              Clear
-            </button>
-          </div>
-        )}
 
         {/* LIST */}
         {loading && !jobs.length ? (
@@ -523,36 +578,52 @@ export default function AdminDashboard() {
         ) : (
           <>
             <div className="dash-count">
-              Showing {firstShown}–{lastShown} of {filteredJobs.length}
+              {filteredJobs.length > 0 && (
+                <label className="dash-selectall">
+                  <input
+                    type="checkbox"
+                    checked={allMatchingSelected}
+                    ref={(el) => { if (el) el.indeterminate = someMatchingSelected && !allMatchingSelected; }}
+                    onChange={() =>
+                      setSelectedJobIds(allMatchingSelected ? [] : filteredJobs.map((job) => job.id))
+                    }
+                  />
+                  Select all {filteredJobs.length}
+                </label>
+              )}
+              <span>Showing {firstShown}–{lastShown} of {filteredJobs.length}</span>
+              {selectedJobIds.length > 0 && (
+                <div className="dash-count-actions" role="status">
+                  <strong>{selectedJobIds.length} selected</strong>
+                  <button type="button" className="dash-btn-primary" onClick={() => openAssign("reassign")}>
+                    Reassign
+                  </button>
+                  <button
+                    type="button"
+                    className="dash-btn-outline"
+                    onClick={() => openAssign("reschedule")}
+                    disabled={selectedJobIds.length !== 1}
+                    title={selectedJobIds.length !== 1 ? "Select one job to reschedule" : "Change the visit date & time"}
+                  >
+                    Reschedule
+                  </button>
+                  <button type="button" className="dash-btn" onClick={() => setSelectedJobIds([])}>
+                    Clear
+                  </button>
+                </div>
+              )}
             </div>
             <div className="dash-list">
               {pagedJobs.map((job) => (
-                <div key={job.id}>
-                  <JobRow
-                    job={job}
-                    isSelected={selectedJobIds.includes(job.id)}
-                    isExpanded={expandedJobId === job.id}
-                    onToggleSelect={() => toggleJobSelection(job.id)}
-                    onToggleExpand={() => toggleJobExpansion(job.id)}
-                  />
-
-                  {expandedJobId === job.id && <JobDetails job={job} onDelete={canDelete ? setDeleting : undefined} />}
-                </div>
+                <JobRow
+                  key={job.id}
+                  job={job}
+                  isSelected={selectedJobIds.includes(job.id)}
+                  onToggleSelect={() => toggleJobSelection(job.id)}
+                />
               ))}
             </div>
           </>
-        )}
-
-        {deleting && (
-          <DeleteBookingDialog
-            job={deleting}
-            onClose={() => setDeleting(null)}
-            onDeleted={() => {
-              setDeleting(null);
-              setExpandedJobId(null);
-              fetchJobs();
-            }}
-          />
         )}
 
         <Pagination
@@ -582,11 +653,26 @@ export default function AdminDashboard() {
 
 
       {/* MODAL (outside layout, global) */}
+      {/* One job: the job page's Reassign / Reschedule dialog. Several jobs: Assign team. */}
+      {isAssignOpen && selectedJobIds.length === 1 && jobs.some((j) => j.id === selectedJobIds[0]) && (
+        <ReassignRescheduleDialog
+          job={jobs.find((j) => j.id === selectedJobIds[0])}
+          mode={assignMode}
+          onClose={() => setIsAssignOpen(false)}
+          onDone={async () => {
+            setIsAssignOpen(false);
+            setSelectedJobIds([]);
+            await fetchJobs();
+          }}
+        />
+      )}
       <AssignWorkOrderModal
-        isOpen={isAssignOpen}
+        isOpen={isAssignOpen && !(selectedJobIds.length === 1 && jobs.some((j) => j.id === selectedJobIds[0]))}
         jobCount={selectedJobIds.length}
         onClose={() => setIsAssignOpen(false)}
         onAssign={handleAssign}
+        showVisitAndReason
+        showVisit={assignMode !== "reassign"}
       />
       {toast && (
         <div

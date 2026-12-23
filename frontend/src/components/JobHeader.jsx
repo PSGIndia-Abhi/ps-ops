@@ -36,6 +36,12 @@ export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSumma
         <span className={`job-status ${displayStatus}`}>
           {displayStatus ? displayStatus.replace(/_/g, " ") : "-"}
         </span>
+        {/* Booking code here, since the job page's Booking section is hidden. */}
+        {(job.booking_code || job.booking_id) && (
+          <span className="jh-booking" title="Booking code">
+            Booking <strong>{job.booking_code || job.booking_id}</strong>
+          </span>
+        )}
         {/* Change the visit's date/time, supervisor and technicians in one dialog (JobPage). */}
         {onReassign && (
           <button type="button" className={`jh-reassign ${visitAction ? "" : "jh-push"}`} onClick={onReassign}>

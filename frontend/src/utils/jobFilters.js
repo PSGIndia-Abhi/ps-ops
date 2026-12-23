@@ -7,7 +7,8 @@ const resolveId = (obj, fallback) =>
   obj?.id || obj?.user_id || obj?._id || fallback;
 
 export const STATUS_OPTIONS = [
-  { value: "", label: "All statuses" },
+  { value: "", label: "All Status" }, // no status picked; shown in the jobs filter dropdown
+
   { value: "CREATED", label: "Created" },
   { value: "NOT_STARTED", label: "Not Started" },
   { value: "PENDING", label: "Pending" },

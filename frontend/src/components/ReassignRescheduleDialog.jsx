@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { FiCalendar, FiEdit3, FiSearch, FiUser, FiUsers, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../api";
+import { compareDateValues, toDateInputValue, toTimeInputValue } from "../utils/date";
 import "./ReassignRescheduleDialog.css";
+// Same look as the "Assign team" dialog (AssignWorkOrderModal): bgm-/awo-/bg- classes.
+import "../pages/brigade/brigade.css";
 import BrandLoader from "../components/BrandLoader";
 
 /**
@@ -18,9 +20,23 @@ const REASONS = ["Client asked", "Technician unavailable", "Weather", "Material 
 
 const PICK_ROLES = ["admin", "branch_admin", "admin_assistant", "brigade_executive", "Operations Manager", "Service Coordinator", "feedback_collector"];
 
-export default function ReassignRescheduleDialog({ job, visit, initialDate, initialTime, onClose, onDone }) {
+
+// Selected technicians shown as chips above the list; the rest as "+N more".
+const CHIP_LIMIT = 6;
+// visit: the job page passes its open visit. Left out (Jobs page "Reassign / Reschedule" with one job),
+// the dialog loads the job's open visit itself - the earliest one not done or cancelled.
+// mode: "both" (job page: date + team), "reassign" (supervisor + technicians) or "reschedule" (date & time).
+export default function ReassignRescheduleDialog({ job, visit: visitProp, initialDate: initialDateProp, initialTime: initialTimeProp, mode = "both", onClose, onDone }) {
+  const showDate = mode !== "reassign";
+  const showTeam = mode !== "reschedule";
+  const dialogTitle = mode === "reassign" ? "Reassign" : mode === "reschedule" ? "Reschedule" : "Reassign / Reschedule";
   const role = localStorage.getItem("role");
   const isSupervisor = role === "supervisor";
+  const loadsVisit = visitProp === undefined;
+  const [visit, setVisit] = useState(loadsVisit ? null : visitProp);
+  const [initialDate, setInitialDate] = useState(initialDateProp || "");
+  const [initialTime, setInitialTime] = useState(initialTimeProp || "");
+  const [loadingVisit, setLoadingVisit] = useState(loadsVisit);
   const canReschedule = !!visit && ["SCHEDULED", "MISSED"].includes(String(visit.status || "").toUpperCase());
 
   const startSupervisor = job?.supervisor?.id ? String(job.supervisor.id) : "";
@@ -33,7 +49,39 @@ export default function ReassignRescheduleDialog({ job, visit, initialDate, init
   const [supervisors, setSupervisors] = useState([]);
   const [technicians, setTechnicians] = useState([]);
   const [techSearch, setTechSearch] = useState("");
+  const [supOpen, setSupOpen] = useState(false);
+  const [supSearch, setSupSearch] = useState("");
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!loadsVisit || !job?.id) {
+      setLoadingVisit(false);
+      return;
+    }
+    let live = true;
+    apiFetch(`/api/visits/jobs/${job.id}/visits`)
+      .then(safeJson)
+      .then((rows) => {
+        if (!live) return;
+        const list = Array.isArray(rows) ? rows : Array.isArray(rows?.visits) ? rows.visits : [];
+        const open =
+          [...list]
+            .filter((v) => !["COMPLETED", "CANCELED"].includes(String(v.status || "").toUpperCase()))
+            .sort((a, b) => compareDateValues(a.scheduled_date, b.scheduled_date))[0] || null;
+        const d = open ? toDateInputValue(open.scheduled_date) : "";
+        const t = open ? toTimeInputValue(open.scheduled_date) : "";
+        setVisit(open);
+        setInitialDate(d);
+        setInitialTime(t);
+        setDate(d);
+        setTime(t);
+      })
+      .catch(() => live && setVisit(null))
+      .finally(() => live && setLoadingVisit(false));
+    return () => {
+      live = false;
+    };
+  }, [loadsVisit, job?.id]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [reasonPick, setReasonPick] = useState("");
@@ -75,19 +123,39 @@ export default function ReassignRescheduleDialog({ job, visit, initialDate, init
 
   // The job's current technicians first (marked "Selected"), then everyone else A-Z. Ordered by who
   // was on the job when the dialog opened, so ticking doesn't make the list jump.
+  const query = techSearch.trim().toLowerCase();
   const shownTechs = useMemo(() => {
-    const q = techSearch.trim().toLowerCase();
+    const q = query;
     const name = (t) => String(t.name || "");
     return technicians
-      .filter((t) => !q || name(t).toLowerCase().includes(q))
+      .filter((t) => !q || name(t).toLowerCase().includes(q) || String(t.branch_name || "").toLowerCase().includes(q))
       .sort((a, b) => Number(startTechs.includes(Number(b.id))) - Number(startTechs.includes(Number(a.id))) || name(a).localeCompare(name(b)));
-  }, [technicians, techSearch, startTechs]);
+  }, [technicians, query, startTechs]);
+
+  // Supervisors: the job's current one first (green "Current"), then A-Z; searchable by name or branch.
+  const shownSups = useMemo(() => {
+    const q = supSearch.trim().toLowerCase();
+    return supervisors
+      .filter((s) => !q || String(s.name || "").toLowerCase().includes(q) || String(s.branch_name || "").toLowerCase().includes(q))
+      .sort(
+        (a, b) =>
+          Number(String(b.id) === startSupervisor) - Number(String(a.id) === startSupervisor) ||
+          String(a.name || "").localeCompare(String(b.name || ""))
+      );
+  }, [supervisors, supSearch, startSupervisor]);
+  const chosenSup = supervisors.find((s) => String(s.id) === supervisorId);
 
   const toggleTech = (id) => setTechIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const selectedTechs = technicians.filter((t) => techIds.includes(Number(t.id)));
+  const allShownSelected = shownTechs.length > 0 && shownTechs.every((t) => techIds.includes(Number(t.id)));
+  const toggleAllShown = () => {
+    const ids = shownTechs.map((t) => Number(t.id));
+    setTechIds((prev) => (allShownSelected ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]));
+  };
 
-  const dateChanged = canReschedule && (date !== (initialDate || "") || time !== (initialTime || ""));
+  const dateChanged = showDate && canReschedule && (date !== (initialDate || "") || time !== (initialTime || ""));
   const sameTechs = techIds.length === startTechs.length && techIds.every((id) => startTechs.includes(id));
-  const teamChanged = (!isSupervisor && supervisorId !== startSupervisor) || !sameTechs;
+  const teamChanged = showTeam && ((!isSupervisor && supervisorId !== startSupervisor) || !sameTechs);
 
   async function save(e) {
     e.preventDefault();
@@ -138,123 +206,205 @@ export default function ReassignRescheduleDialog({ job, visit, initialDate, init
   }
 
   return (
-    <div className="rr-overlay" onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}>
-      <form className="rr-dialog" onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="rr-title">
-        <div className="rr-head">
+    <div className="bgm-overlay" style={{ zIndex: 1300 }} onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}>
+      <form className="awo-modal rr-modal" onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="rr-title">
+        <div className="bgm-header">
           <div>
-            <h3 id="rr-title">Reassign / Reschedule</h3>
+            <h3 id="rr-title">{dialogTitle}</h3>
             <p>{job?.code ? `Job ${job.code}` : ""}{visit?.visit_number ? ` · Visit #${visit.visit_number}` : ""}</p>
           </div>
-          <button type="button" className="rr-icon-btn" onClick={onClose} disabled={saving} aria-label="Close">
-            <FiX />
+          <button type="button" className="bgm-close" onClick={onClose} disabled={saving} aria-label="Close">
+            ×
           </button>
         </div>
 
-        {/* Date & time */}
-        <section className="rr-section">
-          <div className="rr-section-title">
-            <FiCalendar aria-hidden="true" /> Visit date & time
-          </div>
-          {canReschedule ? (
-            <div className="rr-row">
-              <label className="rr-field">
-                <span>Date</span>
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-              </label>
-              <label className="rr-field">
-                <span>Time</span>
-                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-              </label>
+        <div className="awo-body">
+          {/* Date & time */}
+          {!showDate ? null : canReschedule ? (
+            <div className="bg-grid-2">
+              <div className="bg-field">
+                <label htmlFor="rr-date">Visit date</label>
+                <input id="rr-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              </div>
+              <div className="bg-field">
+                <label htmlFor="rr-time">Visit time</label>
+                <input id="rr-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+              </div>
             </div>
           ) : (
-            <p className="rr-note">
-              {visit ? "This visit has already started, so its date can't be changed." : "This job has no visit to reschedule."}
-            </p>
-          )}
-        </section>
-
-        {/* Supervisor */}
-        {!isSupervisor && (
-          <section className="rr-section">
-            <div className="rr-section-title">
-              <FiUser aria-hidden="true" /> Supervisor
+            <div className="bg-field">
+              <span className="bg-label">Visit date &amp; time</span>
+              <p className="rr-note">
+                {loadingVisit ? "Loading the visit…" : visit ? "This visit has already started, so its date can't be changed." : "This job has no visit to reschedule."}
+              </p>
             </div>
-            <select className="rr-select" value={supervisorId} onChange={(e) => setSupervisorId(e.target.value)} disabled={loading}>
-              <option value="">{loading ? "Loading…" : "Choose a supervisor"}</option>
-              {supervisors.map((s) => (
-                <option key={s.id} value={String(s.id)}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </section>
-        )}
+          )}
 
-        {/* Technicians */}
-        <section className="rr-section">
-          <div className="rr-section-title">
-            <FiUsers aria-hidden="true" /> Technicians <span className="rr-count">{techIds.length} selected</span>
-          </div>
-          <label className="rr-search">
-            <FiSearch aria-hidden="true" />
-            <input value={techSearch} onChange={(e) => setTechSearch(e.target.value)} placeholder="Search technicians" />
-          </label>
-          <div className="rr-techs">
-            {loading ? (
-              <BrandLoader variant="compact" label="Loading technicians" />
-            ) : shownTechs.length === 0 ? (
-              <p className="rr-note">No technicians found.</p>
-            ) : (
-              shownTechs.map((t) => {
-                const id = Number(t.id);
-                const on = techIds.includes(id);
-                return (
-                  <label key={id} className={`rr-tech ${on ? "on" : ""}`}>
-                    <input type="checkbox" checked={on} onChange={() => toggleTech(id)} />
-                    <span>{t.name}</span>
-                    {startTechs.includes(id) && <em className="rr-tag">Current</em>}
-                  </label>
-                );
-              })
-            )}
-          </div>
-        </section>
-
-        {/* Reason (required) - kept with the change for the Timeline and Reports > Technicians */}
-        <section className="rr-section">
-          <div className="rr-section-title">
-            <FiEdit3 aria-hidden="true" /> Reason for the change
-          </div>
-          <div className="rr-reasons" role="radiogroup" aria-label="Reason">
-            {REASONS.map((r) => (
+          {/* Supervisor */}
+          {showTeam && !isSupervisor && (
+            <div className="bg-field">
+              <label htmlFor="rr-supervisor">Supervisor</label>
               <button
-                key={r}
                 type="button"
-                role="radio"
-                aria-checked={reasonPick === r}
-                className={`rr-reason ${reasonPick === r ? "on" : ""}`}
-                onClick={() => setReasonPick(r)}
+                id="rr-supervisor"
+                className={`rr-sup-btn ${supOpen ? "open" : ""}`}
+                onClick={() => setSupOpen((o) => !o)}
+                disabled={loading}
+                aria-expanded={supOpen}
               >
-                {r}
+                <span className="rr-sup-name">{loading ? "Loading…" : chosenSup ? chosenSup.name : "Select supervisor"}</span>
+                {chosenSup && String(chosenSup.id) === startSupervisor && <span className="bg-chip ok">Current</span>}
+                {chosenSup?.branch_name && <span className="bg-chip muted">{chosenSup.branch_name}</span>}
+                <span className="rr-sup-caret" aria-hidden="true">▾</span>
               </button>
-            ))}
+              {supOpen && (
+                <>
+                  <input
+                    type="search"
+                    value={supSearch}
+                    onChange={(e) => setSupSearch(e.target.value)}
+                    placeholder="Search supervisor or branch"
+                    aria-label="Search supervisors"
+                    autoFocus
+                  />
+                  <div className="awo-tech-list rr-sup-list" role="radiogroup" aria-label="Supervisor">
+                    {shownSups.length === 0 ? (
+                      <div className="bgm-search-empty">No supervisor matches "{supSearch}"</div>
+                    ) : (
+                      shownSups.map((s) => {
+                        const on = String(s.id) === supervisorId;
+                        return (
+                          <label key={s.id} className={`awo-tech-row ${on ? "active" : ""}`}>
+                            <input
+                              type="radio"
+                              name="rr-supervisor"
+                              checked={on}
+                              onChange={() => {
+                                setSupervisorId(String(s.id));
+                                setSupOpen(false);
+                                setSupSearch("");
+                              }}
+                            />
+                            <span className="awo-tech-name">{s.name}</span>
+                            {String(s.id) === startSupervisor && <span className="bg-chip ok">Current</span>}
+                            {s.branch_name && <span className="bg-chip muted">{s.branch_name}</span>}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Technicians */}
+          {showTeam && (
+          <div className="bg-field">
+            <div className="awo-tech-head">
+              <span className="bg-label">Technicians</span>
+              <span className="bg-field-hint">
+                {techIds.length ? `${techIds.length} selected` : `${technicians.length} available`}
+              </span>
+            </div>
+            <input
+              type="search"
+              value={techSearch}
+              onChange={(e) => setTechSearch(e.target.value)}
+              placeholder="Search technician or branch"
+              aria-label="Search technicians"
+            />
+
+            {selectedTechs.length > 0 && (
+              <div className="awo-selected">
+                {selectedTechs.slice(0, CHIP_LIMIT).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="awo-selected-chip"
+                    onClick={() => toggleTech(Number(t.id))}
+                    aria-label={`Remove ${t.name}`}
+                  >
+                    {t.name} <span aria-hidden="true">×</span>
+                  </button>
+                ))}
+                {selectedTechs.length > CHIP_LIMIT && (
+                  <span className="awo-selected-more">+{selectedTechs.length - CHIP_LIMIT} more</span>
+                )}
+                {selectedTechs.length > 1 && (
+                  <button type="button" className="awo-selected-clear" onClick={() => setTechIds([])}>
+                    Clear all
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="awo-tech-list rr-tech-list">
+              {loading ? (
+                <div className="bgm-search-empty"><BrandLoader variant="inline" label="Loading technicians" /></div>
+              ) : shownTechs.length === 0 ? (
+                <div className="bgm-search-empty">
+                  {technicians.length ? `No technician matches "${techSearch}"` : "No technicians available"}
+                </div>
+              ) : (
+                <>
+                  <label className="awo-tech-row awo-tech-all">
+                    <input type="checkbox" checked={allShownSelected} onChange={toggleAllShown} />
+                    <span>{query ? `Select all ${shownTechs.length} shown` : "Select all"}</span>
+                  </label>
+                  {shownTechs.map((t) => {
+                    const id = Number(t.id);
+                    const on = techIds.includes(id);
+                    return (
+                      <label key={id} className={`awo-tech-row ${on ? "active" : ""}`}>
+                        <input type="checkbox" checked={on} onChange={() => toggleTech(id)} />
+                        <span className="awo-tech-name">{t.name}</span>
+                        {startTechs.includes(id) && <span className="bg-chip ok">Current</span>}
+                        {t.branch_name && <span className="bg-chip muted">{t.branch_name}</span>}
+                      </label>
+                    );
+                  })}
+                </>
+              )}
+            </div>
           </div>
-          <input
-            className="rr-note-input"
-            value={reasonNote}
-            onChange={(e) => setReasonNote(e.target.value)}
-            maxLength={300}
-            placeholder={reasonPick === "Other" ? "Write the reason" : "Add a note (optional)"}
-          />
-        </section>
 
-        {error && <div className="rr-error">{error}</div>}
+          )}
 
-        <div className="rr-actions">
-          <button type="button" className="rr-btn ghost" onClick={onClose} disabled={saving}>
+          {/* Reason (required) - kept with the change for the Timeline and Reports > Technicians */}
+          <div className="bg-field">
+            <span className="bg-label">Reason for the change</span>
+            <div className="bg-filter-chips" role="radiogroup" aria-label="Reason">
+              {REASONS.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  aria-checked={reasonPick === r}
+                  className={`bg-filter-chip ${reasonPick === r ? "active" : ""}`}
+                  onClick={() => setReasonPick(r)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <input
+              value={reasonNote}
+              onChange={(e) => setReasonNote(e.target.value)}
+              maxLength={300}
+              placeholder={reasonPick === "Other" ? "Write the reason" : "Add a note (optional)"}
+              aria-label="Note"
+            />
+          </div>
+
+          {error && <div className="bg-error" role="alert">{error}</div>}
+        </div>
+
+        <div className="awo-footer">
+          <button type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="rr-btn primary" disabled={saving}>
+          <button type="submit" className="primary" disabled={saving || loadingVisit}>
             {saving ? "Saving…" : "Save changes"}
           </button>
         </div>

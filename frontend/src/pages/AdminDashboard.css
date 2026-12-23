@@ -59,8 +59,91 @@
 
 .dash-tabs {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+/* BestServe / Brigade / All jobs: right end of the status tab row, drawn like a status tab */
+.dash-source {
+  position: relative;
+  margin-left: auto;
+}
+
+.dash-source-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 140px;
+  justify-content: space-between;
+  padding: 7px 12px 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+  cursor: pointer;
+}
+
+.dash-source-btn:hover,
+.dash-source-btn.open {
+  border-color: #bae6fd;
+}
+
+.dash-source-chev {
+  font-size: 15px;
+  color: #6b7280;
+  transition: transform 0.15s ease;
+}
+
+.dash-source-btn.open .dash-source-chev {
+  transform: rotate(180deg);
+}
+
+.dash-source-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 100%;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+}
+
+.dash-source-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dash-source-menu button:hover {
+  background: #f3f4f6;
+}
+
+.dash-source-menu button.selected {
+  background: #0f172a;
+  color: #fff;
+  font-weight: 600;
 }
 
 .dash-tab {
@@ -112,8 +195,21 @@
 }
 
 .dash-filters .job-filter-reset {
-  border-radius: 8px;
-  padding: 8px 12px;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid #e6eaf2;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.dash-filters .job-filter-reset:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
 }
 
 /* selection bar */
@@ -137,9 +233,143 @@
 /* states + count */
 
 .dash-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-height: 38px;
   font-size: 13px;
   color: var(--muted);
   margin: 0 2px -4px;
+}
+
+/* With jobs ticked: "N selected · Assign Work Order · Clear" at the right of the same row */
+.dash-count-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.dash-count-actions strong {
+  margin-right: 4px;
+  font-size: 13px;
+  color: #1e3a8a;
+}
+
+.dash-count-actions .dash-btn-primary,
+.dash-count-actions .dash-btn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dash-count-actions .dash-btn-primary {
+  border: 1px solid #0284c7;
+  background: #0284c7;
+  color: #fff;
+}
+
+.dash-count-actions .dash-btn-primary:hover {
+  background: #0369a1;
+}
+
+/* Reschedule: outlined, next to the filled Reassign */
+.dash-count-actions .dash-btn-outline {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid #0284c7;
+  background: #fff;
+  color: #0284c7;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dash-count-actions .dash-btn-outline:hover:not(:disabled) {
+  background: #f0f9ff;
+}
+
+.dash-count-actions .dash-btn-outline:disabled {
+  border-color: #cbd5e1;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.dash-count-actions .dash-btn {
+  border: 1px solid var(--border);
+  background: #fff;
+  color: #374151;
+}
+
+.dash-count-actions .dash-btn:hover {
+  border-color: #bae6fd;
+}
+
+/* "Select all N": every job matching the filters, ready for Assign Work Order */
+.dash-selectall {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #fff;
+  font-weight: 600;
+  color: #374151;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dash-selectall:hover {
+  border-color: #bae6fd;
+}
+
+.dash-selectall input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #0284c7;
+  cursor: pointer;
+}
+
+/* The job filters: every box (dropdowns, dates, Reset) 42px tall with the same border and corners. */
+.dash-filters .job-filter-field .fsel,
+.dash-filters .job-filter-field .fsel-btn {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.dash-filters .job-filter-field input[type="date"] {
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid #e6eaf2;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 14px;
+  color: #0f172a;
+  box-sizing: border-box;
+}
+
+.dash-filters .job-filter-field input[type="date"]:hover {
+  border-color: #cbd5e1;
+}
+
+.dash-filters .job-filter-field input[type="date"]:focus {
+  outline: none;
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 3px #dbeafe;
+}
+
+.dash-filters .job-filter-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
 }
 
 .dash-state {
@@ -223,13 +453,14 @@
 .dash .job-row-footer {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px 28px;
   padding-top: 8px;
 }
 
 .dash .job-info-block {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 

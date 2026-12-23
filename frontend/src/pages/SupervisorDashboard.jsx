@@ -3,6 +3,7 @@ import { useOutletContext } from "react-router-dom";
 import JobRow from "../components/JobRow";
 import JobDetails from "../components/JobDetails";
 import AssignWorkOrderModal from "../components/AssignWorkOrderModal";
+import ReassignRescheduleDialog from "../components/ReassignRescheduleDialog";
 import "../components/JobRow.css";
 import { apiFetch } from "../api";
 import JobFilters from "../components/JobFilters";
@@ -47,6 +48,13 @@ export default function SupervisorDashboard() {
   const [toast, setToast] = useState(null);
   //Assign open  
   const [isAssignOpen, setIsAssignOpen] = useState(false);
+  // What the dialog changes: "reassign" (supervisor + technicians), "reschedule" (visit date & time),
+  // or "both" (the header menu's single action).
+  const [assignMode, setAssignMode] = useState("both");
+  const openAssign = (mode) => {
+    setAssignMode(mode);
+    setIsAssignOpen(true);
+  };
 
 
   // Multiple selection (checkboxes)
@@ -141,7 +149,7 @@ export default function SupervisorDashboard() {
 
     setActionsConfig({
       onCreate: () => setIsCreateOpen(true),
-      onAssign: () => setIsAssignOpen(true),
+      onAssign: () => openAssign("both"),
       disableAssign: viewMode === "summary" || selectedJobIds.length === 0,
     });
 
@@ -216,7 +224,7 @@ export default function SupervisorDashboard() {
 
 
   // assign the job
-  async function handleAssign({ supervisorId, technicianIds, scope, rangeStart, rangeEnd }) {
+  async function handleAssign({ supervisorId, technicianIds, scope, rangeStart, rangeEnd, reason }) {
     const prevJobs = jobs;
     const today = new Date().toISOString().split("T")[0];
 
@@ -245,6 +253,7 @@ export default function SupervisorDashboard() {
         payload.rangeStart = rangeStart;
         payload.rangeEnd = rangeEnd;
       }
+      if (reason) payload.reason = reason;
 
       const res = await apiFetch("/api/jobs/assign", {
         method: "POST",
@@ -342,9 +351,16 @@ export default function SupervisorDashboard() {
 
           <button
             disabled={viewMode === "summary" || selectedJobIds.length === 0}
-            onClick={() => setIsAssignOpen(true)}
+            onClick={() => openAssign("reassign")}
           >
-            Assign Work Order
+            Reassign
+          </button>
+          <button
+            disabled={viewMode === "summary" || selectedJobIds.length !== 1}
+            onClick={() => openAssign("reschedule")}
+            title={selectedJobIds.length > 1 ? "Select one job to reschedule" : "Change the visit date & time"}
+          >
+            Reschedule
           </button>
         </div>
 
@@ -352,12 +368,27 @@ export default function SupervisorDashboard() {
       </div>
 
       {/* assign work order) */}
+{/* One job: the job page's Reassign / Reschedule dialog. Several jobs: Assign team. */}
+{isAssignOpen && selectedJobIds.length === 1 && jobs.some((j) => j.id === selectedJobIds[0]) && (
+  <ReassignRescheduleDialog
+    job={jobs.find((j) => j.id === selectedJobIds[0])}
+    mode={assignMode}
+    onClose={() => setIsAssignOpen(false)}
+    onDone={async () => {
+      setIsAssignOpen(false);
+      setSelectedJobIds([]);
+      await fetchJobs();
+    }}
+  />
+)}
 <AssignWorkOrderModal
-  isOpen={isAssignOpen}
+  isOpen={isAssignOpen && !(selectedJobIds.length === 1 && jobs.some((j) => j.id === selectedJobIds[0]))}
   jobCount={selectedJobIds.length}
   onClose={() => setIsAssignOpen(false)}
   onAssign={handleAssign}
   hideSupervisor={true}
+  showVisitAndReason
+  showVisit={assignMode !== "reassign"}
 />
 
   <CreateBookingModal

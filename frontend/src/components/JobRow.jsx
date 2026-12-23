@@ -1,6 +1,8 @@
 import "./JobRow.css";
 //updated
+import { useNavigate } from "react-router-dom";
 import { formatDate } from "../utils/date";
+import { roleBasePath } from "../auth/roleBasePath";
 
 export default function JobRow({
   job,
@@ -35,6 +37,18 @@ export default function JobRow({
   // Set only on the Brigade Executive dashboard, for Brigade booking jobs.
   const brigadeFlat = job.brigade_flat;
   const scheduleDate = job.dueDate || job.start_date;
+  const navigate = useNavigate();
+  // The job's technicians, by name (the jobs list sends team as [{ id, name }]).
+  const technicianNames = (Array.isArray(job.team) ? job.team : [])
+    .map((member) => member?.name)
+    .filter(Boolean)
+    .join(", ");
+
+  // "View all": straight to the job's page (same as View / Update in the expanded card).
+  function openJob(event) {
+    event.stopPropagation();
+    navigate(`${roleBasePath(localStorage.getItem("role"))}/jobs/${job.id}`);
+  }
 
   function formatScheduleDate(date) {
     if (!date) return "Not Available";
@@ -48,7 +62,8 @@ export default function JobRow({
   return (
     <div
       className={`job-row ${isExpanded ? "expanded" : ""}`}
-      onClick={onToggleExpand}
+      // No expandable summary (Admin Jobs page): a click on the card opens the job's page.
+      onClick={onToggleExpand || openJob}
     >
       <div className="job-row-top">
         <input
@@ -84,16 +99,27 @@ export default function JobRow({
           <div className="job-service">{service}</div>
 
           <div className="job-row-footer">
-            <div className="job-info-block">
-              <div className="job-supervisor-label">Supervisor</div>
-              <div className="job-supervisor-name">
-                {job.supervisor?.name || "Not Available"}
+            <div className="job-people">
+              <div className="job-info-block">
+                <div className="job-supervisor-label">Supervisor</div>
+                <div className="job-supervisor-name">
+                  {job.supervisor?.name || "Not Available"}
+                </div>
+              </div>
+              <div className="job-info-block">
+                <div className="job-supervisor-label">Technician</div>
+                <div className="job-supervisor-name">
+                  {technicianNames || "Not Available"}
+                </div>
               </div>
             </div>
 
-            <div className="job-info-block job-info-block-right">
+            <div className="job-info-block job-info-block-right job-date-block">
               <div className="job-supervisor-label">Date of Service</div>
               <div className="job-date">{formatScheduleDate(scheduleDate)}</div>
+              <button type="button" className="job-view-btn" onClick={openJob}>
+                View all
+              </button>
             </div>
           </div>
         </div>

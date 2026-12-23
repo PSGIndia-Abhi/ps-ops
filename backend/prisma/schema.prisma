@@ -99,6 +99,8 @@ model job_attachments {
   file_type  String?  @db.VarChar(100)
   file_url   String?  @db.Text
   history_id String   @db.Char(36)
+  // NULL follows the timeline entry, 1 shown to client, 0 hidden (20261223 migration)
+  visible_to_client Int? @db.TinyInt
 }
 
 model job_comments {

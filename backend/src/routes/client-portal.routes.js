@@ -6,6 +6,7 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const minioClient = require("../lib/minio");
+const { clientPhotoFilter } = require("../services/attachmentVisibility.service");
 const multer = require("multer");
 const { v4: uuid } = require("uuid");
 const { sendTicketCreatedEmail } = require("../utils/mailer");
@@ -627,7 +628,7 @@ router.get("/jobs/:jobId", async (req, res) => {
       `SELECT h.id, h.action, h.message, h.created_at, h.metadata,
               a.id AS attachment_id, a.type AS attachment_type, a.file_name, a.file_type
        FROM job_history h
-       LEFT JOIN job_attachments a ON a.history_id = h.id
+       LEFT JOIN job_attachments a ON a.history_id = h.id AND ${await clientPhotoFilter("a")}
        WHERE h.job_id = ? AND ${CLIENT_HISTORY_FILTER}
        ORDER BY h.created_at DESC`,
       [job.id, ...CLIENT_SAFE_ACTIONS]
@@ -683,7 +684,7 @@ router.get("/attachments/:id", async (req, res) => {
        JOIN job_history h ON h.id = a.history_id
        JOIN jobs j ON j.id = a.job_id
        WHERE a.id = ? AND j.company_id IN (${placeholders(siteIds)}) AND COALESCE(j.is_archived, 0) = 0
-         AND ${CLIENT_HISTORY_FILTER}`,
+         AND ${CLIENT_HISTORY_FILTER} AND ${await clientPhotoFilter("a")}`,
       [req.params.id, ...siteIds, ...CLIENT_SAFE_ACTIONS]
     );
     if (!att || !att.object_key) return res.status(404).json({ error: "File not found" });
@@ -1399,6 +1400,7 @@ async function photoDocuments(req, siteFilter) {
      JOIN jobs j ON j.id = a.job_id
      LEFT JOIN sites s ON s.id = j.company_id
      WHERE j.company_id IN (${placeholders(sites)}) AND COALESCE(j.is_archived, 0) = 0 AND ${CLIENT_HISTORY_FILTER}
+       AND ${await clientPhotoFilter("a")}
      GROUP BY j.id, j.code, j.service_type, j.sub_service, s.name
      ORDER BY last_at DESC
      LIMIT ${DOC_SOURCE_LIMIT}`,
@@ -1429,7 +1431,7 @@ router.get("/photos", async (req, res) => {
     const { from, to } = optionalRange(req);
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
 
-    const where = [`j.company_id IN (${placeholders(siteIds)})`, "COALESCE(j.is_archived, 0) = 0", CLIENT_HISTORY_FILTER];
+    const where = [`j.company_id IN (${placeholders(siteIds)})`, "COALESCE(j.is_archived, 0) = 0", CLIENT_HISTORY_FILTER, await clientPhotoFilter("a")];
     const params = [...siteIds, ...CLIENT_SAFE_ACTIONS];
     if (search) {
       where.push("(j.code LIKE ? OR j.sub_service LIKE ? OR s.name LIKE ? OR s.city LIKE ?)");
@@ -1471,7 +1473,7 @@ router.get("/photos", async (req, res) => {
         `SELECT a.id, a.job_id, a.type, a.file_name, a.file_type, h.action, h.created_at
          FROM job_attachments a
          JOIN job_history h ON h.id = a.history_id
-         WHERE a.job_id IN (${placeholders(ids)}) AND ${CLIENT_HISTORY_FILTER}
+         WHERE a.job_id IN (${placeholders(ids)}) AND ${CLIENT_HISTORY_FILTER} AND ${await clientPhotoFilter("a")}
          ORDER BY h.created_at ASC, a.id ASC`,
         [...ids, ...CLIENT_SAFE_ACTIONS]
       );

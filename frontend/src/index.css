@@ -308,6 +308,14 @@ button:disabled{
   font-size:14px;
 }
 
+/* JobFilters dropdowns (FilterSelect) fill their grid cell */
+.job-filter-field .fsel,
+.job-filter-field .fsel-btn{
+  width:100%;
+  min-width:0;
+  max-width:none;
+}
+
 .job-filter-actions{
   display:flex;
   align-items:end;

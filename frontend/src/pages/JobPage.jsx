@@ -22,6 +22,11 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import { FiCheck, FiMap, FiPlay, FiSend } from "react-icons/fi";
 import { SkeletonDetail } from "../components/Skeleton";
 
+// Job page sections switched off for now (kept so they can be turned back on).
+// The booking code is shown in the job header instead.
+const SHOW_BOOKING_SECTION = false; // Booking code + "Generate Next 30 Days"
+const SHOW_TEMP_ACCESS_SECTION = false; // Temporary Worker OTP Access
+
 /* One visit per job for now. The multi-visit tools - "Edit Visit" on each visit card (Reschedule,
    Change Technicians, Cancel Visit) and "Schedule Visit" at the bottom - are switched off, not removed.
    Set to true to bring them back. Today the visit is changed from "Reassign / Reschedule" at the top. */
@@ -1190,7 +1195,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           </div>
           )}
 
-          {canGenerateRecurring && job?.booking_id && (
+          {SHOW_BOOKING_SECTION && canGenerateRecurring && job?.booking_id && (
             <section className="job-accordion job-booking-card">
               <button
                 type="button"
@@ -1227,7 +1232,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
             </section>
           )}
 
-          {canGenerateTemporaryAccess && (
+          {SHOW_TEMP_ACCESS_SECTION && canGenerateTemporaryAccess && (
             <section className="job-accordion job-booking-card">
               <button
                 type="button"
@@ -1542,7 +1547,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           />
 
 
-          <JobTimeline history={history} />
+          <JobTimeline history={history} jobId={jobId} />
 
           {/* Site map: loads only when asked (each load uses Google Maps credit). */}
           {hasSiteLocation && (
