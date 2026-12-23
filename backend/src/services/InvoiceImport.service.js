@@ -131,8 +131,15 @@ const DATE_HINT = "use DD/MM/YYYY or YYYY-MM-DD";
 // Validation. Every problem found on a row is returned in plain language.
 // ---------------------------------------------------------------------------
 async function validateRows(rows, user) {
-  const lower = (v) => String(v).trim().toLowerCase();
+  // Extra spaces inside a name ("NH  Main Store") are ignored when matching customers.
+  const lower = (v) => String(v).trim().replace(/\s+/g, " ").toLowerCase();
   const upper = (v) => String(v).trim().toUpperCase();
+  // "Makino (COMP24)": a name followed by the customer id in brackets -- the form the preview
+  // shows for a name several customers share, and so the form a downloaded upload carries.
+  const splitId = (typed) => {
+    const m = /^(.*\S)\s*\(\s*([A-Za-z]+\d+)\s*\)$/.exec(String(typed).trim());
+    return m ? { name: m[1], id: m[2] } : null;
+  };
 
   // customers -- matched by name/code (as before) OR by id (COMP1, COMP2,
   // ...), whichever the row has. The id is unambiguous, so it's the safer
@@ -143,14 +150,22 @@ async function validateRows(rows, user) {
   const customersById = new Map(); // upper(id) -> customer
   const customersByNameKey = new Map(); // lower(name, display name or code) -> [customer]
   if (typedCustomers.length) {
-    const lowerVals = typedCustomers.map(lower);
-    const upperVals = typedCustomers.map(upper);
+    // Look up the whole text and, for "Name (ID)", its name and id parts as well.
+    const lookups = typedCustomers.flatMap((t) => {
+      const parts = splitId(t);
+      return parts ? [t, parts.name, parts.id] : [t];
+    });
+    const lowerVals = [...new Set(lookups.map(lower))];
+    const upperVals = [...new Set(lookups.map(upper))];
     // TRIM: some customers are saved with a stray leading/trailing space ("Krupanidhi College
     // Canteen "), which must not stop a name typed without it from matching. The display
     // name (what accountants see on screen) is accepted as well.
     const [customers] = await pool.query(
       `SELECT id, name, display_name, code, is_active FROM companies
-        WHERE UPPER(TRIM(id)) IN (?) OR LOWER(TRIM(name)) IN (?) OR LOWER(TRIM(display_name)) IN (?) OR LOWER(TRIM(code)) IN (?)`,
+        WHERE UPPER(TRIM(id)) IN (?)
+           OR LOWER(TRIM(REGEXP_REPLACE(name, '[[:space:]]+', ' '))) IN (?)
+           OR LOWER(TRIM(REGEXP_REPLACE(display_name, '[[:space:]]+', ' '))) IN (?)
+           OR LOWER(TRIM(REGEXP_REPLACE(code, '[[:space:]]+', ' '))) IN (?)`,
       [upperVals, lowerVals, lowerVals, lowerVals]
     );
     for (const c of customers) {
@@ -177,14 +192,29 @@ async function validateRows(rows, user) {
     )[0];
   }
 
-  function resolveCustomer(typed) {
+  function matchOne(typed) {
     const byId = customersById.get(upper(typed));
     if (byId) return { customer: byId };
     const matches = customersByNameKey.get(lower(typed)) || [];
     const unique = [...new Map(matches.map((c) => [c.id, c])).values()];
-    if (unique.length === 0) return { error: `Customer "${typed}" was not found` };
+    if (unique.length === 0) return null;
     if (unique.length > 1) return { customer: pickCustomer(unique), ambiguous: true };
     return { customer: unique[0] };
+  }
+
+  // The whole text first (as always); then, for "Name (ID)", the id (exact customer) and
+  // failing that the name alone (the id may belong to a customer that no longer exists).
+  function resolveCustomer(typed) {
+    const whole = matchOne(typed);
+    if (whole) return whole;
+    const parts = splitId(typed);
+    if (parts) {
+      const byId = customersById.get(upper(parts.id));
+      if (byId) return { customer: byId };
+      const byName = matchOne(parts.name);
+      if (byName) return byName;
+    }
+    return { error: `Customer "${typed}" was not found` };
   }
 
   // invoice numbers that already exist

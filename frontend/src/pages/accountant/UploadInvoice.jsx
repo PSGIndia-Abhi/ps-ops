@@ -169,7 +169,6 @@ export default function UploadInvoice() {
       <div className="ac-head">
         <div>
           <h2 className="ac-title">Upload Invoices</h2>
-          <p className="ac-sub">Upload your invoices in an Excel file (.xlsx) using the template</p>
         </div>
         <button type="button" className="ac-btn" onClick={downloadTemplate}><FiDownload /> Download Template</button>
       </div>

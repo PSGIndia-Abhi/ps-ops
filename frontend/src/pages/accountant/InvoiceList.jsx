@@ -31,7 +31,8 @@ export default function InvoiceList() {
   const [tab, setTab] = useState("ALL");
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState([]); // customers; [] = all
-  const [date, setDate] = useState("");
+  const [dateFrom, setDateFrom] = useState(""); // invoice date range; "" = open-ended
+  const [dateTo, setDateTo] = useState("");
   const [statuses, setStatuses] = useState([]); // [] = all
   const [groups, setGroups] = useState([]); // [] = all groups
 
@@ -61,7 +62,8 @@ export default function InvoiceList() {
     if (statuses.length && !statuses.includes(i.status)) return false;
     if (!inGroups(i)) return false;
     if (picked.length && !picked.includes(i.customer_name)) return false;
-    if (date && i.invoice_date !== date) return false;
+    if (dateFrom && i.invoice_date < dateFrom) return false;
+    if (dateTo && i.invoice_date > dateTo) return false;
     const q = search.trim().toLowerCase();
     return !q || `${i.invoice_number} ${i.customer_name}`.toLowerCase().includes(q);
   });
@@ -102,11 +104,12 @@ export default function InvoiceList() {
           ))}
         </div>
 
-        <div className="ac-filters-5" style={{ marginBottom: 14 }}>
+        <div className="ac-filters-6" style={{ marginBottom: 14 }}>
           <div className="ac-search"><FiSearch /><input className="ac-input" placeholder="Search invoice no or customer" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }} /></div>
           <MultiSelect options={groupOptions} value={groups} onChange={changeGroups} allLabel="All Groups" ariaLabel="Groups" />
           <MultiSelect options={customers} value={picked} onChange={(list) => { setPicked(list); setPage(0); }} allLabel="All Customers" ariaLabel="Customers" />
-          <DateInput ariaLabel="Invoice date" style={{ width: "100%" }} value={date} onChange={(v) => { setDate(v); setPage(0); }} />
+          <div className="ac-date-field" style={{ display: "flex", minWidth: 0 }}><span>From</span><DateInput ariaLabel="Invoice date from" style={{ width: "100%" }} value={dateFrom} onChange={(v) => { setDateFrom(v); setPage(0); }} /></div>
+          <div className="ac-date-field" style={{ display: "flex", minWidth: 0 }}><span>To</span><DateInput ariaLabel="Invoice date to" style={{ width: "100%" }} value={dateTo} onChange={(v) => { setDateTo(v); setPage(0); }} /></div>
           <MultiSelect options={STATUS_OPTIONS} value={statuses} onChange={(list) => { setStatuses(list); setPage(0); }} allLabel="All Status" ariaLabel="Status" />
         </div>
 
