@@ -200,8 +200,11 @@
 @keyframes scd-pop { from { transform: scale(.97); opacity: .6; } to { transform: none; opacity: 1; } }
 .scd-head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .scd-dialog-loading { padding: 20px; }
-.scd-dialog-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
-.scd-dialog-media { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--scd-border); background: #f8fafc; }
+.scd-dialog-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+/* min-height + overflow: when the reason form opens below, the photo side scrolls inside the body instead of
+   spilling over the footer. */
+.scd-dialog-media { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--scd-border); background: #f8fafc; min-height: 0; overflow-y: auto; }
+.scd-dialog-media > * { flex-shrink: 0; }
 .scd-dialog-media .scd-viewer { height: 420px; }
 .scd-dialog-info {
   padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
@@ -223,7 +226,7 @@
 .scd-panel-head h3 { margin: 0 0 3px; font-size: 17px; }
 .scd-panel-head small { color: var(--scd-muted); font-size: 13px; }
 .scd-panel-body { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
-.scd-panel-foot { display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--scd-border); background: var(--scd-soft); }
+.scd-panel-foot { display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--scd-border); background: var(--scd-soft); flex-shrink: 0; }
 .scd-status-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .scd-reason-box { padding: 10px 12px; border-radius: 10px; background: #fef2f2; color: #991b1b; font-size: 13.5px; }
 
@@ -276,7 +279,7 @@
   .scd-overlay { padding: 10px; }
   .scd-dialog { max-height: calc(100vh - 20px); }
   .scd-dialog-body { display: block; overflow-y: auto; }
-  .scd-dialog-media { border-right: 0; border-bottom: 1px solid var(--scd-border); }
+  .scd-dialog-media { border-right: 0; border-bottom: 1px solid var(--scd-border); overflow: visible; }
   .scd-dialog-media .scd-viewer { height: 300px; }
   .scd-dialog-info { overflow: visible; }
 }
