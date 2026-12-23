@@ -932,8 +932,11 @@ router.get("/photos/:photoId/file", async (req, res) => {
     if (!photo) throw new CardError(404, "NOT_FOUND", "Photo not found");
     const own = req.user.id && String(photo.technician_id) === String(req.user.id);
     if (!SOS_VIEW.some((p) => sc.can(req, p)) && !own) throw new CardError(403, "FORBIDDEN", "You do not have access to this photo");
-    // The Admin Assistant: only photos of its own branch's outlets.
-    const branchId = own ? null : await sc.branchScope(req);
+    // The Admin Assistant (and the Service Coordinator on the Service cards page): only photos of its
+    // own branch's outlets. The Monthly SOS screens (VIEW_SERVICE_TRACKER / VIEW_BILLING) show every
+    // branch's customers, so their viewers see every photo, as before.
+    const sosViewer = sc.can(req, PERMISSIONS.VIEW_SERVICE_TRACKER) || sc.can(req, PERMISSIONS.VIEW_BILLING);
+    const branchId = own || sosViewer ? null : await sc.branchScope(req);
     if (branchId && String(photo.branch_id) !== String(branchId)) throw new CardError(404, "NOT_FOUND", "Photo not found");
     await sc.streamPhoto(res, photo);
   } catch (err) {

@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   FiBarChart2,
   FiCheckSquare,
+  FiClipboard,
   FiEdit3,
   FiFileText,
   FiGrid,
@@ -37,6 +38,8 @@ const PAGE_PERMISSION = {
   dashboard: "VIEW_BILLING",
   sos: ["VIEW_SERVICE_TRACKER", "VIEW_BILLING"],
   "my-report": ["MANAGE_SERVICE_PLANS", "VIEW_SERVICE_TRACKER"],
+  // Service cards (Service Coordinator): allowed by role, see navFor; the API checks it on every call.
+  "service-cards": ["MANAGE_SERVICE_PLANS", "VIEW_SERVICE_TRACKER"],
   "my-accounts-report": "VIEW_BILLING",
   run: "VIEW_BILLING",
   generate: "GENERATE_INVOICE",
@@ -92,6 +95,9 @@ function navFor(can, drafts, role = "") {
       heading: "", // no heading: just the Monthly SOS item
       items: [
         { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
+        // Technicians' monthly service cards: the same review page as the Admin Assistant (own branch),
+        // to approve what the assistant has not done yet. By role: the API allows it by role too.
+        ...(role === "Service Coordinator" ? [{ key: "service-cards", label: "Service Cards", icon: FiClipboard }] : []),
         // Their own report (SOS, service start / stop) with Excel download.
         { key: "my-report", label: "My report", icon: FiBarChart2 },
       ],

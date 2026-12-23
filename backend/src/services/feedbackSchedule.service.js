@@ -29,6 +29,20 @@ const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISO
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 const maxDate = (...dates) => dates.filter(Boolean).sort().at(-1);
 
+// A call (r) someone has started on: taken by a collector, tried, a form sent or the right number
+// asked for. A schedule whose open call is started can't have its start date changed until it is done.
+const CALL_STARTED = `(r.collector_user_id IS NOT NULL OR r.status <> 'TO_CALL'
+  OR EXISTS (SELECT 1 FROM feedback_call_attempts a WHERE a.request_id = r.id)
+  OR EXISTS (SELECT 1 FROM feedback_form_links l WHERE l.request_id = r.id)
+  OR EXISTS (SELECT 1 FROM feedback_number_requests n WHERE n.request_id = r.id))`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// The schedule's first open call someone has started, as "YYYY-MM-DD|collector name" (or null).
+const startedCallSql = (scheduleId) => `(SELECT CONCAT(DATE_FORMAT(r.due_date, '%Y-%m-%d'), '|', COALESCE(cu.name, ''))
+     FROM feedback_requests r LEFT JOIN users cu ON cu.id = r.collector_user_id
+     WHERE r.schedule_id = ${scheduleId} AND r.status <> 'DONE' AND ${CALL_STARTED}
+     ORDER BY r.due_date LIMIT 1)`;
+const dayText = (d) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+
 const VISIT_DATE = "COALESCE(v.completed_at, v.scheduled_date)";
 const SERVICE_NAME = "COALESCE(NULLIF(j.sub_service, ''), j.service_type)";
 
@@ -76,6 +90,11 @@ function scheduleRow(r) {
     text: ruleText(r),
     calls_made: Number(r.calls_made || 0),
     last_due_date: r.last_due_date,
+    // Its calls on the Home list now (not done): the ones nobody has started (they move with a new
+    // start date) and the first one someone has started (the start date is locked until it is done).
+    waiting_calls: Number(r.waiting_calls || 0),
+    waiting_due_date: r.waiting_due_date || null,
+    started_call: r.started_call ? { due_date: r.started_call.slice(0, 10), by: r.started_call.slice(11) || null } : null,
     updated_at: r.updated_at,
     updated_by: r.updated_by_name || null,
   };
@@ -88,7 +107,10 @@ async function listSchedules() {
             co.name AS company_name, s.name AS site_name, s.city AS site_city, u.name AS updated_by_name,
             (fs.end_date IS NOT NULL AND fs.end_date < CURDATE()) AS ended,
             (SELECT COUNT(*) FROM feedback_requests r WHERE r.schedule_id = fs.id) AS calls_made,
-            (SELECT DATE_FORMAT(MAX(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id) AS last_due_date
+            (SELECT DATE_FORMAT(MAX(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id) AS last_due_date,
+            (SELECT COUNT(*) FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND NOT ${CALL_STARTED}) AS waiting_calls,
+            (SELECT DATE_FORMAT(MIN(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND NOT ${CALL_STARTED}) AS waiting_due_date,
+            ${startedCallSql("fs.id")} AS started_call
      FROM feedback_schedules fs
      JOIN companies co ON co.id = fs.company_id
      LEFT JOIN sites s ON s.id = fs.site_id
@@ -201,7 +223,7 @@ async function checkOneRule(conn, s, exceptId) {
 
 // A schedule's start date was moved later: a call it made for an earlier day, not acted on yet, moves
 // to the first day the changed schedule calls on (else it would stay on the list as overdue).
-// Left alone: calls done or tried, with the form sent or the right number asked for; "after each
+// Left alone: calls someone has started (CALL_STARTED: taken, tried, form sent, number asked for); "after each
 // service" calls (their day comes from a service); a site that already has a call on the new day.
 async function moveWaitingCalls(conn, scheduleId, s, userId) {
   if (!s.is_active) return;
@@ -216,10 +238,7 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
     `SELECT r.id, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date
      FROM feedback_requests r
      WHERE r.schedule_id = ? AND r.company_id = ? AND (? IS NULL OR r.site_id = ?)
-       AND r.status = 'TO_CALL' AND r.due_date < ?
-       AND NOT EXISTS (SELECT 1 FROM feedback_call_attempts a WHERE a.request_id = r.id)
-       AND NOT EXISTS (SELECT 1 FROM feedback_form_links l WHERE l.request_id = r.id)
-       AND NOT EXISTS (SELECT 1 FROM feedback_number_requests n WHERE n.request_id = r.id)
+       AND r.due_date < ? AND NOT ${CALL_STARTED}
        AND NOT EXISTS (SELECT 1 FROM feedback_requests o WHERE o.site_id = r.site_id AND o.due_date = ?)
      ORDER BY r.due_date DESC
      FOR UPDATE`,
@@ -261,8 +280,16 @@ async function saveSchedule(req, id, body) {
       const s = { ...target, ...rule };
       const keys = Object.keys(s);
       if (id && n === 0) {
-        const [[found]] = await conn.query("SELECT id FROM feedback_schedules WHERE id = ? FOR UPDATE", [id]);
+        const [[found]] = await conn.query("SELECT id, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date FROM feedback_schedules WHERE id = ? FOR UPDATE", [id]);
         if (!found) throw new HttpError(404, "Schedule not found");
+        // The start date moves its call on the Home list - only while nobody has started on that call.
+        if (found.start_date !== s.start_date) {
+          const [[{ started }]] = await conn.query(`SELECT ${startedCallSql("?")} AS started`, [Number(id)]);
+          if (started) {
+            const by = started.slice(11);
+            throw new HttpError(409, `The call due ${dayText(started.slice(0, 10))} is already ${by ? `taken by ${by}` : "started"} - finish it before changing the start date`);
+          }
+        }
         await checkOneRule(conn, s, Number(id));
         await conn.query(`UPDATE feedback_schedules SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_by = ? WHERE id = ?`, [...keys.map((k) => s[k]), req.user.id, id]);
         await moveWaitingCalls(conn, Number(id), s, req.user.id);

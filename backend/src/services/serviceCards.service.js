@@ -60,17 +60,21 @@ function can(req, permission) {
   if (!req.user) return false;
   if (req.user.role === "admin") return true;
   // The Admin Assistant has the admin Service cards page (view and review), for its own branch only
-  // (see branchScope); by role, like the Technician and Supervisor reports.
-  if (isAssistant(req) && (permission === PERMISSIONS.VIEW_SERVICE_CARD || permission === PERMISSIONS.APPROVE_SERVICE_CARD)) return true;
+  // (see branchScope); by role, like the Technician and Supervisor reports. The Service Coordinator
+  // has the same page (Billing > Service Cards), with the same rules, to finish what the assistant has not.
+  if (isBranchReviewer(req) && (permission === PERMISSIONS.VIEW_SERVICE_CARD || permission === PERMISSIONS.APPROVE_SERVICE_CARD)) return true;
   return Array.isArray(req.user.permissions) && req.user.permissions.includes(permission);
 }
 
 const isAssistant = (req) => req.user?.role_name === "admin_assistant";
+// Roles that review service cards for their own branch only: the Admin Assistant and the Service Coordinator.
+const BRANCH_REVIEWER_ROLES = ["admin_assistant", "Service Coordinator"];
+const isBranchReviewer = (req) => BRANCH_REVIEWER_ROLES.includes(req.user?.role_name);
 
-// The branch an admin-page user is limited to: the Admin Assistant's own branch; null = every
-// branch (admin and the others). Throws NO_BRANCH when the assistant has no branch set.
+// The branch an admin-page user is limited to: the Admin Assistant's / Service Coordinator's own
+// branch; null = every branch (admin and the others). Throws NO_BRANCH when they have no branch set.
 async function branchScope(req) {
-  if (!isAssistant(req)) return null;
+  if (!isBranchReviewer(req)) return null;
   const [[me]] = await pool.query("SELECT branch_id FROM users WHERE id = ?", [req.user.id]);
   if (!me?.branch_id) throw new CardError(403, "NO_BRANCH", "Your user has no branch set. Ask an admin to set it.");
   return me.branch_id;

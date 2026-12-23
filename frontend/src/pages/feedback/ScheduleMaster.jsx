@@ -497,7 +497,19 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
             <span>
               Start date <span className="fb-req">*</span>
             </span>
-            <input id="fb-sc-start" type="date" className="fb-input" value={f.start_date} onChange={set("start_date")} />
+            <input id="fb-sc-start" type="date" className="fb-input" value={f.start_date} onChange={set("start_date")} disabled={Boolean(schedule?.started_call)} />
+            {/* The start date moves the call on the Home page - only while nobody has started on it. */}
+            {schedule?.started_call ? (
+              <small className="fb-sched-date-note is-lock">
+                Locked: the call due {formatDay(schedule.started_call.due_date)} is {schedule.started_call.by ? `taken by ${schedule.started_call.by}` : "already started"}. Finish it to change the start date.
+              </small>
+            ) : schedule?.waiting_calls > 0 ? (
+              <small className="fb-sched-date-note">
+                {schedule.mode === "AFTER_EACH_SERVICE"
+                  ? `The call due ${formatDay(schedule.waiting_due_date)} keeps its date (it comes from the service).`
+                  : `${schedule.waiting_calls > 1 ? `${schedule.waiting_calls} calls (first due ${formatDay(schedule.waiting_due_date)}) aren't` : `The call due ${formatDay(schedule.waiting_due_date)} isn't`} taken yet: a later start date moves ${schedule.waiting_calls > 1 ? "them" : "it"} to the new date.`}
+              </small>
+            ) : null}
           </label>
           <label className="fb-field" htmlFor="fb-sc-end">
             End date (optional)

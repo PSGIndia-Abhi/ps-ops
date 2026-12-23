@@ -570,6 +570,8 @@ const router = createBrowserRouter([
       { path: "sos", element: <BillingSosList /> },
       // Service Coordinator: their own report (SOS, service start / stop) with Excel download.
       { path: "my-report", element: <ServiceCoordinatorReport mine /> },
+      // Service Coordinator: technicians' service cards, the same review page as the admin panel (own branch).
+      { path: "service-cards", element: <ServiceCards /> },
       // The Accounts Executive's own report (bills generated and how they reached customers) with Excel download.
       { path: "my-accounts-report", element: <AccountsReport mine /> },
       { path: "sos/:companyId", element: <BillingSosEntry /> },

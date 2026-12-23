@@ -286,7 +286,11 @@ export default function SosList() {
                       {r.billing_group ? (
                         <>
                           <b>{r.billing_group.group}</b>
-                          <div className="bl-sub">{r.billing_group.companies.join(", ")}</div>
+                          {/* the group's customers on one line, cut with "…" when long; the full list on hover */}
+                          <div className="bl-sub" title={r.billing_group.companies.join(", ")}
+                            style={{ maxWidth: 560, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {r.billing_group.companies.join(", ")}
+                          </div>
                         </>
                       ) : <b>{r.customer}</b>}
                       {/* date view: rows can be SOS of different months */}
