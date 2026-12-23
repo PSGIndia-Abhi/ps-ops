@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { FiAlertCircle, FiAlertTriangle, FiCheckCircle, FiDownload, FiFileText, FiRotateCcw, FiUploadCloud, FiX } from "react-icons/fi";
+import { FiAlertCircle, FiAlertTriangle, FiCheckCircle, FiDownload, FiFileText, FiTrash2, FiUploadCloud, FiX } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
 import useConfirm from "../../hooks/useConfirm";
 import { money } from "./format";
@@ -11,6 +11,14 @@ import "./accountant.css";
 import BrandLoader from "../../components/BrandLoader";
 
 const MAX_MB = 5;
+const RECENT_SHOWN = 6; // Recent Uploads: rows visible at once; with more, the list scrolls (.ac-recent-scroll)
+
+// "23 Dec 2026, 10:42 am"
+function uploadedOn(value) {
+  const d = value ? new Date(value) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
 
 export default function UploadInvoice() {
   const navigate = useNavigate();
@@ -69,7 +77,7 @@ export default function UploadInvoice() {
     }
 
     if (info.billing_blocked?.length) {
-      setMessage({ text: `This upload cannot be undone because some of its invoices are linked to Billing invoices: ${info.billing_blocked.slice(0, 10).join(", ")}${info.billing_blocked.length > 10 ? ` and ${info.billing_blocked.length - 10} more` : ""}.` });
+      setMessage({ text: `This upload cannot be deleted because some of its invoices are linked to Billing invoices: ${info.billing_blocked.slice(0, 10).join(", ")}${info.billing_blocked.length > 10 ? ` and ${info.billing_blocked.length - 10} more` : ""}.` });
       return;
     }
 
@@ -77,9 +85,9 @@ export default function UploadInvoice() {
     if (!info.paid_invoices) {
       const n = info.invoices;
       const yes = await confirm({
-        title: "Do you really want to undo this upload?",
-        message: `This will permanently delete the ${n} invoice${n === 1 ? "" : "s"} created from "${item.file_name}" and remove it from the history. This cannot be reversed.`,
-        confirmText: "Yes, undo",
+        title: "Do you really want to delete this upload?",
+        message: `This will permanently delete the ${n} invoice${n === 1 ? "" : "s"} created from "${item.file_name}" and remove it from Recent Uploads. This cannot be reversed.`,
+        confirmText: "Yes, delete",
         cancelText: "No",
         danger: true,
       });
@@ -93,10 +101,22 @@ export default function UploadInvoice() {
 
     setRemoving(item.import_id);
     try {
+      // Backup first: an Excel file of exactly the invoices about to be deleted ("unpaid only" -> just
+      // those without payments). If it cannot be downloaded, nothing is deleted.
+      const backupName = `${item.file_name.replace(/\.[^.]+$/, "") || "invoices"}-deleted.xlsx`;
+      const backupError = await downloadFile(
+        `/api/invoices/import/${item.import_id}/file?only=${mode === "unpaid" ? "unpaid" : "all"}`,
+        backupName
+      );
+      if (backupError) {
+        setMessage({ text: `Nothing was deleted: the backup file of the invoices could not be downloaded (${backupError}). Please try again.` });
+        return;
+      }
+
       const res = await apiFetch(`/api/invoices/import/${item.import_id}/undo`, { method: "POST", body: JSON.stringify({ mode }) });
       const data = res ? await safeJson(res) : null;
       if (!res?.ok) {
-        setMessage({ text: data?.error || "The upload could not be undone. Please try again." });
+        setMessage({ text: data?.error || "The upload could not be deleted. Please try again." });
         return;
       }
       const n = data?.deleted || 0;
@@ -108,9 +128,10 @@ export default function UploadInvoice() {
       }
       setMessage({
         ok: true,
-        text: `"${item.file_name}" was undone: ${n} invoice${n === 1 ? "" : "s"} deleted`
+        text: `"${item.file_name}" was deleted: ${n} invoice${n === 1 ? "" : "s"} deleted`
           + (p ? `, ${p} payment${p === 1 ? "" : "s"} deleted` : "")
-          + (k ? `. ${k} invoice${k === 1 ? "" : "s"} with payments ${k === 1 ? "was" : "were"} kept, so the file stays in Recent Uploads.` : "."),
+          + (k ? `. ${k} invoice${k === 1 ? "" : "s"} with payments ${k === 1 ? "was" : "were"} kept, so the file stays in Recent Uploads.` : ".")
+          + " A copy of the deleted invoices was downloaded.",
       });
     } catch {
       setMessage({ text: "Network problem. Please check your connection and try again." });
@@ -226,17 +247,18 @@ export default function UploadInvoice() {
         {history === null && <BrandLoader variant="compact" label="Loading uploads" />}
         {history?.length === 0 && <p className="ac-sub">No uploads yet</p>}
         {history?.length > 0 && (
-          <ul className="ac-recent-list">
-            {history.slice(0, 5).map((h) => (
+          <ul className={`ac-recent-list ${history.length > RECENT_SHOWN ? "ac-recent-scroll" : ""}`}>
+            {history.map((h) => (
               <li key={h.import_id} className="ac-recent-item">
                 <FiFileText className="ac-recent-icon" />
                 <button type="button" className="ac-link ac-recent-name" title={h.file_name}
                   onClick={() => navigate(`/accountant/invoices/review?import=${h.import_id}`)}>
                   {h.file_name}
                 </button>
+                <span className="ac-recent-date" title="Uploaded on">{uploadedOn(h.imported_at || h.uploaded_at)}</span>
                 <button
                   type="button"
-                  className="ac-remove ac-remove-neutral"
+                  className="ac-remove ac-remove-neutral ac-remove-download"
                   title="Download"
                   aria-label={`Download ${h.file_name}`}
                   disabled={removing === h.import_id}
@@ -246,13 +268,13 @@ export default function UploadInvoice() {
                 </button>
                 <button
                   type="button"
-                  className="ac-remove ac-remove-neutral"
-                  title="Undo upload (delete its invoices)"
-                  aria-label={`Undo ${h.file_name}`}
+                  className="ac-remove ac-remove-danger"
+                  title="Delete upload (and its invoices)"
+                  aria-label={`Delete ${h.file_name}`}
                   disabled={removing === h.import_id}
                   onClick={() => undoUpload(h)}
                 >
-                  <FiRotateCcw />
+                  <FiTrash2 />
                 </button>
               </li>
             ))}

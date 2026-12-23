@@ -419,11 +419,11 @@ async function getImport(importId, user) {
   };
 }
 
-// The user's recent uploads, newest first.
+// The user's recent uploads, newest first (the page shows 5, then all of these under "View all").
 async function listImports(user) {
   const [rows] = await pool.query(
     `SELECT id, file_name, status, total_rows, valid_rows, error_rows, created_at, confirmed_at
-     FROM invoice_imports WHERE created_by = ? AND status = 'CONFIRMED' ORDER BY created_at DESC LIMIT 20`,
+     FROM invoice_imports WHERE created_by = ? AND status = 'CONFIRMED' ORDER BY created_at DESC LIMIT 500`,
     [user.id]
   );
   return rows.map((r) => ({
@@ -762,8 +762,24 @@ async function buildErrorRowsCsv(importId, user) {
 
 // The original file is never stored, so the download is rebuilt from the saved rows: the template's
 // columns (plus Site when the file had one), then the row's Status and Error Reason.
-async function buildUploadedFile(importId, user) {
+// only = "all" | "unpaid": instead, just the rows whose invoices a delete with that option would remove
+// (the page downloads this as a backup right before deleting): every invoice still left from the
+// upload, or only those with no payment recorded.
+async function buildUploadedFile(importId, user, only = null) {
+  if (only && !["all", "unpaid"].includes(only)) throw withStatus("Unknown download option");
   const data = await getImport(importId, user);
+  if (only) {
+    const f = await undoFacts(pool, importId);
+    const targetIds = f.ids.filter((id) => only === "all" || !f.paid.has(id));
+    const [linked] = targetIds.length
+      ? await pool.query(
+        "SELECT `row_number` FROM invoice_import_rows WHERE import_id = ? AND created_invoice_id IN (?)",
+        [importId, targetIds]
+      )
+      : [[]];
+    const keep = new Set(linked.map((r) => r.row_number));
+    data.rows = data.rows.filter((r) => keep.has(r.rowNumber));
+  }
   const hasSite = data.rows.some((r) => r.site);
   const columns = [
     { header: "Invoice No", key: "invoiceNo" },
@@ -785,13 +801,13 @@ async function buildUploadedFile(importId, user) {
   for (const r of data.rows) {
     sheet.addRow({
       ...r,
-      status: r.imported ? "Imported" : "Error",
-      errorReason: r.errors.join("; "),
+      status: only ? "Deleted" : r.imported ? "Imported" : "Error",
+      errorReason: only ? "" : r.errors.join("; "),
     });
   }
 
   const baseName = data.file_name.replace(/\.[^.]+$/, "") || "invoices";
-  return { fileName: `${baseName}.xlsx`, buffer: await workbook.xlsx.writeBuffer() };
+  return { fileName: `${baseName}${only ? "-deleted" : ""}.xlsx`, buffer: await workbook.xlsx.writeBuffer() };
 }
 
 async function buildTemplate() {

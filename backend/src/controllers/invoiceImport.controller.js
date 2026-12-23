@@ -88,7 +88,8 @@ async function undoUpload(req, res) {
 
 async function downloadUploadedFile(req, res) {
   try {
-    const { fileName, buffer } = await buildUploadedFile(req.params.id, req.user);
+    // ?only=all|unpaid: just the invoices a delete with that option would remove (backup before deleting)
+    const { fileName, buffer } = await buildUploadedFile(req.params.id, req.user, req.query.only || null);
     // A plain ASCII name for older clients, plus the exact (UTF-8) name for browsers that read filename*.
     const asciiName = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
