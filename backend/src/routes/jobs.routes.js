@@ -14,6 +14,7 @@ const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
 const { createBooking } = require("../controllers/bookings.controller");
 const { notifyJobAssignmentChange } = require("../services/notifications.service");
+const { writeReassignedHistory } = require("../services/reassignLog.service");
 const buildScopeFilter = require("../utils/buildScopeFilter");
 const { isBrigadeExecutive, getBrigadeGroupId, BRIGADE_GROUP_NAME, brigadeJobOnly, isBrigadeGroupJob } = require("../services/brigade.service");
 const { hasAttachmentVisibility, clientPhotoFilter, photoVisibilityColumn, photoVisibleToClient } = require("../services/attachmentVisibility.service");
@@ -1926,25 +1927,15 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigad
       const sameTeam = prevTechs.length === normalizedTechIds.length && prevTechs.every((id) => normalizedTechIds.includes(id));
       const sameSupervisor = Number(job.supervisor_id || 0) === Number(supervisorId || 0);
       if (!sameTeam || !sameSupervisor) {
-        await connection.query(
-          `INSERT INTO job_history
-           (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
-           VALUES (?, ?, 'REASSIGNED', ?, ?, ?, 0, NOW())`,
-          [
-            uuid(),
-            job.id,
-            `Team changed${reason ? `. Reason: ${reason}` : ""}`,
-            JSON.stringify({
-              reason: reason || null,
-              old_supervisor_id: job.supervisor_id ? Number(job.supervisor_id) : null,
-              new_supervisor_id: supervisorId ? Number(supervisorId) : null,
-              old_technician_ids: prevTechs,
-              new_technician_ids: normalizedTechIds,
-              technician_ids: [...new Set([...prevTechs, ...normalizedTechIds])],
-            }),
-            created_by_user_id,
-          ]
-        );
+        await writeReassignedHistory(connection, {
+          jobId: job.id,
+          oldSupervisorId: job.supervisor_id,
+          newSupervisorId: supervisorId,
+          oldTechnicianIds: prevTechs,
+          newTechnicianIds: normalizedTechIds,
+          reason,
+          actorUserId: created_by_user_id,
+        });
       }
 
       await connection.commit();
@@ -2119,6 +2110,25 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigad
           created_by_user_id,
         ]
       );
+
+      // Reassign record (internal, old -> new names), same as the Reassign / Reschedule dialog,
+      // so bulk assigns show in Reassign Log and Reports too. Only when something changed, and not
+      // for a job's first assignment (no supervisor and no technicians before).
+      const prevTechs = previousTechnicianIds.map(Number);
+      const sameTeam = prevTechs.length === normalizedTechIds.length && prevTechs.every((id) => normalizedTechIds.includes(id));
+      const sameSupervisor = Number(oldSupervisorId || 0) === Number(supervisorId || 0);
+      const firstAssignment = !oldSupervisorId && !prevTechs.length;
+      if (!firstAssignment && (!sameTeam || !sameSupervisor)) {
+        await writeReassignedHistory(connection, {
+          jobId,
+          oldSupervisorId,
+          newSupervisorId: supervisorId,
+          oldTechnicianIds: prevTechs,
+          newTechnicianIds: normalizedTechIds,
+          reason,
+          actorUserId: created_by_user_id,
+        });
+      }
 
       notificationPayloads.push({
         jobId,

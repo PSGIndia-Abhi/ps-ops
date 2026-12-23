@@ -143,6 +143,7 @@ app.use("/api/shifts", shiftRoutes);
 app.use("/api/invoices", invoicesRoutes);
 app.use("/api/payments", paymentsRoutes);
 app.use("/api/audit-logs", auditRoutes);
+app.use("/api/reassign-log", require("./src/routes/reassign-log.routes")); // Admin > Reassign Log
 // Accountant Panel > Reports (Collection Report, monthly collection targets).
 app.use("/api/reports", reportsRoutes);
 app.use("/api/tasks", tasksRoutes);
