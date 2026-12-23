@@ -7,17 +7,24 @@ import { RichActionTile } from '../../components/RichActionTile';
 import { Banner } from '../../components/Banner';
 import {
   AvatarIcon,
+  DocumentIcon,
   EmailIcon,
   LockIcon,
   LogoutIcon,
   PersonIcon,
   PhoneIcon,
   SettingsIcon,
+  UsersIcon,
 } from '../../components/icons';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 import { useAuth } from '../../auth/AuthContext';
-import { useUserRole, normalizeRole, roleLabel } from '../../auth/role';
+import { canSwitchToTenders, isTenderExecutiveRole, useUserRole, normalizeRole, roleLabel } from '../../auth/role';
+import { showRole } from '../../utils/roleDisplay';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
+import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useTicketsTab } from '../../feedback/ticketsTabContext';
+import { ClipboardListIcon } from '../../crm/ui/crmIcons';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList>;
 
@@ -43,7 +50,11 @@ export function ProfileScreen() {
   const { user, logout } = useAuth();
   const role = useUserRole();
   const navigation = useNavigation<Nav>();
+  // Customer Feedback tickets (supervisor and others who work tickets): a tile here, not a tab.
+  const tickets = useTicketsTab();
   const name = user?.name ?? 'BestServe user';
+  const help = useHelpRow('More menu');
+  const staffForms = useStaffFormRows();
 
   return (
     <ScreenContainer edges={['top', 'bottom']}>
@@ -57,7 +68,8 @@ export function ProfileScreen() {
         </View>
       </View>
 
-      {!role && (
+      {/* Not for the Tender Executive, MD or PA: they have their apps (Tenders, Task Management...). */}
+      {!role && !isTenderExecutiveRole(user?.role) && !canSwitchToTenders(user?.role) && (
         <Banner
           variant="permission"
           message="Your role doesn't have a dedicated dashboard in the app yet. You can still view your profile and sign out below."
@@ -66,7 +78,7 @@ export function ProfileScreen() {
 
       <View style={styles.sectionHeaderRow}>
         <PersonIcon size={14} color={colors.textMuted} />
-        <Text style={styles.sectionTitle}>Contact</Text>
+        <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>CONTACT</Text>
       </View>
       <View style={styles.contactCard}>
         <ContactRow
@@ -84,9 +96,85 @@ export function ProfileScreen() {
         />
       </View>
 
+      {tickets.show && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <ClipboardListIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>CUSTOMER FEEDBACK</Text>
+          </View>
+          <RichActionTile
+            title="Tickets"
+            description={tickets.count ? `${tickets.count} waiting for you` : 'Customer feedback tickets for you'}
+            icon={<ClipboardListIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<ClipboardListIcon size={56} color={colors.danger} />}
+            accentColor={colors.danger}
+            style={styles.accountTile}
+            onPress={() => navigation.navigate('FeedbackTickets')}
+          />
+        </>
+      )}
+
+      {/* Technicians: monthly signed service cards (Performance has its own bottom tab). */}
+      {role === 'technician' && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <DocumentIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>WORK</Text>
+          </View>
+          <RichActionTile
+            title="Service cards"
+            description="Upload each customer's signed card"
+            icon={<DocumentIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<DocumentIcon size={56} color={colors.accent} />}
+            accentColor={colors.accent}
+            style={styles.accountTile}
+            onPress={() => navigation.navigate('ServiceCards')}
+          />
+        </>
+      )}
+
+      {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
+      {staffForms.length > 0 && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <UsersIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>REFER</Text>
+          </View>
+          {staffForms.map((row) => {
+            const accent = row.key === 'reference' ? colors.success : colors.warning;
+            return (
+              <RichActionTile
+                key={row.key}
+                title={row.label}
+                description={row.hint}
+                icon={<row.Icon size={20} color={colors.textOnPrimary} />}
+                ghostIcon={<row.Icon size={56} color={accent} />}
+                accentColor={accent}
+                style={styles.accountTile}
+                onPress={row.open}
+              />
+            );
+          })}
+        </>
+      )}
+
+      <View style={styles.sectionHeaderRow}>
+        <help.Icon size={14} color={colors.textMuted} />
+        <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>SUPPORT</Text>
+      </View>
+      <RichActionTile
+        title={help.label}
+        description={help.hint}
+        icon={<help.Icon size={20} color={colors.textOnPrimary} />}
+        ghostIcon={<help.Icon size={56} color={colors.info} />}
+        accentColor={colors.info}
+        style={styles.accountTile}
+        onPress={help.open}
+      />
+
       <View style={styles.sectionHeaderRow}>
         <SettingsIcon size={14} color={colors.textMuted} />
-        <Text style={styles.sectionTitle}>Account</Text>
+        <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>ACCOUNT</Text>
       </View>
       <RichActionTile
         title="Change password"
@@ -138,7 +226,9 @@ function ContactRow({
 function formatRoleLabel(role: string | undefined): string {
   if (!role) return '—';
   const known = normalizeRole(role);
-  return known ? roleLabel(known) : role.charAt(0).toUpperCase() + role.slice(1);
+  if (known) return roleLabel(known);
+  const shown = showRole(role);
+  return shown.charAt(0).toUpperCase() + shown.slice(1);
 }
 
 const styles = StyleSheet.create({
@@ -182,8 +272,9 @@ const styles = StyleSheet.create({
   sectionTitle: {
     ...typography.captionMedium,
     color: colors.textMuted,
-    textTransform: 'uppercase',
     letterSpacing: 0.4,
+    // Android measures letter-spaced text a little short; without this a short word like WORK wraps.
+    paddingRight: 2,
   },
   contactCard: {
     backgroundColor: colors.surface,

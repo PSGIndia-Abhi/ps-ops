@@ -404,6 +404,51 @@
   flex-shrink: 0;
 }
 
+/* Admin sidebar icons (only the nav marked .nav-iconed; other panels are unchanged).
+   Icon tile + label sit on the left; badge and chevron are pushed to the right. */
+.nav-iconed .nav-btn {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.nav-iconed .nav-btn .nav-badge,
+.nav-iconed .nav-btn .nav-chevron {
+  margin-left: auto;
+}
+.nav-iconed .nav-btn .nav-badge + .nav-chevron {
+  margin-left: 8px;
+}
+.nav-iconed .nav-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #eef2f8;
+  color: #3b5b8c;
+  font-size: 18px;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-iconed .nav-btn:hover .nav-ico {
+  background: #e2e9f5;
+  color: #1d3f75;
+}
+.nav-iconed .nav-btn.active .nav-ico {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.nav-iconed .nav-btn.parent-active .nav-ico {
+  background: #dfe8f7;
+  color: #1d4ed8;
+}
+.nav-iconed .nav-sub-btn .nav-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 16px;
+}
+
 /* MAIN CONTENT */
 .main-content {
   flex: 1;
@@ -637,4 +682,56 @@
   color: #888;
   line-height: 1.3;
   word-break: break-word;
+}
+
+/* ---------- One sidebar font for every staff area ----------
+   Admin, Supervisor, Technician, Customer Feedback and Brigade all use .sidebar .nav-btn; the
+   Accountant, Billing, Task Management and Lead Management sidebars use the same values in their
+   own CSS. 14px, weight 500, the page font; the open page (and an open group) is 600. */
+.sidebar .nav-btn,
+.sidebar .nav-sub-btn {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-align: left;
+}
+.sidebar .nav-btn.active,
+.sidebar .nav-btn.parent-active {
+  font-weight: 600;
+}
+
+/* The other areas this login can open sit at the sidebar bottom, under a line
+   (components/areaSwitch.js). */
+.sidebar .nav-switch {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #e5e7eb;
+}
+
+/* Back button for pages opened from a list (components/BackButton.jsx). */
+.page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 7px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #fff;
+  color: #334155;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.page-back:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+.page-back svg {
+  font-size: 16px;
 }

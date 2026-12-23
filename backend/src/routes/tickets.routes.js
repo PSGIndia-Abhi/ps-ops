@@ -6,6 +6,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
 const { sendTicketCreatedEmail } = require("../utils/mailer");
+const { notifyComplaintReply, notifyComplaintResolved } = require("../services/clientNotify.service");
 const multer = require("multer");
 const upload = multer({ storage: multer.memoryStorage() });
 const minioClient = require("../lib/minio");
@@ -107,7 +108,9 @@ const ensureTicketAccess = async (req, res, executor, ticketId) => {
 
   if (!jobIds.length) {
     const [[ticket]] = await executor.query(
-      `SELECT created_by_user_id FROM job_tickets WHERE id = ?`,
+      `SELECT t.created_by_user_id, s.branch_id AS site_branch_id
+       FROM job_tickets t LEFT JOIN sites s ON s.id = t.site_id
+       WHERE t.id = ?`,
       [ticketId]
     );
 
@@ -122,6 +125,14 @@ const ensureTicketAccess = async (req, res, executor, ticketId) => {
 
     if (ticket?.created_by_user_id === req.user.id) {
       return { allowed: true, jobIds };
+    }
+
+    // Client complaint raised against an outlet: staff of that outlet's branch may handle it.
+    if (ticket.site_branch_id && req.user.role !== "client") {
+      const branchId = await getUserBranchId(executor, req.user.id);
+      if (branchId && branchId === ticket.site_branch_id) {
+        return { allowed: true, jobIds };
+      }
     }
 
     res.status(404).json({ error: "Ticket not found" });
@@ -175,6 +186,7 @@ messages.forEach((msg) => {
       email: t.created_by_email,
     },
     jobs: links.get(t.id) || [],
+    site: t.site_id ? { id: t.site_id, name: t.site_name || null } : null,
     messages: messageMap.get(t.id) || [],
   }));
 }
@@ -210,7 +222,9 @@ router.get(
       }
 
       if (req.user.role === "supervisor" && !jobId) {
-        where = "WHERE j.supervisor_id = ?";
+        // Their jobs' tickets, plus client complaints raised against an outlet without a job
+        // (the branch check below keeps those to the supervisor's branch).
+        where = "WHERE (j.supervisor_id = ? OR (l.id IS NULL AND t.site_id IS NOT NULL))";
         params.push(req.user.id);
       }
 
@@ -228,11 +242,19 @@ router.get(
         }
       }
 
+      // Client complaints (raised from the Client Portal) are worked in the Feedback Desk by the
+      // feedback collector and the service coordinator, so Admin's ticket list leaves them out.
+      if (["admin", "branch_admin"].includes(req.user.role) && !jobId) {
+        const notClient = "LOWER(COALESCE((SELECT cr.name FROM roles cr WHERE cr.id = u.role_id), u.role, '')) <> 'client'";
+        where = where ? `${where} AND ${notClient}` : `WHERE ${notClient}`;
+      }
+
       if (branchId) {
+        // ts.branch_id: client complaints raised against an outlet (job_tickets.site_id).
         where = where
-          ? `${where} AND (j.branch_id = ? OR t.created_by_user_id = ?)`
-          : "WHERE (j.branch_id = ? OR t.created_by_user_id = ?)";
-        params.push(branchId, req.user.id);
+          ? `${where} AND (j.branch_id = ? OR ts.branch_id = ? OR t.created_by_user_id = ?)`
+          : "WHERE (j.branch_id = ? OR ts.branch_id = ? OR t.created_by_user_id = ?)";
+        params.push(branchId, branchId, req.user.id);
       }
 
       const [tickets] = await pool.query(
@@ -240,9 +262,11 @@ router.get(
         SELECT DISTINCT
           t.*,
           u.name AS created_by_name,
-          u.email AS created_by_email
+          u.email AS created_by_email,
+          ts.name AS site_name
         FROM job_tickets t
         JOIN users u ON u.id = t.created_by_user_id
+        LEFT JOIN sites ts ON ts.id = t.site_id
         LEFT JOIN job_ticket_links l ON l.ticket_id = t.id
         LEFT JOIN jobs j ON j.id = l.job_id
         ${where}
@@ -592,6 +616,10 @@ router.post(
       }
 
       res.json({ success: true, message_id: messageId });
+      // A staff reply tells the outlet's client logins (their own replies come through the portal).
+      if (String(req.user.role || "").toLowerCase() !== "client") {
+        notifyComplaintReply(ticketId, message.trim(), created_by_user_id);
+      }
     } catch (err) {
       console.error("Failed to add ticket message:", err);
       res.status(500).json({ error: "Failed to add ticket message" });
@@ -615,7 +643,7 @@ router.patch(
 
     try {
       const [[ticket]] = await pool.query(
-        `SELECT id FROM job_tickets WHERE id = ?`,
+        `SELECT id, status FROM job_tickets WHERE id = ?`,
         [ticketId]
       );
 
@@ -632,6 +660,9 @@ router.patch(
       );
 
       res.json({ success: true });
+      if (["RESOLVED", "CLOSED"].includes(String(status).toUpperCase()) && ticket.status !== String(status).toUpperCase()) {
+        notifyComplaintResolved(ticketId, req.user.id);
+      }
     } catch (err) {
       console.error("Failed to update ticket status:", err);
       res.status(500).json({ error: "Failed to update ticket status" });

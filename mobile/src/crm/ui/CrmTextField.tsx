@@ -1,8 +1,9 @@
 import React, { forwardRef, useState } from 'react';
-import { Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { radii, spacing, touchTarget, typography } from '../../theme';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import { CheckIcon } from './crmIcons';
+import { IconTile } from './IconTile';
 
 const factory = (t: CrmTheme) => ({
   container: { marginBottom: spacing.md },
@@ -30,6 +31,9 @@ const factory = (t: CrmTheme) => ({
   },
   rowError: { borderColor: t.danger },
   icon: { marginRight: spacing.sm },
+  // Multi-line: the field grows downward, so the icon lines up with the first line of text
+  // (the input's own top padding) instead of sitting against the top edge.
+  iconMultiline: { marginTop: spacing.xs },
   accessory: { marginLeft: spacing.sm },
   prefix: {
     ...typography.bodyMedium,
@@ -68,6 +72,8 @@ interface CrmTextFieldProps extends TextInputProps {
   accessory?: React.ReactNode;
   /** Fixed text shown before the input, e.g. "+91". */
   prefix?: string;
+  /** Extra style for the field's box (e.g. a white, bordered box on a tinted page). */
+  boxStyle?: StyleProp<ViewStyle>;
   /** Shows a green tick: the value has been checked and is good. */
   valid?: boolean;
 }
@@ -84,6 +90,7 @@ export const CrmTextField = forwardRef<
     accessory,
     prefix,
     valid,
+    boxStyle,
     style,
     multiline,
     ...inputProps
@@ -100,11 +107,16 @@ export const CrmTextField = forwardRef<
         style={[
           styles.row,
           multiline && styles.rowMultiline,
+          boxStyle,
           focused && styles.rowFocused,
           !!error && styles.rowError,
         ]}
       >
-        {!!icon && <View style={styles.icon}>{icon}</View>}
+        {!!icon && (
+          <View style={[styles.icon, multiline && styles.iconMultiline]}>
+            <IconTile icon={icon} />
+          </View>
+        )}
         {!!prefix && <Text style={styles.prefix}>{prefix}</Text>}
         <TextInput
           ref={ref}

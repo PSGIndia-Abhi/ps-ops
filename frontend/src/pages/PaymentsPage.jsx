@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch, safeJson } from "../api";
 import "./PaymentsPage.css";
+import BrandLoader from "../components/BrandLoader";
+import { SkeletonCards } from "../components/Skeleton";
 
 function formatDate(value) {
   if (!value) return "-";
@@ -163,7 +165,7 @@ export default function PaymentsPage() {
     }
   }
 
-  if (loading) return <div className="payments-page">Loading payments...</div>;
+  if (loading) return <div className="payments-page"><SkeletonCards count={5} label="Loading payments" /></div>;
   if (error) return <div className="payments-page">Error: {error}</div>;
 
   return (
@@ -334,7 +336,7 @@ export default function PaymentsPage() {
         <div className="payments-modal-overlay" onClick={() => setSelectedPayment(null)}>
           <div className="payments-modal-card" onClick={(e) => e.stopPropagation()}>
             {detailLoading ? (
-              <div>Loading...</div>
+              <BrandLoader variant="compact" label="Loading payment" />
             ) : detailError ? (
               <div className="payments-form-error">{detailError}</div>
             ) : (

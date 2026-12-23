@@ -11,10 +11,32 @@ import { CreateBookingScreen } from '../screens/bookings/CreateBookingScreen';
 import { NotificationsScreen } from '../screens/notifications/NotificationsScreen';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { ChangePasswordScreen } from '../screens/profile/ChangePasswordScreen';
+import { HelpdeskHomeScreen } from '../helpdesk/screens/HelpdeskHomeScreen';
+import { HelpdeskNewTicketScreen } from '../helpdesk/screens/HelpdeskNewTicketScreen';
+import { HelpdeskTicketScreen } from '../helpdesk/screens/HelpdeskTicketScreen';
+import { HelpdeskDeskScreen } from '../helpdesk/screens/HelpdeskDeskScreen';
+import { HelpdeskPushBridge } from '../helpdesk/HelpdeskPushBridge';
+import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
+import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
+import { ServiceCardsScreen } from '../screens/technician/ServiceCardsScreen';
+import { EmployeeReferenceScreen, NewLeadScreen } from '../staffForms/StaffFormScreens';
+import { ServiceCardReminder } from '../screens/technician/ServiceCardReminder';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<AuthenticatedStackParamList>();
+
+/** The role's apps, plus the listener that opens a Helpdesk ticket when its push is tapped. */
+function TabsRoot() {
+  return (
+    <>
+      <RoleTabs />
+      <HelpdeskPushBridge />
+      {/* Technicians: pending monthly service cards (shows nothing for other roles). */}
+      <ServiceCardReminder />
+    </>
+  );
+}
 
 /**
  * The whole signed-in app is one stack: the role-appropriate tab navigator
@@ -32,7 +54,7 @@ export function AuthenticatedNavigator() {
         headerShadowVisible: false,
       }}
     >
-      <Stack.Screen name="Tabs" component={RoleTabs} options={{ headerShown: false }} />
+      <Stack.Screen name="Tabs" component={TabsRoot} options={{ headerShown: false }} />
       {/* Own custom gradient header (back button + title, built into the hero) - see JobDetailScreen. */}
       <Stack.Screen name="JobDetail" component={JobDetailScreen} options={{ headerShown: false }} />
       <Stack.Screen
@@ -63,11 +85,25 @@ export function AuthenticatedNavigator() {
         options={{ title: 'Notifications' }}
       />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profile' }} />
+      {/* Feedback tickets opened from "More" (the list has its own header with a back arrow). */}
+      <Stack.Screen name="FeedbackTickets" component={FeedbackTicketsPage} options={{ headerShown: false }} />
       <Stack.Screen
         name="ChangePassword"
         component={ChangePasswordScreen}
         options={{ title: 'Change password' }}
       />
+      {/* Help & Support - own headers (helpdesk/screens). Opened from every app's Profile / More. */}
+      <Stack.Screen name="Helpdesk" component={HelpdeskHomeScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="HelpdeskNew" component={HelpdeskNewTicketScreen} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="HelpdeskTicket" component={HelpdeskTicketScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="HelpdeskDesk" component={HelpdeskDeskScreen} options={{ headerShown: false }} />
+      {/* Technician: level / badges (also the Performance tab). */}
+      <Stack.Screen name="MyPerformance" component={MyPerformanceScreen} options={{ title: 'Performance' }} />
+      {/* Technician: monthly signed service cards (opened from More and the pending-cards reminder). */}
+      <Stack.Screen name="ServiceCards" component={ServiceCardsScreen} options={{ title: 'Service cards' }} />
+      {/* Every staff login's More: refer someone for work / bring a new customer (app-only forms for now). */}
+      <Stack.Screen name="StaffEmployeeReference" component={EmployeeReferenceScreen} options={{ title: 'Employee reference' }} />
+      <Stack.Screen name="StaffNewLead" component={NewLeadScreen} options={{ title: 'New lead' }} />
     </Stack.Navigator>
   );
 }

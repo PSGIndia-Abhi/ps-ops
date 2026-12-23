@@ -1,6 +1,20 @@
+import { createElement } from 'react';
+import { Text } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabNavigationOptions } from '@react-navigation/bottom-tabs';
 import { colors } from '../theme';
+
+/**
+ * The tab name on one line. On small phones or with large system text it shrinks a little instead
+ * of being cut to "Service ..."; its growth with the system font size is capped because the bar
+ * has a fixed height.
+ */
+const tabLabel = ({ color, children }: { color: string; children: string }) =>
+  createElement(
+    Text,
+    { style: { color, fontSize: 11, fontWeight: '600' as const }, numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.7, maxFontSizeMultiplier: 1.2 },
+    children,
+  );
 
 const BASE_HEIGHT = 58;
 const BASE_PADDING_BOTTOM = 6;
@@ -39,5 +53,6 @@ export function useSharedTabScreenOptions(): BottomTabNavigationOptions {
       fontSize: 11,
       fontWeight: '600',
     },
+    tabBarLabel: tabLabel,
   };
 }

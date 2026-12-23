@@ -1,3 +1,5 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
+
 export type RootStackParamList = {
   Login: undefined;
   ForgotPassword: undefined;
@@ -10,7 +12,8 @@ export type RootStackParamList = {
  * role needing its own parallel stack.
  */
 export type AuthenticatedStackParamList = {
-  Tabs: undefined;
+  /** The role's tabs; a screen may be named to open a technician tab, e.g. { screen: 'Performance' }. */
+  Tabs: NavigatorScreenParams<TechnicianTabParamList> | undefined;
   JobDetail: { jobId: string };
   TeamOverview: undefined;
   Companies: undefined;
@@ -22,6 +25,23 @@ export type AuthenticatedStackParamList = {
   /** Reached from AppHeader's avatar - identity/contact info, own screen (no longer the "More" tab). */
   Profile: undefined;
   ChangePassword: undefined;
+  /** Help & Support (helpdesk/) - reachable from every app's Profile / More screen. `from` = where it was opened (sent with a new ticket). */
+  Helpdesk: { from?: string } | undefined;
+  HelpdeskNew: { from?: string } | undefined;
+  /** `justRaised` = the new ticket's code, to confirm it was raised. */
+  HelpdeskTicket: { ticketId: string; justRaised?: string };
+  /** The technical team's queue (Technical Lead / Team only). */
+  HelpdeskDesk: undefined;
+  /** Customer Feedback tickets as a page, opened from "More" (supervisor). */
+  FeedbackTickets: undefined;
+  /** Technician's level / badges (also the Performance bottom tab). */
+  MyPerformance: undefined;
+  /** Technician's monthly signed service cards, opened from More. `month` = YYYY-MM to open on. */
+  ServiceCards: { month?: string } | undefined;
+  /** Every staff login's More: refer someone for work (app-only form for now - see staffForms/). */
+  StaffEmployeeReference: undefined;
+  /** Every staff login's More: bring a new customer (app-only form for now - see staffForms/). */
+  StaffNewLead: undefined;
 };
 
 /**
@@ -44,9 +64,13 @@ export type AdminTabParamList = {
 };
 
 export type SupervisorTabParamList = {
+  /** Customer Feedback tickets (a department's team, assigned supervisors / salespeople). */
+  FeedbackTickets: undefined;
   Home: undefined;
   Jobs: { filter?: JobsListFilter } | undefined;
   Team: undefined;
+  /** Site Audits (audits/AuditsNavigator) - its own stack inside the tab. */
+  Audits: undefined;
   More: undefined;
 };
 
@@ -75,7 +99,7 @@ export type TechnicianTabParamList = {
   MyJobs: { filter?: TechnicianWorkQueueFilter } | undefined;
   /** Start / end the working day (GET|POST /api/shifts/*). Replaced the old "Schedule" tab - tomorrow's jobs are still one tap away on the "Tomorrow" tile inside My Jobs. */
   Shift: undefined;
-  /** Was reached only via the More menu and Home's Quick Access tile; now a first-class tab (see TechnicianTabNavigator) - Home's tile still links here directly, More's now-redundant row was removed. */
+  /** Level, badges and progress (Service cards moved to More). */
   Performance: undefined;
   More: undefined;
 };

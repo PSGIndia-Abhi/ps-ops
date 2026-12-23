@@ -5,8 +5,9 @@ const { v4: uuid } = require("uuid");
 const { notifyInvoiceImport } = require("./notifications.service");
 const { insertInvoiceTds } = require("./Tds.service");
 const { syncInvoiceStatusesSafely } = require("./InvoiceStatus.service");
+const { logAudit } = require("./Audit.service");
 
-const MAX_ROWS = 5000;
+const MAX_ROWS = 10000;
 const MAX_AMOUNT = 9999999999999.99;
 
 function withStatus(message, status = 400) {
@@ -28,6 +29,13 @@ const COLUMNS = {
   invoice_date: { label: "Invoice Date", required: true, aliases: ["invoicedate", "date"] },
   due_date: { label: "Due Date", required: false, aliases: ["duedate"] },
   amount: { label: "Amount", required: true, aliases: ["amount", "invoiceamount", "total"] },
+  // Optional: the amount before GST, for customers whose TDS is on the taxable value
+  // ("Taxable TDS"). Left blank, it is worked out as Amount / 1.18 (see Tds.service.js).
+  taxable: {
+    label: "Taxable Value",
+    required: false,
+    aliases: ["taxablevalue", "taxableamount", "taxable", "amountbeforegst", "basicamount", "basicvalue"],
+  },
   remarks: { label: "Remarks", required: false, aliases: ["remarks", "notes"] },
 };
 
@@ -179,36 +187,6 @@ async function validateRows(rows, user) {
     return { customer: unique[0] };
   }
 
-  // sites -- same idea: matched by id (global, checked against the row's
-  // customer afterwards) or by name (scoped to that customer, like before).
-  const typedSites = [...new Set(rows.map((r) => String(r.site || "").trim()).filter(Boolean))];
-  const sitesById = new Map(); // upper(id) -> site
-  const sitesByNameKey = new Map(); // lower(name) -> [site]
-  if (typedSites.length) {
-    const lowerVals = typedSites.map(lower);
-    const upperVals = typedSites.map(upper);
-    const [sites] = await pool.query(
-      `SELECT id, company_id, name, branch_id, is_active FROM sites WHERE UPPER(TRIM(id)) IN (?) OR LOWER(TRIM(name)) IN (?)`,
-      [upperVals, lowerVals]
-    );
-    for (const s of sites) {
-      sitesById.set(upper(s.id), s);
-      const key = lower(s.name);
-      if (!sitesByNameKey.has(key)) sitesByNameKey.set(key, []);
-      sitesByNameKey.get(key).push(s);
-    }
-  }
-
-  function resolveSite(typed, customerId) {
-    const byId = sitesById.get(upper(typed));
-    if (byId) return { site: byId, byId: true };
-    if (!customerId) return { error: `Site "${typed}" was not found` };
-    const matches = (sitesByNameKey.get(lower(typed)) || []).filter((s) => s.company_id === customerId);
-    if (matches.length === 0) return { error: `Site "${typed}" was not found for this customer` };
-    if (matches.length > 1) return { error: "More than one site of this customer has this name. Please use the Site ID instead." };
-    return { site: matches[0] };
-  }
-
   // invoice numbers that already exist
   const existing = new Set();
   const numbers = [...new Set(rows.map((r) => r.invoice_number).filter(Boolean))];
@@ -227,8 +205,8 @@ async function validateRows(rows, user) {
     userBranchId = row?.branch_id || null;
   }
 
-  // Rows without a site: outside admin, the customer must have an active site in the
-  // user's branch (the same rule payments use), so nobody imports another branch's invoices.
+  // Customers with an active site in the user's branch. Only used to choose between several
+  // customers with the same name (see pickCustomer); it no longer blocks a row.
   const customersInBranch = new Set();
   if (userBranchId && allCustomerIds.length) {
     const [inBranch] = await pool.query(
@@ -242,7 +220,10 @@ async function validateRows(rows, user) {
 
   return rows.map((row) => {
     const errors = [];
-    const result = { ...row, matched_customer_id: null, matched_site_id: null, parsed_invoice_date: null, parsed_due_date: null, parsed_amount: null };
+    const result = {
+      ...row, matched_customer_id: null, matched_site_id: null,
+      parsed_invoice_date: null, parsed_due_date: null, parsed_amount: null, parsed_taxable: null,
+    };
 
     // required fields and formats
     if (!row.invoice_number) errors.push("Invoice number is required");
@@ -250,13 +231,25 @@ async function validateRows(rows, user) {
 
     if (!row.customer) errors.push("Customer is required");
 
-    if (!row.amount) errors.push("Invoice amount is required");
+    // A blank amount is accepted and saved as a cancelled ₹0 invoice. An amount of 0 is
+    // not uploaded (the row is shown as an error).
+    if (!row.amount) result.parsed_amount = 0;
     else {
       const amount = parseAmount(row.amount);
       if (Number.isNaN(amount)) errors.push("Invoice amount is not a valid number");
-      else if (amount <= 0) errors.push("Invoice amount must be greater than 0");
+      else if (amount < 0) errors.push("Invoice amount cannot be negative");
+      else if (amount === 0) errors.push("Amount is 0, not uploaded");
       else if (amount > MAX_AMOUNT) errors.push("Invoice amount is too large");
       else result.parsed_amount = amount;
+    }
+
+    // Taxable value (optional). Ignored on a blank-amount row (that one is saved as Cancelled).
+    if (row.taxable && row.amount) {
+      const taxable = parseAmount(row.taxable);
+      if (Number.isNaN(taxable)) errors.push("Taxable value is not a valid number");
+      else if (taxable <= 0) errors.push("Taxable value must be greater than 0");
+      else if (result.parsed_amount > 0 && taxable > result.parsed_amount) errors.push("Taxable value cannot be more than the invoice amount");
+      else result.parsed_taxable = taxable;
     }
 
     if (!row.invoice_date) errors.push("Invoice date is required");
@@ -289,29 +282,9 @@ async function validateRows(rows, user) {
     // When the name matched several customers, the id that was taken is shown with it.
     result.customer_display = customer && ambiguous ? `${customerName} (${customer.id})` : customerName;
 
-    // site -- resolved from either the name (scoped to this row's customer)
-    // or the id (checked against this row's customer afterwards, so a valid
-    // site id from a different customer is still an error).
-    let site = null;
-    if (row.site) {
-      const resolved = resolveSite(row.site, customer?.id || null);
-      if (resolved.error) {
-        errors.push(resolved.error);
-      } else if (resolved.byId && customer && resolved.site.company_id !== customer.id) {
-        errors.push(`Site "${row.site}" does not belong to this customer`);
-      } else if (!resolved.site.is_active) {
-        errors.push("Site is inactive");
-      } else if (user.role !== "admin" && (!userBranchId || resolved.site.branch_id !== userBranchId)) {
-        errors.push("This site belongs to another branch, so you cannot create invoices for it");
-      } else {
-        site = resolved.site;
-        result.matched_site_id = site.id;
-      }
-    }
-    result.site_display = site ? site.name : row.site;
-    if (!row.site && customer && user.role !== "admin" && !customersInBranch.has(customer.id)) {
-      errors.push("This customer has no site in your branch, so you cannot create invoices for it");
-    }
+    // Sites are not looked up or checked: a Site column, if the file has one, is shown as typed
+    // and the invoice is created without a site.
+    result.site_display = row.site;
 
     // duplicates
     if (customer && row.invoice_number) {
@@ -354,7 +327,8 @@ async function createPreview(file, user) {
       site: r.site_display || "",
       invoiceDate: r.invoice_date || "",
       dueDate: r.due_date || "",
-      amount: r.parsed_amount ?? r.amount ?? "",
+      amount: r.amount ? r.parsed_amount ?? r.amount : "", // blank stays blank (it is saved as Cancelled), not ₹0
+      taxable: r.taxable ? r.parsed_taxable ?? r.taxable : "", // blank: worked out from the amount when needed
       remarks: r.remarks || "",
       status: r.errors.length === 0 ? "valid" : "error",
       imported: false,
@@ -363,7 +337,7 @@ async function createPreview(file, user) {
       // row can be re-checked from scratch rather than trusting anything the browser sends.
       raw: {
         invoice_number: r.invoice_number, customer: r.customer, site: r.site,
-        invoice_date: r.invoice_date, due_date: r.due_date, amount: r.amount, remarks: r.remarks,
+        invoice_date: r.invoice_date, due_date: r.due_date, amount: r.amount, taxable: r.taxable, remarks: r.remarks,
       },
     })),
   };
@@ -395,7 +369,8 @@ async function getImport(importId, user) {
       site: raw.site || "",
       invoiceDate: raw.invoice_date || "",
       dueDate: raw.due_date || "",
-      amount: r.invoice_amount == null ? raw.amount || "" : Number(r.invoice_amount),
+      amount: r.invoice_amount == null || !raw.amount ? raw.amount || "" : Number(r.invoice_amount),
+      taxable: raw.taxable || "",
       remarks: raw.remarks || "",
       status: r.is_valid ? "valid" : "error",
       imported: Boolean(r.created_invoice_id),
@@ -434,9 +409,18 @@ async function listImports(user) {
 }
 
 // Removes an upload from the history. Invoices that were already imported from it are NOT touched.
-async function deleteImport(importId, user) {
-  await loadImport(importId, user);
+async function deleteImport(importId, user, req = null) {
+  const imp = await loadImport(importId, user);
   await pool.query("DELETE FROM invoice_imports WHERE id = ?", [importId]);
+  await logAudit(pool, req || { user }, {
+    module: "IMPORT",
+    action: "IMPORT_DELETED",
+    entity_type: "IMPORT",
+    entity_id: importId,
+    entity_label: imp.file_name,
+    summary: `Upload "${imp.file_name}" removed from history (${imp.total_rows || 0} rows; invoices already imported are kept)`,
+    details: { status: imp.status, total_rows: imp.total_rows, valid_rows: imp.valid_rows, error_rows: imp.error_rows },
+  });
   return { success: true };
 }
 
@@ -444,7 +428,7 @@ async function deleteImport(importId, user) {
 // and, only now, writes anything to the database: the invoice_imports record, one
 // invoice_import_rows row per line (for the audit trail), and the invoices themselves.
 // This is the only place any of this data is ever persisted.
-async function confirmImport(fileName, submittedRows, user) {
+async function confirmImport(fileName, submittedRows, user, req = null) {
   if (!Array.isArray(submittedRows) || !submittedRows.length) throw withStatus("There is nothing to submit.");
 
   const rawRows = submittedRows.map((r, i) => ({ rowNumber: Number(r.rowNumber) || i + 2, ...(r.raw || {}) }));
@@ -462,7 +446,7 @@ async function confirmImport(fileName, submittedRows, user) {
     // The customers' TDS settings, copied onto each new invoice.
     const customerIds = [...new Set(validated.map((r) => r.matched_customer_id).filter(Boolean))];
     const [companies] = customerIds.length
-      ? await connection.query("SELECT id, tds_applicable, tds_rate FROM companies WHERE id IN (?)", [customerIds])
+      ? await connection.query("SELECT id, tds_applicable, tds_rate, tds_basis FROM companies WHERE id IN (?)", [customerIds])
       : [[]];
     const companyById = new Map(companies.map((c) => [c.id, c]));
 
@@ -477,14 +461,15 @@ async function confirmImport(fileName, submittedRows, user) {
         try {
           await connection.query(
             `INSERT INTO invoices
-             (id, invoice_number, customer_id, site_id, invoice_date, due_date, invoice_amount, pending_amount, status, remarks, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+             (id, invoice_number, customer_id, site_id, invoice_date, due_date, invoice_amount, taxable_amount, pending_amount, status, remarks, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               invoiceId, r.invoice_number, r.matched_customer_id, r.matched_site_id, r.parsed_invoice_date, r.parsed_due_date,
-              r.parsed_amount, r.parsed_amount, r.remarks || null, user.id,
+              // A blank amount in the file is saved as a cancelled invoice (0 never gets here).
+              r.parsed_amount, r.parsed_taxable, r.parsed_amount, r.parsed_amount > 0 ? "PENDING" : "CANCELLED", r.remarks || null, user.id,
             ]
           );
-          await insertInvoiceTds(connection, invoiceId, companyById.get(r.matched_customer_id), r.parsed_amount);
+          await insertInvoiceTds(connection, invoiceId, companyById.get(r.matched_customer_id), r.parsed_amount, r.parsed_taxable);
           createdInvoiceId = invoiceId;
           imported += 1;
         } catch (err) {
@@ -502,7 +487,7 @@ async function confirmImport(fileName, submittedRows, user) {
           invoice_number: r.invoice_number,
           customer: r.customer_display, customer_id: r.customer,
           site: r.site_display, site_id: r.site,
-          invoice_date: r.invoice_date, due_date: r.due_date, amount: r.amount, remarks: r.remarks,
+          invoice_date: r.invoice_date, due_date: r.due_date, amount: r.amount, taxable: r.taxable, remarks: r.remarks,
         }),
         r.customer_display || null, r.matched_customer_id, r.site_display || null, r.matched_site_id,
         r.invoice_number || null, r.parsed_invoice_date, r.parsed_due_date, r.parsed_amount,
@@ -524,6 +509,24 @@ async function confirmImport(fileName, submittedRows, user) {
         [rowValues.slice(i, i + 500)]
       );
     }
+
+    // One entry for the whole file. Each invoice's own history finds it through its import row.
+    await logAudit(connection, req || { user }, {
+      module: "IMPORT",
+      action: "INVOICES_IMPORTED",
+      entity_type: "IMPORT",
+      entity_id: importId,
+      entity_label: safeFileName,
+      source: "IMPORT",
+      summary: `${validated.length} rows · ${imported} invoices created · ${validated.length - imported} failed`,
+      details: {
+        file_name: safeFileName,
+        total_rows: validated.length,
+        imported,
+        failed: validated.length - imported,
+        skipped: skipped.slice(0, 50),
+      },
+    });
 
     await connection.commit();
     await syncInvoiceStatusesSafely(); // invoices imported with a past due date are stored as OVERDUE right away
@@ -555,11 +558,18 @@ const csvCell = (v) => {
 async function buildErrorRowsCsv(importId, user) {
   const data = await getImport(importId, user);
   const hasSite = data.rows.some((r) => r.site); // the Site column only appears when the file had one
-  const header = ["Row", "Invoice No", "Customer", ...(hasSite ? ["Site"] : []), "Invoice Date", "Due Date", "Amount", "Error Reason"];
+  const hasTaxable = data.rows.some((r) => r.taxable); // likewise the Taxable Value column
+  const header = [
+    "Row", "Invoice No", "Customer", ...(hasSite ? ["Site"] : []), "Invoice Date", "Due Date", "Amount",
+    ...(hasTaxable ? ["Taxable Value"] : []), "Error Reason",
+  ];
   const lines = [header.map(csvCell).join(",")];
   for (const r of data.rows.filter((row) => row.status === "error")) {
     lines.push(
-      [r.rowNumber, r.invoiceNo, r.customer, ...(hasSite ? [r.site] : []), r.invoiceDate, r.dueDate, r.amount, r.errors.join("; ")]
+      [
+        r.rowNumber, r.invoiceNo, r.customer, ...(hasSite ? [r.site] : []), r.invoiceDate, r.dueDate, r.amount,
+        ...(hasTaxable ? [r.taxable] : []), r.errors.join("; "),
+      ]
         .map(csvCell)
         .join(",")
     );

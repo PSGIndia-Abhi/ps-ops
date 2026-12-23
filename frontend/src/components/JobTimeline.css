@@ -1,0 +1,123 @@
+/* Job page Timeline (components/JobTimeline.jsx). Scoped to .job-timeline: index.css has global
+   .timeline-item rules used by the tracking page. */
+
+.job-timeline {
+  margin-top: 24px;
+  background: #fff;
+  border: 1px solid #eceff4;
+  border-radius: 18px;
+  padding: 18px 20px 8px;
+}
+.job-timeline > h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #1b1c1f;
+}
+
+.job-timeline .timeline-item {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding: 14px 0;
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid #f1f3f7;
+  background: none;
+  box-shadow: none;
+}
+.job-timeline .timeline-item:last-child {
+  border-bottom: none;
+}
+/* thin line joining the icons */
+.job-timeline .timeline-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 46px;
+  bottom: -14px;
+  width: 2px;
+  background: #eef1f6;
+}
+
+.job-timeline .timeline-icon {
+  width: 32px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 2px;
+}
+.job-timeline .timeline-icon-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 16px;
+  font-size: 15px;
+  position: relative;
+  z-index: 1;
+}
+
+.job-timeline .timeline-content {
+  flex: 1;
+  min-width: 0;
+}
+.job-timeline .timeline-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.job-timeline .timeline-author {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #1b1c1f;
+}
+.job-timeline .timeline-date {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: #8a93a2;
+  white-space: nowrap;
+}
+.job-timeline .timeline-message {
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #3c4250;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Internal | Client visible - a small two-part switch */
+.job-timeline .timeline-visibility {
+  display: inline-flex;
+  margin-top: 8px;
+  padding: 2px;
+  border-radius: 14px;
+  background: #f2f4f8;
+}
+.job-timeline .timeline-visibility button {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #6b7280;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.job-timeline .timeline-visibility button.on {
+  background: #fff;
+  color: #1b1c1f;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+.job-timeline .timeline-visibility button.on.client {
+  color: #0b57d0;
+}
+
+.job-timeline .timeline-attachments {
+  margin-top: 10px;
+}
+.job-timeline .attachment-thumb {
+  border-radius: 10px;
+  border-color: #e5e9f0;
+}

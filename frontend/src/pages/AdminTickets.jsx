@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api";
 import { formatDate, formatDateTime } from "../utils/date";
+import BrandLoader from "../components/BrandLoader";
 
 export default function AdminTickets() {
   const [tickets, setTickets] = useState([]);
@@ -116,7 +117,7 @@ export default function AdminTickets() {
     }
   }
 
-  if (loading) return <div>Loading...</div>;
+  if (loading) return <BrandLoader variant="page" label="Loading tickets" />;
 
   const activeTicket =
     tickets.find((t) => t.id === activeTicketId) || tickets[0];
@@ -264,6 +265,7 @@ export default function AdminTickets() {
                   <div className="ticket-list-meta">
                     By {activeTicket.created_by?.name || "Unknown"} ·{" "}
                     {formatDateTime(activeTicket.created_at)}
+                    {activeTicket.site && <> · Outlet: {activeTicket.site.name || activeTicket.site.id}</>}
                   </div>
                 </div>
 

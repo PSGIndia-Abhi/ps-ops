@@ -1,132 +1,190 @@
-/* container */
+/* Job update box (components/JobUpdateComposer.jsx): text, attachments, voice note, Post update. */
+
 .job-update-composer {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 14px;
-  padding: 14px;
+  background: #fff;
+  border: 1px solid #eceff4;
+  border-radius: 18px;
+  padding: 16px;
 }
 
-/* textarea */
 .job-update-textarea {
   width: 100%;
-  min-height: 120px;
+  min-height: 96px;
   resize: vertical;
-  padding: 12px;
-  font-size: 14px;
-  border-radius: 10px;
-  border: 1px solid #d1d5db;
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: #1b1c1f;
+  border-radius: 14px;
+  border: 1px solid #d8e0ec;
+  background: #fbfcfe;
   outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
-
+.job-update-textarea::placeholder {
+  color: #9aa1ad;
+}
 .job-update-textarea:focus {
-  border-color: #2563eb;
+  border-color: #0b57d0;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(11, 87, 208, 0.12);
 }
 
-/* ACTION AREA — MOBILE FIRST */
+/* one row: attach + voice on the left, Post update on the right */
 .job-update-actions {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 12px;
-}
-
-/* attachment buttons */
-.job-update-left {
-  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  margin-top: 12px;
 }
-
+.job-update-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .job-update-left button {
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid #e5e7eb;
-  background: #f9fafb;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 19px;
+  border: 1px solid #d8e0ec;
+  background: #fff;
+  color: #3c4250;
+  font-size: 13.5px;
+  font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
 }
-
+.job-update-left button:hover:not(:disabled) {
+  background: #f2f5fb;
+  border-color: #c4d0e3;
+}
 .job-update-left button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
-
-.job-update-record-btn {
-  border-color: #cbd5f5;
-  background: #eef2ff;
-  color: #1e3a8a;
+.job-update-left button svg {
+  color: #0b57d0;
+  font-size: 15px;
 }
-
+.job-update-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #0b57d0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .job-update-record-btn.recording {
-  border-color: #fecaca;
-  background: #fee2e2;
-  color: #b91c1c;
+  border-color: #f1b8b4;
+  background: #fdecea;
+  color: #b3261e;
+}
+.job-update-record-btn.recording svg {
+  color: #b3261e;
 }
 
-/* update button alignment */
 .job-update-right {
   display: flex;
-  justify-content: flex-end;
-  width: 100%;
+  margin-left: auto;
 }
-
 .job-update-right .btn-primary {
-  min-width: 120px;
-  padding: 12px 18px;
-  border-radius: 10px;
-  background: #0284c7;
-  color: #fff;
-  border: none;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-/* desktop enhancement */
-@media (min-width: 768px) {
-  .job-update-actions {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }
-}
-
-/* selected files */
-.job-update-files {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.job-update-file {
-  display: flex;
-  justify-content: space-between;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f8fafc;
-  border: 1px solid #e5e7eb;
-  font-size: 13px;
+  gap: 8px;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 20px;
+  border: none;
+  background: #0b57d0;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+.job-update-right .btn-primary:hover:not(:disabled) {
+  background: #0a4cb6;
+}
+.job-update-right .btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
+/* attached files: small chips with an x */
+.job-update-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.job-update-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border-radius: 16px;
+  border: 1px solid #d8e0ec;
+  background: #f6f8fc;
+  font-size: 12.5px;
+  color: #3c4250;
+}
+.job-update-file > svg {
+  color: #6b7280;
+  flex: none;
+}
 .job-update-file-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .job-update-file-remove {
+  width: 24px;
+  height: 24px;
+  flex: none;
   border: none;
-  background: #fee2e2;
-  color: #991b1b;
-  padding: 4px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: 12px;
+  background: transparent;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
+}
+.job-update-file-remove:hover {
+  background: #fdecea;
+  color: #b3261e;
 }
 
 .job-update-record-error {
   margin-top: 8px;
-  font-size: 12px;
-  color: #b91c1c;
+  font-size: 12.5px;
+  color: #b3261e;
+}
+
+@media (max-width: 560px) {
+  .job-update-right {
+    width: 100%;
+  }
+  .job-update-right .btn-primary {
+    width: 100%;
+    justify-content: center;
+  }
 }

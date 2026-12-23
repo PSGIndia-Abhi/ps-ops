@@ -8,8 +8,18 @@ import React, {
   useState,
 } from 'react';
 import { authApi, ApiError, setUnauthorizedHandler } from '../api';
+import { unregisterFromPush } from '../reminders-engine/push';
 import { clearSession, loadSession, saveSession } from './tokenStorage';
+import { forgetUploadAuth } from '../leads/fieldTracking';
 import type { AuthSession, CurrentUser } from '../types/auth';
+
+/**
+ * Client logins (company admin / outlet user) use the separate BestServe Client app (client-app/).
+ * Their password is valid, but this staff app refuses them at sign-in with a pointer to that app.
+ */
+export const WRONG_APP_CODE = 'WRONG_APP';
+export const WRONG_APP_MESSAGE = 'This is the BestServe staff app. Clients, please use the BestServe Client app.';
+const isClientRole = (role: string | undefined | null) => String(role ?? '').toLowerCase().trim() === 'client';
 
 type AuthStatus = 'bootstrapping' | 'signedOut' | 'signingIn' | 'signedIn';
 
@@ -21,6 +31,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
+  /** Loads /me again (e.g. after the profile photo changed) - every avatar in the app follows. */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -39,7 +51,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (loggingOutRef.current) return;
     loggingOutRef.current = true;
     try {
+      // While still signed in: stop this phone getting the account's pushes (short, best effort).
+      await Promise.race([unregisterFromPush(), new Promise<void>((r) => setTimeout(() => r(), 3000))]);
       await clearSession();
+      // The field-tracking service must not keep uploading with this account's token.
+      await forgetUploadAuth();
     } finally {
       setUser(null);
       setSession(null);
@@ -61,7 +77,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       const stored = await loadSession();
-      if (!stored) {
+      if (!stored || isClientRole(stored.role)) {
+        // Nothing saved, or a client session from before the client app was split out - signed out
+        // (and this phone stops getting that client's pushes; best effort, short).
+        if (stored) {
+          await Promise.race([unregisterFromPush(), new Promise<void>((r) => setTimeout(() => r(), 3000))]);
+          await clearSession();
+        }
         setStatus('signedOut');
         return;
       }
@@ -85,6 +107,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     try {
       const response = await authApi.login(email.trim(), password);
+      // Correct password, but a client account: nothing is saved on the phone.
+      if (isClientRole(response.role)) {
+        throw new ApiError(WRONG_APP_MESSAGE, 403, WRONG_APP_CODE);
+      }
       const newSession: AuthSession = {
         token: response.token,
         role: response.role,
@@ -110,10 +136,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearError = useCallback(() => setError(null), []);
+  const refreshUser = useCallback(async () => {
+    const me = await authApi.fetchCurrentUser();
+    setUser(me);
+  }, []);
 
   const value = useMemo(
-    () => ({ status, user, session, error, login, logout, clearError }),
-    [status, user, session, error, login, logout, clearError],
+    () => ({ status, user, session, error, login, logout, clearError, refreshUser }),
+    [status, user, session, error, login, logout, clearError, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

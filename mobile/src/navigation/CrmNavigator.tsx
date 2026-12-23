@@ -6,7 +6,12 @@ import {
   type BottomTabNavigationOptions,
 } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator, type NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
+import { useReminders } from '../reminders-engine/useReminders';
+import { useMe } from '../leads/ui';
+import { useAppSwitch } from './AppSwitchContext';
 import { HomeIcon, MoreHorizontalIcon, PlusIcon } from '../components/icons';
 import { LeadsProvider } from '../crm/LeadsContext';
 import type { CrmStackParamList, CrmTabParamList } from '../crm/navigation';
@@ -19,8 +24,10 @@ import { CrmNewCommercialLeadScreen } from '../crm/screens/CrmNewCommercialLeadS
 import { CrmNewLeadScreen } from '../crm/screens/CrmNewLeadScreen';
 import { CrmPaymentsScreen } from '../crm/screens/CrmPaymentsScreen';
 import { useCrmTheme } from '../crm/theme';
+import { LEAD_STACK_SCREENS } from '../leads/screens';
 import { ClipboardListIcon, WalletIcon } from '../crm/ui/crmIcons';
 import { radii, shadows } from '../theme';
+import { salesTabIcon } from './salesTabIcon';
 
 const Tab = createBottomTabNavigator<CrmTabParamList>();
 const Stack = createNativeStackNavigator<CrmStackParamList>();
@@ -28,11 +35,10 @@ const Stack = createNativeStackNavigator<CrmStackParamList>();
 const BASE_HEIGHT = 60;
 const BASE_PADDING_BOTTOM = 6;
 
-type TabIconProps = { color: string; size: number };
-const homeIcon = ({ color, size }: TabIconProps) => <HomeIcon size={size} color={color} />;
-const leadsIcon = ({ color, size }: TabIconProps) => <ClipboardListIcon size={size} color={color} />;
-const paymentsIcon = ({ color, size }: TabIconProps) => <WalletIcon size={size} color={color} />;
-const moreIcon = ({ color, size }: TabIconProps) => <MoreHorizontalIcon size={size} color={color} />;
+const homeIcon = salesTabIcon(HomeIcon);
+const leadsIcon = salesTabIcon(ClipboardListIcon, 'accent');
+const paymentsIcon = salesTabIcon(WalletIcon, 'success');
+const moreIcon = salesTabIcon(MoreHorizontalIcon, 'info');
 
 /** The centre slot never shows a screen - tapping it opens the New Lead form instead. */
 function NewLeadPlaceholder() {
@@ -73,6 +79,24 @@ function RaisedNewLeadButton({ onPress, onLongPress, accessibilityState, testID 
 function CrmTabs() {
   const theme = useCrmTheme();
   const insets = useSafeAreaInsets();
+  const { current } = useAppSwitch();
+  return current === 'residential' ? <ResidentialReminders><CrmTabBar theme={theme} bottom={insets.bottom} /></ResidentialReminders> : <CrmTabBar theme={theme} bottom={insets.bottom} />;
+}
+
+/** Keeps the reminders armed while the Residential app is open; a tapped one opens its lead. */
+function ResidentialReminders({ children }: { children: React.ReactNode }) {
+  const { myId } = useMe();
+  const navigation = useNavigation<NativeStackNavigationProp<CrmStackParamList>>();
+  useReminders(myId, 'lead', (route) => {
+    const leadId = route.params?.leadId;
+    if (route.screen === 'LeadDetail' && typeof leadId === 'string') navigation.navigate('CrmLeadDetail', { leadId });
+    if (route.screen === 'LeadReminders') navigation.navigate('LeadReminders');
+  });
+  return <>{children}</>;
+}
+
+function CrmTabBar({ theme, bottom }: { theme: ReturnType<typeof useCrmTheme>; bottom: number }) {
+  const insets = { bottom };
 
   const screenOptions: BottomTabNavigationOptions = {
     headerShown: false,
@@ -124,10 +148,15 @@ export function CrmNavigator() {
         screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}
       >
         <Stack.Screen name="CrmTabs" component={CrmTabs} />
+        {/* Customer Feedback tickets (More > Tickets). */}
+        <Stack.Screen name="FeedbackTickets" component={FeedbackTicketsPage} />
         <Stack.Screen name="CrmNewLead" component={CrmNewLeadScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="CrmNewCommercialLead" component={CrmNewCommercialLeadScreen} options={{ animation: 'none' }} />
         <Stack.Screen name="CrmLeadDetail" component={CrmLeadDetailScreen} />
         <Stack.Screen name="CrmLeadSaved" component={CrmLeadSavedScreen} options={{ gestureEnabled: false }} />
+        {LEAD_STACK_SCREENS.map((s) => (
+          <Stack.Screen key={s.name} name={s.name} component={s.component} options={s.modal ? { animation: 'slide_from_bottom' } : undefined} />
+        ))}
       </Stack.Navigator>
     </LeadsProvider>
   );

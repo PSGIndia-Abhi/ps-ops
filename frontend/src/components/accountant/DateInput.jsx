@@ -29,7 +29,8 @@ function mask(raw) {
   return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
 }
 
-export default function DateInput({ value = "", onChange, ariaLabel, style }) {
+// Optional: disabled (greyed out, can't be changed), max ("YYYY-MM-DD", latest date the calendar offers).
+export default function DateInput({ value = "", onChange, ariaLabel, style, disabled = false, max }) {
   const [draft, setDraft] = useState(null); // what the user is typing, until it is a complete valid date
 
   function type(e) {
@@ -45,7 +46,7 @@ export default function DateInput({ value = "", onChange, ariaLabel, style }) {
   }
 
   return (
-    <div className="ac-date" style={style}>
+    <div className={`ac-date${disabled ? " disabled" : ""}`} style={style}>
       <input
         className={`ac-input ac-date-text${draft ? " invalid" : ""}`}
         type="text"
@@ -55,6 +56,7 @@ export default function DateInput({ value = "", onChange, ariaLabel, style }) {
         value={draft ?? toDisplay(value)}
         onChange={type}
         aria-label={ariaLabel}
+        disabled={disabled}
       />
       <span className="ac-date-btn" aria-hidden="true"><FiCalendar /></span>
       {/* The browser's own calendar sits invisibly over the icon, so a click opens it directly */}
@@ -63,6 +65,9 @@ export default function DateInput({ value = "", onChange, ariaLabel, style }) {
         type="date"
         aria-label={`${ariaLabel || "Date"}: open calendar`}
         value={value}
+        max={max}
+        disabled={disabled}
+        tabIndex={disabled ? -1 : undefined}
         onChange={(e) => { setDraft(null); onChange(e.target.value); }}
       />
     </div>

@@ -10,6 +10,27 @@ const requirePermission = require("../middleware/permission.middleware");
 const { pool } = require("../../db");
 const minioClient = require("../lib/minio");
 const { createCompanyForPaidLead } = require("../utils/crmCustomerCompany");
+const {
+  nextLeadNumber, logLeadHistory, resolveVisibleUserIds, isOwnLead,
+  SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, findLeadAssignee, assignmentFor,
+  readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
+  isAllowedIndustryType,
+  leadTemperatures, temperatureFields, readPincode, saveLeadPincode,
+} = require("../utils/crmLeadManagement");
+const { notifyLead } = require("../utils/crmLeadNotifications");
+const { notifyUsers } = require("../services/notifications.service");
+
+// Lead responses name the services a lead asks for (toLead -> services_requested_names): keep the
+// Quotation Master service names cached. One small query a minute at most; a failure only means
+// the names are left out.
+router.use(async (req, res, next) => {
+  try {
+    await loadQuoteServices(pool);
+  } catch (err) {
+    console.error("CRM quote service names error:", err.message);
+  }
+  next();
+});
 
 // Never let the company-hand-off break the lead flow it rides along with - log and move on.
 async function handleNewCustomer(customerName) {
@@ -35,16 +56,8 @@ const LIST_LIMIT = 500;
 // A commercial lead is a business enquiry: company + address + approximate quote + photos,
 // with no house type / service / plan and no payment. Everything else is a consumer lead.
 const COMMERCIAL_LEAD_SOURCES = ["google", "website", "referral", "social_media", "other"];
-const INDUSTRY_TYPES = ["restaurant", "apartment", "hospital", "it", "qsr", "builder", "other"];
-const COMMERCIAL_SERVICES = [
-  "gpc",
-  "rodent_control",
-  "cockroach_control",
-  "ant_treatment",
-  "honeybee_control",
-  "snake_control",
-  "fly_control",
-];
+// Industry type: an active type from the Industry Types master (crm_industry_types) - see isAllowedIndustryType.
+// Services requested: Quotation Master service ids (crm_quote_services) - see resolveLeadServices.
 const MAX_LEAD_PHOTOS = 5;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const PHOTO_TYPES = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -65,6 +78,13 @@ function findCoupon(rawCode) {
   return { code, percentage: coupon.percentage };
 }
 
+// A DATE column as 'YYYY-MM-DD' (mysql2 hands it back as a Date at local midnight).
+function toDateOnly(value) {
+  if (!(value instanceof Date)) return String(value).slice(0, 10);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
 function toLead(row) {
   return {
     id: row.id,
@@ -73,7 +93,9 @@ function toLead(row) {
     company_name: row.company_name || "",
     industry_type: row.industry_type || null,
     contact_designation: row.contact_designation || "",
-    services_requested: row.services_requested ? String(row.services_requested).split(",") : [],
+    services_requested: row.services_requested ? String(row.services_requested).split(",").filter(Boolean) : [],
+    // Their names from the Quotation Master (cache warmed for every request - see router.use below).
+    services_requested_names: row.services_requested ? quoteServiceNames(String(row.services_requested).split(",")) : [],
     latitude: row.latitude === null || row.latitude === undefined ? null : Number(row.latitude),
     longitude: row.longitude === null || row.longitude === undefined ? null : Number(row.longitude),
     phone: row.phone,
@@ -86,6 +108,7 @@ function toLead(row) {
     amount: Number(row.amount),
     coupon_code: row.coupon_code || "",
     location: row.location || "",
+    pincode: row.pincode || "", // commercial leads; empty before migration 20261202 or when not given
     lead_source: row.lead_source || null,
     reference_by: row.reference_by || "",
     notes: row.notes || "",
@@ -96,6 +119,19 @@ function toLead(row) {
     created_by_name: row.created_by_name || "",
     created_at: row.created_at,
     paid_at: row.paid_at || null,
+    // Competitor details (commercial leads only, all optional).
+    competitor_name: row.competitor_name || "",
+    competitor_amount: row.competitor_amount === null || row.competitor_amount === undefined ? null : Number(row.competitor_amount),
+    competitor_contract_end: row.competitor_contract_end ? toDateOnly(row.competitor_contract_end) : null,
+    competitor_notes: row.competitor_notes || "",
+    // Lead Management fields -- always present, but only ever set for lead_type='commercial'.
+    lead_number: row.lead_number || null,
+    provider_id: row.provider_id === null || row.provider_id === undefined ? null : String(row.provider_id),
+    pipeline_stage: row.pipeline_stage || null,
+    assigned_telecaller_id: row.assigned_telecaller_id === null || row.assigned_telecaller_id === undefined ? null : String(row.assigned_telecaller_id),
+    assigned_sales_employee_id: row.assigned_sales_employee_id === null || row.assigned_sales_employee_id === undefined ? null : String(row.assigned_sales_employee_id),
+    loss_reason_id: row.loss_reason_id || null,
+    row_version: row.row_version === undefined ? null : Number(row.row_version),
   };
 }
 
@@ -158,6 +194,40 @@ router.get("/services", auth, requirePermission("CRM_VIEW_SERVICE_PRICE"), async
 // --------------------
 // LEADS
 // --------------------
+// One-time or AMC for commercial leads (the tag on the app's lead list): chosen at conversion, else
+// the latest standing quotation's choice. Map of lead id -> "ONE_TIME" | "AMC" (leads with neither
+// are left out).
+async function contractTypesFor(leadIds) {
+  if (!leadIds.length) return new Map();
+  const [rows] = await pool.query(
+    `SELECT l.id,
+            COALESCE((SELECT c.contract_type FROM crm_lead_conversions c WHERE c.lead_id = l.id),
+              (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType'))
+                 FROM crm_lead_quotations q JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+                WHERE q.lead_id = l.id AND q.status <> 'CANCELLED'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) IN ('ONE_TIME', 'AMC')
+                ORDER BY q.created_at DESC LIMIT 1)) AS contract_type
+       FROM crm_leads l WHERE l.id IN (?)`,
+    [leadIds]
+  );
+  return new Map(rows.filter((r) => r.contract_type === "ONE_TIME" || r.contract_type === "AMC").map((r) => [r.id, r.contract_type]));
+}
+
+// The latest standing (not cancelled) quotation's total per lead, for the app's lead list.
+// Map of lead id -> number (leads with no such quotation are left out). Read-only.
+async function latestQuotedFor(leadIds) {
+  if (!leadIds.length) return new Map();
+  const [rows] = await pool.query(
+    `SELECT l.id,
+            (SELECT q.total_amount FROM crm_lead_quotations q
+              WHERE q.lead_id = l.id AND q.status <> 'CANCELLED'
+              ORDER BY q.created_at DESC LIMIT 1) AS latest_quoted_amount
+       FROM crm_leads l WHERE l.id IN (?)`,
+    [leadIds]
+  );
+  return new Map(rows.filter((r) => r.latest_quoted_amount !== null && Number(r.latest_quoted_amount) > 0).map((r) => [r.id, Number(r.latest_quoted_amount)]));
+}
+
 // GET /api/crm/leads -> newest first (capped)
 // Consumer leads only unless ?lead_type=commercial or ?lead_type=all is sent, so app versions
 // from before commercial leads existed keep getting exactly the list they always got.
@@ -165,6 +235,40 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
   try {
     const wanted = req.query.lead_type;
     const leadType = wanted === "commercial" || wanted === "all" ? wanted : "consumer";
+    // Commercial leads get Lead Management's visibility scoping + filters.
+    // Consumer leads (and lead_type=all, which includes consumer rows) keep
+    // their original behaviour, for backward compatibility with the existing mobile app.
+    if (leadType === "commercial") {
+      const where = ["l.lead_type = 'commercial'"];
+      const params = [];
+      const visibleIds = await resolveVisibleUserIds(pool, req);
+      if (visibleIds !== null) {
+        where.push("(l.created_by_user_id IN (?) OR l.assigned_telecaller_id IN (?) OR l.assigned_sales_employee_id IN (?))");
+        params.push(visibleIds, visibleIds, visibleIds);
+      }
+      // Other people's sales-own leads stay with them and lead managers.
+      const salesOwn = salesOwnLeadFilter(req, "l");
+      if (salesOwn) {
+        where.push(salesOwn.sql);
+        params.push(...salesOwn.params);
+      }
+      if (req.query.pipeline_stage) { where.push("l.pipeline_stage = ?"); params.push(String(req.query.pipeline_stage)); }
+      if (req.query.assigned_telecaller_id) { where.push("l.assigned_telecaller_id = ?"); params.push(Number(req.query.assigned_telecaller_id)); }
+      if (req.query.assigned_sales_employee_id) { where.push("l.assigned_sales_employee_id = ?"); params.push(Number(req.query.assigned_sales_employee_id)); }
+      if (req.query.lead_source) { where.push("l.lead_source = ?"); params.push(String(req.query.lead_source)); }
+      if (req.query.from_date) { where.push("DATE(l.created_at) >= ?"); params.push(String(req.query.from_date)); }
+      if (req.query.to_date) { where.push("DATE(l.created_at) <= ?"); params.push(String(req.query.to_date)); }
+
+      const [rows] = await pool.query(
+        `${LEAD_WITH_CREATOR_SQL} WHERE ${where.join(" AND ")} ORDER BY l.created_at DESC LIMIT ${LIST_LIMIT}`,
+        params
+      );
+      const kinds = await contractTypesFor(rows.map((r) => r.id));
+      const quoted = await latestQuotedFor(rows.map((r) => r.id));
+      const temps = await leadTemperatures(pool, rows.map((r) => r.id)); // Hot / Warm / Cold
+      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, ...temperatureFields(temps, r.id) })));
+    }
+
     const where = [];
     const params = [];
     if (leadType !== "all") {
@@ -190,8 +294,21 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
 // GET /api/crm/leads/:id
 router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
-    const row = await loadVisibleLead(req, req.params.id);
+    const [[row]] = await pool.query(`${LEAD_WITH_CREATOR_SQL} WHERE l.id = ? LIMIT 1`, [req.params.id]);
     if (!row) return res.status(404).json({ error: "Lead not found" });
+    if (row.lead_type === "commercial") {
+      // Commercial: Lead Management's visibility (own, assigned, or a visible team member's).
+      const visibleIds = await resolveVisibleUserIds(pool, req);
+      if (visibleIds !== null && !isOwnLead(row, req.user.id) && !visibleIds.some((id) => isOwnLead(row, id))) {
+        return res.status(404).json({ error: "Lead not found" });
+      }
+      if (await isHiddenSalesOwnLead(pool, req, row)) return res.status(404).json({ error: "Lead not found" });
+      const kinds = await contractTypesFor([row.id]);
+      const temps = await leadTemperatures(pool, [row.id]); // Hot / Warm / Cold
+      return res.json({ ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id) });
+    } else if (!canViewAllLeads(req) && Number(row.created_by_user_id) !== Number(req.user.id)) {
+      return res.status(404).json({ error: "Lead not found" });
+    }
     res.json(toLead(row));
   } catch (err) {
     console.error("CRM lead fetch error:", err);
@@ -215,7 +332,8 @@ router.post("/leads", auth, requirePermission("CRM_CREATE_LEAD"), async (req, re
   const houseType = typeof body.house_type === "string" ? body.house_type.trim() : "";
   const serviceName = typeof body.service_name === "string" ? body.service_name.trim() : "";
   const planType = typeof body.plan_type === "string" ? body.plan_type.trim() : "";
-  const amount = Number(body.amount);
+  // An empty amount is missing (not 0); 0 itself is allowed.
+  const amount = body.amount === "" || body.amount === null || body.amount === undefined ? NaN : Number(body.amount);
   const couponCode = typeof body.coupon_code === "string" ? body.coupon_code.trim() : "";
   const location = typeof body.location === "string" ? body.location.trim() : "";
   const notes = typeof body.notes === "string" ? body.notes.trim() : "";
@@ -251,7 +369,8 @@ router.post("/leads", auth, requirePermission("CRM_CREATE_LEAD"), async (req, re
   if (!houseType) return res.status(400).json({ error: "House type is required" });
   if (!serviceName) return res.status(400).json({ error: "Service is required" });
   if (!planType) return res.status(400).json({ error: "Plan is required" });
-  if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: "A valid amount is required" });
+  // 0 is allowed (nothing to collect); negative or missing is not.
+  if (!Number.isFinite(amount) || amount < 0) return res.status(400).json({ error: "A valid amount is required" });
   let coupon = null;
   if (couponCode) {
     coupon = findCoupon(couponCode);
@@ -351,14 +470,13 @@ router.post("/leads", auth, requirePermission("CRM_CREATE_LEAD"), async (req, re
 // app version from before they existed can still save.
 // Reads and checks the commercial-only fields of a lead - shared by create and edit.
 // `lead` carries what the caller already read (location, referenceBy, amount, leadStatus).
-// -> { error } when something is wrong, otherwise { values }.
-function readCommercialFields(body, lead) {
+// -> { error } when something is wrong, otherwise { values }. Async: the source may come from the master.
+async function readCommercialFields(body, lead) {
   const companyName = typeof body.company_name === "string" ? body.company_name.trim() : "";
   const alternatePhone = typeof body.alternate_phone === "string" ? body.alternate_phone.replace(/\D/g, "") : "";
   const leadSource = body.lead_source || null;
   const industryType = body.industry_type || null;
   const designation = typeof body.contact_designation === "string" ? body.contact_designation.trim() : "";
-  const services = Array.isArray(body.services_requested) ? [...new Set(body.services_requested)] : [];
   const hasPoint = body.latitude !== null && body.latitude !== undefined && body.latitude !== "" &&
     body.longitude !== null && body.longitude !== undefined && body.longitude !== "";
   const latitude = hasPoint ? Number(body.latitude) : null;
@@ -366,9 +484,10 @@ function readCommercialFields(body, lead) {
 
   if (companyName.length < 2) return { error: "Company / business name is required" };
   if (companyName.length > 150) return { error: "Company / business name is too long (max 150)" };
-  if (industryType !== null && !INDUSTRY_TYPES.includes(industryType)) return { error: "Invalid industry type" };
+  if (!(await isAllowedIndustryType(pool, industryType, lead.currentIndustryType ?? null))) return { error: "Invalid industry type" };
   if (designation.length > 100) return { error: "Designation is too long (max 100)" };
-  if (services.some((service) => !COMMERCIAL_SERVICES.includes(service))) return { error: "Invalid service requested" };
+  const picked = await resolveLeadServices(pool, body.services_requested);
+  if (picked.error) return { error: picked.error };
   if (lead.referenceBy.length > 100) return { error: "Reference name is too long (max 100)" };
   if (hasPoint && (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) || Math.abs(longitude) > 180)) {
     return { error: "Invalid location" };
@@ -378,22 +497,80 @@ function readCommercialFields(body, lead) {
   if (alternatePhone && alternatePhone.length !== 10) {
     return { error: "Alternate number must be a valid 10-digit phone number" };
   }
-  if (!COMMERCIAL_LEAD_SOURCES.includes(leadSource)) return { error: "Source of lead is required" };
-  if (!Number.isFinite(lead.amount) || lead.amount <= 0 || lead.amount > 99999999) {
+  // Pincode: asked on the web form; optional here so app builds that do not send it still save.
+  const pincode = readPincode(body.pincode);
+  if (pincode === false) return { error: "Pincode must be 6 digits" };
+  // The fixed codes the mobile app sends, or any active source from the lead source master.
+  if (!COMMERCIAL_LEAD_SOURCES.includes(leadSource)) {
+    let master = null;
+    if (typeof leadSource === "string") {
+      [[master]] = await pool.query("SELECT id FROM crm_lead_sources WHERE name = ? AND is_active = 1", [leadSource]);
+    }
+    if (!master) return { error: "Source of lead is required" };
+  }
+  // 0 is allowed for an approximate quote; negative or missing is not.
+  if (!Number.isFinite(lead.amount) || lead.amount < 0 || lead.amount > 99999999) {
     return { error: "A valid approximate quote is required" };
   }
   if (!LEAD_STATUSES.includes(lead.leadStatus)) return { error: "Invalid lead status" };
 
   return {
-    values: { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude },
+    values: { companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode },
   };
 }
 
+// The lead date: the Managing Director, Personal Assistant, sales manager and admin may give a new
+// commercial lead an earlier date (leads that came in before the app was in use), so date filters
+// and reports put it in the right month. Never in the future; not given or today = now, as before.
+// A chosen date is stored at noon, so it never slips into the day before.
+const LEAD_DATE_ROLES = ["admin", "sales_manager", "Managing Director", "Personal Assistant"];
+const istToday = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+/** -> { date: "YYYY-MM-DD" | null } or { error, status }. */
+function readLeadDate(req) {
+  const value = req.body?.lead_date;
+  if (value === undefined || value === null || value === "") return { date: null };
+  const ymd = String(value).slice(0, 10);
+  if (!isValidDate(ymd)) return { error: "Enter a valid lead date", status: 400 };
+  if (ymd > istToday()) return { error: "The lead date cannot be in the future", status: 400 };
+  if (ymd === istToday()) return { date: null };
+  if (!LEAD_DATE_ROLES.includes(req.user.role)) {
+    return { error: "Only the Managing Director, Personal Assistant or a sales manager can choose the lead date", status: 403 };
+  }
+  return { date: ymd };
+}
+
 async function createCommercialLead(req, res, lead) {
-  const read = readCommercialFields(req.body || {}, lead);
+  let read;
+  try {
+    read = await readCommercialFields(req.body || {}, lead);
+  } catch (err) {
+    console.error("CRM lead source lookup error:", err);
+    return res.status(500).json({ error: "Failed to save lead" });
+  }
   if (read.error) return res.status(400).json({ error: read.error });
-  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude } =
+  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode } =
     read.values;
+  const competitor = readCompetitor(req.body || {});
+  if (competitor.error) return res.status(400).json({ error: competitor.error });
+  const leadDate = readLeadDate(req);
+  if (leadDate.error) return res.status(leadDate.status).json({ error: leadDate.error });
+
+  // The sales manager (MANAGE_LEADS) / admin may give the new lead to someone straight away:
+  // `assign_to` = a sales executive, a telecaller, or themselves (see assignmentFor).
+  let assignee = null;
+  if (req.body?.assign_to !== undefined && req.body?.assign_to !== null && req.body?.assign_to !== "") {
+    if (req.user.role !== "admin" && !req.user.permissions?.includes("MANAGE_LEADS")) {
+      return res.status(403).json({ error: "You cannot assign leads" });
+    }
+    try {
+      assignee = await findLeadAssignee(pool, req.body.assign_to, req.user.id);
+    } catch (err) {
+      console.error("CRM lead assignee lookup error:", err);
+      return res.status(500).json({ error: "Failed to save lead" });
+    }
+    if (!assignee) return res.status(400).json({ error: "Choose who to assign this lead to" });
+  }
 
   const findByRef = async () => {
     const [[row]] = await pool.query(
@@ -410,38 +587,94 @@ async function createCommercialLead(req, res, lead) {
     }
 
     const id = uuid();
-    await pool.query(
-      `INSERT INTO crm_leads
-        (id, lead_type, customer_name, company_name, industry_type, contact_designation,
-         phone, alternate_phone, customer_email,
-         house_type, service_name, plan_type, standard_amount, amount, services_requested,
-         location, latitude, longitude, lead_source, reference_by, notes,
-         payment_method, payment_status, lead_status, created_by_user_id, external_ref)
-       VALUES (?, 'commercial', ?, ?, ?, ?, ?, ?, ?, '', '', '', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 'na', ?, ?, ?)`,
-      [
-        id,
-        lead.customerName,
-        companyName,
-        industryType,
-        designation || null,
-        lead.phone,
-        alternatePhone || null,
-        lead.email || null,
-        lead.amount,
-        services.length ? services.join(",") : null,
-        lead.location || null,
-        latitude,
-        longitude,
-        leadSource,
-        lead.referenceBy || null,
-        lead.notes || null,
-        lead.leadStatus,
-        req.user.id,
-        lead.clientRef,
-      ]
-    );
+    // A sales executive's own lead skips the telecaller: they met or know the customer, so it starts
+    // verified (QUALIFIED) and assigned to them. Every other lead joins the telecaller queue as NEW.
+    // One transaction: the lead number, the commercial fields, the pipeline start and the history rows.
+    const salesOwn = SALES_EXECUTIVE_ROLES.includes(req.user.role);
+    // Assigned on the form: where it goes instead of the telecaller queue.
+    const plan = assignee ? assignmentFor({ pipeline_stage: "NEW", assigned_telecaller_id: null }, assignee) : null;
+    const startStage = plan ? plan.stage : salesOwn ? "QUALIFIED" : "NEW";
+    const startSales = plan ? plan.salesId : salesOwn ? req.user.id : null;
+    const startTelecaller = plan ? plan.telecallerId : null;
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const leadNumber = await nextLeadNumber(conn);
+      await conn.query(
+        `INSERT INTO crm_leads
+          (id, lead_number, lead_type, customer_name, company_name, industry_type, contact_designation,
+           phone, alternate_phone, customer_email,
+           house_type, service_name, plan_type, standard_amount, amount, services_requested,
+           location, latitude, longitude, lead_source, reference_by, notes,
+           payment_method, payment_status, lead_status, pipeline_stage, assigned_sales_employee_id,
+           assigned_telecaller_id, created_by_user_id, external_ref)
+         VALUES (?, ?, 'commercial', ?, ?, ?, ?, ?, ?, ?, '', '', '', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 'na', ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          leadNumber,
+          lead.customerName,
+          companyName,
+          industryType,
+          designation || null,
+          lead.phone,
+          alternatePhone || null,
+          lead.email || null,
+          lead.amount,
+          services.length ? services.join(",") : null,
+          lead.location || null,
+          latitude,
+          longitude,
+          leadSource,
+          lead.referenceBy || null,
+          lead.notes || null,
+          lead.leadStatus,
+          startStage,
+          startSales,
+          startTelecaller,
+          req.user.id,
+          lead.clientRef,
+        ]
+      );
+      if (competitor.present) {
+        await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, id]);
+      }
+      if (pincode) await saveLeadPincode(conn, id, pincode);
+      await logLeadHistory(conn, id, "CREATE", { note: `Submitted by user #${req.user.id}`, changedBy: req.user.id });
+      if (leadDate.date) {
+        await conn.query("UPDATE crm_leads SET created_at = ? WHERE id = ?", [`${leadDate.date} 12:00:00`, id]);
+        const pretty = new Date(`${leadDate.date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+        await logLeadHistory(conn, id, "LEAD_DATE_SET", { note: `Lead date set to ${pretty} (entered today)`, changedBy: req.user.id });
+      }
+      if (assignee) {
+        const who = assignee.id === Number(req.user.id) ? "themselves" : `${assignee.name}${startTelecaller ? " (telecaller)" : ""}`;
+        await logLeadHistory(conn, id, "ASSIGNED", { note: `Assigned to ${who}`.slice(0, 500), changedBy: req.user.id });
+      } else if (salesOwn) {
+        await logLeadHistory(conn, id, "QUALIFY", { note: "Marked GENUINE - the sales executive's own lead, no telecaller call needed", changedBy: req.user.id });
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
 
     const [[created]] = await pool.query(`SELECT * FROM crm_leads WHERE id = ?`, [id]);
+    // Best effort, after the change is saved: never holds up or fails the request. An assigned lead
+    // is told only to the person it went to (not the whole telecaller queue).
+    if (assignee) {
+      if (assignee.id !== Number(req.user.id)) {
+        notifyUsers([assignee.id], {
+          type: "LEAD_ASSIGNED",
+          title: startTelecaller ? `Lead to verify: ${companyName}` : `New lead for you: ${companyName}`,
+          message: `${created.lead_number || "A lead"} was assigned to you${startTelecaller ? " for a verification call" : ""}.`,
+          entityType: "lead",
+          entityId: id,
+        }).catch(() => {});
+      }
+    } else {
+      notifyLead(id, salesOwn ? "VERIFIED" : "SUBMITTED", { actorId: req.user.id });
+    }
     res.status(201).json(toLead(created));
   } catch (err) {
     if (err && err.code === "ER_DUP_ENTRY" && lead.clientRef) {
@@ -478,7 +711,8 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
   const location = typeof body.location === "string" ? body.location.trim() : "";
   const notes = typeof body.notes === "string" ? body.notes.trim() : "";
   const referenceBy = typeof body.reference_by === "string" ? body.reference_by.trim() : "";
-  const amount = Number(body.amount);
+  // An empty amount is missing (not 0); 0 itself is allowed.
+  const amount = body.amount === "" || body.amount === null || body.amount === undefined ? NaN : Number(body.amount);
   const leadStatus = body.lead_status || "new";
 
   if (customerName.length < 2) return res.status(400).json({ error: "Customer name is required" });
@@ -494,7 +728,11 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
     if (!existing) return res.status(404).json({ error: "Lead not found" });
 
     if (existing.lead_type === "commercial") {
-      const read = readCommercialFields(body, { location, referenceBy, amount, leadStatus });
+      // A commercial lead can be edited (e.g. another number added) until it becomes a customer.
+      if (existing.lead_status === "converted" || ["WON", "CONVERTED"].includes(existing.pipeline_stage)) {
+        return res.status(400).json({ error: "A converted lead cannot be edited" });
+      }
+      const read = await readCommercialFields(body, { location, referenceBy, amount, leadStatus, currentIndustryType: existing.industry_type });
       if (read.error) return res.status(400).json({ error: read.error });
       const v = read.values;
 
@@ -525,6 +763,13 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
           existing.id,
         ]
       );
+      const competitor = readCompetitor(body);
+      if (competitor.error) return res.status(400).json({ error: competitor.error });
+      if (competitor.present) {
+        await pool.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, existing.id]);
+      }
+      // Only when sent: an app build without the pincode field never clears it.
+      if (body.pincode !== undefined) await saveLeadPincode(pool, existing.id, v.pincode);
     } else {
       const leadSource = body.lead_source || null;
       if (leadSource !== null && !LEAD_SOURCES.includes(leadSource)) {
@@ -553,7 +798,7 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
         if (!houseType) return res.status(400).json({ error: "House type is required" });
         if (!serviceName) return res.status(400).json({ error: "Service is required" });
         if (!planType) return res.status(400).json({ error: "Plan is required" });
-        if (!Number.isFinite(newAmount) || newAmount <= 0) return res.status(400).json({ error: "A valid amount is required" });
+        if (!Number.isFinite(newAmount) || newAmount < 0) return res.status(400).json({ error: "A valid amount is required" });
         if (!PAYMENT_METHODS.includes(paymentMethod)) return res.status(400).json({ error: "Invalid payment method" });
         if (!PAYMENT_STATUSES.includes(paymentStatus)) return res.status(400).json({ error: "Invalid payment status" });
         // Online payments are only "paid" once Razorpay confirms them.
@@ -837,6 +1082,7 @@ router.post("/leads/:id/payment-order", auth, requirePermission("CRM_COLLECT_PAY
     if (lead.payment_status === "paid") return res.status(409).json({ error: "This lead is already paid" });
 
     const amountPaise = Math.round(Number(lead.amount) * 100);
+    if (amountPaise <= 0) return res.status(400).json({ error: "The amount is 0 - there is nothing to collect" });
     if (!Number.isFinite(amountPaise) || amountPaise < 100) {
       return res.status(400).json({ error: "The lead amount is too small for an online payment" });
     }

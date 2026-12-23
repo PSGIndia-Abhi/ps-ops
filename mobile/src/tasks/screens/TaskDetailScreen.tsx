@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   Image,
   Modal,
   PermissionsAndroid,
@@ -30,10 +29,12 @@ import {
   pick,
 } from '@react-native-documents/picker';
 import {
-  AlertCircleIcon,
+  BellIcon,
   CalendarIcon,
   CameraIcon,
   CheckCircleIcon,
+  ChevronRightIcon,
+  SendIcon,
   ClockIcon,
   CloseIcon,
   DocumentIcon,
@@ -42,17 +43,18 @@ import {
   PauseIcon,
   PlayIcon,
   PlusIcon,
-  TagIcon,
+  UploadIcon,
 } from '../../components/icons';
 import { getToken } from '../../auth/tokenStorage';
 import { API_BASE_URL } from '../../config/env';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
-import { CrmEmptyState } from '../../crm/ui/CrmScreen';
+import { CrmEmptyState, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
-import { StatusBadge } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import {
+  addDays,
+  dueInfo,
   fmtDateShort,
   fmtDateTime,
   fmtTime,
@@ -60,11 +62,14 @@ import {
   formatBytes,
   isFinished,
   timeAgo,
+  parseDate,
   todayStr,
 } from '../format';
 import type { TaskStackParamList } from '../navigation';
 import { errorMessage, useTasks } from '../TasksContext';
-import { STATE_META, taskState } from '../theme';
+import { PRIORITY_META, STATE_META, taskState } from '../theme';
+import { GradientFill, LeadWash } from '../../leads/ui';
+import { softTint } from '../../crm/theme';
 import type {
   TaskAttachment,
   TaskComment,
@@ -74,19 +79,18 @@ import type {
 import {
   Avatar,
   Card,
-  InfoRow,
   inputStyle,
-  PriorityPill,
   ScreenHeader,
-  TaskStatePill,
-  TaskSummaryCard,
 } from '../ui/parts';
-import { ActionSheet, Sheet, type SheetAction } from '../ui/sheets';
+import { ActionSheet, DateSheet, Sheet, TimeSheet, type SheetAction } from '../ui/sheets';
 import { SeriesSheet } from '../ui/SeriesSheet';
 import {
   DotsIcon,
   EditIcon,
+  FlagIcon,
+  ChevronDownIcon,
   HistoryIcon,
+  MessageIcon,
   PaperclipIcon,
   RepeatIcon,
   SkipIcon,
@@ -103,7 +107,9 @@ type Dialog =
   | 'skip'
   | 'pause'
   | 'series'
-  | 'upload';
+  | 'upload'
+  | 'remDate'
+  | 'remTime';
 
 const HISTORY_LABEL: Record<string, string> = {
   CREATE: 'Created',
@@ -120,7 +126,39 @@ const HISTORY_LABEL: Record<string, string> = {
 };
 
 const factory = (t: CrmTheme) => ({
+  skelPage: { padding: spacing.md, gap: spacing.md },
+  skelLines: { gap: spacing.sm, paddingVertical: spacing.xs },
   screen: { flex: 1, backgroundColor: t.background },
+  // Header card: deep blue, the state and priority as chips, then due date and assignee.
+  hero: { borderRadius: 24, padding: spacing.md + 2, overflow: 'hidden' as const, ...t.raisedShadow },
+  heroBubble: { position: 'absolute' as const, width: 180, height: 180, borderRadius: 90, right: -60, top: -70, backgroundColor: 'rgba(255,255,255,0.07)' },
+  heroBubbleLow: { position: 'absolute' as const, width: 120, height: 120, borderRadius: 60, left: -40, bottom: -60, backgroundColor: 'rgba(255,255,255,0.05)' },
+  heroChips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6 },
+  heroChip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill, backgroundColor: 'rgba(255,255,255,0.14)' },
+  heroDot: { width: 7, height: 7, borderRadius: 4 },
+  heroChipText: { fontSize: 11.5, fontWeight: '800' as const, color: '#FFFFFF', letterSpacing: 0.2 },
+  heroTitle: { fontSize: 20, lineHeight: 26, fontWeight: '800' as const, color: '#FFFFFF', marginTop: spacing.sm + 2 },
+  heroTitleLong: { fontSize: 17, lineHeight: 23 },
+  heroMore: { alignSelf: 'flex-start' as const, marginTop: 4 },
+  heroMoreText: { fontSize: 12.5, fontWeight: '800' as const, color: '#93C5FD' },
+  heroType: { fontSize: 13, fontWeight: '600' as const, color: '#C7D6F5', marginTop: 3 },
+  heroDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.14)', marginVertical: spacing.md },
+  heroMeta: { flexDirection: 'row' as const, gap: spacing.md },
+  heroMetaSplit: { width: 1, backgroundColor: 'rgba(255,255,255,0.14)' },
+  heroMetaLabel: { fontSize: 10.5, fontWeight: '800' as const, color: '#9DB4E0', letterSpacing: 0.8 },
+  heroMetaValue: { fontSize: 14, fontWeight: '700' as const, color: '#FFFFFF', marginTop: 4, flexShrink: 1 },
+  heroDue: { fontSize: 12, fontWeight: '700' as const, marginTop: 3 },
+  heroPerson: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 4 },
+  heroPersonName: { marginTop: 0 },
+  // Details: small caps section labels over white cards; each row is an icon tile, a label and its value.
+  secLabel: { fontSize: 11.5, fontWeight: '800' as const, color: t.textMuted, letterSpacing: 0.9, marginTop: spacing.md, marginBottom: spacing.xs, marginLeft: 4 },
+  secCard: { backgroundColor: t.surface, borderRadius: 20, borderWidth: 1, borderColor: t.border, paddingHorizontal: spacing.md, overflow: 'hidden' as const, ...t.cardShadow },
+  dRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2, paddingVertical: 12, marginTop: -1, borderTopWidth: 1, borderTopColor: t.border },
+  dIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center' as const, justifyContent: 'center' as const },
+  dLabel: { fontSize: 12, fontWeight: '600' as const, color: t.textMuted, marginBottom: 3 },
+  dValue: { ...typography.bodyMedium, color: t.textPrimary },
+  noteCard: { paddingVertical: spacing.md },
+  noteDone: { borderColor: t.isDark ? t.border : '#BFE8D4' },
   flex: { flex: 1 },
   center: {
     flex: 1,
@@ -132,25 +170,132 @@ const factory = (t: CrmTheme) => ({
     padding: spacing.lg,
     paddingTop: spacing.xs,
     paddingBottom: spacing.xxl,
+    gap: spacing.xs,
   },
+  // A pill switcher: the open tab is a solid blue pill.
   tabs: {
     flexDirection: 'row' as const,
-    borderBottomWidth: 1,
-    borderBottomColor: t.border,
+    padding: 4,
+    borderRadius: radii.pill,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.border,
     marginTop: spacing.md,
-    marginBottom: spacing.md,
+    marginBottom: spacing.xs,
+    ...t.cardShadow,
   },
-  tab: { flex: 1, alignItems: 'center' as const, paddingVertical: spacing.sm },
-  tabOn: {
-    borderBottomWidth: 2.5,
-    borderBottomColor: t.primary,
-    marginBottom: -1,
-  },
-  tabText: { ...typography.bodyMedium, color: t.textMuted },
-  tabTextOn: { color: t.primary },
+  tab: { flex: 1, alignItems: 'center' as const, paddingVertical: 9, borderRadius: radii.pill },
+  tabOn: { backgroundColor: t.primary },
+  tabText: { fontSize: 13, fontWeight: '700' as const, color: t.textSecondary },
+  tabTextOn: { color: '#FFFFFF' },
   // Shrinks and wraps next to the avatar instead of running past the card edge.
   personName: { ...typography.bodyMedium, color: t.textPrimary, flexShrink: 1 },
   link: { ...typography.bodyMedium, color: t.primary },
+  // Reminder: the time on one line, its buttons under it - fits any phone width
+  remBox: { gap: 8 },
+  remWhen: { ...typography.bodyMedium, color: t.textPrimary },
+  remOff: { ...typography.bodyMedium, color: t.textMuted },
+  remActions: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6 },
+  remPill: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 3, minHeight: 28, paddingHorizontal: 8, borderRadius: 14, backgroundColor: t.primarySoftBg },
+  remPillDanger: { backgroundColor: t.dangerBg },
+  remPillText: { ...typography.captionMedium, color: t.primary },
+  remPillTextDanger: { color: t.dangerText },
+  // A repeating task's dates (Occurrences card): Done / Missed / Skipped, newest first.
+  occCard: { paddingTop: spacing.md, paddingBottom: spacing.xs },
+  rateRow: { flexDirection: 'row' as const, alignItems: 'baseline' as const, justifyContent: 'space-between' as const },
+  rateLabel: { fontSize: 13.5, fontWeight: '700' as const, color: t.textSecondary },
+  rateValue: { fontSize: 22, lineHeight: 28, fontWeight: '900' as const, color: t.textPrimary },
+  ratePct: { fontSize: 13, fontWeight: '800' as const, color: t.textMuted },
+  countRow: { flexDirection: 'row' as const, marginTop: spacing.md, paddingVertical: 10, borderRadius: 14, backgroundColor: t.surfaceAlt },
+  countCol: { flex: 1, alignItems: 'center' as const },
+  countSplit: { borderLeftWidth: 1, borderLeftColor: t.border },
+  countNum: { fontSize: 17, lineHeight: 22, fontWeight: '900' as const, color: t.textPrimary },
+  countLabelRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, marginTop: 2 },
+  stripBox: { marginTop: spacing.md },
+  stripHead: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, marginBottom: 6 },
+  stripHint: { fontSize: 11, fontWeight: '600' as const, color: t.textMuted },
+  legend: { gap: 3, paddingBottom: 4 },
+  legendItem: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendNum: { fontSize: 13, fontWeight: '900' as const, color: t.textPrimary, minWidth: 18, textAlign: 'right' as const },
+  legendText: { fontSize: 12, fontWeight: '600' as const, color: t.textMuted },
+  rateTrack: { height: 6, borderRadius: 3, backgroundColor: t.surfaceAlt, overflow: 'hidden' as const, marginTop: 6 },
+  rateFill: { height: 6, borderRadius: 3 },
+  stripLabel: { fontSize: 12, fontWeight: '700' as const, color: t.textSecondary },
+  strip: { flexDirection: 'row' as const, gap: 3 },
+  stripCell: { flex: 1, height: 14, borderRadius: 4 },
+  occList: { marginTop: spacing.md },
+  occRow2: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2, paddingVertical: 10, marginTop: -1, borderTopWidth: 1, borderTopColor: t.border },
+  dayTile: { width: 48, height: 52, borderRadius: 14, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.surfaceAlt, borderWidth: 1, borderColor: t.border },
+  dayNum: { fontSize: 18, lineHeight: 21, fontWeight: '900' as const, color: t.textPrimary },
+  dayMon: { fontSize: 10, fontWeight: '800' as const, letterSpacing: 0.6, color: t.textMuted },
+  occWeekday: { fontSize: 14.5, fontWeight: '700' as const, color: t.textPrimary },
+  occYear: { fontSize: 12.5, fontWeight: '500' as const, color: t.textMuted },
+  occChipRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 5 },
+  occChip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5 },
+  occChipDot: { width: 6, height: 6, borderRadius: 3 },
+  occChipText: { fontSize: 12.5, fontWeight: '700' as const },
+  occSubText: { flexShrink: 1, fontSize: 12, color: t.textMuted },
+  // Files: cards with a thumbnail, and a dashed attach zone
+  fileCard: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginTop: spacing.sm, padding: 10, borderRadius: 16, backgroundColor: t.surfaceAlt },
+  fileExt: { fontSize: 8.5, fontWeight: '900' as const, color: t.primary, marginTop: 1, letterSpacing: 0.4 },
+  drop: { alignItems: 'center' as const, marginTop: spacing.md, paddingVertical: spacing.lg, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed' as const, borderColor: t.isDark ? t.border : '#BFD3F5', backgroundColor: t.isDark ? 'transparent' : '#F7FAFF', gap: 4 },
+  dropSmall: { flexDirection: 'row' as const, justifyContent: 'center' as const, paddingVertical: 12, gap: spacing.sm },
+  dropIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.primarySoftBg, marginBottom: 6 },
+  dropIconSmall: { width: 32, height: 32, borderRadius: 16, marginBottom: 0 },
+  dropTitle: { fontSize: 15, fontWeight: '800' as const, color: t.textPrimary },
+  dropTitleSmall: { fontSize: 13.5, fontWeight: '800' as const, color: t.primary },
+  dropSub: { fontSize: 12.5, color: t.textMuted, textAlign: 'center' as const },
+  // History: the Activity timeline
+  tl: { marginTop: spacing.md },
+  tlRow: { flexDirection: 'row' as const, gap: spacing.sm + 2 },
+  tlRail: { width: 34, alignItems: 'center' as const },
+  tlDot: { width: 34, height: 34, borderRadius: 17, alignItems: 'center' as const, justifyContent: 'center' as const },
+  tlLine: { width: 2, flex: 1, backgroundColor: t.border, marginVertical: 4, borderRadius: 1 },
+  tlBody: { flex: 1, paddingBottom: spacing.md },
+  tlHead: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: spacing.sm, minHeight: 34 },
+  tlTitle: { fontSize: 14.5, fontWeight: '800' as const },
+  tlTime: { fontSize: 11.5, fontWeight: '600' as const, color: t.textMuted },
+  tlBy: { fontSize: 12.5, color: t.textSecondary, marginTop: -6 },
+  tlNote: { marginTop: 6, backgroundColor: t.surfaceAlt, borderRadius: 12, borderTopLeftRadius: 4, paddingHorizontal: 10, paddingVertical: 7 },
+  tlNoteText: { fontSize: 13, color: t.textSecondary },
+  tlStamp: { fontSize: 11.5, color: t.textMuted, marginTop: 5 },
+  lateBtn: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, height: 30, paddingHorizontal: 10, borderRadius: radii.pill, borderWidth: 1, borderColor: t.isDark ? t.border : '#C7D7F5' },
+  lateBtnText: { fontSize: 12, fontWeight: '800' as const, color: t.primary },
+  occMore: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 4, paddingVertical: 12, marginTop: -1, borderTopWidth: 1, borderTopColor: t.border },
+  occMoreText: { fontSize: 13, fontWeight: '800' as const, color: t.primary },
+  flip: { transform: [{ rotate: '180deg' }] },
+  // Comments: a header with the count, chat bubbles, and a message-box style button at the bottom.
+  cCard: { paddingVertical: spacing.md },
+  cHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
+  cTitle: { flex: 1, fontSize: 15, fontWeight: '800' as const, color: t.textPrimary },
+  cCount: { minWidth: 26, height: 24, paddingHorizontal: 8, borderRadius: 12, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.primarySoftBg },
+  cCountText: { fontSize: 12, fontWeight: '800' as const, color: t.primary },
+  cEmpty: { alignItems: 'center' as const, paddingVertical: spacing.lg, gap: 4 },
+  cEmptyIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.primarySoftBg, marginBottom: 6 },
+  cEmptyTitle: { fontSize: 15, fontWeight: '800' as const, color: t.textPrimary },
+  cEmptySub: { fontSize: 13, color: t.textMuted, textAlign: 'center' as const, paddingHorizontal: spacing.md },
+  cItem: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.md },
+  cBubble: { flex: 1, backgroundColor: t.surfaceAlt, borderRadius: 16, borderTopLeftRadius: 4, paddingHorizontal: 12, paddingVertical: 10 },
+  composer: { flexDirection: 'row' as const, alignItems: 'center' as const, marginTop: spacing.md, height: 48, paddingLeft: 16, paddingRight: 5, borderRadius: radii.pill, borderWidth: 1, borderColor: t.border, backgroundColor: t.surfaceAlt },
+  composerText: { flex: 1, fontSize: 14, color: t.textMuted },
+  composerSend: { width: 38, height: 38, borderRadius: 19, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.primary },
+  // Header tools and the small round buttons at the end of a details row
+  headActions: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  headIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
+  headIconOff: { opacity: 0.4 },
+  headIconPressed: { opacity: 0.6 },
+  rowBtns: { flexDirection: 'row' as const, gap: 8 },
+  rowBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center' as const, justifyContent: 'center' as const },
+  rowBtnBlue: { backgroundColor: t.primarySoftBg },
+  rowBtnRed: { backgroundColor: t.dangerBg },
+  rowBtnViolet: { backgroundColor: softTint(t, '#7C3AED', '#F1EBFE') },
+  occTitle: { ...typography.bodyMedium, color: t.textPrimary },
+  occSum: { ...typography.caption, color: t.textMuted },
+  occLine: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm + 2, paddingVertical: 10, marginTop: -1, borderTopWidth: 1, borderTopColor: t.border },
+  occIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center' as const, justifyContent: 'center' as const },
+  occDate: { ...typography.bodyMedium, color: t.textPrimary },
+  occSub: { ...typography.caption, color: t.textMuted },
   person: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -221,7 +366,7 @@ const factory = (t: CrmTheme) => ({
   thumb: {
     width: 48,
     height: 48,
-    borderRadius: radii.sm,
+    borderRadius: 12,
     backgroundColor: t.primarySoftBg,
   },
   fileIcon: {
@@ -239,11 +384,9 @@ const factory = (t: CrmTheme) => ({
   hNote: { ...typography.body, color: t.textSecondary, marginTop: 2 },
   hTime: { ...typography.caption, color: t.textMuted, marginTop: 2 },
   footer: {
-    backgroundColor: t.surface,
-    borderTopWidth: 1,
-    borderTopColor: t.border,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
   },
   footerRow: { flexDirection: 'row' as const, gap: spacing.sm },
   actions: {
@@ -253,11 +396,12 @@ const factory = (t: CrmTheme) => ({
   },
   action: {
     alignItems: 'center' as const,
-    gap: 4,
-    minWidth: 64,
-    paddingVertical: 4,
+    gap: 5,
+    minWidth: 68,
+    paddingVertical: 2,
   },
-  actionText: { ...typography.caption, color: t.textSecondary },
+  actionDisc: { width: 44, height: 44, borderRadius: 22, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.primarySoftBg },
+  actionText: { fontSize: 12, fontWeight: '600' as const, color: t.textSecondary },
   input: { ...inputStyle(t), marginBottom: spacing.sm },
   multi: {
     minHeight: 90,
@@ -309,6 +453,28 @@ const factory = (t: CrmTheme) => ({
   },
 });
 
+/** Placeholder rows while a tab's list (updates, comments, files, history) is still loading. */
+function SectionSkeleton() {
+  const { styles } = useCrmStyles(factory);
+  return (
+    <View style={styles.skelLines}>
+      {[0, 1, 2].map((i) => (
+        <CrmSkeleton key={i} height={44} radius={radii.md} />
+      ))}
+    </View>
+  );
+}
+
+// A repeating task's history notes: "Done for 2026-10-15 - next due …", "Missed 2026-10-15 - …",
+// "Skipped …", and "Done late for 2026-10-15" (a missed day marked done afterwards).
+const OCCURRENCE = /^(Done late for|Done for|Missed|Skipped) (\d{4}-\d{2}-\d{2})(?: - next due \d{4}-\d{2}-\d{2})?(?::\s*([\s\S]*))?/;
+const OCCURRENCE_KIND = {
+  'Done for': { label: 'Done', color: (t: CrmTheme) => t.successText, bg: (t: CrmTheme) => t.successBg },
+  'Done late for': { label: 'Done late', color: (t: CrmTheme) => t.warningText, bg: (t: CrmTheme) => t.warningBg },
+  Missed: { label: 'Missed', color: (t: CrmTheme) => t.dangerText, bg: (t: CrmTheme) => t.dangerBg },
+  Skipped: { label: 'Skipped', color: (t: CrmTheme) => t.textMuted, bg: (t: CrmTheme) => t.surfaceAlt },
+} as const;
+
 export function TaskDetailScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<TaskStackParamList>>();
@@ -331,6 +497,9 @@ export function TaskDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
+  // The reminder's date and time while it is being picked (date sheet, then time sheet).
+  const [remDate, setRemDate] = useState(todayStr());
+  const [remTime, setRemTime] = useState('09:00');
   const [tab, setTab] = useState<Tab>('details');
   const [comments, setComments] = useState<TaskComment[] | null>(null);
   const [files, setFiles] = useState<TaskAttachment[] | null>(null);
@@ -339,6 +508,9 @@ export function TaskDetailScreen() {
   const [nextAction, setNextAction] = useState('');
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<TaskAttachment | null>(null);
+  // Occurrences: the latest few dates, all of them on request.
+  const [occAll, setOccAll] = useState(false);
+  const [histAll, setHistAll] = useState(false);
   const [authHeader, setAuthHeader] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -454,8 +626,8 @@ export function TaskDetailScreen() {
     return (
       <SafeAreaView style={styles.screen} edges={['top']}>
         <ScreenHeader title="Task Details" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          {loadError ? (
+        {loadError ? (
+          <View style={styles.center}>
             <CrmEmptyState
               title="Task not found"
               subtitle={`${loadError}\nIt may have been removed, or you may not have access.`}
@@ -466,10 +638,16 @@ export function TaskDetailScreen() {
                 />
               }
             />
-          ) : (
-            <ActivityIndicator color={theme.primary} size="large" />
-          )}
-        </View>
+          </View>
+        ) : (
+          // Shaped like the page: summary card, tabs, then two section cards.
+          <View style={styles.skelPage}>
+            <CrmSkeleton height={168} radius={radii.lg} />
+            <CrmSkeleton height={44} radius={radii.pill} />
+            <CrmSkeleton height={110} radius={radii.lg} />
+            <CrmSkeleton height={110} radius={radii.lg} />
+          </View>
+        )}
       </SafeAreaView>
     );
   }
@@ -494,6 +672,49 @@ export function TaskDetailScreen() {
     viewer.isAdmin ||
     viewer.team.some(m => m.id === task.assigned_to);
   const canDecideRequest = !!pendingReq && !isRequester && managesTask;
+  // The reminder rings once, at the date and time chosen, for the assignee only (phone and web).
+  const canSetReminder = !finished && (task.assigned_to === viewer.id || managesTask);
+  const reminderDate = task.reminder_at ? task.reminder_at.slice(0, 10) : null;
+  const reminderTime = task.reminder_at ? task.reminder_at.slice(11, 16) : null;
+  const reminderOn = !!task.reminder_id && !finished && !!reminderDate;
+  // Short, so it stays on one line: "Today, 4:25 PM" / "Tomorrow, 9:00 AM" / "Oct 18, 4:25 PM".
+  const reminderDay = !reminderDate
+    ? ''
+    : reminderDate === todayStr()
+      ? 'Today'
+      : reminderDate === addDays(todayStr(), 1)
+        ? 'Tomorrow'
+        : reminderDate.slice(0, 4) === todayStr().slice(0, 4)
+          ? fmtDateShort(reminderDate).replace(/, \d{4}$/, '')
+          : fmtDateShort(reminderDate);
+  const pickReminder = () => {
+    setRemDate(reminderDate || (task.due_date && task.due_date >= todayStr() ? task.due_date : todayStr()));
+    setRemTime(reminderTime || (task.due_time ? task.due_time.slice(0, 5) : '09:00'));
+    setDialog('remDate');
+  };
+  const saveReminder = (time: string) => {
+    if (new Date(`${remDate}T${time}:00`).getTime() <= Date.now()) {
+      showToast('Pick a reminder time in the future.', 'validation');
+      return;
+    }
+    run(() => api.setTaskReminder(task.id, remDate, time), `Reminder set for ${fmtDateShort(remDate)}, ${fmtTime(time)}`);
+  };
+  const missed = task.missed_dates ?? [];
+  const canMarkLate = task.assigned_to === viewer.id && !finished;
+  // A repeating task is ONE task that moves to its next date; each date's outcome is in its history.
+  const occurrences = (history ?? [])
+    .map(h => ({ h, m: OCCURRENCE.exec(h.note || '') }))
+    .filter((x): x is { h: TaskHistoryEntry; m: RegExpExecArray } => !!x.m)
+    .map(({ h, m }) => ({
+      id: h.id,
+      kind: m[1] as keyof typeof OCCURRENCE_KIND,
+      date: m[2],
+      note: m[3] || '',
+      by: m[1] === 'Missed' ? '' : h.changed_by_name || '',
+    }))
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    // A missed date later marked done late (or skipped) keeps only that later entry.
+    .filter((o, _i, all) => o.kind !== 'Missed' || !all.some(x => x.date === o.date && x.kind !== 'Missed'));
   const state = taskState(task);
   const explainFinished = (what: string) =>
     showToast(
@@ -666,8 +887,52 @@ export function TaskDetailScreen() {
   const newestFirst = [...(comments || [])].reverse();
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <ScreenHeader title="Task Details" onBack={() => navigation.goBack()} />
+    <View style={styles.screen}>
+    <LeadWash />
+    <SafeAreaView style={styles.flex} edges={['top']}>
+      <ScreenHeader
+        title="Task Details"
+        onBack={() => navigation.goBack()}
+        right={
+          // The task's tools, up top as icons. On a completed/cancelled task they stay visible but
+          // greyed out - the server refuses them, so a tap just explains why.
+          <View style={styles.headActions}>
+            {(canEditTerms || (finished && !isPlainAssignee)) && (
+              <HeadIcon
+                label="Edit"
+                icon={<EditIcon size={18} color={theme.primary} />}
+                disabled={finished}
+                onPress={() => (finished ? explainFinished('edited') : navigation.navigate('NewTask', { editId: task.id }))}
+              />
+            )}
+            {(canReassign || (finished && !isPlainAssignee)) && (
+              <HeadIcon
+                label="Reassign"
+                icon={<SwapIcon size={18} color={theme.primary} />}
+                disabled={finished}
+                onPress={() => (finished ? explainFinished('reassigned') : navigation.navigate('Reassign', { taskId: task.id }))}
+              />
+            )}
+            {(canEditTerms || (finished && !isPlainAssignee)) && (
+              <HeadIcon
+                label="Reschedule"
+                icon={<CalendarIcon size={18} color={theme.primary} />}
+                disabled={finished}
+                onPress={() => (finished ? explainFinished('rescheduled') : navigation.navigate('Reschedule', { taskId: task.id }))}
+              />
+            )}
+            {canRequestReschedule && (
+              <HeadIcon
+                label={pendingReq ? 'Reschedule requested' : 'Request reschedule'}
+                icon={<CalendarIcon size={18} color={theme.primary} />}
+                disabled={!!pendingReq}
+                onPress={() => navigation.navigate('Reschedule', { taskId: task.id, request: true })}
+              />
+            )}
+            <HeadIcon label="More" icon={<DotsIcon size={18} color={theme.primary} />} onPress={() => setDialog('menu')} />
+          </View>
+        }
+      />
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -681,7 +946,7 @@ export function TaskDetailScreen() {
         }
         keyboardShouldPersistTaps="handled"
       >
-        <TaskSummaryCard task={task} right={<TaskStatePill task={task} />} />
+        <DetailHero task={task} meId={viewer.id} />
 
         {!!pendingReq && !finished && (
           <View style={styles.reqBanner}>
@@ -762,120 +1027,252 @@ export function TaskDetailScreen() {
         </View>
 
         {tab === 'details' && (
-          <Card>
-            <InfoRow
-              icon={<AlertCircleIcon size={18} color={theme.textMuted} />}
-              label="Status"
-            >
-              <StatusBadge
-                label={STATE_META[state].label}
-                tone={STATE_META[state].tone}
-                dot={false}
-              />
-            </InfoRow>
-            <InfoRow
-              icon={<AlertCircleIcon size={18} color={theme.textMuted} />}
-              label="Priority"
-            >
-              <PriorityPill priority={task.priority} />
-            </InfoRow>
-            {!!task.task_type && (
-              <InfoRow
-                icon={<TagIcon size={18} color={theme.textMuted} />}
-                label="Task Type"
+          <>
+            <Text style={styles.secLabel}>SCHEDULE</Text>
+            <View style={styles.secCard}>
+              <DRow icon={<CalendarIcon size={17} color="#2563EB" />} tint="#2563EB" wash="#E8F0FE" label="Due date & time">
+                <Text style={styles.dValue}>{fmtDateTime(task.due_date, task.due_time)}</Text>
+              </DRow>
+              <DRow
+                icon={<BellIcon size={17} color="#D97706" />}
+                tint="#D97706"
+                wash="#FEF3E2"
+                label="Reminder"
+                right={
+                  canSetReminder ? (
+                    <View style={styles.rowBtns}>
+                      <Pressable
+                        onPress={pickReminder}
+                        disabled={busy}
+                        accessibilityRole="button"
+                        accessibilityLabel={reminderOn ? 'Change reminder' : 'Set reminder'}
+                        hitSlop={4}
+                        style={({ pressed }) => [styles.rowBtn, styles.rowBtnBlue, pressed && styles.headIconPressed]}
+                      >
+                        {reminderOn ? <EditIcon size={16} color={theme.primary} /> : <PlusIcon size={16} color={theme.primary} />}
+                      </Pressable>
+                      {!!task.reminder_id && (
+                        <Pressable
+                          onPress={() => run(() => api.removeTaskReminder(task.id), 'Reminder removed')}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel="Remove reminder"
+                          hitSlop={4}
+                          style={({ pressed }) => [styles.rowBtn, styles.rowBtnRed, pressed && styles.headIconPressed]}
+                        >
+                          <TrashIcon size={16} color={theme.dangerText} />
+                        </Pressable>
+                      )}
+                    </View>
+                  ) : null
+                }
               >
-                {task.task_type}
-              </InfoRow>
-            )}
-            <InfoRow
-              icon={<PersonIcon size={18} color={theme.textMuted} />}
-              label="Assigned To"
-            >
-              <View style={styles.person}>
-                <Avatar
-                  name={task.assigned_to_name}
-                  id={task.assigned_to}
-                  size={26}
-                />
-                <Text style={styles.personName}>
-                  {task.assigned_to_name}
-                  {task.assigned_to === viewer.id ? ' (you)' : ''}
+                <Text style={reminderOn ? styles.dValue : styles.remOff} numberOfLines={1}>
+                  {reminderOn ? `${reminderDay}, ${fmtTime(reminderTime || '')}` : 'Off'}
                 </Text>
-              </View>
-            </InfoRow>
-            <InfoRow
-              icon={<CalendarIcon size={18} color={theme.textMuted} />}
-              label="Due Date & Time"
-            >
-              {fmtDateTime(task.due_date, task.due_time)}
-            </InfoRow>
-            <InfoRow
-              icon={<PersonIcon size={18} color={theme.textMuted} />}
-              label="Created By"
-            >
-              {`${task.created_by_name ?? ''}${
-                task.created_by === viewer.id ? ' (you)' : ''
-              }`}
-            </InfoRow>
-            <InfoRow
-              icon={<ClockIcon size={18} color={theme.textMuted} />}
-              label="Created On"
-            >
-              {fmtTimestamp(task.created_at)}
-            </InfoRow>
-            <InfoRow
-              icon={<RepeatIcon size={18} color={theme.textMuted} />}
-              label="Schedule"
-            >
-              {task.series_id ? (
-                <Pressable onPress={() => setDialog('series')}>
-                  <Text style={styles.link}>Recurring</Text>
-                </Pressable>
-              ) : (
-                'One time'
-              )}
-            </InfoRow>
-            {!!task.started_at && (
-              <InfoRow
-                icon={<ClockIcon size={18} color={theme.textMuted} />}
-                label="Time Worked"
-              >
-                {fmtWorked(timeWorkedMs(task))}
-              </InfoRow>
-            )}
-            {!!task.completed_at && (
-              <InfoRow
-                icon={<CheckCircleIcon size={18} color={theme.textMuted} />}
-                label="Completed"
-              >
-                {fmtTimestamp(task.completed_at)}
-              </InfoRow>
-            )}
-            {!!(task.description || task.completion_note) && (
-              <View style={styles.descBox}>
-                {!!task.description && (
-                  <>
-                    <Text style={styles.descTitle}>Description</Text>
-                    <Text style={styles.descText}>{task.description}</Text>
-                  </>
-                )}
-                {!!task.completion_note && (
-                  <>
-                    <Text
-                      style={[
-                        styles.descTitle,
-                        !!task.description && { marginTop: spacing.sm },
-                      ]}
+              </DRow>
+              <DRow
+                icon={<RepeatIcon size={17} color="#7C3AED" />}
+                tint="#7C3AED"
+                wash="#F1EBFE"
+                label="Repeats"
+                right={
+                  task.series_id ? (
+                    <Pressable
+                      onPress={() => setDialog('series')}
+                      accessibilityRole="button"
+                      accessibilityLabel="See the repeat schedule"
+                      hitSlop={4}
+                      style={({ pressed }) => [styles.rowBtn, styles.rowBtnViolet, pressed && styles.headIconPressed]}
                     >
-                      Completion note
-                    </Text>
-                    <Text style={styles.descText}>{task.completion_note}</Text>
-                  </>
-                )}
-              </View>
+                      <ChevronRightIcon size={16} color="#7C3AED" />
+                    </Pressable>
+                  ) : null
+                }
+              >
+                <Text style={styles.dValue}>{task.series_id ? 'Recurring' : 'One time'}</Text>
+              </DRow>
+              {!!task.started_at && (
+                <DRow icon={<ClockIcon size={17} color="#0891B2" />} tint="#0891B2" wash="#E3F5F9" label="Time worked">
+                  <Text style={styles.dValue}>{fmtWorked(timeWorkedMs(task))}</Text>
+                </DRow>
+              )}
+              {!!task.completed_at && (
+                <DRow icon={<CheckCircleIcon size={17} color="#059669" />} tint="#059669" wash="#E3F6EE" label="Completed">
+                  <Text style={styles.dValue}>{fmtTimestamp(task.completed_at)}</Text>
+                </DRow>
+              )}
+            </View>
+
+            <Text style={styles.secLabel}>PEOPLE</Text>
+            <View style={styles.secCard}>
+              <DRow icon={<PersonIcon size={17} color="#2563EB" />} tint="#2563EB" wash="#E8F0FE" label="Assigned to">
+                <View style={styles.person}>
+                  <Avatar name={task.assigned_to_name} id={task.assigned_to} size={24} />
+                  <Text style={styles.personName} numberOfLines={1}>
+                    {task.assigned_to_name}
+                    {task.assigned_to === viewer.id ? ' (you)' : ''}
+                  </Text>
+                </View>
+              </DRow>
+              <DRow icon={<PersonIcon size={17} color="#4F46E5" />} tint="#4F46E5" wash="#ECEBFD" label="Created by">
+                <View style={styles.person}>
+                  <Avatar name={task.created_by_name} id={task.created_by} size={24} />
+                  <Text style={styles.personName} numberOfLines={1}>
+                    {task.created_by_name ?? ''}
+                    {task.created_by === viewer.id ? ' (you)' : ''}
+                  </Text>
+                </View>
+              </DRow>
+              <DRow icon={<ClockIcon size={17} color="#64748B" />} tint="#64748B" wash="#EEF1F5" label="Created on">
+                <Text style={styles.dValue}>{fmtTimestamp(task.created_at)}</Text>
+              </DRow>
+            </View>
+
+            {!!task.description && (
+              <>
+                <Text style={styles.secLabel}>DESCRIPTION</Text>
+                <View style={[styles.secCard, styles.noteCard]}>
+                  <Text style={styles.descText}>{task.description}</Text>
+                </View>
+              </>
             )}
-          </Card>
+            {!!task.completion_note && (
+              <>
+                <Text style={styles.secLabel}>COMPLETION NOTE</Text>
+                <View style={[styles.secCard, styles.noteCard, styles.noteDone]}>
+                  <Text style={styles.descText}>{task.completion_note}</Text>
+                </View>
+              </>
+            )}
+          </>
         )}
+
+        {tab === 'details' && !!task.series_id && (() => {
+          const done = occurrences.filter(o => o.kind === 'Done for' || o.kind === 'Done late for').length;
+          const missedN = occurrences.filter(o => o.kind === 'Missed').length;
+          const skipped = occurrences.filter(o => o.kind === 'Skipped').length;
+          const rate = done + missedN > 0 ? Math.round((done * 100) / (done + missedN)) : 0;
+          const rateColor = rate >= 80 ? '#059669' : rate >= 50 ? '#D97706' : '#DC2626';
+          // The last 14 dates, oldest on the left; while the task is open its current date is the
+          // last block, in the same blue as the Current row below.
+          const recent = occurrences.slice(0, finished ? 14 : 13).reverse();
+          const shown = occAll ? occurrences : occurrences.slice(0, 5);
+          return (
+            <>
+              <Text style={styles.secLabel}>OCCURRENCES</Text>
+              <View style={[styles.secCard, styles.occCard]}>
+                {/* Completion rate: label and figure on one line, a slim bar, then the three counts */}
+                <View style={styles.rateRow}>
+                  <Text style={styles.rateLabel}>Completion rate</Text>
+                  <Text style={styles.rateValue}>
+                    {rate}
+                    <Text style={styles.ratePct}>%</Text>
+                  </Text>
+                </View>
+                <View style={styles.rateTrack}>
+                  <View style={[styles.rateFill, { width: `${rate}%`, backgroundColor: rateColor }]} />
+                </View>
+                <View style={styles.countRow}>
+                  {(
+                    [
+                      ['Done', done, theme.success],
+                      ['Missed', missedN, theme.danger],
+                      ['Skipped', skipped, theme.textMuted],
+                    ] as const
+                  ).map(([label, n, color], idx) => (
+                    <View key={label} style={[styles.countCol, idx > 0 && styles.countSplit]}>
+                      <Text style={styles.countNum}>{n}</Text>
+                      <View style={styles.countLabelRow}>
+                        <View style={[styles.legendDot, { backgroundColor: color }]} />
+                        <Text style={styles.legendText}>{label}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+
+                {recent.length > 0 && (
+                  <View style={styles.stripBox}>
+                    <View style={styles.stripHead}>
+                      <Text style={styles.stripLabel}>Last {recent.length + (finished ? 0 : 1)} dates</Text>
+                      <Text style={styles.stripHint}>Newest →</Text>
+                    </View>
+                    <View style={styles.strip}>
+                      {recent.map(o => (
+                        <View
+                          key={o.id}
+                          style={[
+                            styles.stripCell,
+                            {
+                              backgroundColor:
+                                o.kind === 'Done for'
+                                  ? theme.success
+                                  : o.kind === 'Done late for'
+                                  ? '#FBBF24'
+                                  : o.kind === 'Missed'
+                                  ? softTint(theme, '#EF4444', '#F6CFCF', 0.3)
+                                  : theme.border,
+                            },
+                          ]}
+                        />
+                      ))}
+                      {!finished && <View style={[styles.stripCell, { backgroundColor: theme.primary }]} />}
+                    </View>
+                  </View>
+                )}
+
+                <View style={styles.occList}>
+                  {!finished && (
+                    <OccRow
+                      highlight
+                      date={String(task.due_date).slice(0, 10)}
+                      color={theme.primary}
+                      wash={theme.primarySoftBg}
+                      label={`Current · ${STATE_META[state].label}`}
+                    />
+                  )}
+                  {shown.map(o => {
+                    const k = OCCURRENCE_KIND[o.kind];
+                    const lateable = o.kind === 'Missed' && missed.includes(o.date) && canMarkLate;
+                    return (
+                      <OccRow
+                        key={o.id}
+                        date={o.date}
+                        color={k.color(theme)}
+                        wash={k.bg(theme)}
+                        label={k.label}
+                        sub={[o.by ? `by ${o.by}` : '', o.note].filter(Boolean).join(' · ')}
+                        action={
+                          lateable ? (
+                            <Pressable
+                              onPress={() => run(() => api.markDoneLate(task.id, o.date), `${fmtDateShort(o.date)} marked done`)}
+                              disabled={busy}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Mark ${fmtDateShort(o.date)} done late`}
+                              style={({ pressed }) => [styles.lateBtn, pressed && styles.headIconPressed]}
+                            >
+                              <CheckCircleIcon size={13} color={theme.primary} />
+                              <Text style={styles.lateBtnText}>Mark done</Text>
+                            </Pressable>
+                          ) : null
+                        }
+                      />
+                    );
+                  })}
+                </View>
+                {occurrences.length > 5 && (
+                  <Pressable onPress={() => setOccAll(v => !v)} accessibilityRole="button" style={({ pressed }) => [styles.occMore, pressed && styles.headIconPressed]}>
+                    <Text style={styles.occMoreText}>{occAll ? 'Show less' : `Show all ${occurrences.length} dates`}</Text>
+                    <View style={occAll && styles.flip}>
+                      <ChevronDownIcon size={15} color={theme.primary} />
+                    </View>
+                  </Pressable>
+                )}
+                {history === null && <SectionSkeleton />}
+              </View>
+            </>
+          );
+        })()}
 
         {tab === 'updates' && (
           <>
@@ -919,137 +1316,201 @@ export function TaskDetailScreen() {
                 </Text>
               </Card>
             )}
-            <Card style={styles.sectionCard}>
-              <View style={styles.cardHead}>
-                <HistoryIcon size={16} color={theme.primary} />
-                <Text style={styles.cardTitle}>Comments</Text>
+            <View style={[styles.secCard, styles.cCard]}>
+              <View style={styles.cHead}>
+                <View style={[styles.dIcon, { backgroundColor: softTint(theme, '#2563EB', '#E8F0FE') }]}>
+                  <MessageIcon size={17} color="#2563EB" />
+                </View>
+                <Text style={styles.cTitle}>Comments</Text>
+                {!!comments?.length && (
+                  <View style={styles.cCount}>
+                    <Text style={styles.cCountText}>{comments.length}</Text>
+                  </View>
+                )}
               </View>
-              {comments === null && <ActivityIndicator color={theme.primary} />}
+              {comments === null && <SectionSkeleton />}
               {comments?.length === 0 && (
-                <Text style={styles.muted}>No comments yet.</Text>
+                <View style={styles.cEmpty}>
+                  <View style={styles.cEmptyIcon}>
+                    <MessageIcon size={24} color={theme.primary} />
+                  </View>
+                  <Text style={styles.cEmptyTitle}>No comments yet</Text>
+                  <Text style={styles.cEmptySub}>Share an update or ask a question about this task.</Text>
+                </View>
               )}
-              {newestFirst.map((c, i) => (
-                <View key={c.id}>
-                  {i > 0 && <View style={styles.divider} />}
-                  <View style={styles.update}>
-                    <Avatar name={c.user_name} id={c.user_id} size={32} />
-                    <View style={styles.flex}>
-                      <View style={styles.updateHead}>
-                        <Text style={styles.updateName}>{c.user_name}</Text>
-                        <Text style={styles.updateTime}>
-                          {timeAgo(c.created_at)}
-                        </Text>
-                      </View>
-                      <Text style={styles.updateText}>{c.comment}</Text>
+              {newestFirst.map(c => (
+                <View key={c.id} style={styles.cItem}>
+                  <Avatar name={c.user_name} id={c.user_id} size={32} />
+                  <View style={styles.cBubble}>
+                    <View style={styles.updateHead}>
+                      <Text style={styles.updateName} numberOfLines={1}>
+                        {c.user_name}
+                      </Text>
+                      <Text style={styles.updateTime}>{timeAgo(c.created_at)}</Text>
                     </View>
+                    <Text style={styles.updateText}>{c.comment}</Text>
                   </View>
                 </View>
               ))}
-            </Card>
-            <PrimaryButton
-              label="Add Comment"
-              icon={<PlusIcon size={18} color={theme.textOnPrimary} />}
-              onPress={() => setDialog('update')}
-            />
+              {/* Looks like a message box; opens the comment sheet. */}
+              <Pressable
+                onPress={() => setDialog('update')}
+                accessibilityRole="button"
+                accessibilityLabel="Add comment"
+                style={({ pressed }) => [styles.composer, pressed && styles.headIconPressed]}
+              >
+                <Text style={styles.composerText}>Write a comment…</Text>
+                <View style={styles.composerSend}>
+                  <SendIcon size={15} color="#FFFFFF" />
+                </View>
+              </Pressable>
+            </View>
           </>
         )}
 
         {tab === 'files' && (
-          <Card>
-            {files === null && <ActivityIndicator color={theme.primary} />}
-            {files?.length === 0 && (
-              <Text style={styles.muted}>No files attached.</Text>
-            )}
-            {files?.map(f => (
-              <View key={f.id} style={styles.fileRow}>
-                <Pressable
-                  onPress={() =>
-                    isImage(f)
-                      ? setPreview(f)
-                      : showToast(
-                          'Only images can be previewed in the app.',
-                          'validation',
-                        )
-                  }
-                  style={styles.fileMain}
-                >
-                  {isImage(f) && authHeader ? (
-                    <Image source={fileSource(f)} style={styles.thumb} />
-                  ) : (
-                    <View style={[styles.thumb, styles.fileIcon]}>
-                      <DocumentIcon size={22} color={theme.primary} />
-                    </View>
-                  )}
-                  <View style={styles.flex}>
-                    <Text style={styles.fileName} numberOfLines={1}>
-                      {f.file_name}
-                    </Text>
-                    <Text style={styles.fileMeta}>
-                      {[
-                        formatBytes(f.file_size),
-                        f.uploaded_by_name,
-                        timeAgo(f.created_at),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  </View>
-                </Pressable>
-                <Pressable
-                  onPress={() => removeFile(f)}
-                  hitSlop={10}
-                  accessibilityLabel={`Remove ${f.file_name}`}
-                >
-                  <TrashIcon size={18} color={theme.textMuted} />
-                </Pressable>
+          <View style={[styles.secCard, styles.cCard]}>
+            <View style={styles.cHead}>
+              <View style={[styles.dIcon, { backgroundColor: softTint(theme, '#0891B2', '#E3F5F9') }]}>
+                <PaperclipIcon size={17} color="#0891B2" />
               </View>
-            ))}
-            <PrimaryButton
-              label="Attach a file"
-              variant="secondary"
+              <Text style={styles.cTitle}>Files</Text>
+              {!!files?.length && (
+                <View style={styles.cCount}>
+                  <Text style={styles.cCountText}>{files.length}</Text>
+                </View>
+              )}
+            </View>
+            {files === null && <SectionSkeleton />}
+            {files?.map(f => {
+              const ext = (f.file_name.split('.').pop() || '').toUpperCase().slice(0, 4);
+              return (
+                <View key={f.id} style={styles.fileCard}>
+                  <Pressable
+                    onPress={() => (isImage(f) ? setPreview(f) : showToast('Only images can be previewed in the app.', 'validation'))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${f.file_name}`}
+                    style={styles.fileMain}
+                  >
+                    {isImage(f) && authHeader ? (
+                      <Image source={fileSource(f)} style={styles.thumb} />
+                    ) : (
+                      <View style={[styles.thumb, styles.fileIcon]}>
+                        <DocumentIcon size={20} color={theme.primary} />
+                        {!!ext && <Text style={styles.fileExt}>{ext}</Text>}
+                      </View>
+                    )}
+                    <View style={styles.flex}>
+                      <Text style={styles.fileName} numberOfLines={1}>
+                        {f.file_name}
+                      </Text>
+                      <Text style={styles.fileMeta} numberOfLines={1}>
+                        {[formatBytes(f.file_size), f.uploaded_by_name, timeAgo(f.created_at)].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => removeFile(f)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${f.file_name}`}
+                    style={({ pressed }) => [styles.rowBtn, styles.rowBtnRed, pressed && styles.headIconPressed]}
+                  >
+                    <TrashIcon size={15} color={theme.dangerText} />
+                  </Pressable>
+                </View>
+              );
+            })}
+            {/* A dashed drop zone: the empty state, and "add another" below a list */}
+            <Pressable
               onPress={() => setDialog('upload')}
-              loading={busy}
-              style={{ marginTop: spacing.sm }}
-            />
-          </Card>
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="Attach a file"
+              style={({ pressed }) => [styles.drop, !!files?.length && styles.dropSmall, pressed && styles.headIconPressed]}
+            >
+              <View style={[styles.dropIcon, !!files?.length && styles.dropIconSmall]}>
+                <UploadIcon size={files?.length ? 16 : 22} color={theme.primary} />
+              </View>
+              {files?.length ? (
+                <Text style={styles.dropTitleSmall}>Attach another file</Text>
+              ) : (
+                <>
+                  <Text style={styles.dropTitle}>Attach a file</Text>
+                  <Text style={styles.dropSub}>Take a photo, pick from the gallery or add a document</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
         )}
 
         {tab === 'history' && (
-          <Card>
-            {history === null && <ActivityIndicator color={theme.primary} />}
-            {history?.map((h, i) => (
-              <View key={h.id} style={styles.hRow}>
-                <View style={styles.hRail}>
-                  <View
-                    style={[
-                      styles.hDot,
-                      {
-                        backgroundColor:
-                          h.to_status === 'COMPLETED'
-                            ? theme.success
-                            : h.to_status === 'CANCELLED'
-                            ? theme.textMuted
-                            : theme.primary,
-                      },
-                    ]}
-                  />
-                  {i < history.length - 1 && <View style={styles.hLine} />}
-                </View>
-                <View style={styles.hBody}>
-                  <Text style={styles.hTitle}>
-                    {HISTORY_LABEL[h.action] || h.action}
-                    {h.changed_by_name ? ` by ${h.changed_by_name}` : ''}
-                  </Text>
-                  {!!h.note && <Text style={styles.hNote}>{h.note}</Text>}
-                  <Text style={styles.hTime}>{fmtTimestamp(h.changed_at)}</Text>
-                </View>
+          <View style={[styles.secCard, styles.cCard]}>
+            <View style={styles.cHead}>
+              <View style={[styles.dIcon, { backgroundColor: softTint(theme, '#4F46E5', '#ECEBFD') }]}>
+                <HistoryIcon size={17} color="#4F46E5" />
               </View>
-            ))}
-          </Card>
+              <Text style={styles.cTitle}>Activity</Text>
+              {!!history?.length && (
+                <View style={styles.cCount}>
+                  <Text style={styles.cCountText}>{history.length}</Text>
+                </View>
+              )}
+            </View>
+            {history === null && <SectionSkeleton />}
+            {/* Newest first: a coloured icon per kind of change on a rail, the note in a soft bubble */}
+            {(() => {
+              const list = [...(history ?? [])].reverse();
+              const shown = histAll ? list : list.slice(0, 8);
+              return (
+                <View style={styles.tl}>
+                  {shown.map((h, idx) => {
+                    // A date the task rolled past unfinished is logged as a reschedule whose note starts "Missed".
+                    const isMiss = h.action === 'RESCHEDULE' && /^Missed /.test(h.note || '');
+                    const look = isMiss ? HISTORY_LOOK.MISSED : HISTORY_LOOK[h.action] ?? HISTORY_LOOK.UPDATE;
+                    const Icon = look.icon;
+                    const shownNote = (h.note || '').replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (d) => fmtDateShort(d));
+                    return (
+                      <View key={h.id} style={styles.tlRow}>
+                        <View style={styles.tlRail}>
+                          <View style={[styles.tlDot, { backgroundColor: softTint(theme, look.color, look.wash) }]}>
+                            <Icon size={15} color={look.color} />
+                          </View>
+                          {idx < shown.length - 1 && <View style={styles.tlLine} />}
+                        </View>
+                        <View style={styles.tlBody}>
+                          <View style={styles.tlHead}>
+                            <Text style={[styles.tlTitle, { color: look.color }]}>{isMiss ? 'Missed' : HISTORY_LABEL[h.action] || h.action}</Text>
+                            <Text style={styles.tlTime}>{timeAgo(h.changed_at)}</Text>
+                          </View>
+                          {!!h.changed_by_name && <Text style={styles.tlBy}>by {h.changed_by_name}</Text>}
+                          {!!shownNote && (
+                            <View style={styles.tlNote}>
+                              <Text style={styles.tlNoteText}>{shownNote}</Text>
+                            </View>
+                          )}
+                          <Text style={styles.tlStamp}>{fmtTimestamp(h.changed_at)}</Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                  {list.length > 8 && (
+                    <Pressable onPress={() => setHistAll(v => !v)} accessibilityRole="button" style={({ pressed }) => [styles.occMore, pressed && styles.headIconPressed]}>
+                      <Text style={styles.occMoreText}>{histAll ? 'Show less' : `Show all ${list.length} changes`}</Text>
+                      <View style={histAll && styles.flip}>
+                        <ChevronDownIcon size={15} color={theme.primary} />
+                      </View>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            })()}
+          </View>
         )}
       </ScrollView>
 
-      {/* Always shown (finished tasks keep just "More"); the header no longer has a ⋯ button. */}
+      {/* The one main step (Start / Pause + Completed / Resume); the other tools are in the header. */}
+      {canWork && (task.status === 'OPEN' || task.status === 'IN_PROGRESS' || task.status === 'PAUSED') ? (
       <SafeAreaView edges={['bottom']} style={styles.footer}>
         {canWork && task.status === 'OPEN' && (
           <PrimaryButton
@@ -1082,7 +1543,7 @@ export function TaskDetailScreen() {
                   const done = await api.completeTask(task.id);
                   notifyLocal(done, 'completed');
                   return done;
-                }, null)
+                }, task.series_id ? 'Done for this date - moved to its next date' : null)
               }
             />
           </View>
@@ -1096,62 +1557,10 @@ export function TaskDetailScreen() {
             onPress={() => run(() => api.resumeTask(task.id), 'Task resumed')}
           />
         )}
-        <View style={styles.actions}>
-          {/* On a completed/cancelled task these stay visible but greyed
-              out - the server refuses them, so a tap just explains why. */}
-          {(canEditTerms || (finished && !isPlainAssignee)) && (
-            <ActionButton
-              icon={<EditIcon size={20} color={theme.primary} />}
-              label="Edit"
-              disabled={finished}
-              onPress={() =>
-                finished
-                  ? explainFinished('edited')
-                  : navigation.navigate('NewTask', { editId: task.id })
-              }
-            />
-          )}
-          {(canReassign || (finished && !isPlainAssignee)) && (
-            <ActionButton
-              icon={<SwapIcon size={20} color={theme.primary} />}
-              label="Reassign"
-              disabled={finished}
-              onPress={() =>
-                finished
-                  ? explainFinished('reassigned')
-                  : navigation.navigate('Reassign', { taskId: task.id })
-              }
-            />
-          )}
-          {(canEditTerms || (finished && !isPlainAssignee)) && (
-            <ActionButton
-              icon={<CalendarIcon size={20} color={theme.primary} />}
-              label="Reschedule"
-              disabled={finished}
-              onPress={() =>
-                finished
-                  ? explainFinished('rescheduled')
-                  : navigation.navigate('Reschedule', { taskId: task.id })
-              }
-            />
-          )}
-          {canRequestReschedule && (
-            <ActionButton
-              icon={<CalendarIcon size={20} color={theme.primary} />}
-              label={pendingReq ? 'Reschedule requested' : 'Request reschedule'}
-              disabled={!!pendingReq}
-              onPress={() =>
-                navigation.navigate('Reschedule', { taskId: task.id, request: true })
-              }
-            />
-          )}
-          <ActionButton
-            icon={<DotsIcon size={20} color={theme.primary} />}
-            label="More"
-            onPress={() => setDialog('menu')}
-          />
-        </View>
       </SafeAreaView>
+      ) : (
+        <SafeAreaView edges={['bottom']} />
+      )}
 
       <ActionSheet
         visible={dialog === 'menu'}
@@ -1253,8 +1662,8 @@ export function TaskDetailScreen() {
         title="Skip this occurrence?"
       >
         <Text style={styles.sheetText}>
-          Only this one is cancelled — the schedule and its other occurrences
-          stay as they are.
+          {fmtDateShort(String(task.due_date).slice(0, 10))} is skipped and the
+          task moves to its next date. The schedule stays as it is.
         </Text>
         <TextInput
           value={reason}
@@ -1302,6 +1711,24 @@ export function TaskDetailScreen() {
         ]}
       />
 
+      <DateSheet
+        visible={dialog === 'remDate'}
+        onClose={() => setDialog(null)}
+        value={remDate}
+        onPick={(d) => {
+          setRemDate(d);
+          setTimeout(() => setDialog('remTime'), 250);
+        }}
+        minDate={todayStr()}
+        title="Reminder date"
+      />
+      <TimeSheet
+        visible={dialog === 'remTime'}
+        onClose={() => setDialog(null)}
+        value={remTime}
+        onPick={(t) => saveReminder(t || '09:00')}
+        allowNone={false}
+      />
       {!!task.series_id && (
         <SeriesSheet
           visible={dialog === 'series'}
@@ -1337,36 +1764,170 @@ export function TaskDetailScreen() {
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
+    </View>
   );
 }
 
-function ActionButton({
-  icon,
-  label,
-  onPress,
-  disabled,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onPress: () => void;
-  /** Greyed out; still tappable so it can explain why it's unavailable. */
-  disabled?: boolean;
-}) {
+/** Colours on the dark header card: each state and due line in a shade that reads on deep blue. */
+const HERO_STATE: Record<string, string> = {
+  overdue: '#F87171',
+  progress: '#C4B5FD',
+  paused: '#FCD34D',
+  today: '#FCD34D',
+  upcoming: '#93C5FD',
+  open: '#93C5FD',
+  done: '#6EE7B7',
+  cancelled: '#CBD5E1',
+};
+const HERO_DUE = { late: '#FCA5A5', soon: '#FCD34D', ok: '#A7F3D0', muted: '#C7D6F5' } as const;
+
+/** The top of Task Details: state, priority and repeat as chips, the title, then due date and assignee. */
+function DetailHero({ task, meId }: { task: WorkTask; meId: number }) {
+  const { styles } = useCrmStyles(factory);
+  const state = taskState(task);
+  // dueInfo counts whole days; a task due earlier today whose time has passed is already overdue.
+  const info = dueInfo(task);
+  const due = state === 'overdue' && info.tone !== 'late' ? { text: 'Overdue today', tone: 'late' as const } : info;
+  // A long title: a size smaller, three lines, and More / Less to read the rest.
+  const long = task.title.length > 70;
+  const [fullTitle, setFullTitle] = useState(false);
+  return (
+    <View style={styles.hero}>
+      <GradientFill from="#1E40AF" to="#172554" />
+      <View style={styles.heroBubble} pointerEvents="none" />
+      <View style={styles.heroBubbleLow} pointerEvents="none" />
+      <View style={styles.heroChips}>
+        <View style={styles.heroChip}>
+          <View style={[styles.heroDot, { backgroundColor: HERO_STATE[state] }]} />
+          <Text style={styles.heroChipText}>{STATE_META[state].label}</Text>
+        </View>
+        <View style={styles.heroChip}>
+          <FlagIcon size={11} color={task.priority === 'HIGH' ? '#FCA5A5' : '#C7D6F5'} />
+          <Text style={styles.heroChipText}>{PRIORITY_META[task.priority].label} priority</Text>
+        </View>
+        {!!task.series_id && (
+          <View style={styles.heroChip}>
+            <RepeatIcon size={11} color="#C7D6F5" />
+            <Text style={styles.heroChipText}>Recurring</Text>
+          </View>
+        )}
+      </View>
+      <Text style={[styles.heroTitle, long && styles.heroTitleLong]} numberOfLines={fullTitle ? undefined : 3}>
+        {task.title}
+      </Text>
+      {long && (
+        <Pressable onPress={() => setFullTitle((v) => !v)} hitSlop={8} accessibilityRole="button" style={styles.heroMore}>
+          <Text style={styles.heroMoreText}>{fullTitle ? 'Less' : 'More'}</Text>
+        </Pressable>
+      )}
+      {!!task.task_type && <Text style={styles.heroType}>{task.task_type}</Text>}
+      <View style={styles.heroDivider} />
+      <View style={styles.heroMeta}>
+        <View style={styles.flex}>
+          <Text style={styles.heroMetaLabel}>DUE</Text>
+          <Text style={styles.heroMetaValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+            {fmtDateTime(task.due_date, task.due_time)}
+          </Text>
+          <Text style={[styles.heroDue, { color: HERO_DUE[due.tone] }]} numberOfLines={1}>
+            {due.text}
+          </Text>
+        </View>
+        <View style={styles.heroMetaSplit} />
+        <View style={styles.flex}>
+          <Text style={styles.heroMetaLabel}>ASSIGNED TO</Text>
+          <View style={styles.heroPerson}>
+            <Avatar name={task.assigned_to_name} id={task.assigned_to} size={24} />
+            <Text style={[styles.heroMetaValue, styles.heroPersonName]} numberOfLines={1}>
+              {task.assigned_to === meId ? 'You' : task.assigned_to_name}
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** One details line: a tinted icon tile, a small grey label, and the value under it. */
+function DRow({ icon, tint, wash, label, children, right }: { icon: React.ReactNode; tint: string; wash: string; label: string; children: React.ReactNode; right?: React.ReactNode }) {
+  const { styles, theme } = useCrmStyles(factory);
+  return (
+    <View style={styles.dRow}>
+      <View style={[styles.dIcon, { backgroundColor: softTint(theme, tint, wash) }]}>{icon}</View>
+      <View style={styles.flex}>
+        <Text style={styles.dLabel}>{label}</Text>
+        {children}
+      </View>
+      {right}
+    </View>
+  );
+}
+
+const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/** One date of a repeating task: a calendar tile, the weekday, its status chip and an optional action. */
+function OccRow({ date, color, wash, label, sub, action, highlight }: { date: string; color: string; wash: string; label: string; sub?: string; action?: React.ReactNode; highlight?: boolean }) {
+  const { styles } = useCrmStyles(factory);
+  const d = parseDate(date);
+  return (
+    <View style={styles.occRow2}>
+      {/* Plain calendar tile; only the current date is tinted. */}
+      <View style={[styles.dayTile, highlight && { backgroundColor: wash, borderColor: wash }]}>
+        <Text style={[styles.dayNum, highlight && { color }]}>{d.getDate()}</Text>
+        <Text style={[styles.dayMon, highlight && { color }]}>{MONTH_SHORT[d.getMonth()]}</Text>
+      </View>
+      <View style={styles.flex}>
+        <Text style={styles.occWeekday}>
+          {WEEKDAY_LONG[d.getDay()]}
+          <Text style={styles.occYear}> · {d.getFullYear()}</Text>
+        </Text>
+        <View style={styles.occChipRow}>
+          <View style={styles.occChip}>
+            <View style={[styles.occChipDot, { backgroundColor: color }]} />
+            <Text style={[styles.occChipText, { color }]}>{label}</Text>
+          </View>
+          {!!sub && (
+            <Text style={styles.occSubText} numberOfLines={1}>
+              {sub}
+            </Text>
+          )}
+        </View>
+      </View>
+      {action}
+    </View>
+  );
+}
+
+type IconC = React.ComponentType<{ size?: number; color?: string }>;
+/** How each kind of change looks in the Activity timeline. */
+const HISTORY_LOOK: Record<string, { icon: IconC; color: string; wash: string }> = {
+  CREATE: { icon: PlusIcon, color: '#2563EB', wash: '#E8F0FE' },
+  START: { icon: PlayIcon, color: '#7C3AED', wash: '#F1EBFE' },
+  RESUME: { icon: PlayIcon, color: '#7C3AED', wash: '#F1EBFE' },
+  UPDATE: { icon: EditIcon, color: '#0891B2', wash: '#E3F5F9' },
+  COMPLETE: { icon: CheckCircleIcon, color: '#059669', wash: '#E3F6EE' },
+  PAUSE: { icon: PauseIcon, color: '#D97706', wash: '#FEF3E2' },
+  RESCHEDULE: { icon: CalendarIcon, color: '#EA580C', wash: '#FFEDE0' },
+  REASSIGN: { icon: SwapIcon, color: '#4F46E5', wash: '#ECEBFD' },
+  SKIP: { icon: SkipIcon, color: '#64748B', wash: '#EEF1F5' },
+  CANCEL: { icon: CloseIcon, color: '#64748B', wash: '#EEF1F5' },
+  REOPEN: { icon: RepeatIcon, color: '#2563EB', wash: '#E8F0FE' },
+  MISSED: { icon: CloseIcon, color: '#DC2626', wash: '#FDE8E8' },
+};
+
+/** A round tool button in the header (Edit, Reassign, Reschedule, More). */
+function HeadIcon({ icon, label, onPress, disabled }: { icon: React.ReactNode; label: string; onPress: () => void; disabled?: boolean }) {
   const { styles } = useCrmStyles(factory);
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.action,
-        disabled && { opacity: 0.35 },
-        pressed && { opacity: 0.6 },
-      ]}
+      hitSlop={4}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled }}
+      style={({ pressed }) => [styles.headIcon, disabled && styles.headIconOff, pressed && styles.headIconPressed]}
     >
       {icon}
-      <Text style={styles.actionText}>{label}</Text>
     </Pressable>
   );
 }

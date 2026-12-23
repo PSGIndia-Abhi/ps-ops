@@ -16,6 +16,9 @@ const PERMISSIONS = {
   START_VISIT: 'START_VISIT',
   SUBMIT_VISIT: 'SUBMIT_VISIT',
   APPROVE_VISIT: 'APPROVE_VISIT',
+  // Overrides: admin always has them; any other role only when granted in Team Management -> Roles.
+  START_VISIT_ANYWHERE: 'START_VISIT_ANYWHERE', // start a visit without being at the job location
+  END_VISIT_WITHOUT_PHOTOS: 'END_VISIT_WITHOUT_PHOTOS', // end a Brigade visit without the before/after photos
 
   // Contacts
   VIEW_CONTACT: 'VIEW_CONTACT',
@@ -83,6 +86,39 @@ const PERMISSIONS = {
   MANAGE_TEAM_WORK_TASKS: 'MANAGE_TEAM_WORK_TASKS',
   VIEW_ALL_WORK_TASKS: 'VIEW_ALL_WORK_TASKS',
   DELETE_WORK_TASK: 'DELETE_WORK_TASK',
+
+  // Site Audits
+  VIEW_AUDIT: 'VIEW_AUDIT',
+  CREATE_AUDIT: 'CREATE_AUDIT',
+  UPDATE_AUDIT: 'UPDATE_AUDIT',
+  SUBMIT_AUDIT: 'SUBMIT_AUDIT',
+  AMEND_AUDIT: 'AMEND_AUDIT',
+  GENERATE_AUDIT_REPORT: 'GENERATE_AUDIT_REPORT',
+  OVERRIDE_AUDIT_RISK: 'OVERRIDE_AUDIT_RISK',
+  MANAGE_AUDIT_SETTINGS: 'MANAGE_AUDIT_SETTINGS',
+  // Brigade Executive module (see services/brigade.service.js)
+  BRIGADE_ACCESS: 'BRIGADE_ACCESS',
+  BRIGADE_MANAGE_MASTERS: 'BRIGADE_MANAGE_MASTERS',
+
+  // Invoice Generation / Billing (routes/billing.routes.js, migration 20261116_billing_module.sql).
+  // Cancelling an issued invoice reuses CANCEL_INVOICE above.
+  VIEW_BILLING: 'VIEW_BILLING',
+  MANAGE_BILLING_MASTERS: 'MANAGE_BILLING_MASTERS',
+  GENERATE_INVOICE: 'GENERATE_INVOICE',
+  ISSUE_INVOICE: 'ISSUE_INVOICE',
+  SHARE_INVOICE: 'SHARE_INVOICE',
+  MANAGE_SERVICE_PLANS: 'MANAGE_SERVICE_PLANS',
+  VIEW_SERVICE_TRACKER: 'VIEW_SERVICE_TRACKER',
+
+  // Tenders (routes/tenders.routes.js, migration 20261205_tenders.sql).
+  TENDER_CREATE: 'TENDER_CREATE',     // Tender Executive: enter tenders, send them to the PA
+  TENDER_MANAGE: 'TENDER_MANAGE',     // Personal Assistant: documents, submit, stage, result
+  TENDER_VIEW_ALL: 'TENDER_VIEW_ALL', // Managing Director (and PA): see every tender
+
+  // Monthly service cards (routes/service-cards.routes.js, migration 20261216_service_cards.sql).
+  UPLOAD_SERVICE_CARD: 'UPLOAD_SERVICE_CARD',   // Technician: upload the signed card per outlet per month
+  VIEW_SERVICE_CARD: 'VIEW_SERVICE_CARD',       // Admin panel: see the review page and the photos
+  APPROVE_SERVICE_CARD: 'APPROVE_SERVICE_CARD', // Admin panel: approve, reject, withdraw
 };
 
 module.exports = PERMISSIONS;

@@ -4,6 +4,7 @@ import {
   FiArrowRight,
   FiBarChart2,
   FiBell,
+  FiInbox,
   FiCalendar,
   FiCheckCircle,
   FiCheckSquare,
@@ -13,36 +14,52 @@ import {
   FiList,
   FiLogOut,
   FiMenu,
+  FiMessageSquare,
   FiPlus,
   FiSearch,
   FiUsers,
   FiAlertCircle,
   FiUser,
   FiRefreshCw,
+  FiStar,
 } from "react-icons/fi";
 import { TASKPRO_HOME } from "./access";
+import { FEEDBACK_ROLE } from "./Feedback";
+import { FEEDBACK_HOME } from "../feedback/access";
+import { TICKET_PERMISSIONS, useFeedbackPermissions, useFeedbackSwitchCount, useFeedbackTicketCount } from "../feedback/useHasFeedbackAccess";
+import { useUnseenCounts } from "../feedback/unseenCounts";
 import NewTaskModal from "./NewTaskModal";
 import ToastProvider from "./ToastProvider";
+import TaskReminderAlerts from "./TaskReminderAlerts";
 import { countsFor } from "./selectors";
 import { refreshNotifications, useIncomingRequests, useNotifications, useTaskStore } from "./tasksApi";
 import { MarkAllRead, NotificationRow } from "./Notifications";
 import ViewerProvider from "./ViewerProvider";
 import { useViewer } from "./viewerContext";
 import { Avatar } from "./ui";
+import { isHelpdeskAgentRole, useHelpdeskSummary } from "../../helpdesk/helpdeskHooks";
+import { FiLifeBuoy } from "react-icons/fi";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import "./taskpro.css";
+import { showRole } from "../../utils/roleDisplay";
 
 const NAV = [
   { label: "Dashboard", to: TASKPRO_HOME, icon: FiGrid, end: true },
+  // Task lists first (All, My, Team), then the status views (Upcoming, Overdue, Completed), then Requests.
+  { label: "All Tasks", to: `${TASKPRO_HOME}/all-tasks`, icon: FiList },
   { label: "My Tasks", to: `${TASKPRO_HOME}/my-tasks`, icon: FiClipboard },
   // Only for people who manage someone (or admin) — see showNavItem below.
   { label: "Team Tasks", to: `${TASKPRO_HOME}/team-tasks`, icon: FiUsers, needsTeam: true },
-  { label: "All Tasks", to: `${TASKPRO_HOME}/all-tasks`, icon: FiList },
-  { label: "Overdue", to: `${TASKPRO_HOME}/overdue`, icon: FiAlertCircle, badge: "overdue" },
   { label: "Upcoming", to: `${TASKPRO_HOME}/upcoming`, icon: FiCalendar },
+  { label: "Overdue", to: `${TASKPRO_HOME}/overdue`, icon: FiAlertCircle, badge: "overdue" },
   { label: "Completed", to: `${TASKPRO_HOME}/completed`, icon: FiCheckCircle },
   { label: "Requests", to: `${TASKPRO_HOME}/requests`, icon: FiRefreshCw, badge: "requests" },
+  // Customer Feedback tickets, for anyone whose feedback permissions include tickets (see showNavItem).
+  { label: "Tickets", to: `${TASKPRO_HOME}/tickets`, icon: FiInbox, feedbackTickets: true },
   { divider: true },
   { label: "Reports", to: `${TASKPRO_HOME}/reports`, icon: FiBarChart2 },
+  // The Managing Director's private notes on their team - see showNavItem below.
+  { label: "Feedback", to: `${TASKPRO_HOME}/feedback`, icon: FiStar, mdOnly: true },
   { divider: true },
   { label: "My Profile", to: `${TASKPRO_HOME}/profile`, icon: FiUser },
 ];
@@ -83,9 +100,33 @@ function NewTaskButton() {
 }
 
 function TaskProShell() {
+  // Customer Feedback: desk users get a link to the Feedback Desk; everyone who works tickets (desk
+  // users too, and a department's team such as Accounts, an assigned supervisor / salesperson) gets
+  // "Tickets" here as well.
+  const { permissions: feedbackPerms, ticketsOnly } = useFeedbackPermissions();
+  const hasFeedback = feedbackPerms.length > 0 && !ticketsOnly;
+  // The other areas this user can open, at the bottom of the sidebar (Customer Feedback among them
+  // when they have a feedback permission - see components/areaSwitch.js).
+  const switches = useAreaSwitches("taskpro");
+  const showTickets = feedbackPerms.some((p) => TICKET_PERMISSIONS.includes(p));
   const navigate = useNavigate();
   const location = useLocation();
+  // Open tickets waiting for them: the number on "Tickets" (reloaded on each page change).
+  const ticketCount = useFeedbackTicketCount(showTickets, location.pathname);
+  // What waits in the Feedback Desk: the number on the "Customer Feedback" switch.
+  const feedbackCount = useFeedbackSwitchCount(hasFeedback, location.pathname);
   const viewer = useViewer();
+  // The switch's number clears once clicked; only new ones show after (see unseenCounts).
+  const { unseen, markSeen } = useUnseenCounts(viewer.id ? `${viewer.id}.taskpro` : null, { feedback: feedbackCount, tickets: ticketCount });
+  // Being on Tickets counts as opening it (also when reached from a link, not the menu).
+  const onTickets = location.pathname.startsWith(`${TASKPRO_HOME}/tickets`);
+  const unseenTickets = unseen("tickets");
+  useEffect(() => {
+    if (onTickets && unseenTickets > 0) markSeen("tickets");
+  });
+  // Helpdesk desk: technical team only; the badge counts tickets with new messages for them.
+  const isHelpdeskAgent = isHelpdeskAgentRole(localStorage.getItem("role"));
+  const helpdesk = useHelpdeskSummary(isHelpdeskAgent, location.pathname);
   const { tasks, ready } = useTaskStore();
   const isMobile = useIsMobile();
 
@@ -165,7 +206,8 @@ function TaskProShell() {
 
   // Team Tasks is pointless for someone nobody reports to. Hidden until the
   // team has loaded, so it never flashes up and disappears.
-  const showNavItem = (item) => !item.needsTeam || (viewer.ready && (viewer.isAdmin || viewer.team.length > 0));
+  const showNavItem = (item) =>
+    item.feedbackTickets ? showTickets : !item.needsTeam || (viewer.ready && (viewer.isAdmin || viewer.team.length > 0));
 
   const toggleMenu = () => (isMobile ? setDrawer((d) => !d) : setCollapsed((c) => !c));
   const name = viewer.name;
@@ -202,11 +244,46 @@ function TaskProShell() {
                   <item.icon className="tp-nav-icon" />
                   <span className="tp-nav-label">{item.label}</span>
                   {item.badge && ready && counts[item.badge] > 0 && <span className="tp-nav-badge">{counts[item.badge]}</span>}
+                  {item.feedbackTickets && unseenTickets > 0 && <span className="tp-nav-badge">{unseenTickets}</span>}
                 </NavLink>
               ),
             )}
+            {isHelpdeskAgent && (
+              <NavLink
+                to={`${TASKPRO_HOME}/helpdesk`}
+                className={({ isActive }) => `tp-nav-item ${isActive ? "active" : ""}`}
+                onClick={() => setDrawer(false)}
+                title={collapsed ? "Helpdesk" : undefined}
+              >
+                <FiLifeBuoy className="tp-nav-icon" />
+                <span className="tp-nav-label">Helpdesk</span>
+                {(helpdesk?.unread || helpdesk?.unassigned) > 0 && (
+                  <span className="tp-nav-badge">{Math.max(helpdesk.unread, helpdesk.unassigned)}</span>
+                )}
+              </NavLink>
+            )}
           </nav>
 
+          {/* The user's other areas (components/areaSwitch.js): every one they can open, so none is missed. */}
+          {switches.map((area) => {
+            const Icon = area.Icon;
+            return (
+              <button
+                key={area.key}
+                type="button"
+                className="tp-nav-item"
+                onClick={() => {
+                  if (area.key === "feedback") markSeen("feedback");
+                  navigate(area.path);
+                }}
+                title={collapsed ? area.label : undefined}
+              >
+                <Icon className="tp-nav-icon" />
+                <span className="tp-nav-label">{area.label}</span>
+                {area.key === "feedback" && unseen("feedback") > 0 && <span className="tp-nav-badge">{unseen("feedback")}</span>}
+              </button>
+            );
+          })}
           <button type="button" className="tp-nav-item tp-exit" onClick={logout} title="Log out">
             <FiLogOut className="tp-nav-icon" />
             <span className="tp-nav-label">Log out</span>
@@ -274,12 +351,26 @@ function TaskProShell() {
                 <Avatar name={name} size={36} />
                 <span className="tp-user-text">
                   <strong>{name}</strong>
-                  <small>{viewer.role}</small>
+                  <small>{showRole(viewer.role)}</small>
                 </span>
                 <FiChevronDown className={`tp-user-caret ${userOpen ? "open" : ""}`} />
               </button>
               {userOpen && (
                 <div className="tp-popover tp-user-pop">
+                  {/* Switch app: people with Customer Feedback (e.g. the Operations / Accounts team). */}
+                  {hasFeedback && (
+                    <button
+                      type="button"
+                      className="tp-pop-row"
+                      onClick={() => {
+                        setUserOpen(false);
+                        navigate(FEEDBACK_HOME);
+                      }}
+                    >
+                      <FiMessageSquare />
+                      <span>Switch to Customer Feedback</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="tp-pop-row"
@@ -303,6 +394,8 @@ function TaskProShell() {
           <main className="tp-content">
             <div key={location.pathname} className="tp-page">
               <Outlet />
+              {/* pop-ups for task reminders that have just come due (assignee only) */}
+              <TaskReminderAlerts />
             </div>
           </main>
         </div>

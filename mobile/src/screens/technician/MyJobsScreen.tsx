@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRefreshOnForeground } from '../../hooks/useRefreshOnForeground';
 import { Animated, Easing, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
@@ -143,6 +144,9 @@ function caughtUpCopy(filter: TechnicianWorkQueueFilter, count: number): string 
   }
 }
 
+/** Submitted for approval = done from the technician's side, so never counted as "pending". */
+const isSubmitted = (v: { status?: string | null }) => v.status === 'AWAITING_APPROVAL';
+
 // Sort order for the "Status" sort mode - active/actionable work first, done/dead states last. Client-side display order only.
 const STATUS_SORT_RANK: Record<string, number> = {
   IN_PROGRESS: 0,
@@ -208,6 +212,8 @@ export function MyJobsScreen() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [route.params?.filter]),
   );
+  // ...and when the app comes back to the foreground (a job reassigned on the web meanwhile).
+  useRefreshOnForeground(load);
 
   const completedJobs = useMemo(() => {
     if (!jobs || !user) return null;
@@ -221,8 +227,8 @@ export function MyJobsScreen() {
     return {
       today: visits.filter((v) => isToday(v.scheduled_date)).length,
       inProgress: visits.filter((v) => v.status === 'IN_PROGRESS').length,
-      pendingToday: visits.filter((v) => isToday(v.scheduled_date) && v.status !== 'IN_PROGRESS').length,
-      pending: visits.filter((v) => isBeforeToday(v.scheduled_date)).length,
+      pendingToday: visits.filter((v) => isToday(v.scheduled_date) && v.status !== 'IN_PROGRESS' && !isSubmitted(v)).length,
+      pending: visits.filter((v) => isBeforeToday(v.scheduled_date) && !isSubmitted(v)).length,
       tomorrow: visits.filter((v) => isTomorrow(v.scheduled_date)).length,
       completed: completedJobs?.length ?? null,
       all: visits.length,
@@ -235,20 +241,21 @@ export function MyJobsScreen() {
       case 'today':
         return visits.filter((v) => isToday(v.scheduled_date));
       case 'pending':
-        return visits.filter((v) => isBeforeToday(v.scheduled_date));
+        return visits.filter((v) => isBeforeToday(v.scheduled_date) && !isSubmitted(v));
       case 'tomorrow':
         return visits.filter((v) => isTomorrow(v.scheduled_date));
       case 'inProgress':
         // Not scoped to today - a visit started today but originally scheduled earlier still counts.
         return visits.filter((v) => v.status === 'IN_PROGRESS');
       case 'pendingToday':
-        return visits.filter((v) => isToday(v.scheduled_date) && v.status !== 'IN_PROGRESS');
+        return visits.filter((v) => isToday(v.scheduled_date) && v.status !== 'IN_PROGRESS' && !isSubmitted(v));
       default:
         return visits;
     }
   }, [visits, filter]);
 
   const isCompletedView = filter === 'completed';
+  const isPendingView = filter === 'pending';
   const list = isCompletedView ? completedJobs : filteredVisits;
 
   // Job and TechnicianVisit are different API shapes; map each to the one row shape the list renders.
@@ -275,7 +282,12 @@ export function MyJobsScreen() {
       });
     }
     return (list as TechnicianVisit[]).map((visit): JobQueueRow => {
-      const [timeMain, timeSub] = splitTime(formatTime(visit.scheduled_date));
+      // Pending has no day headings (it's ordered by assignment), so show the visit's date instead of its time.
+      const d = visit.scheduled_date ? new Date(visit.scheduled_date) : null;
+      const [timeMain, timeSub] =
+        isPendingView && d && !Number.isNaN(d.getTime())
+          ? [String(d.getDate()), d.toLocaleDateString([], { month: 'short' })]
+          : splitTime(formatTime(visit.scheduled_date));
       return {
         rowKey: visit.id,
         jobId: visit.job_id,
@@ -285,19 +297,24 @@ export function MyJobsScreen() {
         siteArea: visit.sitename ?? undefined,
         address: visit.address,
         sortDate: visit.scheduled_date,
+        createdAt: visit.created_at ?? null,
         status: visit.status,
         timeMain,
         timeSub,
       };
     });
-  }, [list, isCompletedView]);
+  }, [list, isCompletedView, isPendingView]);
 
-  // "Time": soonest first (newest first on Completed, which is history); "Status": actionable work first.
+  // "Time": soonest first (newest first on Completed, which is history; most recently assigned first on
+  // Pending); "Status": actionable work first.
   const sortedRows = useMemo(() => {
     if (!rows) return null;
     const copy = [...rows];
     if (sortBy === 'status') {
       copy.sort((a, b) => (STATUS_SORT_RANK[a.status ?? ''] ?? 9) - (STATUS_SORT_RANK[b.status ?? ''] ?? 9));
+    } else if (isPendingView) {
+      const ts = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() || 0 : 0);
+      copy.sort((a, b) => ts(b.createdAt) - ts(a.createdAt) || ts(b.sortDate) - ts(a.sortDate));
     } else {
       const direction = isCompletedView ? -1 : 1;
       copy.sort((a, b) => {
@@ -308,9 +325,9 @@ export function MyJobsScreen() {
       });
     }
     return copy;
-  }, [rows, sortBy, isCompletedView]);
+  }, [rows, sortBy, isCompletedView, isPendingView]);
 
-  const items = useMemo(() => (sortedRows ? buildQueueItems(sortedRows, sortBy === 'time') : []), [sortedRows, sortBy]);
+  const items = useMemo(() => (sortedRows ? buildQueueItems(sortedRows, sortBy === 'time' && !isPendingView) : []), [sortedRows, sortBy, isPendingView]);
 
   const accent = FILTER_COLOR[filter];
   const activeMore = inMoreFilters ? filter : null;
@@ -363,7 +380,7 @@ export function MyJobsScreen() {
                       <FilterIcon filter={f} color={selected ? '#FFFFFF' : color} />
                     </View>
                     <Text style={[styles.tileCount, selected ? styles.tileTextOn : { color }]}>{count ?? '-'}</Text>
-                    <Text style={[styles.tileLabel, selected && styles.tileTextOn]} numberOfLines={1}>
+                    <Text style={[styles.tileLabel, selected && styles.tileTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                       {FILTER_LABEL[f]}
                     </Text>
                   </Pressable>
@@ -408,7 +425,7 @@ export function MyJobsScreen() {
                 ) : (
                   <View style={styles.tileCountSpacer} />
                 )}
-                <Text style={[styles.tileLabel, inMoreFilters && styles.tileTextOn]} numberOfLines={1}>
+                <Text style={[styles.tileLabel, inMoreFilters && styles.tileTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
                   {moreLabel}
                 </Text>
               </Pressable>

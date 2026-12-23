@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import Map from "../components/maps/Map";
+import BrandLoader from "../components/BrandLoader";
+import BackButton from "../components/BackButton";
 
 function formatDateTime(value) {
   if (!value) return "-";
@@ -14,7 +16,6 @@ function formatTime(value) {
 }
 
 export default function TrackingHistory() {
-  const navigate = useNavigate();
   const { technicianId } = useParams();
 
   const today = new Date().toISOString().split("T")[0];
@@ -209,15 +210,13 @@ export default function TrackingHistory() {
   }, [shift, visitSummaries]);
 
   if (loading) {
-    return <div>Loading...</div>;
+    return <BrandLoader variant="page" label="Loading tracking history" />;
   }
 
   return (
     <div className="tracking-history-page">
       <div className="page-header">
-        <button onClick={() => navigate(-1)}>
-          Back
-        </button>
+        <BackButton fallback="/admin/map" className="th-back" />
 
         <div>
           <h2>{technician?.name}</h2>

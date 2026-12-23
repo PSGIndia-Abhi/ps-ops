@@ -13,6 +13,7 @@ import {
 import Pagination from "../components/Pagination";
 import { paginate } from "../utils/pagination";
 import "./AdminGroupManagement.css";
+import BrandLoader from "../components/BrandLoader";
 
 const SUB_TABS = [
   { key: "groups", label: "Groups" },
@@ -208,7 +209,7 @@ export default function AdminGroupManagement() {
     const query = companySearch.trim().toLowerCase();
     const matches = query
       ? companies.filter((company) => {
-          const haystack = `${company.name || ""} ${company.group_name || ""} ${company.code || ""}`.toLowerCase();
+          const haystack = `${company.name || ""} ${company.display_name || ""} ${company.group_name || ""} ${company.code || ""}`.toLowerCase();
           return haystack.includes(query);
         })
       : companies;
@@ -558,7 +559,7 @@ export default function AdminGroupManagement() {
             </div>
 
             {loading ? (
-              <div className="group-mgmt-loading">Loading groups...</div>
+              <BrandLoader variant="compact" label="Loading groups" />
             ) : filteredGroups.length === 0 ? (
               <div className="group-mgmt-empty">No groups match your search.</div>
             ) : (
@@ -621,6 +622,7 @@ export default function AdminGroupManagement() {
           <div className="group-mgmt-card">
             <div className="group-mgmt-row group-mgmt-row-header group-mgmt-row-companies">
               <div>Company Name</div>
+              <div>Display Name</div>
               <div>Group</div>
               <div>Created</div>
               <div>Type</div>
@@ -628,7 +630,7 @@ export default function AdminGroupManagement() {
             </div>
 
             {companiesLoading ? (
-              <div className="group-mgmt-loading">Loading companies...</div>
+              <BrandLoader variant="compact" label="Loading companies" />
             ) : filteredCompanies.length === 0 ? (
               <div className="group-mgmt-empty">No companies match your search.</div>
             ) : (
@@ -636,6 +638,9 @@ export default function AdminGroupManagement() {
                 <div key={company.id} className="group-mgmt-row group-mgmt-row-companies">
                   <div className="group-mgmt-cell" data-label="Company Name">
                     {company.name || "Unnamed company"}
+                  </div>
+                  <div className="group-mgmt-cell" data-label="Display Name">
+                    {company.display_name || "-"}
                   </div>
                   <div className="group-mgmt-cell" data-label="Group">
                     {company.group_name || "No group"}
@@ -704,7 +709,7 @@ export default function AdminGroupManagement() {
             </div>
 
             {sitesLoading ? (
-              <div className="group-mgmt-loading">Loading sites...</div>
+              <BrandLoader variant="compact" label="Loading sites" />
             ) : filteredSites.length === 0 ? (
               <div className="group-mgmt-empty">No sites match your search.</div>
             ) : (
@@ -935,7 +940,7 @@ export default function AdminGroupManagement() {
             {viewError && <div className="group-mgmt-error">{viewError}</div>}
 
             {viewLoading ? (
-              <div className="group-mgmt-loading">Loading site details...</div>
+              <BrandLoader variant="compact" label="Loading site details" />
             ) : (
               !viewError && (
                 <div className="group-mgmt-view-grid">

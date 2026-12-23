@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Outlet, useNavigate, useLocation } from "react-router-dom";
 import {
   FiActivity,
+  FiBarChart2,
   FiAlertTriangle,
   FiBell,
   FiChevronDown,
@@ -13,8 +14,11 @@ import {
   FiFileText,
   FiGrid,
   FiList,
+  FiLogOut,
   FiMenu,
   FiPercent,
+  FiPhone,
+  FiTarget,
   FiUploadCloud,
   FiUsers,
 } from "react-icons/fi";
@@ -22,13 +26,21 @@ import logo from "../assets/logo.png";
 import useMe from "../hooks/useMe";
 import useStackedTables from "../hooks/useStackedTables";
 import NotificationsMenu from "../components/NotificationsMenu";
+import ReminderAlerts from "../components/accountant/ReminderAlerts";
 import UserMenu from "../components/UserMenu";
+import { useAreaSwitches } from "../components/areaSwitch";
+import { useNotificationsFor } from "../pages/taskpro/tasksApi";
+import { BUSINESSES, useBusiness } from "../pages/accountant/business";
 import "./AccountantLayout.css";
 import "../pages/accountant/accountant.css";
 
 // A tab with `children` is a collapsible group; otherwise it is a direct link.
 const NAV_ITEMS = [
   { label: "Dashboard", path: "/accountant", icon: FiGrid, exact: true },
+  // The three pages used every day sit at the top, outside the dropdowns.
+  { label: "Invoice List", path: "/accountant/invoices/list", icon: FiFileText },
+  { label: "Record Payment", path: "/accountant/payments/record", icon: FiEdit2 },
+  { label: "Customer Outstanding", path: "/accountant/payments/customer-outstanding", icon: FiUsers },
   {
     label: "Invoices",
     icon: FiFileText,
@@ -43,11 +55,6 @@ const NAV_ITEMS = [
         path: "/accountant/invoices/review",
         icon: FiCheckSquare,
       },
-      {
-        label: "Invoice List",
-        path: "/accountant/invoices/list",
-        icon: FiFileText,
-      },
       // { label: "Payment Tracking", path: "/accountant/invoices/tracking", icon: FiActivity },
       {
         label: "Outstanding",
@@ -61,31 +68,34 @@ const NAV_ITEMS = [
     icon: FiCreditCard,
     children: [
       {
-        label: "Record Payment",
-        path: "/accountant/payments/record",
-        icon: FiEdit2,
-      },
-      {
         label: "Payment List",
         path: "/accountant/payments/list",
         icon: FiList,
       },
       // { label: "Payment Pending", path: "/accountant/payments/pending", icon: FiClock },
-      {
-        label: "Customer Outstanding",
-        path: "/accountant/payments/customer-outstanding",
-        icon: FiUsers,
-      },
     ],
   },
   { label: "Tasks & Reminders", path: "/accountant/tasks", icon: FiBell, also: ["/accountant/follow-ups"] },
+  { label: "Contacts", path: "/accountant/contacts", icon: FiPhone },
   { label: "TDS", path: "/accountant/settings", icon: FiPercent },
+  {
+    label: "Reports",
+    icon: FiBarChart2,
+    children: [
+      { label: "Collection Report", path: "/accountant/reports/collection", icon: FiBarChart2 },
+      { label: "Set Targets", path: "/accountant/reports/targets", icon: FiTarget },
+    ],
+  },
 ];
 
 export default function AccountantLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useMe();
+  const { unread: taskUnread } = useNotificationsFor(user?.id ?? null);
+  // The other areas this user can open, at the bottom of the menu.
+  const switches = useAreaSwitches("accountant");
+  const [business, setBusiness] = useBusiness();
 
   const mainRef = useRef(null);
   useStackedTables(mainRef);
@@ -187,6 +197,27 @@ export default function AccountantLayout() {
           </div>
         );
       })}
+      <div className="acc-foot">
+        {/* The shared Task Management area (same login); it has an "Accountant Panel" link back here.
+            The red number is its unread notifications, the same count as the bell inside it. */}
+        {/* Every other area this user can open (components/areaSwitch.js). */}
+        {switches.map((area) => {
+          const Icon = area.Icon;
+          const badge = area.key === "taskpro" ? taskUnread : 0;
+          return (
+            <button key={area.key} type="button" className="acc-item" onClick={() => go(area.path)}
+              aria-label={badge ? `${area.label}, ${badge} unread` : area.label}>
+              <Icon className="acc-icon" />
+              <span className="acc-label">{area.label}</span>
+              {badge > 0 && <span className="acc-badge">{badge > 9 ? "9+" : badge}</span>}
+            </button>
+          );
+        })}
+        <button type="button" className="acc-item" onClick={logout}>
+          <FiLogOut className="acc-icon" />
+          <span className="acc-label">Logout</span>
+        </button>
+      </div>
     </nav>
   );
 
@@ -204,6 +235,15 @@ export default function AccountantLayout() {
         </button>
 
         <div className="header-right">
+          {/* Pest Control shows every customer except Brigade; Deep Clean shows only Brigade */}
+          <div className="acc-biz-switch" role="radiogroup" aria-label="Business">
+            {BUSINESSES.map((b) => (
+              <button key={b.key} type="button" role="radio" aria-checked={business === b.key}
+                className={business === b.key ? "on" : ""} onClick={() => setBusiness(b.key)}>
+                {b.label}
+              </button>
+            ))}
+          </div>
           <NotificationsMenu iconOnly />
           <UserMenu user={user} onLogout={logout} actions={[]} />
         </div>
@@ -227,8 +267,10 @@ export default function AccountantLayout() {
               </button>
               {menuOpen && <div className="acc-mobile-panel">{nav}</div>}
             </>
-          )}
+          )} 
           <Outlet />
+          {/* pop-ups for payment reminders that have just come due */}
+          <ReminderAlerts />
         </main>
       </div>
     </div>

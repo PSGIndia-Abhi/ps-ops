@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { API_BASE } from "../api";
-import { useNavigate } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import "./contactspage.css";
 
 export default function SiteContactsPage() {
@@ -11,7 +11,6 @@ export default function SiteContactsPage() {
   const [inviteLinks, setInviteLinks] = useState({});
   const [contacts, setContacts] = useState([]);
   const token = localStorage.getItem("token");
-  const navigate = useNavigate();
 
   useEffect(() => {
     fetch(`${API_BASE}/api/contacts?site_id=${siteId}`, {
@@ -78,21 +77,9 @@ export default function SiteContactsPage() {
 
   return (
     <div className="page">
+      {/* Opened from a site: back to it, else this area's home (/admin, /supervisor). */}
+      <BackButton fallback={window.location.pathname.split("/sites/")[0] || "/"} />
       <h2>Site Contacts</h2>
-
-      <button
-        onClick={() => navigate(-1)}
-        style={{
-          marginBottom: 16,
-          background: "#f3f4f6",
-          border: "none",
-          padding: "8px 14px",
-          borderRadius: 8,
-          cursor: "pointer"
-        }}
-      >
-        ← Back
-      </button>
 
       <div className="contacts-container">
         {Array.isArray(contacts) && contacts.map(c => (

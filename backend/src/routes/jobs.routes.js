@@ -15,6 +15,10 @@ const PERMISSIONS = require("../access/permissions");
 const { createBooking } = require("../controllers/bookings.controller");
 const { notifyJobAssignmentChange } = require("../services/notifications.service");
 const buildScopeFilter = require("../utils/buildScopeFilter");
+const { isBrigadeExecutive, getBrigadeGroupId, BRIGADE_GROUP_NAME, brigadeJobOnly, isBrigadeGroupJob } = require("../services/brigade.service");
+
+// The Admin Assistant's data scope is branch_admin (req.user.role); its real role is in role_name.
+const isAdminAssistant = (user) => user?.role_name === "admin_assistant";
 
 
 const isValidJobId = (jobId) => {
@@ -112,6 +116,26 @@ const resolveJobBranchForAccess = async (executor, job) => {
 const canAccessJob = async (executor, user, jobId) => {
   if (user.is_temporary_worker) {
     return String(user.temp_access_job_id) === String(jobId);
+  }
+
+  // Brigade Executive: any job whose company is in Brigade Group, any branch.
+  if (isBrigadeExecutive(user)) {
+    const [[job]] = await executor.query(
+      `SELECT j.id
+       FROM jobs j
+       JOIN sites s ON s.id = j.company_id
+       JOIN companies co ON co.id = s.company_id
+       JOIN group_name g ON g.id = co.group_id
+       WHERE j.id = ? AND g.name = ?
+       LIMIT 1`,
+      [jobId, BRIGADE_GROUP_NAME]
+    );
+    return !!job;
+  }
+
+  // Admin Assistant: no Brigade Group jobs (same rule as the jobs list); otherwise branch_admin rules below.
+  if (isAdminAssistant(user) && (await isBrigadeGroupJob(executor, jobId))) {
+    return false;
   }
 
   const branchId = user.role === "admin"
@@ -212,6 +236,29 @@ const ensureJobAccess = async (req, res, executor, jobId) => {
   return true;
 };
 
+// A job's visits that have not started yet follow the job's team: when the job is (re)assigned,
+// its SCHEDULED visits are given to the new technicians - so the technician app (shift, visits)
+// shows them to the new people and no longer to the old ones. Visits already started, finished,
+// missed or cancelled keep whoever was on them. `jobFilter` is SQL on `j` (the jobs to sync).
+const syncScheduledVisitTeam = async (executor, jobFilter, params, teamJson) => {
+  await executor.query(
+    `DELETE vt FROM visit_technicians vt
+       JOIN job_visits v ON v.id = vt.visit_id
+       JOIN jobs j ON j.id = v.job_id
+      WHERE v.status = 'SCHEDULED' AND ${jobFilter}`,
+    params
+  );
+  await executor.query(
+    `INSERT INTO visit_technicians (id, visit_id, technician_id)
+     SELECT UUID(), v.id, t.technician_id
+       FROM job_visits v
+       JOIN jobs j ON j.id = v.job_id
+       JOIN JSON_TABLE(?, '$[*]' COLUMNS (technician_id BIGINT PATH '$')) t
+      WHERE v.status = 'SCHEDULED' AND t.technician_id IS NOT NULL AND ${jobFilter}`,
+    [teamJson || "[]", ...params]
+  );
+};
+
 const updateFutureRecurringJobs = async (
   executor,
   bookingId,
@@ -232,6 +279,12 @@ const updateFutureRecurringJobs = async (
       AND DATE(start_date) >= DATE(?)
     `,
     [supervisorId, teamJson, branchId, bookingId, startDate]
+  );
+  await syncScheduledVisitTeam(
+    executor,
+    "j.booking_id = ? AND j.start_date IS NOT NULL AND DATE(j.start_date) >= DATE(?)",
+    [bookingId, startDate],
+    teamJson
   );
 
   return result?.affectedRows || 0;
@@ -259,6 +312,12 @@ const updateRangeRecurringJobs = async (
     `,
     [supervisorId, teamJson, branchId, bookingId, rangeStart, rangeEnd]
   );
+  await syncScheduledVisitTeam(
+    executor,
+    "j.booking_id = ? AND j.start_date IS NOT NULL AND DATE(j.start_date) BETWEEN DATE(?) AND DATE(?)",
+    [bookingId, rangeStart, rangeEnd],
+    teamJson
+  );
 
   return result?.affectedRows || 0;
 };
@@ -274,19 +333,39 @@ router.get(
       const conditions = [];
       const params = [];
       //
-      const scope = buildScopeFilter(req.user, {
-        branch: "j.branch_id",
-        company: "s.company_id",
-        site: "j.company_id"
-      });
+      if (isBrigadeExecutive(req.user)) {
+        // Brigade Executive: every Brigade Group job, regardless of branch.
+        const brigadeGroupId = await getBrigadeGroupId(pool);
+        if (!brigadeGroupId) {
+          return res.json([]);
+        }
+        conditions.push("co.group_id = ?");
+        params.push(brigadeGroupId);
+      } else {
+        const scope = buildScopeFilter(req.user, {
+          branch: "j.branch_id",
+          company: "s.company_id",
+          site: "j.company_id"
+        });
 
-      if (scope.forbidden) {
-        return res.status(403).json({ error: "No scope assigned" });
-      }
+        if (scope.forbidden) {
+          return res.status(403).json({ error: "No scope assigned" });
+        }
 
-      if (scope.condition) {
-        conditions.push(scope.condition);
-        params.push(...scope.params);
+        if (scope.condition) {
+          conditions.push(scope.condition);
+          params.push(...scope.params);
+        }
+
+        // Admin Assistant: every job of their branch except Brigade Group jobs (those are the
+        // Brigade Executive's). req.user.role is "branch_admin" for them; role_name is the real role.
+        if (isAdminAssistant(req.user)) {
+          const brigadeGroupId = await getBrigadeGroupId(pool);
+          if (brigadeGroupId) {
+            conditions.push("(co.group_id IS NULL OR co.group_id <> ?)");
+            params.push(brigadeGroupId);
+          }
+        }
       }
       conditions.push("COALESCE(j.is_archived, 0) = 0");
 
@@ -665,6 +744,7 @@ router.get("/:jobId", auth, requirePermission(PERMISSIONS.VIEW_JOB), async (req,
       approval_status: job.approval_status,
       approved_at: job.approved_at,
       notes: job.notes,
+      address: job.address,
       start_date: job.start_date,
       dueDate: job.due_date,
 
@@ -717,6 +797,89 @@ router.get("/:jobId", auth, requirePermission(PERMISSIONS.VIEW_JOB), async (req,
   } catch (err) {
     console.error("Failed to fetch job:", err);
     res.status(500).json({ error: "Failed to fetch job" });
+  }
+});
+
+// POST /api/jobs/:jobId/delete { whole_booking? } -- admin / branch admin take back a booking made
+// by mistake. Only work that has not started is removed: the job(s) become CANCELED and archived
+// (gone from every list and from the technician / supervisor apps) and their scheduled visits are
+// cancelled. Nothing is erased, so history, comments and invoices stay intact. `whole_booking`
+// removes every not-started job of the booking and stops it making new repeat jobs; jobs where work
+// has started or finished are kept (and counted in the answer).
+const STARTED_JOB_STATUSES = ["IN_PROGRESS", "AWAITING_APPROVAL", "COMPLETED", "PAUSED"];
+const STARTED_VISIT_STATUSES = ["IN_PROGRESS", "AWAITING_APPROVAL", "COMPLETED"];
+
+router.post("/:jobId/delete", auth, requirePermission(PERMISSIONS.UPDATE_JOB), async (req, res) => {
+  const { jobId } = req.params;
+  if (!["admin", "branch_admin"].includes(req.user?.role)) {
+    return res.status(403).json({ error: "Only an admin can delete a booking" });
+  }
+  const wholeBooking = req.body?.whole_booking === true;
+
+  const connection = await pool.getConnection();
+  try {
+    if (!(await ensureJobAccess(req, res, connection, jobId))) return;
+    await connection.beginTransaction();
+
+    const [[job]] = await connection.query("SELECT id, booking_id, status FROM jobs WHERE id = ? FOR UPDATE", [jobId]);
+    if (!job) {
+      await connection.rollback();
+      return res.status(404).json({ error: "Job not found" });
+    }
+
+    const [candidates] = wholeBooking && job.booking_id
+      ? await connection.query("SELECT id, status FROM jobs WHERE booking_id = ? AND COALESCE(is_archived, 0) = 0 FOR UPDATE", [job.booking_id])
+      : [[job]];
+    const ids = candidates.map((j) => j.id);
+    const [startedVisits] = ids.length
+      ? await connection.query(
+          "SELECT DISTINCT job_id FROM job_visits WHERE job_id IN (?) AND status IN (?)",
+          [ids, STARTED_VISIT_STATUSES]
+        )
+      : [[]];
+    const started = new Set(startedVisits.map((v) => v.job_id));
+    candidates.forEach((j) => STARTED_JOB_STATUSES.includes(j.status) && started.add(j.id));
+    const toDelete = candidates.filter((j) => !started.has(j.id) && j.status !== "CANCELED").map((j) => j.id);
+    const alreadyCancelled = candidates.filter((j) => !started.has(j.id) && j.status === "CANCELED").map((j) => j.id);
+
+    if (!wholeBooking && started.has(job.id)) {
+      await connection.rollback();
+      return res.status(400).json({ error: "Work has started on this job, so it can't be deleted. You can archive it instead." });
+    }
+
+    const removing = [...toDelete, ...alreadyCancelled];
+    const [[actor]] = await connection.query("SELECT name FROM users WHERE id = ?", [req.user?.id || null]);
+    if (removing.length) {
+      await connection.query(
+        "UPDATE jobs SET status = IF(status = 'COMPLETED', status, 'CANCELED'), is_archived = 1, updated_at = NOW() WHERE id IN (?)",
+        [removing]
+      );
+      await connection.query(
+        "UPDATE job_visits SET status = 'CANCELED', updated_at = NOW() WHERE job_id IN (?) AND status IN ('SCHEDULED', 'MISSED')",
+        [removing]
+      );
+      for (const id of removing) {
+        await connection.query(
+          `INSERT INTO job_history
+           (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
+           VALUES (?, ?, 'DELETED', ?, ?, ?, 0, NOW())`,
+          [uuid(), id, `Booking deleted by ${actor?.name || "an admin"}`, JSON.stringify({ whole_booking: wholeBooking }), req.user?.id || null]
+        );
+      }
+    }
+    // The whole booking: no new repeat jobs from it (the generator only reads ACTIVE bookings).
+    if (wholeBooking && job.booking_id) {
+      await connection.query("UPDATE bookings SET status = 'CANCELED', updated_at = NOW() WHERE id = ?", [job.booking_id]);
+    }
+
+    await connection.commit();
+    res.json({ success: true, deleted: removing.length, kept: started.size });
+  } catch (err) {
+    await connection.rollback().catch(() => {});
+    console.error("Failed to delete booking:", err);
+    res.status(500).json({ error: "Failed to delete the booking" });
+  } finally {
+    connection.release();
   }
 });
 
@@ -962,7 +1125,7 @@ router.patch(
 
 
 // JOB STATUS UPDATE (single source of truth)
-router.patch("/:id/status", auth, requirePermission(PERMISSIONS.UPDATE_JOB_STATUS), async (req, res) => {
+router.patch("/:id/status", auth, requirePermission(PERMISSIONS.UPDATE_JOB_STATUS), brigadeJobOnly((req) => req.params.id), async (req, res) => {
   const jobId = req.params.id;
   const newStatus = req.body?.status;
   const userId = req.user.id;
@@ -1173,6 +1336,7 @@ router.post(
   "/:jobId/assign-recurring",
   auth,
   requirePermission(PERMISSIONS.ASSIGN_RECURRING_JOB),
+  brigadeJobOnly((req) => req.params.jobId),
   async (req, res) => {
     const { jobId } = req.params;
     const { supervisorId, technicianIds } = req.body;
@@ -1256,6 +1420,7 @@ router.post(
           [supervisorId, teamJson, branchId, jobId]
         );
       }
+      await syncScheduledVisitTeam(connection, "j.id = ?", [jobId], teamJson);
 
       // Update recurring rule defaults for future occurrences
       if (job.booking_id) {
@@ -1316,6 +1481,7 @@ router.post(
   "/:jobId/reassign",
   auth,
   requirePermission(PERMISSIONS.REASSIGN_JOB),
+  brigadeJobOnly((req) => req.params.jobId),
   async (req, res) => {
     const { jobId } = req.params;
     const { supervisorId, technicianIds, scope, rangeStart, rangeEnd } = req.body;
@@ -1415,6 +1581,7 @@ router.post(
            WHERE id = ?`,
           [supervisorId, teamJson, branchId, jobId]
         );
+        await syncScheduledVisitTeam(connection, "j.id = ?", [jobId], teamJson);
         updatedCount = 1;
       } else if (selectedScope === "range") {
         const effectiveStart = new Date(rangeStart) < new Date(job.start_date)
@@ -1494,8 +1661,10 @@ router.post(
 );
 
 // POST /api/jobs/assign
-router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), async (req, res) => {
+router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigadeJobOnly((req) => req.body?.jobIds), async (req, res) => {
   const { jobIds, supervisorId, technicianIds, scope, rangeStart, rangeEnd } = req.body;
+  // Why the team changed (job page "Reassign / Reschedule"); kept for Reports > Technicians.
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
   const created_by_user_id = req.user?.id;
 
   if (!jobIds?.length) {
@@ -1602,6 +1771,7 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), async 
            WHERE id = ?`,
           [supervisorId, teamJson, branchId, job.id]
         );
+        await syncScheduledVisitTeam(connection, "j.id = ?", [job.id], teamJson);
         updatedCount = 1;
       } else if (selectedScope === "range") {
         const effectiveStart = new Date(rangeStart) < new Date(job.start_date)
@@ -1655,6 +1825,33 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), async 
           1 //client vis on by default for assignment changes
         ]
       );
+
+      // A reassignment record (internal) when the supervisor or technicians actually changed:
+      // old -> new, the reason and who did it. Read by Reports > Technicians.
+      const prevTechs = previousTechnicianIds.map(Number);
+      const sameTeam = prevTechs.length === normalizedTechIds.length && prevTechs.every((id) => normalizedTechIds.includes(id));
+      const sameSupervisor = Number(job.supervisor_id || 0) === Number(supervisorId || 0);
+      if (!sameTeam || !sameSupervisor) {
+        await connection.query(
+          `INSERT INTO job_history
+           (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
+           VALUES (?, ?, 'REASSIGNED', ?, ?, ?, 0, NOW())`,
+          [
+            uuid(),
+            job.id,
+            `Team changed${reason ? `. Reason: ${reason}` : ""}`,
+            JSON.stringify({
+              reason: reason || null,
+              old_supervisor_id: job.supervisor_id ? Number(job.supervisor_id) : null,
+              new_supervisor_id: supervisorId ? Number(supervisorId) : null,
+              old_technician_ids: prevTechs,
+              new_technician_ids: normalizedTechIds,
+              technician_ids: [...new Set([...prevTechs, ...normalizedTechIds])],
+            }),
+            created_by_user_id,
+          ]
+        );
+      }
 
       await connection.commit();
       res.json({ success: true, updatedCount });
@@ -1786,6 +1983,7 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), async 
           [supervisorId, JSON.stringify(normalizedTechIds), supervisorBranchId, jobId]
         );
       }
+      await syncScheduledVisitTeam(connection, "j.id = ?", [jobId], JSON.stringify(normalizedTechIds));
 
       if (job.booking_id) {
         await connection.query(

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   FiAlertCircle, FiArrowLeft, FiCheckCircle, FiChevronLeft, FiChevronRight, FiClipboard,
-  FiDownload, FiFileText, FiList, FiRefreshCw, FiSend, FiUploadCloud, FiX,
+  FiDownload, FiFileText, FiList, FiRefreshCw, FiSearch, FiSend, FiUploadCloud, FiX,
 } from "react-icons/fi";
 import { apiFetch, safeJson } from "../../api";
 import { money } from "./format";
@@ -32,11 +32,18 @@ function csvCell(v) {
 
 function downloadDraftErrorsCsv(review) {
   const hasSite = review.rows.some((r) => r.site);
-  const header = ["Row", "Invoice No", "Customer", ...(hasSite ? ["Site"] : []), "Invoice Date", "Due Date", "Amount", "Error Reason"];
+  const hasTaxable = review.rows.some((r) => r.taxable);
+  const header = [
+    "Row", "Invoice No", "Customer", ...(hasSite ? ["Site"] : []), "Invoice Date", "Due Date", "Amount",
+    ...(hasTaxable ? ["Taxable Value"] : []), "Error Reason",
+  ];
   const lines = [header.map(csvCell).join(",")];
   for (const r of review.rows.filter((row) => row.status === "error")) {
     lines.push(
-      [r.rowNumber, r.invoiceNo, r.customer, ...(hasSite ? [r.site] : []), r.invoiceDate, r.dueDate, r.amount, r.errors.join("; ")]
+      [
+        r.rowNumber, r.invoiceNo, r.customer, ...(hasSite ? [r.site] : []), r.invoiceDate, r.dueDate, r.amount,
+        ...(hasTaxable ? [r.taxable] : []), r.errors.join("; "),
+      ]
         .map(csvCell)
         .join(",")
     );
@@ -79,6 +86,7 @@ export default function ReviewImport() {
   ); // { type: "error" | "ok", text }
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("all");
+  const [search, setSearch] = useState(""); // matches row no, invoice no, customer or error reason
   const [page, setPage] = useState(0);
 
   const loadReview = useCallback(async (id) => {
@@ -229,12 +237,17 @@ export default function ReviewImport() {
     );
   }
 
-  const rows = review.rows.filter((r) => tab === "all" || r.status === tab);
+  const q = search.trim().toLowerCase();
+  const rows = review.rows.filter((r) =>
+    (tab === "all" || r.status === tab) &&
+    (!q || `${r.rowNumber} ${r.invoiceNo} ${r.customer} ${r.errors.join(" ")}`.toLowerCase().includes(q)));
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
   const visible = rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
   // Files no longer carry a site; the column only shows when this file still had one.
   const hasSite = review.rows.some((r) => r.site);
+  // The optional Taxable Value column (for Taxable TDS) only shows when the file filled it in.
+  const hasTaxable = review.rows.some((r) => r.taxable);
   const imported = review.status === "CONFIRMED";
   const tabs = [
     ["all", `All (${review.total})`, <FiList />],
@@ -246,7 +259,7 @@ export default function ReviewImport() {
     <div className="ac-page rv-page">
       <div className="rv-head">
         <div className="rv-head-left">
-          <button type="button" className="rv-back" onClick={backToUpload} aria-label="Back to upload"><FiArrowLeft /></button>
+          <button type="button" className="page-back rv-back" onClick={backToUpload}><FiArrowLeft aria-hidden="true" /> Back to upload</button>
           <div className="rv-head-text">
             <h2 className="rv-title"><FiClipboard /> Review &amp; Validate Import</h2>
             <p className="rv-subtitle">
@@ -321,20 +334,29 @@ export default function ReviewImport() {
       </div>
 
       <div className="rv-body">
-        <div className="rv-tabs">
-          {tabs.map(([key, label, icon]) => (
-            <button key={key} type="button" className={`rv-tab ${tab === key ? "active" : ""}`}
-              onClick={() => { setTab(key); setPage(0); }}>
-              {icon} {label}
-            </button>
-          ))}
+        <div className="rv-toolbar">
+          <div className="rv-tabs">
+            {tabs.map(([key, label, icon]) => (
+              <button key={key} type="button" className={`rv-tab ${tab === key ? "active" : ""}`}
+                onClick={() => { setTab(key); setPage(0); }}>
+                {icon} {label}
+              </button>
+            ))}
+          </div>
+          <div className="ac-search rv-search">
+            <FiSearch />
+            <input className="ac-input" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+              placeholder="Search customer, invoice no or error" aria-label="Search rows" />
+          </div>
         </div>
+        {q && <p className="rv-search-count">{rows.length} matching row{rows.length === 1 ? "" : "s"}</p>}
 
         <div className="rv-table-wrap">
           <table className="rv-table">
             <thead>
               <tr>
                 <th>#</th><th>Invoice No</th><th>Customer</th>{hasSite && <th>Site</th>}<th className="ac-num">Amount</th>
+                {hasTaxable && <th className="ac-num">Taxable Value</th>}
                 <th>Status</th><th>Error Reason</th>
               </tr>
             </thead>
@@ -345,7 +367,15 @@ export default function ReviewImport() {
                   <td>{r.invoiceNo || "—"}</td>
                   <td>{r.customer || "—"}</td>
                   {hasSite && <td>{r.site || "—"}</td>}
-                  <td className="ac-num">{typeof r.amount === "number" ? money(r.amount) : r.amount || "—"}</td>
+                  <td className="ac-num">
+                    {typeof r.amount === "number" ? money(r.amount)
+                      : r.amount ? r.amount
+                      : r.status === "valid" ? <span className="ac-badge void">Cancelled</span> /* blank amount: saved as Cancelled */
+                      : "—"}
+                  </td>
+                  {hasTaxable && (
+                    <td className="ac-num">{typeof r.taxable === "number" ? money(r.taxable) : r.taxable || "—"}</td>
+                  )}
                   <td>
                     {r.status === "valid"
                       ? <span className="rv-pill valid"><FiCheckCircle /> Valid</span>
@@ -354,8 +384,8 @@ export default function ReviewImport() {
                   <td><Reasons errors={r.errors} big={tab === "error"} /></td>
                 </tr>
               )) : (
-                <tr><td className="rv-empty" colSpan={hasSite ? 7 : 6}>
-                  {tab === "error" ? "No errors found" : tab === "valid" ? "No valid records" : "No records"}
+                <tr><td className="rv-empty" colSpan={6 + (hasSite ? 1 : 0) + (hasTaxable ? 1 : 0)}>
+                  {q ? "No rows match your search" : tab === "error" ? "No errors found" : tab === "valid" ? "No valid records" : "No records"}
                 </td></tr>
               )}
             </tbody>

@@ -6,6 +6,15 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Pagination from "../components/Pagination";
 import { paginate } from "../utils/pagination";
 import "./AdminUserManagement.css";
+import BrandLoader from "../components/BrandLoader";
+import FilterSelect from "../components/FilterSelect";
+import { HiOutlineMagnifyingGlass } from "react-icons/hi2";
+
+// "admin_assistant" -> "Admin Assistant", "Managing Director" stays as it is.
+const roleLabel = (role) =>
+  String(role || "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 
 const emptyForm = {
   name: "",
@@ -123,7 +132,9 @@ export default function AdminUserManagement() {
         return false;
       }
       if (!query) return true;
-      const haystack = `${user.name || ""} ${user.email || ""}`.toLowerCase();
+      // Name, email or role ("technician", "admin assistant" or "admin_assistant" all match).
+      const role = String(user.role || "");
+      const haystack = `${user.name || ""} ${user.email || ""} ${role} ${roleLabel(role)}`.toLowerCase();
       return haystack.includes(query);
     });
 
@@ -293,26 +304,32 @@ export default function AdminUserManagement() {
       )}
 
       <div className="user-mgmt-toolbar">
-        <input
-          className="user-mgmt-search"
-          placeholder="Search by name or email"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
+        <label className="user-mgmt-search">
+          <HiOutlineMagnifyingGlass aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search by name, email or role"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+
+        <FilterSelect
+          label="Role"
+          value={roleFilter}
+          options={[{ value: "all", label: "All roles" }, ...roleFilterOptions.map((r) => ({ value: r, label: roleLabel(r) }))]}
+          onChange={setRoleFilter}
+          searchable
+          searchPlaceholder="Search role"
         />
 
-        <select className="role-filter" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
-          <option value="all">All roles</option>
-          {roleFilterOptions.map((role) => (
-            <option key={role} value={role}>
-              {role.replace(/_/g, " ")}
-            </option>
-          ))}
-        </select>
-
-        <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
-          <option value="latest">Latest</option>
-          <option value="az">A-Z</option>
-        </select>
+        <FilterSelect
+          label="Sort"
+          value={sortOrder}
+          options={[{ value: "latest", label: "Latest first" }, { value: "az", label: "Name A-Z" }]}
+          onChange={setSortOrder}
+          className="align-right"
+        />
       </div>
 
       <div className="user-mgmt-card">
@@ -325,7 +342,7 @@ export default function AdminUserManagement() {
         </div>
 
         {loading ? (
-          <div className="user-mgmt-loading">Loading users...</div>
+          <BrandLoader label="Loading users" />
         ) : filteredUsers.length === 0 ? (
           <div className="user-mgmt-empty">No users match your search.</div>
         ) : (

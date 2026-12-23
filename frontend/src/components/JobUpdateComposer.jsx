@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { FiMic, FiPaperclip, FiSend, FiSquare, FiX } from "react-icons/fi";
 import "../styles/JobUpdateComposer.css";
 
 export default function JobUpdateComposer({ onSubmit }) {
@@ -183,13 +184,16 @@ recorder.onstop = () => {
         <div className="job-update-files">
           {files.map((file, index) => (
             <div key={`${file.name}-${file.size}-${file.lastModified}-${index}`} className="job-update-file">
-              <div className="job-update-file-name">{file.name}</div>
+              <FiPaperclip aria-hidden="true" />
+              <div className="job-update-file-name" title={file.name}>{file.name}</div>
               <button
                 type="button"
                 className="job-update-file-remove"
                 onClick={() => removeFile(index)}
+                aria-label={`Remove ${file.name}`}
+                title="Remove"
               >
-                Remove
+                <FiX />
               </button>
             </div>
           ))}
@@ -199,8 +203,9 @@ recorder.onstop = () => {
       <div className="job-update-actions">
         <div className="job-update-left">
           <button type="button" onClick={() => fileInputRef.current.click()}>
-            Attach Files & Photos
-            {files.length > 0 && ` (${files.length})`}
+            <FiPaperclip aria-hidden="true" />
+            Attach files & photos
+            {files.length > 0 && <span className="job-update-count">{files.length}</span>}
           </button>
 
           <button
@@ -208,13 +213,15 @@ recorder.onstop = () => {
             className={`job-update-record-btn ${isRecording ? "recording" : ""}`}
             onClick={() => (isRecording ? stopRecording() : startRecording())}
           >
-            {isRecording ? "Stop Recording" : "Record Voice Note"}
+            {isRecording ? <FiSquare aria-hidden="true" /> : <FiMic aria-hidden="true" />}
+            {isRecording ? "Stop recording" : "Voice note"}
           </button>
         </div>
 
         <div className="job-update-right">
           <button className="btn-primary" onClick={handleUpdate} disabled={isRecording}>
-            Update
+            <FiSend aria-hidden="true" />
+            Post update
           </button>
         </div>
       </div>

@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { FiCheckSquare, FiPhone, FiPlusCircle } from "react-icons/fi";
-import FollowUpModal from "../../components/accountant/FollowUpModal";
+import { FiPhone, FiPlusCircle } from "react-icons/fi";
 import { Badge, DataError, EmptyRow } from "./ui";
 import { money } from "./format";
-import { byDue, fetchInvoice, showDate, ymd, useAccountantData } from "./data";
-import { fetchCustomerContact, showDue } from "./followups";
+import { fetchInvoice, showDate, ymd } from "./data";
+import { fetchCustomerContact } from "./followups";
+import ChangeHistory from "./ChangeHistory";
+import ReturnCopyCard from "./ReturnCopyCard";
+import BackButton from "../../components/BackButton";
 
 const dash = (v) => (v == null || v === "" ? "—" : v);
 const MODE_LABEL = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", NEFT: "NEFT", CHEQUE: "Cheque", CARD: "Card", OTHER: "Other" };
@@ -13,10 +15,8 @@ const MODE_LABEL = { CASH: "Cash", UPI: "UPI", BANK_TRANSFER: "Bank Transfer", N
 export default function InvoiceDetails() {
   const navigate = useNavigate();
   const { invoiceId } = useParams();
-  const { invoices, followUps: allFollowUps, reload: reloadFollowUps } = useAccountantData();
   const [invoice, setInvoice] = useState(null);
   const [error, setError] = useState("");
-  const [followUpOpen, setFollowUpOpen] = useState(false);
   const [phone, setPhone] = useState(null);
 
   const [attempt, setAttempt] = useState(0); // bumped by "Try again" to load the invoice again
@@ -65,11 +65,6 @@ export default function InvoiceDetails() {
     received_by: a.received_by || "",
   }));
 
-  // Follow-ups on this invoice, and the customer's whole-outstanding follow-ups (which cover it too).
-  const followUps = allFollowUps
-    .filter((f) => (f.scope === "INVOICE" && f.invoice_id === invoiceId) || (f.scope === "CUSTOMER" && customerId && f.customer_id === customerId))
-    .sort((a, b) => (a.active === b.active ? byDue(b, a) : a.active ? -1 : 1));
-  const openFollowUp = followUps.find((f) => f.active && f.scope === "INVOICE");
 
   const info = [
     ["Invoice Date", showDate(invoice?.invoice_date)],
@@ -84,6 +79,7 @@ export default function InvoiceDetails() {
 
   return (
     <div className="ac-page">
+      <BackButton fallback="/accountant/invoices/list" label="Back to invoices" />
       <div className="ac-crumb">
         <button type="button" onClick={() => navigate("/accountant/invoices/list")}>Invoices</button>
         {" / "}{dash(invoice?.invoice_number)}
@@ -101,15 +97,6 @@ export default function InvoiceDetails() {
             onClick={() => navigate("/accountant/payments/record", { state: { customerId: invoice.customer_id } })}>
             <FiPlusCircle /> Record Payment
           </button>
-          {openFollowUp ? (
-            <button type="button" className="ac-btn" onClick={() => navigate(`/accountant/follow-ups/${openFollowUp.id}`)}>
-              <FiCheckSquare /> Follow-up {showDue(openFollowUp.due_date, openFollowUp.due_time)}
-            </button>
-          ) : (
-            <button type="button" className="ac-btn" disabled={!invoice || pending <= 0 || status === "CANCELLED"} onClick={() => setFollowUpOpen(true)}>
-              <FiCheckSquare /> + Follow-up
-            </button>
-          )}
           {phone ? (
             <a className="ac-btn" href={`tel:${phone.replace(/[^\d+]/g, "")}`}><FiPhone /> Call Customer</a>
           ) : (
@@ -125,22 +112,24 @@ export default function InvoiceDetails() {
         <div className="ac-stat red"><div className="ac-stat-label">Due Date</div><div className="ac-stat-value">{dash(showDate(invoice?.due_date))}</div></div>
       </div>
 
-      <div className="ac-detail-grid">
-        <div className="ac-card">
-          <h3 className="ac-card-title">Invoice Information</h3>
-          <dl className="ac-kv">
-            {info.map(([k, v]) => (
-              <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{dash(v)}</dd></div>
-            ))}
-          </dl>
-          <p className="ac-sub" style={{ marginTop: 14 }}>No invoice file attached</p>
+      <div className="ac-detail-grid ac-detail-grid-3">
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="ac-card">
+            <h3 className="ac-card-title">Invoice Information</h3>
+            <dl className="ac-kv">
+              {info.map(([k, v]) => (
+                <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{dash(v)}</dd></div>
+              ))}
+            </dl>
+            <p className="ac-sub" style={{ marginTop: 14 }}>No invoice file attached</p>
+          </div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className="ac-card">
             <h3 className="ac-card-title">Payment History</h3>
             <div className="ac-table-wrap">
-              <table className="ac-table">
+              <table className="ac-table ac-stack">
                 <thead><tr><th>Date</th><th className="ac-num">Cash</th><th className="ac-num">TDS</th><th>Mode</th><th>UTR No</th><th>Received By</th></tr></thead>
                 <tbody>
                   {payments.length ? payments.map((p) => (
@@ -160,13 +149,21 @@ export default function InvoiceDetails() {
               <>
                 <div className="ac-mini-stats" style={{ marginBottom: 12 }}>
                   <div><div className="ac-mini-label">TDS Rate</div><div className="ac-mini-value">{Number(tds.tds_rate)}%</div></div>
+                  <div>
+                    <div className="ac-mini-label">TDS On</div>
+                    <div className="ac-mini-value">
+                      {tds.tds_basis === "TAXABLE"
+                        ? `Taxable value${invoice.taxable_amount != null ? ` (${money(invoice.taxable_amount)})` : " (amount ÷ 1.18)"}`
+                        : "Invoice amount"}
+                    </div>
+                  </div>
                   <div><div className="ac-mini-label">Expected TDS</div><div className="ac-mini-value">{money(tds.expected_tds)}</div></div>
                   <div><div className="ac-mini-label">Deducted TDS</div><div className="ac-mini-value green">{money(tds.deducted_tds)}</div></div>
                   <div><div className="ac-mini-label">Pending TDS</div><div className="ac-mini-value red">{money(tds.pending_tds)}</div></div>
                   <div><div className="ac-mini-label">Status</div><div className="ac-mini-value"><Badge value={tds.status} /></div></div>
                 </div>
                 <div className="ac-table-wrap">
-                  <table className="ac-table">
+                  <table className="ac-table ac-stack">
                     <thead><tr><th>Date</th><th>Payment No</th><th className="ac-num">Amount</th><th>Type</th><th>Remarks</th></tr></thead>
                     <tbody>
                       {(invoice.tds_history || []).length ? invoice.tds_history.map((h) => (
@@ -183,39 +180,15 @@ export default function InvoiceDetails() {
               <p className="ac-sub">TDS is not applicable for this invoice.</p>
             )}
           </div>
+        </div>
 
-          <div className="ac-card">
-            <h3 className="ac-card-title">Follow-up History</h3>
-            <div className="ac-table-wrap">
-              <table className="ac-table">
-                <thead><tr><th>Due</th><th>For</th><th>Notes</th><th>Status</th></tr></thead>
-                <tbody>
-                  {followUps.length ? followUps.map((f) => (
-                    <tr key={f.id} className="ac-fu-click" onClick={() => navigate(`/accountant/follow-ups/${f.id}`)}>
-                      <td>{showDue(f.due_date, f.due_time)}</td>
-                      <td>{f.scope === "INVOICE" ? "This invoice" : "Whole customer"}</td>
-                      <td>{dash(f.completion_note || f.notes)}</td>
-                      <td><Badge value={f.display_status} /></td>
-                    </tr>
-                  )) : <EmptyRow cols={4} text="No follow-ups yet" />}
-                </tbody>
-              </table>
-            </div>
-          </div>
+        {/* Third column, beside Payment History and TDS Information. */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {invoice && <ReturnCopyCard invoice={invoice} key={invoice.id} />}
         </div>
       </div>
 
-      <FollowUpModal
-        key={followUpOpen ? "open" : "closed"}
-        open={followUpOpen}
-        onClose={() => setFollowUpOpen(false)}
-        onCreated={reloadFollowUps}
-        invoices={invoices}
-        followUps={allFollowUps}
-        customerId={customerId}
-        invoiceId={invoiceId}
-        lockCustomer
-      />
+      {invoice && <ChangeHistory invoiceId={invoiceId} key={`${invoiceId}-${attempt}`} />}
     </div>
   );
 }

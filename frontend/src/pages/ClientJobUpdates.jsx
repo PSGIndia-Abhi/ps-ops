@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { apiFetch } from "../api";
 import { formatDate, formatDateTime } from "../utils/date";
 import JobTimeline from "../components/JobTimeline";
+import BrandLoader from "../components/BrandLoader";
 
 export default function ClientJobUpdates() {
   const { jobId } = useParams();
@@ -55,7 +56,7 @@ export default function ClientJobUpdates() {
   }, [jobId]);
 
   if (loading) {
-    return <div style={{ padding: 24 }}>Loading updates...</div>;
+    return <BrandLoader variant="page" label="Loading updates" />;
   }
 
   if (error) {

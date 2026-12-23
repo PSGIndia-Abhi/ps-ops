@@ -8,7 +8,10 @@
 // widths, the header row is bold and frozen, and every column has a filter.
 //
 // Cell values: string, number, null/undefined (empty), or
-//   { date: 'YYYY-MM-DD' } | { pct: 0.67 } (0..1) | { text, bold: true }.
+//   { date: 'YYYY-MM-DD' } | { pct: 0.67 } (0..1) | { text, bold: true } |
+//   { dmy: 'YYYY-MM-DD' } (shown 29-04-2026) | { money: 5192 } (shown 5,192.00).
+// A sheet may set headStyle: "peach" for a bold black header on a light peach fill
+// (the accountant's customer statement); otherwise the header is white on blue.
 
 const enc = new TextEncoder();
 
@@ -42,21 +45,24 @@ function excelDay(ymd) {
 }
 
 // Style ids, matching STYLES below.
-const S = { plain: 0, head: 1, date: 2, pct: 3, bold: 4 };
+const S = { plain: 0, head: 1, date: 2, pct: 3, bold: 4, money: 5, dmy: 6, headPeach: 7 };
 
 function cellXml(v, ref) {
   if (v === null || v === undefined || v === "") return "";
   if (typeof v === "number") return Number.isFinite(v) ? `<c r="${ref}"><v>${v}</v></c>` : "";
+  if (typeof v === "object" && "money" in v) return Number.isFinite(v.money) ? `<c r="${ref}" s="${S.money}"><v>${v.money}</v></c>` : "";
+  if (typeof v === "object" && v.dmy) return `<c r="${ref}" s="${S.dmy}"><v>${excelDay(v.dmy)}</v></c>`;
   if (typeof v === "object" && v.date) return `<c r="${ref}" s="${S.date}"><v>${excelDay(v.date)}</v></c>`;
   if (typeof v === "object" && "pct" in v) return v.pct === null ? "" : `<c r="${ref}" s="${S.pct}"><v>${v.pct}</v></c>`;
   if (typeof v === "object" && "text" in v) return `<c r="${ref}" s="${v.bold ? S.bold : S.plain}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v.text)}</t></is></c>`;
   return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
 }
 
-function sheetXml({ columns, rows }) {
+function sheetXml({ columns, rows, headStyle }) {
   const last = colName(columns.length - 1);
+  const hs = headStyle === "peach" ? S.headPeach : S.head;
   const head = `<row r="1">${columns
-    .map((c, i) => `<c r="${colName(i)}1" s="${S.head}" t="inlineStr"><is><t>${xmlEsc(c.label)}</t></is></c>`)
+    .map((c, i) => `<c r="${colName(i)}1" s="${hs}" t="inlineStr"><is><t>${xmlEsc(c.label)}</t></is></c>`)
     .join("")}</row>`;
   const body = rows
     .map((r, ri) => `<row r="${ri + 2}">${r.map((v, ci) => cellXml(v, `${colName(ci)}${ri + 2}`)).join("")}</row>`)
@@ -73,17 +79,20 @@ function sheetXml({ columns, rows }) {
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="dd mmm yyyy"/></numFmts>
-<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>
-<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1D4ED8"/><bgColor indexed="64"/></patternFill></fill></fills>
-<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<numFmts count="2"><numFmt numFmtId="164" formatCode="dd mmm yyyy"/><numFmt numFmtId="165" formatCode="dd-mm-yyyy"/></numFmts>
+<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font></fonts>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1D4ED8"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFCE4D6"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="5">
+<cellXfs count="8">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
 <xf numFmtId="9" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf>
+<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;

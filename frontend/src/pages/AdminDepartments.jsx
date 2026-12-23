@@ -4,6 +4,7 @@ import { apiFetch, safeJson } from "../api";
 import StatusAlertModal from "../components/StatusAlertModal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import "./AdminDepartments.css";
+import BrandLoader from "../components/BrandLoader";
 
 const emptyUnitForm = { name: "", parent_id: "", unit_type: "", branch_id: "", sort_order: "" };
 
@@ -385,7 +386,7 @@ export default function AdminDepartments() {
           </div>
 
           {loading ? (
-            <div className="dept-empty">Loading units...</div>
+            <BrandLoader variant="compact" label="Loading units" />
           ) : rows.length === 0 ? (
             <div className="dept-empty">No units yet.</div>
           ) : (
@@ -443,7 +444,7 @@ export default function AdminDepartments() {
           </div>
 
           {loading ? (
-            <div className="dept-empty">Loading designations...</div>
+            <BrandLoader variant="compact" label="Loading designations" />
           ) : visibleDesignations.length === 0 ? (
             <div className="dept-empty">No designations yet.</div>
           ) : (

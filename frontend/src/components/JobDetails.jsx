@@ -4,6 +4,7 @@ import RequesterPopover from "./RequesterPopover";
 import { apiFetch } from "../api";
 import { compareDateValues, formatDate, formatDateTime, formatTime, parseDateValue } from "../utils/date";
 import { roleBasePath } from "../auth/roleBasePath";
+import BrandLoader from "../components/BrandLoader";
 
 function getValueOrFallback(value, fallback = "Not Available") {
   if (typeof value === "string") {
@@ -19,6 +20,7 @@ function truncateText(value, maxLength = 110) {
   if (text.length <= maxLength) return text;
   return `${text.slice(0, maxLength).trim()}...`;
 }
+
 
 function IconBadge({ name }) {
   const icons = {
@@ -69,7 +71,7 @@ function DetailTile({ icon, label, value, fullWidth = false, children }) {
   );
 }
 
-export default function JobDetails({ job }) {
+export default function JobDetails({ job, onDelete }) {
   const [history, setHistory] = useState([]);
   const [visits, setVisits] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -221,10 +223,10 @@ export default function JobDetails({ job }) {
 
             <DetailTile
               icon="team"
-              label="Team Members"
+              label="Technician"
               value={
                 teamLoading
-                  ? "Loading..."
+                  ? <BrandLoader variant="inline" label="Loading" />
                   : teamNames.length > 0
                     ? teamNames.join(", ")
                     : "Not Available"
@@ -266,7 +268,7 @@ export default function JobDetails({ job }) {
             </div>
 
             {visitLoading && (
-              <div className="job-details-muted">Loading visit...</div>
+              <BrandLoader variant="inline" label="Loading visit" />
             )}
 
             {!visitLoading && !featuredVisit && (
@@ -297,7 +299,7 @@ export default function JobDetails({ job }) {
             </div>
 
             {loading && (
-              <div className="job-details-muted">Loading update...</div>
+              <BrandLoader variant="inline" label="Loading update" />
             )}
 
             {!loading && !latestUpdate && (
@@ -323,6 +325,12 @@ export default function JobDetails({ job }) {
             >
               View / Update
             </button>
+            {/* Admin only (the dashboard passes it): take back a booking made by mistake. */}
+            {onDelete && (
+              <button type="button" onClick={() => onDelete(job)} className="job-action-btn danger">
+                Delete booking
+              </button>
+            )}
           </div>
         </aside>
       </div>

@@ -1,0 +1,249 @@
+/* Reassign / Reschedule dialog (components/ReassignRescheduleDialog.jsx) */
+
+.rr-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 1000;
+}
+.rr-dialog {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 22px;
+  padding: 22px 24px 20px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+  color: #1b1c1f;
+}
+.rr-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.rr-head h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+}
+.rr-head p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: #5e6470;
+}
+.rr-icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  border: none;
+  background: transparent;
+  color: #5e6470;
+  font-size: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.rr-icon-btn:hover {
+  background: #f2f5fb;
+}
+
+.rr-section {
+  margin-top: 18px;
+}
+.rr-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.rr-section-title svg {
+  color: #0b57d0;
+}
+.rr-count {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5e6470;
+}
+.rr-row {
+  display: flex;
+  gap: 12px;
+}
+.rr-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rr-field span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5e6470;
+}
+.rr-field input,
+.rr-select {
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid #d8e0ec;
+  font-size: 14.5px;
+  background: #fff;
+  outline: none;
+  width: 100%;
+}
+.rr-field input:focus,
+.rr-select:focus {
+  border-color: #0b57d0;
+  box-shadow: 0 0 0 3px rgba(11, 87, 208, 0.12);
+}
+.rr-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f4f6fa;
+  font-size: 13.5px;
+  color: #5e6470;
+}
+
+.rr-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 20px;
+  border: 1.5px solid #a9c4f5;
+  color: #0b57d0;
+  margin-bottom: 10px;
+}
+.rr-search input {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  background: transparent;
+}
+.rr-techs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.rr-tech {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 18px;
+  border: 1px solid #d8e0ec;
+  font-size: 13.5px;
+  cursor: pointer;
+  user-select: none;
+}
+.rr-tech input {
+  accent-color: #0b57d0;
+}
+.rr-tag {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e8e3e;
+  margin-left: 2px;
+}
+.rr-tech.on {
+  border-color: #0b57d0;
+  background: #eef3fe;
+  color: #0b57d0;
+  font-weight: 600;
+}
+
+.rr-error {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fdecea;
+  color: #b3261e;
+  font-size: 13.5px;
+}
+.rr-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+.rr-btn {
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 21px;
+  border: 1px solid transparent;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rr-btn.primary {
+  background: #0b57d0;
+  color: #fff;
+}
+.rr-btn.ghost {
+  background: #fff;
+  border-color: #d8e0ec;
+  color: #1b1c1f;
+}
+.rr-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (max-width: 560px) {
+  .rr-row {
+    flex-direction: column;
+  }
+}
+
+/* reason chips + note */
+.rr-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rr-reason {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 17px;
+  border: 1px solid #d8e0ec;
+  background: #fff;
+  color: #3c4250;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rr-reason.on {
+  border-color: #0b57d0;
+  background: #eef3fe;
+  color: #0b57d0;
+}
+.rr-note-input {
+  width: 100%;
+  height: 42px;
+  margin-top: 10px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid #d8e0ec;
+  font-size: 14px;
+  outline: none;
+  box-sizing: border-box;
+}
+.rr-note-input:focus {
+  border-color: #0b57d0;
+  box-shadow: 0 0 0 3px rgba(11, 87, 208, 0.12);
+}

@@ -1,12 +1,11 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { FiActivity, FiAlertTriangle, FiBell, FiBellOff, FiCalendar, FiClock, FiDownload, FiFileText, FiList, FiPlusCircle, FiSearch } from "react-icons/fi";
-import FollowUpModal from "../../components/accountant/FollowUpModal";
+import { useLocation, useNavigate } from "react-router-dom";
+import { FiActivity, FiAlertTriangle, FiCalendar, FiClock, FiDownload, FiFileText, FiList, FiPlusCircle, FiSearch } from "react-icons/fi";
 import { DataError, EmptyRow, Pager, Skeleton } from "./ui";
 import { money } from "./format";
-import { daysOverdue, followUpForInvoice, followUpIndex, showDate, useAccountantData, usePaged } from "./data";
-import { showDue } from "./followups";
+import { sortGroups, daysOverdue, showDate, useAccountantData, usePaged } from "./data";
 import { exportCsv } from "./exportCsv";
+import MultiSelect from "../../components/accountant/MultiSelect";
 
 const CHIPS = [
   { key: "ALL", label: "All Unpaid", icon: <FiList />, test: () => true },
@@ -14,11 +13,9 @@ const CHIPS = [
   { key: "TODAY", label: "Due Today", icon: <FiClock />, test: (i) => daysOverdue(i.due_date) === 0 },
   { key: "WEEK", label: "Due This Week", icon: <FiCalendar />, test: (i) => { const d = daysOverdue(i.due_date); return d != null && d <= 0 && d >= -7; } },
   { key: "MONTH", label: "Due This Month", icon: <FiCalendar />, test: (i) => { const d = daysOverdue(i.due_date); return d != null && d <= 0 && d >= -30; } },
-  { key: "NOFOLLOW", label: "No Follow-up Set", icon: <FiBellOff />, test: (i) => !i.follow_up },
 ];
 
 const BUCKETS = [
-  { key: "", label: "All Ageing" },
   { key: "NOTDUE", label: "Not Due", test: (d) => d <= 0 },
   { key: "1-30", label: "1 – 30 Days", test: (d) => d >= 1 && d <= 30 },
   { key: "31-60", label: "31 – 60 Days", test: (d) => d >= 31 && d <= 60 },
@@ -36,53 +33,66 @@ function severity(days) {
 
 export default function Outstanding() {
   const navigate = useNavigate();
-  const { invoices, followUps, loading, error, reload } = useAccountantData();
+  const location = useLocation();
+  const { invoices, loading, error, reload } = useAccountantData();
   const [chip, setChip] = useState("ALL");
   const [search, setSearch] = useState("");
-  const [customer, setCustomer] = useState("");
-  const [site, setSite] = useState("");
-  const [bucket, setBucket] = useState("");
+  // "Open in Outstanding" from Customer Outstanding arrives filtered to that customer.
+  // Several customers can be ticked; [] means all customers.
+  const [picked, setPicked] = useState(location.state?.customer ? [location.state.customer] : []);
+  const [pickedSites, setPickedSites] = useState([]); // [] = all sites
+  const [buckets, setBuckets] = useState([]); // ageing keys; [] = all
   const [minAmount, setMinAmount] = useState("");
-  const [selected, setSelected] = useState([]);
-  const [followUpIds, setFollowUpIds] = useState([]); // invoices the follow-up dialog is for (empty = closed)
 
-  const index = useMemo(() => followUpIndex(followUps), [followUps]);
-
-  // Unpaid invoices only, most overdue first. follow_up: the open follow-up covering the
-  // invoice (its own, otherwise its customer's).
+  // Unpaid invoices only, most overdue first.
   const unpaid = useMemo(
     () =>
       invoices
         .filter((i) => i.status !== "CANCELLED" && i.pending_amount > 0)
-        .map((i) => ({ ...i, follow_up: followUpForInvoice(index, i) }))
         .sort((a, b) => (daysOverdue(b.due_date) ?? -Infinity) - (daysOverdue(a.due_date) ?? -Infinity)),
-    [invoices, index]
+    [invoices]
   );
 
-  const customers = useMemo(() => [...new Set(unpaid.map((i) => i.customer_name))].sort(), [unpaid]);
-  // Narrowed to the selected customer's own sites, so the Site dropdown never
+  const [groups, setGroups] = useState([]); // [] = all groups
+  // "No Group" goes last.
+  const groupOptions = useMemo(
+    () => sortGroups(unpaid.map((i) => i.group_name)),
+    [unpaid]
+  );
+  const inGroups = (i) => !groups.length || groups.includes(i.group_name);
+  // Only the customers of the ticked groups.
+  const customers = useMemo(
+    () => [...new Set(unpaid.filter((i) => !groups.length || groups.includes(i.group_name)).map((i) => i.customer_name))].sort(),
+    [unpaid, groups]
+  );
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const customerMatch = (i) => !pickedSet.size || pickedSet.has(i.customer_name);
+  // Narrowed to the selected customers' own sites, so the Site dropdown never
   // offers a site that belongs to someone else.
   const sites = useMemo(
-    () => [...new Set(unpaid.filter((i) => !customer || i.customer_name === customer).map((i) => i.site_name).filter(Boolean))].sort(),
-    [unpaid, customer]
+    () => [...new Set(unpaid
+      .filter((i) => (!groups.length || groups.includes(i.group_name)) && (!pickedSet.size || pickedSet.has(i.customer_name)))
+      .map((i) => i.site_name).filter(Boolean))].sort(),
+    [unpaid, groups, pickedSet]
   );
 
   const activeChip = CHIPS.find((c) => c.key === chip);
-  const activeBucket = BUCKETS.find((b) => b.key === bucket);
+  const activeBuckets = BUCKETS.filter((b) => buckets.includes(b.key));
 
   const rows = unpaid.filter((i) => {
     if (!activeChip.test(i)) return false;
-    if (customer && i.customer_name !== customer) return false;
-    if (site && i.site_name !== site) return false;
+    if (!inGroups(i)) return false;
+    if (!customerMatch(i)) return false;
+    if (pickedSites.length && !pickedSites.includes(i.site_name)) return false;
     if (minAmount && i.pending_amount < Number(minAmount)) return false;
-    if (activeBucket?.test) {
+    if (activeBuckets.length) {
       const d = daysOverdue(i.due_date);
-      if (d == null || !activeBucket.test(d)) return false;
+      if (d == null || !activeBuckets.some((b) => b.test(d))) return false;
     }
     const q = search.trim().toLowerCase();
     return !q || `${i.invoice_number} ${i.customer_name}`.toLowerCase().includes(q);
   });
-  const { pageRows, page, setPage, pageSize } = usePaged(rows);
+  const { pageRows, page, setPage, pageSize } = usePaged(rows, 25); // 25 invoices a page
 
   // The 5 tiles reflect whatever is currently filtered (chip, search, customer,
   // site, ageing bucket, min. pending) -- the same set the table below shows.
@@ -101,24 +111,35 @@ export default function Outstanding() {
     { key: "light", icon: <FiActivity />, label: "Avg. Days Overdue", value: avgDays == null ? "—" : `${avgDays} days` },
   ];
 
-  const allChecked = pageRows.length > 0 && pageRows.every((r) => selected.includes(r.id));
-
-  function toggleAll() {
-    const ids = pageRows.map((r) => r.id);
-    setSelected((s) => (allChecked ? s.filter((id) => !ids.includes(id)) : [...new Set([...s, ...ids])]));
-  }
-
-  function toggleOne(id) {
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
-  }
-
   const filterChange = (setter) => (e) => { setter(e.target.value); setPage(0); };
-  // Changing the customer clears any site pick that no longer applies.
-  const changeCustomer = (e) => { setCustomer(e.target.value); setSite(""); setPage(0); };
+  // Unticks sites that no longer belong to the ticked groups / customers.
+  const pruneSites = (groupList, customerList) => {
+    const keep = pickedSites.filter((s) => unpaid.some((i) => i.site_name === s
+      && (!groupList.length || groupList.includes(i.group_name))
+      && (!customerList.length || customerList.includes(i.customer_name))));
+    if (keep.length !== pickedSites.length) setPickedSites(keep);
+  };
+  // Ticking groups unticks customers and sites that are not in them.
+  const changeGroups = (list) => {
+    setGroups(list);
+    let customerList = picked;
+    if (list.length) {
+      customerList = picked.filter((c) => unpaid.some((i) => i.customer_name === c && list.includes(i.group_name)));
+      if (customerList.length !== picked.length) setPicked(customerList);
+    }
+    pruneSites(list, customerList);
+    setPage(0);
+  };
+  const changeCustomers = (list) => {
+    setPicked(list);
+    pruneSites(groups, list);
+    setPage(0);
+  };
 
   function exportRows() {
     exportCsv("outstanding-invoices.csv", [
       { header: "Invoice No", value: (i) => i.invoice_number },
+      { header: "Group", value: (i) => i.group_name },
       { header: "Customer", value: (i) => i.customer_name },
       { header: "Site", value: (i) => i.site_name },
       { header: "Due Date", value: (i) => i.due_date },
@@ -126,14 +147,7 @@ export default function Outstanding() {
       { header: "Invoice Amount", value: (i) => i.invoice_amount },
       { header: "Paid", value: (i) => i.paid_amount },
       { header: "Pending", value: (i) => i.pending_amount },
-      { header: "Follow-up For", value: (i) => (i.follow_up ? (i.follow_up.scope === "INVOICE" ? "Invoice" : "Customer") : "") },
-      { header: "Next Follow-up", value: (i) => (i.follow_up ? `${i.follow_up.due_date} ${i.follow_up.due_time}`.trim() : "") },
     ], rows);
-  }
-
-  async function afterFollowUp() {
-    setSelected([]);
-    await reload();
   }
 
   return (
@@ -169,38 +183,21 @@ export default function Outstanding() {
 
         <div className="ac-filters-6" style={{ marginBottom: 14 }}>
           <div className="ac-search"><FiSearch /><input className="ac-input" placeholder="Search invoice no or customer" value={search} onChange={filterChange(setSearch)} /></div>
-          <select className="ac-select" value={customer} onChange={changeCustomer}>
-            <option value="">All Customers</option>
-            {customers.map((c) => <option key={c}>{c}</option>)}
-          </select>
-          <select className="ac-select" value={site} onChange={filterChange(setSite)}>
-            <option value="">All Sites</option>
-            {sites.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <select className="ac-select" value={bucket} onChange={filterChange(setBucket)}>
-            {BUCKETS.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}
-          </select>
+          <MultiSelect options={groupOptions} value={groups} onChange={changeGroups} allLabel="All Groups" ariaLabel="Groups" />
+          <MultiSelect options={customers} value={picked} onChange={changeCustomers} allLabel="All Customers" ariaLabel="Customers" />
+          <MultiSelect options={sites} value={pickedSites} onChange={(list) => { setPickedSites(list); setPage(0); }} allLabel="All Sites" ariaLabel="Sites" />
+          <MultiSelect options={BUCKETS.map((b) => ({ value: b.key, label: b.label }))} value={buckets}
+            onChange={(list) => { setBuckets(list); setPage(0); }} allLabel="All Ageing" ariaLabel="Ageing" />
           <input className="ac-input" type="number" min="0" placeholder="Min. pending (₹)" value={minAmount} onChange={filterChange(setMinAmount)} />
         </div>
-
-        {selected.length > 0 && (
-          <div className="ac-bulk">
-            <span>{selected.length} invoice{selected.length > 1 ? "s" : ""} selected</span>
-            <div className="ac-actions">
-              <button type="button" className="ac-btn ac-btn-primary" onClick={() => setFollowUpIds(selected)}><FiBell /> Add Follow-ups</button>
-              <button type="button" className="ac-btn" onClick={() => setSelected([])}>Clear</button>
-            </div>
-          </div>
-        )}
 
         <div className="ac-table-wrap">
           <table className="ac-table ac-stack">
             <thead>
               <tr>
-                <th><input type="checkbox" aria-label="Select all on this page" checked={allChecked} onChange={toggleAll} /></th>
                 <th>Invoice No</th><th>Customer / Site</th><th>Due Date</th><th className="ac-num">Days Overdue</th>
                 <th className="ac-num">Invoice Amount</th><th className="ac-num">Paid</th><th className="ac-num">Pending</th>
-                <th>Follow-up</th><th>Action</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -208,7 +205,6 @@ export default function Outstanding() {
                 const d = daysOverdue(i.due_date);
                 return (
                   <tr key={i.id}>
-                    <td><input type="checkbox" aria-label={`Select ${i.invoice_number}`} checked={selected.includes(i.id)} onChange={() => toggleOne(i.id)} /></td>
                     <td>
                       <button type="button" className="ac-link" onClick={() => navigate(`/accountant/invoices/${i.id}`)}>{i.invoice_number}</button>
                     </td>
@@ -219,34 +215,20 @@ export default function Outstanding() {
                     <td className="ac-num">{money(i.paid_amount)}</td>
                     <td className="ac-num ac-money-red">{money(i.pending_amount)}</td>
                     <td>
-                      {i.follow_up ? (
-                        <button type="button" className={`ac-fu-chip${i.follow_up.display_status === "OVERDUE" ? " late" : ""}`}
-                          onClick={() => navigate(`/accountant/follow-ups/${i.follow_up.id}`)}>
-                          <FiCalendar />
-                          <span>
-                            {showDue(i.follow_up.due_date, i.follow_up.due_time, { short: true })}
-                            <small>{i.follow_up.scope === "INVOICE" ? "This invoice" : "Whole customer"}</small>
-                          </span>
-                        </button>
-                      ) : <span className="ac-sub">No follow-up set</span>}
-                    </td>
-                    <td>
                       <div className="ac-actions" style={{ flexWrap: "nowrap" }}>
                         <button type="button" className="ac-link" title="Record payment" aria-label="Record payment"
                           onClick={() => navigate("/accountant/payments/record", { state: { customerId: i.customer_id } })}><FiPlusCircle /></button>
-                        <button type="button" className="ac-link" title="Add follow-up" aria-label="Add follow-up"
-                          onClick={() => setFollowUpIds([i.id])}><FiBell /></button>
                       </div>
                     </td>
                   </tr>
                 );
-              }) : <EmptyRow cols={10} loading={loading} text="No outstanding invoices" />}
+              }) : <EmptyRow cols={8} loading={loading} text="No outstanding invoices" />}
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={7}>Total pending for all {rows.length} row{rows.length === 1 ? "" : "s"} shown</td>
+                <td colSpan={6}>Total pending for all {rows.length} row{rows.length === 1 ? "" : "s"} shown</td>
                 <td className="ac-num ac-money-red">{money(sum(rows, "pending_amount"))}</td>
-                <td colSpan={2} />
+                <td />
               </tr>
             </tfoot>
           </table>
@@ -254,18 +236,6 @@ export default function Outstanding() {
 
         <Pager total={rows.length} page={page} pageSize={pageSize} onPage={setPage} />
       </div>
-
-      <FollowUpModal
-        key={followUpIds.join(",") || "none"}
-        open={followUpIds.length > 0}
-        onClose={() => setFollowUpIds([])}
-        onCreated={afterFollowUp}
-        invoices={invoices}
-        followUps={followUps}
-        invoiceId={followUpIds.length === 1 ? followUpIds[0] : ""}
-        invoiceIds={followUpIds.length > 1 ? followUpIds : []}
-        lockCustomer
-      />
     </div>
   );
 }

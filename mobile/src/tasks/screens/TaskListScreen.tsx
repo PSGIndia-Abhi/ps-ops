@@ -2,19 +2,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
-import { AlertTriangleIcon, CalendarIcon, InboxIcon, MenuIcon, PersonIcon, PlayIcon, SunIcon, UsersIcon } from '../../components/icons';
+import { AlertTriangleIcon, CalendarIcon, ChevronLeftIcon, InboxIcon, MenuIcon, PersonIcon, PlayIcon, SunIcon, UsersIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { radii, spacing, typography } from '../../theme';
-import { byNewest, isOverdue, LIST_MODES, todayStr, type ListMode } from '../format';
+import { addDays, byNewest, fmtDateShort, isActive, isOverdue, LIST_MODES, parseDate, toDateStr, todayStr, type ListMode } from '../format';
 import type { TaskStackParamList, TaskTabParamList } from '../navigation';
 import { useTasks } from '../TasksContext';
+import { useBackToHome } from '../useBackToHome';
 import { NotStartedSeries } from '../ui/NotStartedSeries';
 import { TaskRow, inputStyle } from '../ui/parts';
-import { ActionSheet } from '../ui/sheets';
+import { ActionSheet, DateSheet, PeopleSheet } from '../ui/sheets';
+import { ScopeSwitch } from './TaskHomeScreen';
+import { DateFilterSheet, type DatePreset, type DateRange } from '../ui/DateFilterSheet';
+import { LeadWash } from '../../leads/ui';
 import { SeriesSheet } from '../ui/SeriesSheet';
 import { CheckIcon, ClipboardIcon, FlagIcon, RepeatIcon, SearchIcon, SwapIcon } from '../ui/taskIcons';
-import type { WorkTask } from '../types';
+import type { TeamMember, WorkTask } from '../types';
 
 const CHIP_ORDER: ListMode[] = ['all', 'today', 'overdue', 'my', 'upcoming', 'team', 'completed'];
 const EXTRA_MODES: ListMode[] = ['progress', 'high', 'delegated'];
@@ -22,7 +26,8 @@ const EXTRA_MODES: ListMode[] = ['progress', 'high', 'delegated'];
 const MY_PART: ListMode[] = ['my', 'today', 'overdue', 'upcoming', 'progress', 'high', 'completed'];
 const TEAM_PART: ListMode[] = ['team', 'today', 'overdue', 'upcoming', 'progress', 'high', 'completed'];
 // Date views: "mine" or "my team's" depending on the part they are in.
-const DATE_MODES: ListMode[] = ['today', 'overdue', 'upcoming'];
+// Tomorrow is reached from Notifications' "Due tomorrow" only.
+const DATE_MODES: ListMode[] = ['today', 'overdue', 'upcoming', 'tomorrow'];
 // Quick Action views (from Home). Scoped to My or Team like the date views.
 const QUICK_MODES: ListMode[] = ['progress', 'high', 'completed', 'recurring'];
 const TEAM_LABEL: Partial<Record<ListMode, string>> = { today: 'Team Today', overdue: 'Team Overdue', upcoming: 'Team Upcoming' };
@@ -35,6 +40,7 @@ function dateOnlyMatch(m: ListMode, t: WorkTask): boolean {
   if (m === 'today') return t.due_date === todayStr() && t.status !== 'CANCELLED';
   if (m === 'overdue') return isOverdue(t);
   if (m === 'upcoming') return t.status === 'OPEN' && !!t.due_date && !isOverdue(t);
+  if (m === 'tomorrow') return isActive(t) && t.due_date === addDays(todayStr(), 1);
   return false;
 }
 // "My Tasks" itself isn't a date filter - dateOnlyMatch doesn't know it, so fall back to its own LIST_MODES definition.
@@ -43,6 +49,36 @@ const myRelatedMatch = (m: ListMode, t: WorkTask, me: number) =>
 // Same proxy for "my team" the generic Team chip already uses: anyone visible who isn't me.
 const teamRelatedMatch = (m: ListMode, t: WorkTask, me: number) =>
   m === 'team' ? LIST_MODES.team.match(t, me) : t.assigned_to !== me && dateOnlyMatch(m, t);
+
+/** The quick ranges in the date sheet, worked out from today each time. */
+const DATE_PRESETS: DatePreset[] = [
+  { key: 'today', label: 'Today', make: () => ({ key: 'today', from: todayStr(), to: todayStr(), label: 'today' }) },
+  { key: 'tomorrow', label: 'Tomorrow', make: () => ({ key: 'tomorrow', from: addDays(todayStr(), 1), to: addDays(todayStr(), 1), label: 'tomorrow' }) },
+  {
+    key: 'week',
+    label: 'This week',
+    make: () => {
+      const t = todayStr();
+      const mon = addDays(t, -((parseDate(t).getDay() + 6) % 7));
+      return { key: 'week', from: mon, to: addDays(mon, 6), label: 'this week' };
+    },
+  },
+  { key: 'next7', label: 'Next 7 days', make: () => ({ key: 'next7', from: todayStr(), to: addDays(todayStr(), 6), label: 'in the next 7 days' }) },
+  {
+    key: 'month',
+    label: 'This month',
+    make: () => {
+      const t = todayStr();
+      const d = parseDate(t);
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      return { key: 'month', from: `${t.slice(0, 8)}01`, to: `${t.slice(0, 8)}${String(last).padStart(2, '0')}`, label: 'this month' };
+    },
+  },
+  { key: 'last30', label: 'Last 30 days', make: () => ({ key: 'last30', from: addDays(todayStr(), -29), to: todayStr(), label: 'in the last 30 days' }) },
+];
+
+/** The "All team" row in the team member picker. */
+const ALL_TEAM = 0;
 
 type DelegatedSub = 'all' | 'overdue' | 'progress' | 'completed';
 const DELEGATED_SUBS: [DelegatedSub, string][] = [
@@ -93,8 +129,13 @@ function modeLook(m: ListMode, t: CrmTheme): { Icon: IconComp; color: string; bg
 
 const factory = (t: CrmTheme) => ({
   screen: { flex: 1, backgroundColor: t.background },
+  safe: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl },
   title: { ...typography.title, color: t.textPrimary, marginBottom: spacing.md },
+  titleRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginBottom: spacing.md },
+  titleInRow: { flex: 1, marginBottom: 0 },
+  backBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border, alignItems: 'center' as const, justifyContent: 'center' as const },
+  backPressed: { opacity: 0.7 },
   searchRow: { flexDirection: 'row' as const, gap: spacing.sm, marginBottom: spacing.md },
   search: { ...inputStyle(t), flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.xs, paddingVertical: 0 },
   searchInput: { flex: 1, ...typography.body, color: t.textPrimary, minHeight: 48 },
@@ -116,12 +157,44 @@ const factory = (t: CrmTheme) => ({
   chipText: { ...typography.captionMedium, fontSize: 14, color: t.textSecondary },
   chipTextOn: { color: t.textOnPrimary },
   chipTextDanger: { color: t.dangerText },
+  scopeBar: { marginTop: 0, marginBottom: spacing.md },
+  filterBtnOn: { backgroundColor: t.primary, borderColor: t.primary },
+  rangeRow: { flexDirection: 'row' as const, marginTop: -4, marginBottom: spacing.sm },
+  rangeChip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, paddingLeft: 12, paddingRight: 6, height: 32, borderRadius: radii.pill, backgroundColor: t.primarySoftBg },
+  rangeText: { ...typography.captionMedium, fontWeight: '700' as const, color: t.primary },
+  rangeClear: { width: 22, height: 22, borderRadius: 11, backgroundColor: t.surface, alignItems: 'center' as const, justifyContent: 'center' as const },
+  rangeClearText: { fontSize: 11, fontWeight: '800' as const, color: t.primary },
   scopeTrack: { flexDirection: 'row' as const, backgroundColor: t.surfaceAlt, borderRadius: radii.pill, padding: 4, marginBottom: spacing.md },
   scopeSeg: { flex: 1, paddingVertical: spacing.xs, borderRadius: radii.pill, alignItems: 'center' as const },
   scopeSegOn: { backgroundColor: t.surface, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   scopeText: { ...typography.captionMedium, color: t.textSecondary },
   scopeTextOn: { color: t.primary, fontWeight: '700' as const },
   skeleton: { marginBottom: spacing.sm },
+  member: {
+    ...inputStyle(t),
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.sm,
+    paddingVertical: 0,
+    minHeight: 50,
+    marginBottom: spacing.sm,
+  },
+  memberLabel: { ...typography.caption, color: t.textMuted },
+  memberName: { ...typography.bodyMedium, color: t.textPrimary, flex: 1 },
+  memberClear: { ...typography.captionMedium, color: t.primary, paddingHorizontal: spacing.xs },
+  caret: { ...typography.body, color: t.textMuted },
+  note: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    backgroundColor: t.primarySoftBg,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  noteText: { ...typography.caption, color: t.primary },
+  noteLink: { ...typography.captionMedium, color: t.primary },
 });
 
 /** My Tasks / My Team - list + search, with the same filter views as the web sidebar. */
@@ -130,6 +203,7 @@ export function TaskListScreen() {
   const route = useRoute<RouteProp<TaskTabParamList, 'Tasks'>>();
   const { styles, theme } = useCrmStyles(factory);
   const { tasks, viewer, ready, refreshing, refresh, error } = useTasks();
+  const goHome = useBackToHome();
   const [mode, setMode] = useState<ListMode>(route.params?.mode ?? 'my');
   const [q, setQ] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
@@ -140,13 +214,18 @@ export function TaskListScreen() {
   const [teamScoped, setTeamScoped] = useState(!!route.params?.teamScoped);
   // Set when arriving from Home's "View all": shows only My Tasks or Team Tasks, with no switch.
   const [focused, setFocused] = useState(!!route.params?.focused);
+  // From Notifications' "Needs attention": only tasks still open (no completed ones). Cleared by any filter change.
+  const [activeOnly, setActiveOnly] = useState(!!route.params?.activeOnly);
+  // My Team: one team member's tasks only (null = everyone).
+  const [member, setMember] = useState<number | null>(null);
+  const [memberOpen, setMemberOpen] = useState(false);
 
   const hasTeam = viewer.team.length > 0 || viewer.isAdmin;
   // Which part is showing: the mode decides it for My/Team, otherwise the teamScoped flag does.
   const partTeam = mode === 'team' || (mode !== 'my' && teamScoped);
   const inPart = MY_PART.includes(mode) || TEAM_PART.includes(mode);
   // Every part view and the Quick Action views (Recurring, Assigned by Me) show the filter row.
-  const showRow = inPart || mode === 'recurring' || mode === 'delegated';
+  const showRow = inPart || mode === 'recurring' || mode === 'delegated' || mode === 'tomorrow';
   const showSwitch = hasTeam && inPart && !focused;
   // The row's chips: the fixed set for this part, plus the current mode first if it isn't in that set (Recurring).
   const rowChips: ListMode[] = inPart ? (partTeam ? TEAM_PART : MY_PART) : [mode, ...MY_PART];
@@ -157,12 +236,14 @@ export function TaskListScreen() {
     setMode(m);
     setTeamScoped(team);
     setFocused(false);
+    setActiveOnly(false);
   };
   // The My Tasks / My Team switch keeps the current filter (Overdue stays Overdue, and so on).
   const switchPart = (team: boolean) => {
     setMode(mode === 'my' || mode === 'team' ? (team ? 'team' : 'my') : mode);
     setTeamScoped(team);
     setFocused(false);
+    setActiveOnly(false);
   };
 
   // Keep the selected chip in view: arriving from Home or the filter sheet scrolls
@@ -185,7 +266,10 @@ export function TaskListScreen() {
     if (route.params?.q !== undefined) setQ(route.params.q);
     if (route.params?.mode) setTeamScoped(!!route.params.teamScoped);
     if (route.params?.mode) setFocused(!!route.params.focused);
+    if (route.params?.mode) setActiveOnly(!!route.params.activeOnly);
     if (route.params?.mode === 'delegated') setDelegatedSub('all');
+    // Home's monthly overview opens with its month as the date range; any other drill-down clears it.
+    if (route.params?.mode) setRange(route.params.range ?? null);
   }, [route.params]);
 
   // The Quick Actions views (In Progress, High Priority...) live in the filter
@@ -199,13 +283,27 @@ export function TaskListScreen() {
     return base.includes(mode) ? base : [base[0], mode, ...base.slice(1)];
   }, [hasTeam, mode]);
 
+  // The date filter: tasks due within the picked range (null = any date).
+  const [range, setRange] = useState<DateRange | null>(null);
+  const [dateOpen, setDateOpen] = useState(false);
+  const [pickDay, setPickDay] = useState(false);
+  // Completed tasks count by the day they were finished; everything else by its due date.
+  const inRange = useCallback(
+    (x: WorkTask, m?: ListMode) => {
+      if (!range) return true;
+      const day = m === 'completed' && x.completed_at ? toDateStr(new Date(x.completed_at)) : x.due_date;
+      return !!day && day >= range.from && day <= range.to;
+    },
+    [range],
+  );
+
   const counts = useMemo(
-    () => Object.fromEntries(allModes.map((m) => [m, tasks.filter((x) => LIST_MODES[m].match(x, viewer.id)).length])) as Record<ListMode, number>,
-    [tasks, viewer.id, allModes],
+    () => Object.fromEntries(allModes.map((m) => [m, tasks.filter((x) => LIST_MODES[m].match(x, viewer.id) && inRange(x, m)).length])) as Record<ListMode, number>,
+    [tasks, viewer.id, allModes, inRange],
   );
 
   /** Whether a task belongs to the view `m`, within the current part (My or Team). */
-  const matchFor = useCallback(
+  const baseMatch = useCallback(
     (m: ListMode, x: WorkTask): boolean => {
       const me = viewer.id;
       if (m === 'delegated') return delegatedSubMatch(delegatedSub, x, me);
@@ -215,6 +313,31 @@ export function TaskListScreen() {
     },
     [viewer.id, delegatedSub, partTeam, hasTeam],
   );
+  // The picked team member (My Team only) and "open only" narrow every view - the list and the chip counts alike.
+  const memberOn = partTeam && member !== null;
+  const matchFor = useCallback(
+    (m: ListMode, x: WorkTask): boolean => baseMatch(m, x) && (!memberOn || x.assigned_to === member) && (!activeOnly || isActive(x)) && inRange(x, m),
+    [baseMatch, memberOn, member, activeOnly, inRange],
+  );
+
+  // Everyone whose tasks I can see besides me (my team, and for an admin everyone), with their open / late counts.
+  const members = useMemo(() => {
+    const byId = new Map<number, { name: string; open: number; late: number }>();
+    for (const m of viewer.team) if (m.id !== viewer.id) byId.set(m.id, { name: m.name, open: 0, late: 0 });
+    for (const x of tasks) {
+      if (x.assigned_to == null || x.assigned_to === viewer.id) continue;
+      const row = byId.get(x.assigned_to) ?? { name: x.assigned_to_name || `User ${x.assigned_to}`, open: 0, late: 0 };
+      if (isActive(x)) row.open += 1;
+      if (isOverdue(x)) row.late += 1;
+      byId.set(x.assigned_to, row);
+    }
+    return [...byId.entries()].map(([id, r]) => ({ id, ...r })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [tasks, viewer.team, viewer.id]);
+  const memberName = members.find((m) => m.id === member)?.name ?? '';
+  const memberChoices: TeamMember[] = [
+    { id: ALL_TEAM, name: 'All team', designation: `${members.reduce((n, m) => n + m.open, 0)} open` },
+    ...members.map((m) => ({ id: m.id, name: m.name, designation: `${m.open} open${m.late ? ` · ${m.late} late` : ''}` })),
+  ];
   // Chip counts. "Assigned by Me" always counts all of them, whatever sub-filter is picked.
   const countFor = (m: ListMode) => tasks.filter((x) => (m === 'delegated' ? LIST_MODES.delegated.match(x, viewer.id) : matchFor(m, x))).length;
 
@@ -240,7 +363,10 @@ export function TaskListScreen() {
         : 'Tasks';
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
+    // A soft blue-to-rose wash behind the page (as on the Leads screens), the content on top.
+    <View style={styles.screen}>
+    <LeadWash />
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <FlatList
         data={ready ? shown : []}
         keyExtractor={(x) => x.id}
@@ -250,23 +376,43 @@ export function TaskListScreen() {
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View>
-            <Text style={styles.title}>{title}</Text>
-            {showSwitch && (
-              <View style={styles.scopeTrack}>
-                {(['my', 'team'] as const).map((m) => {
-                  const on = m === 'team' ? partTeam : !partTeam;
-                  return (
-                    <Pressable
-                      key={m}
-                      onPress={() => switchPart(m === 'team')}
-                      style={[styles.scopeSeg, on && styles.scopeSegOn]}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: on }}
-                    >
-                      <Text style={[styles.scopeText, on && styles.scopeTextOn]}>{m === 'my' ? 'My Tasks' : 'My Team'}</Text>
-                    </Pressable>
-                  );
-                })}
+            <View style={styles.titleRow}>
+              <Pressable
+                onPress={goHome}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Back to Home"
+                style={({ pressed }) => [styles.backBtn, pressed && styles.backPressed]}
+              >
+                <ChevronLeftIcon size={20} color={theme.textPrimary} />
+              </Pressable>
+              <Text style={[styles.title, styles.titleInRow]} numberOfLines={1}>
+                {title}
+              </Text>
+            </View>
+            {showSwitch && <ScopeSwitch value={partTeam ? 'team' : 'my'} onChange={(v) => switchPart(v === 'team')} style={styles.scopeBar} />}
+            {partTeam && showSwitch && (
+              <Pressable onPress={() => setMemberOpen(true)} style={styles.member} accessibilityRole="button" accessibilityLabel="Filter by team member">
+                <UsersIcon size={18} color={theme.textMuted} />
+                <Text style={styles.memberLabel}>Team member:</Text>
+                <Text style={styles.memberName} numberOfLines={1}>
+                  {memberOn ? memberName : 'All'}
+                </Text>
+                {memberOn ? (
+                  <Pressable onPress={() => setMember(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Show the whole team">
+                    <Text style={styles.memberClear}>Clear</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={styles.caret}>▾</Text>
+                )}
+              </Pressable>
+            )}
+            {activeOnly && (
+              <View style={styles.note}>
+                <Text style={styles.noteText}>Open tasks only</Text>
+                <Pressable onPress={() => setActiveOnly(false)} hitSlop={8} accessibilityRole="button">
+                  <Text style={styles.noteLink}>Show all</Text>
+                </Pressable>
               </View>
             )}
             <View style={styles.searchRow}>
@@ -281,17 +427,37 @@ export function TaskListScreen() {
                   returnKeyType="search"
                 />
               </View>
+              {/* Date filter: narrows the list and every chip's count to tasks due in that range */}
+              <Pressable
+                style={[styles.filterBtn, !!range && styles.filterBtnOn]}
+                onPress={() => setDateOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={range ? `Due ${range.label}, change date` : 'Filter by date'}
+              >
+                <CalendarIcon size={21} color={range ? '#FFFFFF' : theme.textPrimary} />
+              </Pressable>
               {!showRow && (
                 <Pressable style={styles.filterBtn} onPress={() => setFilterOpen(true)} accessibilityRole="button" accessibilityLabel="Filter tasks">
                   <MenuIcon size={22} color={theme.textPrimary} />
                 </Pressable>
               )}
             </View>
+            {!!range && (
+              <View style={styles.rangeRow}>
+                <View style={styles.rangeChip}>
+                  <CalendarIcon size={14} color={theme.primary} />
+                  <Text style={styles.rangeText}>{mode === 'completed' ? 'Done' : 'Due'} {range.label}</Text>
+                  <Pressable onPress={() => setRange(null)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear the date filter" style={styles.rangeClear}>
+                    <Text style={styles.rangeClearText}>✕</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
             {!showRow && (
               <ScrollView ref={chipScroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
                 {modes.map((m) => {
                   const on = mode === m;
-                  const danger = m === 'overdue' && !on;
+                  const danger = false;
                   return (
                     <Pressable
                       key={m}
@@ -318,7 +484,7 @@ export function TaskListScreen() {
               <ScrollView ref={chipScroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
                 {rowChips.map((m) => {
                   const on = mode === m;
-                  const danger = m === 'overdue' && !on;
+                  const danger = false;
                   return (
                     <Pressable
                       key={m}
@@ -373,13 +539,13 @@ export function TaskListScreen() {
           ready && !error ? (
             <CrmEmptyState
               title={q ? 'No matches' : 'Nothing here'}
-              subtitle={q ? `No task matches “${q}”.` : 'Tasks in this view will show up here.'}
+              subtitle={q ? `No task matches “${q}”.` : range ? `No tasks ${mode === 'completed' ? 'done' : 'due'} ${range.label} here.` : 'Tasks in this view will show up here.'}
               icon={<InboxIcon size={30} color={theme.textMuted} />}
             />
           ) : undefined
         }
         renderItem={({ item }) => (
-          <TaskRow task={item} showAssignee={item.assigned_to !== viewer.id} onPress={() => navigation.navigate('TaskDetail', { taskId: item.id })} />
+          <TaskRow task={item} showAssignee={item.assigned_to !== viewer.id} meId={viewer.id} onPress={() => navigation.navigate('TaskDetail', { taskId: item.id })} />
         )}
       />
       <ActionSheet
@@ -399,6 +565,33 @@ export function TaskListScreen() {
           };
         })}
       />
+      <DateFilterSheet
+        visible={dateOpen}
+        onClose={() => setDateOpen(false)}
+        presets={DATE_PRESETS}
+        value={range}
+        onChange={setRange}
+        onPickDay={() => {
+          setDateOpen(false);
+          setPickDay(true);
+        }}
+      />
+      <DateSheet
+        visible={pickDay}
+        onClose={() => setPickDay(false)}
+        value={range?.key === 'day' ? range.from : null}
+        title="Tasks due on"
+        onPick={(d) => setRange({ key: 'day', from: d, to: d, label: `on ${fmtDateShort(d)}` })}
+      />
+      <PeopleSheet
+        visible={memberOpen}
+        onClose={() => setMemberOpen(false)}
+        title="Team member"
+        people={memberChoices}
+        selectedId={memberOn ? member : ALL_TEAM}
+        meId={viewer.id}
+        onPick={(p) => setMember(p.id === ALL_TEAM ? null : p.id)}
+      />
       {openSeries && (
         <SeriesSheet
           visible
@@ -409,5 +602,6 @@ export function TaskListScreen() {
         />
       )}
     </SafeAreaView>
+    </View>
   );
 }

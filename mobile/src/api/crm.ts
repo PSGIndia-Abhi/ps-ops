@@ -31,9 +31,16 @@ interface ApiLead {
   industry_type?: IndustryType | null;
   contact_designation?: string;
   services_requested?: CommercialService[];
+  services_requested_names?: string[];
   latitude?: number | null;
   longitude?: number | null;
   created_by_name?: string;
+  created_by_user_id?: string | null;
+  paid_at?: string | null;
+  competitor_name?: string;
+  competitor_amount?: number | null;
+  competitor_contract_end?: string | null;
+  competitor_notes?: string;
   phone: string;
   alternate_phone?: string;
   email: string;
@@ -44,6 +51,7 @@ interface ApiLead {
   amount: number;
   coupon_code: string;
   location: string;
+  pincode?: string | null;
   lead_source: LeadSource | null;
   reference_by: string;
   notes: string;
@@ -70,9 +78,16 @@ function toLead(row: ApiLead): Lead {
     industryType: row.industry_type ?? null,
     designation: row.contact_designation ?? '',
     servicesRequested: row.services_requested ?? [],
+    serviceNames: row.services_requested_names ?? [],
+    competitorName: row.competitor_name ?? '',
+    competitorAmount: row.competitor_amount ?? null,
+    competitorContractEnd: row.competitor_contract_end ?? null,
+    competitorNotes: row.competitor_notes ?? '',
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     createdByName: row.created_by_name ?? '',
+    createdById: row.created_by_user_id ?? null,
+    paidAt: row.paid_at ?? null,
     phone: row.phone,
     alternatePhone: row.alternate_phone ?? '',
     email: row.email ?? '',
@@ -82,6 +97,7 @@ function toLead(row: ApiLead): Lead {
     amount: row.amount,
     coupon: row.coupon_code,
     location: row.location,
+    pincode: row.pincode ?? '',
     source: row.lead_source,
     referenceBy: row.reference_by ?? '',
     notes: row.notes,
@@ -97,6 +113,12 @@ function toLead(row: ApiLead): Lead {
 export async function listLeads(): Promise<Lead[]> {
   const { data } = await httpClient.get<ApiLead[]>('/api/crm/leads', { params: { lead_type: 'all' } });
   return data.map(toLead);
+}
+
+/** GET /api/crm/leads/:id - one lead, as far as the server lets this user see it. */
+export async function getLead(leadId: string): Promise<Lead> {
+  const { data } = await httpClient.get<ApiLead>(`/api/crm/leads/${leadId}`);
+  return toLead(data);
 }
 
 /** A lead as POST / PUT /api/crm/leads take it. */
@@ -125,6 +147,17 @@ function toApiBody(input: NewLeadInput) {
     payment_method: input.paymentMethod,
     payment_status: input.paymentStatus,
     lead_status: input.leadStatus,
+    // Competitor details: commercial leads only (a residential save leaves them out).
+    ...(input.leadType === 'commercial'
+      ? {
+          // Sent only when the form has it, so a save without it never clears the saved pincode.
+          ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
+          competitor_name: input.competitorName ?? '',
+          competitor_amount: input.competitorAmount ?? null,
+          competitor_contract_end: input.competitorContractEnd ?? null,
+          competitor_notes: input.competitorNotes ?? '',
+        }
+      : {}),
   };
 }
 
@@ -133,6 +166,8 @@ export async function createLead(input: NewLeadInput, clientRef?: string): Promi
   const { data } = await httpClient.post<ApiLead>('/api/crm/leads', {
     client_ref: clientRef,
     ...toApiBody(input),
+    assign_to: input.assignTo || undefined,
+    ...(input.leadDate ? { lead_date: input.leadDate } : {}),
   });
   return toLead(data);
 }
