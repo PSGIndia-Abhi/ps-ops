@@ -79,6 +79,9 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   const [status, setStatus] = useState(null);
 
   const today = new Date().toISOString().split("T")[0];
+  // A Brigade Executive may book a visit on a past date (work already done or entered late);
+  // everyone else books from today on.
+  const minVisitDate = localStorage.getItem("role") === "brigade_executive" ? undefined : today;
 
   /* ---------- setup: services + properties + people for names ---------- */
   useEffect(() => {
@@ -842,7 +845,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                       <div className="bg-field">
                         <input
                           type="date"
-                          min={today}
+                          min={minVisitDate}
                           value={schedules[s]?.start_date || ""}
                           onChange={(e) => updateSchedule(s, { start_date: e.target.value })}
                           aria-label={`Visit date for ${s}`}
