@@ -5627,3 +5627,68 @@
 .bdz-tiles.even { grid-auto-rows: 1fr; }
 .bdz-tile.fuchsia { --g1: #86198f; --g2: #d946ef; }
 .bdx-table th small { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #94a3b8; }
+
+/* ---- Edit booking (BrigadeEditBooking.jsx) ---- */
+.bge-modal { width: 860px; max-width: 100%; max-height: min(92vh, 940px); background: #f8fafc; border-radius: 16px; display: flex; flex-direction: column; box-shadow: 0 24px 60px rgba(15, 23, 42, .3); overflow: hidden; }
+.bge-modal .bgm-header h3 { display: flex; align-items: center; gap: 8px; }
+.bge-modal .bgm-header h3 svg { color: #2563eb; }
+.bge-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 22px; display: flex; flex-direction: column; gap: 14px; }
+.bge-center { align-items: center; justify-content: center; min-height: 260px; }
+.bge-row { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+.bge-bhk { flex: 0 1 260px; }
+.bge-total { margin-left: auto; text-align: right; padding: 10px 14px; border-radius: 12px; background: linear-gradient(135deg, #eff6ff, #fff); border: 1px solid #dbeafe; }
+.bge-total span { display: block; font-size: 12px; color: #64748b; font-weight: 600; }
+.bge-total strong { display: inline-flex; align-items: center; gap: 8px; font-size: 20px; color: #0f172a; }
+.bge-total s { color: #94a3b8; font-size: 15px; font-weight: 600; }
+.bge-total svg { color: #2563eb; font-size: 16px; }
+.bge-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bge-table th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #64748b; font-weight: 700; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; }
+.bge-table td { padding: 10px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+.bge-table tr:last-child td { border-bottom: 0; }
+.bge-table .num { text-align: right; white-space: nowrap; }
+.bge-strong { display: block; font-weight: 600; color: #0f172a; }
+.bge-sub { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px; color: #64748b; }
+.bge-table .num .bge-sub { justify-content: flex-end; }
+.bge-price-move s { color: #94a3b8; margin-right: 4px; }
+.bge-price-move b { color: #047857; }
+.bge-status { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #f1f5f9; color: #334155; }
+.bge-status.completed { background: #ecfdf5; color: #047857; }
+.bge-status.in_progress, .bge-status.paused { background: #fff7ed; color: #c2410c; }
+.bge-status.canceled { background: #fef2f2; color: #b91c1c; }
+.bge-lock { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; padding: 4px 10px; border-radius: 999px; }
+.bge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.bge-grid .bg-field-hint { display: inline-flex; align-items: center; gap: 4px; }
+.bge-team { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bge-team li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 2px; border-bottom: 1px solid #f1f5f9; }
+.bge-team li:last-child { border-bottom: 0; }
+.bge-team .bgb-btn-outline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.bge-alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
+.bge-alert svg { flex: none; margin-top: 2px; font-size: 16px; }
+.bge-alert.err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.bge-alert.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+.bge-alert ul { margin: 6px 0 0; padding-left: 18px; }
+.bge-alert li { margin: 2px 0; }
+.bge-foot { display: flex; align-items: center; gap: 10px; padding: 14px 24px; background: #fff; border-top: 1px solid #e2e8f0; }
+.bge-foot-note { margin-right: auto; font-size: 13px; color: #64748b; }
+.bge-foot button { min-width: 110px; }
+.bge-edit-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+@media (max-width: 640px) { .bge-grid { grid-template-columns: 1fr; } .bge-total { margin-left: 0; text-align: left; } }
+.bge-foot-note.err { color: #b91c1c; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Booking form: a service price changed for this booking only (pencil) */
+.bgm-price-cell { display: inline-flex; align-items: center; gap: 6px; }
+.bgm-svc-price.edited { color: #b45309; }
+.bgm-price-was { font-size: 12px; color: #94a3b8; text-decoration: line-through; font-variant-numeric: tabular-nums; }
+.bgm-price-bad { font-size: 12px; color: #b91c1c; font-weight: 600; }
+.bgm-svc button.bgm-price-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; min-width: 0; min-height: 0; margin: 0; padding: 0 11px; border: 1px solid #bfdbfe; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1; box-shadow: none; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+.bgm-svc button.bgm-price-btn svg { display: block; width: 13px; height: 13px; flex: none; }
+.bgm-svc button.bgm-price-btn:hover { background: #dbeafe; border-color: #93c5fd; }
+.bgm-svc button.bgm-price-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .2); }
+.bgm-svc button.bgm-price-btn.bgm-price-undo { width: 30px; padding: 0; background: #fff; border-color: #e2e8f0; color: #64748b; }
+.bgm-svc button.bgm-price-btn.bgm-price-undo:hover { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+.bgm-svc input.bgm-price-input { width: 130px; height: 34px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 8px; font: inherit; font-weight: 600; text-align: right; accent-color: auto; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.bgm-svc input.bgm-price-input.invalid { border-color: #f87171; box-shadow: 0 0 0 3px rgba(239, 68, 68, .12); }
+.bge-price-cell { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
+.bge-price-input { width: 130px; height: 34px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 8px; font: inherit; font-weight: 600; text-align: right; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.bge-price-input.invalid { border-color: #f87171; box-shadow: 0 0 0 3px rgba(239, 68, 68, .12); }
+.bge-sub.bge-bad { color: #b91c1c; font-weight: 600; }

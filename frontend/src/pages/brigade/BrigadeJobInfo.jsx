@@ -1,7 +1,19 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { FiEdit3 } from "react-icons/fi";
 import { BRIGADE_ROLE, brigadeRequest, formatDate, formatInr, statusLabel } from "./brigadeShared";
+import BrigadeEditBooking from "./BrigadeEditBooking";
 import "./brigade.css";
+
+// Edit booking (BHK, prices, PO, team / date): the Brigade Executive and admin.
+const canEditBooking = () => [BRIGADE_ROLE, "admin"].includes(localStorage.getItem("role"));
+
+// After an edit: a team / date change shows elsewhere on the job page too, so the page reloads;
+// a BHK / PO change only needs this card to load again.
+function afterEdit(teamChanged, reloadCard) {
+  if (teamChanged) window.location.reload();
+  else reloadCard();
+}
 
 // Brigade details on the job page. Renders nothing for jobs that are not
 // Brigade bookings. The Brigade Executive gets the flat card (every service of
@@ -13,6 +25,8 @@ export default function BrigadeJobInfo({ jobId }) {
 
 function BrigadeBookingCard({ jobId }) {
   const [info, setInfo] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!jobId) return undefined;
@@ -27,7 +41,7 @@ function BrigadeBookingCard({ jobId }) {
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [jobId, reload]);
 
   if (!info) return null;
 
@@ -35,7 +49,24 @@ function BrigadeBookingCard({ jobId }) {
 
   return (
     <section className="bg-card" aria-label="Brigade details">
-      <h3>Brigade booking</h3>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <h3>Brigade booking</h3>
+        {canEditBooking() && info.booking_id && (
+          <button type="button" className="bgb-btn-outline bge-edit-btn" onClick={() => setEditing(true)}>
+            <FiEdit3 aria-hidden="true" /> Edit booking
+          </button>
+        )}
+      </div>
+      {editing && (
+        <BrigadeEditBooking
+          bookingId={info.booking_id}
+          onClose={() => setEditing(false)}
+          onSaved={(_, opts) => {
+            setEditing(false);
+            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1));
+          }}
+        />
+      )}
       <p className="bg-card-sub">
         Technician must upload at least {info.min_visit_photos} before and {info.min_visit_photos} after
         {info.min_visit_photos === 1 ? " photo" : " photos"} in the app.
@@ -74,6 +105,8 @@ function BrigadeFlatCard({ jobId }) {
   const navigate = useNavigate();
   const [card, setCard] = useState(null);
   const [info, setInfo] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!jobId) return undefined;
@@ -93,7 +126,7 @@ function BrigadeFlatCard({ jobId }) {
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [jobId, reload]);
 
   if (!card) return null;
 
@@ -118,7 +151,22 @@ function BrigadeFlatCard({ jobId }) {
           <div><dt>Services done</dt><dd>{done}</dd></div>
           <div><dt>Booked</dt><dd>{booked}</dd></div>
         </dl>
+        {canEditBooking() && info?.booking_id && (
+          <button type="button" className="bgb-btn-outline bge-edit-btn" onClick={() => setEditing(true)}>
+            <FiEdit3 aria-hidden="true" /> Edit booking
+          </button>
+        )}
       </header>
+      {editing && info?.booking_id && (
+        <BrigadeEditBooking
+          bookingId={info.booking_id}
+          onClose={() => setEditing(false)}
+          onSaved={(_, opts) => {
+            setEditing(false);
+            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1));
+          }}
+        />
+      )}
 
       <div className="bgf-card-body">
         <table className="bgb-ledger">

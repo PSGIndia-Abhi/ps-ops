@@ -56,6 +56,10 @@ router.post("/flat-requests", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS
 router.get("/flat-requests", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.listFlatRequests);
 router.post("/flat-requests/:id/cancel", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.cancelFlatRequest);
 router.get("/bookings", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.listBrigadeBookings);
+// Edit a booking (BHK + prices, client PO): Brigade Executive / admin - checked in the controller.
+router.get("/bookings/:bookingId/edit", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getBookingForEdit);
+router.post("/bookings/:bookingId/edit/preview", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.previewBookingEdit);
+router.put("/bookings/:bookingId", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.saveBookingEdit);
 
 // Flat history (booking form), flats board + job flats (dashboard), flat card (job page)
 router.get("/flat-history", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getFlatHistory);

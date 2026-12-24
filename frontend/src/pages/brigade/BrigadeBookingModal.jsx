@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { FiEdit2, FiRotateCcw } from "react-icons/fi";
 import CreateContactModal from "../../components/CreateContactModal";
 import AssignWorkOrderModal from "../../components/AssignWorkOrderModal";
 import StatusAlertModal from "../../components/StatusAlertModal";
@@ -49,6 +50,9 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   const [flatLookupError, setFlatLookupError] = useState("");
   const [lookingUpFlat, setLookingUpFlat] = useState(false);
   const [prices, setPrices] = useState({}); // sub_service -> price master price | null
+  // A price typed for this booking only (the price master is not changed): sub_service -> text.
+  const [customPrices, setCustomPrices] = useState({});
+  const [editingPrice, setEditingPrice] = useState(null); // the service whose price box is open
   const [servicesReady, setServicesReady] = useState(false); // scheduling: requested services ticked
   const [showUnpriced, setShowUnpriced] = useState(false);
 
@@ -166,6 +170,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
     setFlat(null);
     setFlatLookupError("");
     setPrices({});
+    setCustomPrices({});
+    setEditingPrice(null);
     setSelectedServices([]);
     setSchedules({});
     setContactId(keep ? keep.contact_id || "" : "");
@@ -265,6 +271,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
     setFlat(null);
     setFlatLookupError("");
     setPrices({});
+    setCustomPrices({}); // a new flat / BHK starts again from the master prices
+    setEditingPrice(null);
     if (!companyId || !flatValid || !bhk || !subServicesAll.length) return;
 
     let cancelled = false;
@@ -295,8 +303,39 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   }, [companyId, flatNumber, flatValid, bhk, subServicesAll]);
 
   // Prices come from the price master; a pending flat keeps the prices saved when it was booked.
-  const priceOf = (s) => (requestPrices[s] !== undefined ? requestPrices[s] : prices[s]);
-  const hasPrice = (s) => priceOf(s) !== null && priceOf(s) !== undefined;
+  // A price typed here (pencil) is for this booking only and wins over both.
+  const basePriceOf = (s) => (requestPrices[s] !== undefined ? requestPrices[s] : prices[s]);
+  const typedPriceOf = (s) => {
+    const v = customPrices[s];
+    if (v === undefined || v === "") return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null; // null = not a valid price
+  };
+  const priceOf = (s) => {
+    const typed = typedPriceOf(s);
+    return typed === undefined || typed === null ? basePriceOf(s) : typed;
+  };
+  const isPriceEdited = (s) => {
+    const typed = typedPriceOf(s);
+    return typed !== undefined && typed !== null && typed !== basePriceOf(s);
+  };
+  const hasPrice = (s) => basePriceOf(s) !== null && basePriceOf(s) !== undefined;
+  // Sent as custom_prices: only the picked services whose typed price differs from the base.
+  const customPricesPayload = () => Object.fromEntries(selectedServices.filter(isPriceEdited).map((s) => [s, typedPriceOf(s)]));
+  const finishPriceEdit = (s) => {
+    setEditingPrice(null);
+    // Back to the base price (or emptied): nothing typed any more.
+    if (typedPriceOf(s) === undefined || (typedPriceOf(s) !== null && typedPriceOf(s) === basePriceOf(s))) resetPrice(s);
+  };
+  const resetPrice = (s) => {
+    setEditingPrice(null);
+    setCustomPrices((p) => {
+      const next = { ...p };
+      delete next[s];
+      return next;
+    });
+  };
+  const anyPriceEdited = selectedServices.some(isPriceEdited);
   const pricedServices = subServicesAll.filter(hasPrice);
   const unpricedServices = subServicesAll.filter((s) => !hasPrice(s));
   const total = selectedServices.reduce((sum, s) => sum + (priceOf(s) || 0), 0);
@@ -352,6 +391,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   else if (!flatValid) missing.push("Enter the flat number");
   else if (!bhk) missing.push("Choose the BHK");
   if (!contactId) missing.push("Choose who is requesting");
+  const badPrice = selectedServices.find((s) => typedPriceOf(s) === null);
+  if (badPrice) missing.push(`Enter a valid price for ${badPrice}`);
   const undated = selectedServices.filter((s) => !schedules[s]?.start_date);
   // Jobs are made when a pending flat is scheduled, or when a new request is scheduled +
   // assigned right away ("Schedule & assign now"); otherwise the request goes to Pending.
@@ -452,6 +493,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
           flat_number: flatNumber,
           bhk,
           subServices: selectedServices,
+          custom_prices: customPricesPayload(),
           contact_id: contactId,
           address: address.trim(),
           client_po: clientPo(),
@@ -505,6 +547,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
           flat_number: flat.flat_number,
           bhk: flat.bhk,
           subServices: selectedServices,
+          custom_prices: customPricesPayload(),
           contact_id: contactId,
           address: address.trim(),
           start_date: earliest,
@@ -745,7 +788,68 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                               {s}
                               <ServiceHistoryNote history={h} picked={picked} />
                             </span>
-                            <span className="bgm-svc-price">{formatInr(priceOf(s))}</span>
+                            {picked && editingPrice === s ? (
+                              <input
+                                className={`bgm-price-input${typedPriceOf(s) === null ? " invalid" : ""}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                autoFocus
+                                value={customPrices[s] ?? String(basePriceOf(s) ?? "")}
+                                onChange={(e) => setCustomPrices((p) => ({ ...p, [s]: e.target.value }))}
+                                onBlur={() => finishPriceEdit(s)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    finishPriceEdit(s);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    resetPrice(s);
+                                  }
+                                }}
+                                aria-label={`Price for ${s} (this booking only)`}
+                              />
+                            ) : (
+                              <span className="bgm-price-cell">
+                                {picked && isPriceEdited(s) && (
+                                  <span className="bgm-price-was" title="Price master">{formatInr(basePriceOf(s))}</span>
+                                )}
+                                <span className={`bgm-svc-price${picked && isPriceEdited(s) ? " edited" : ""}`}>{formatInr(priceOf(s))}</span>
+                                {picked && typedPriceOf(s) === null && <span className="bgm-price-bad">Enter a valid price</span>}
+                                {picked && (
+                                  <button
+                                    type="button"
+                                    className="bgm-price-btn"
+                                    title="Change the price for this booking only - the price master is not changed"
+                                    aria-label={`Change the price of ${s} for this booking`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setEditingPrice(s);
+                                    }}
+                                  >
+                                    <FiEdit2 />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
+                                {picked && (isPriceEdited(s) || typedPriceOf(s) === null) && (
+                                  <button
+                                    type="button"
+                                    className="bgm-price-btn bgm-price-undo"
+                                    title="Back to the price master price"
+                                    aria-label={`Use the price master price for ${s}`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      resetPrice(s);
+                                    }}
+                                  >
+                                    <FiRotateCcw />
+                                  </button>
+                                )}
+                              </span>
+                            )}
                           </label>
                         );
                       })}
@@ -1041,7 +1145,10 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                             </div>
                           )}
                         </span>
-                        <span>{formatInr(priceOf(s))}</span>
+                        <span>
+                          {formatInr(priceOf(s))}
+                          {isPriceEdited(s) && <div className="bg-field-hint">edited · master {formatInr(basePriceOf(s))}</div>}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1051,7 +1158,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
               <div className="bgm-total">
                 <span>
                   <strong>Total</strong>
-                  <div className="bg-field-hint">price master · excl. GST</div>
+                  <div className="bg-field-hint">{anyPriceEdited ? "includes prices changed for this booking · excl. GST" : "price master · excl. GST"}</div>
                 </span>
                 <span className="bgm-total-value">{formatInr(total)}</span>
               </div>

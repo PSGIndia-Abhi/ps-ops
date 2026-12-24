@@ -750,17 +750,22 @@ async function createBrigadeBooking(req, res) {
     }
 
     const quote = await quoteServices(pool, flat, subServices);
-    if (quote.missing.length) {
+    // A price typed on the form (this booking only) wins; the price master is not changed.
+    const typed = readCustomPrices(body.custom_prices, subServices);
+    const unpriced = quote.missing.filter((s) => typed[s] === undefined);
+    if (unpriced.length) {
       throw withStatus(
-        `No price set for ${flat.flat_number} (${flat.bhk}): ${quote.missing.join(", ")}`,
+        `No price set for ${flat.flat_number} (${flat.bhk}): ${unpriced.join(", ")}`,
         400
       );
     }
-    // Prices always come from the price master. Scheduling a pending flat keeps the
-    // prices saved when it was booked (Brigade's order), even if the master changed since.
+    // Prices come from the price master. Scheduling a pending flat keeps the prices saved when
+    // it was booked (Brigade's order), even if the master changed since. A typed price wins.
     const requestPrices = body._request_prices || {};
     for (const line of quote.lines) {
-      if (requestPrices[line.sub_service] !== undefined && requestPrices[line.sub_service] !== null) {
+      if (typed[line.sub_service] !== undefined) {
+        line.price = typed[line.sub_service];
+      } else if (requestPrices[line.sub_service] !== undefined && requestPrices[line.sub_service] !== null) {
         line.price = Number(requestPrices[line.sub_service]);
       }
     }
@@ -868,6 +873,320 @@ async function createBrigadeBooking(req, res) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Edit a Brigade booking (BHK + prices, client PO)                    */
+/* ------------------------------------------------------------------ */
+//
+// GET  /api/brigade/bookings/:bookingId/edit          the booking as it stands (form + services)
+// POST /api/brigade/bookings/:bookingId/edit/preview  what saving { bhk, client_po } would do
+// PUT  /api/brigade/bookings/:bookingId               save it
+//
+// Every page and report reads the BHK, prices and booking PO from brigade_booking_details, so
+// changing that row updates them all (Flats, Dashboard, PO pages, reports). Saving also:
+//   - re-prices each service from the price master for the new BHK. A service already on an
+//     ISSUED invoice, or canceled, keeps its price.
+//   - updates a Billing-page PO line amount only while it still equals the old price (an amount
+//     typed by hand on the Billing page is left alone).
+//   - updates the flat in Brigade > Masters > Flats (and its flat-specific prices, as editing the
+//     flat there does) only when it still shows the old BHK.
+//   - writes a BOOKING_EDITED line in each job's history.
+// The team and visit date of each service are changed with the existing Reassign / Reschedule.
+// The preview runs the same steps inside a transaction and rolls it back, so it always matches.
+
+function canEditBrigadeBooking(user) {
+  return user?.role === "admin" || isBrigadeExecutive(user);
+}
+
+function parsePriceMap(value) {
+  if (!value) return {};
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) || {};
+    } catch {
+      return {};
+    }
+  }
+  return value;
+}
+
+const samePrice = (a, b) => a !== null && a !== undefined && b !== null && b !== undefined && Math.abs(Number(a) - Number(b)) < 0.005;
+const rupeeText = (n) => (n === null || n === undefined ? "-" : `Rs. ${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
+
+async function loadInvoicesByJob(db, jobIds) {
+  if (!jobIds.length) return {};
+  try {
+    const [rows] = await db.query(
+      `SELECT l.job_id, i.invoice_number
+         FROM billing_invoice_lines l
+         JOIN billing_invoices i ON i.id = l.invoice_id AND i.source = 'BRIGADE' AND i.status = 'ISSUED'
+        WHERE l.job_id IN (?)
+        ORDER BY i.created_at ASC`,
+      [jobIds]
+    );
+    const map = {};
+    for (const r of rows) (map[r.job_id] ||= []).push(r.invoice_number);
+    return map;
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return {};
+    throw err;
+  }
+}
+
+async function loadPoLinesByJob(db, jobIds) {
+  if (!jobIds.length) return {};
+  try {
+    const [rows] = await db.query(
+      `SELECT l.id, l.job_id, l.amount, p.po_number
+         FROM brigade_po_lines l
+         LEFT JOIN customer_pos p ON p.id = l.po_id
+        WHERE l.job_id IN (?)`,
+      [jobIds]
+    );
+    return Object.fromEntries(rows.map((r) => [r.job_id, { id: r.id, amount: toAmount(r.amount), po_number: r.po_number || null }]));
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return {};
+    throw err;
+  }
+}
+
+/**
+ * Loads the booking and, when `input` is given, applies { bhk, client_po } to it on `conn`.
+ * Returns the booking as it stands afterwards plus a summary of what changed. The caller owns
+ * the transaction (commit to save, roll back for a preview).
+ */
+async function applyBookingEdit(conn, bookingId, input, user) {
+  const [[bd]] = await conn.query(
+    `SELECT bd.booking_id, bd.company_id, bd.site_id, bd.flat_id, bd.flat_number, bd.bhk, bd.prices, bd.total_price,
+            bd.client_po_number, bd.po_source, DATE_FORMAT(bd.po_date, '%Y-%m-%d') AS po_date, bd.po_amount
+       FROM brigade_booking_details bd
+      WHERE bd.booking_id = ?
+      ${input ? "FOR UPDATE" : ""}`,
+    [bookingId]
+  );
+  if (!bd) throw withStatus("Brigade booking not found", 404);
+
+  const [[names]] = await conn.query(
+    `SELECT b.code AS booking_code, co.name AS property, s.name AS site_name
+       FROM bookings b
+       LEFT JOIN companies co ON co.id = ?
+       LEFT JOIN sites s ON s.id = ?
+      WHERE b.id = ?`,
+    [bd.company_id, bd.site_id, bookingId]
+  );
+  const [jobs] = await conn.query(
+    `SELECT id, code, sub_service, status, start_date, completed_at
+       FROM jobs WHERE booking_id = ? ORDER BY created_at ASC`,
+    [bookingId]
+  );
+  const jobIds = jobs.map((j) => j.id);
+  const invoices = await loadInvoicesByJob(conn, jobIds);
+  const lines = await loadPoLinesByJob(conn, jobIds);
+
+  const oldBhk = bd.bhk;
+  const oldPrices = parsePriceMap(bd.prices);
+  const oldTotal = toAmount(bd.total_price);
+  const oldPo = { number: bd.client_po_number || null, source: bd.po_source || null, date: bd.po_date || null, amount: toAmount(bd.po_amount) };
+
+  // A sub-service keeps its price when any of its jobs is invoiced or every one of them is canceled.
+  const lockOf = (sub) => {
+    const ofSub = jobs.filter((j) => j.sub_service === sub);
+    const invoicedIn = ofSub.flatMap((j) => invoices[j.id] || []);
+    if (invoicedIn.length) return `Invoiced (${invoicedIn.join(", ")})`;
+    if (ofSub.length && ofSub.every((j) => j.status === "CANCELED")) return "Canceled";
+    return null;
+  };
+  const subServices = [...new Set([...Object.keys(oldPrices), ...jobs.map((j) => j.sub_service)])];
+  const anyInvoiced = jobIds.some((id) => (invoices[id] || []).length);
+  const linkedLines = jobs.filter((j) => lines[j.id]?.po_number);
+
+  let newBhk = oldBhk;
+  let newPrices = { ...oldPrices };
+  let newPo = oldPo;
+  let masterUpdated = false;
+  let masterNote = null;
+  let linesUpdated = 0;
+  const handEdited = new Set(); // services whose price was typed in this save
+
+  if (input) {
+    // Prices typed for this booking only (the price master is not changed). A locked service's
+    // price cannot be typed.
+    const typed = readCustomPrices(input.prices, subServices);
+    for (const [sub, price] of Object.entries(typed)) {
+      if (lockOf(sub) && !samePrice(price, oldPrices[sub])) throw withStatus(`${sub}: ${lockOf(sub).toLowerCase()} - its price cannot change`, 400);
+    }
+
+    // ---- BHK: re-price every service that is not locked ----
+    const askedBhk = normalizeBhk(input.bhk);
+    if (askedBhk && askedBhk !== oldBhk) {
+      await assertBhkType(conn, askedBhk);
+      const open = subServices.filter((s) => !lockOf(s));
+      if (!open.length) throw withStatus("Every service of this booking is invoiced or canceled, so its BHK and prices cannot change", 400);
+      newBhk = askedBhk;
+
+      // The flat in Masters > Flats follows only while it still shows the old BHK.
+      const [[master]] = await conn.query(
+        "SELECT id, bhk FROM brigade_flats WHERE company_id = ? AND flat_number = ? AND is_active = 1 FOR UPDATE",
+        [bd.company_id, bd.flat_number]
+      );
+      if (master && master.bhk === oldBhk) {
+        await conn.query("UPDATE brigade_flats SET bhk = ? WHERE id = ?", [newBhk, master.id]);
+        await conn.query("UPDATE IGNORE brigade_prices SET bhk = ? WHERE flat_id = ?", [newBhk, master.id]); // as Masters does
+        masterUpdated = true;
+      } else if (master) {
+        masterNote = `Masters > Flats shows ${master.bhk} for this flat - left as it is`;
+      }
+
+      const quote = await quoteServices(
+        conn,
+        { id: master?.id || bd.flat_id || null, company_id: bd.company_id, flat_number: bd.flat_number, bhk: newBhk },
+        open
+      );
+      const unpriced = quote.missing.filter((s) => typed[s] === undefined);
+      if (unpriced.length) {
+        throw withStatus(`No price set for ${newBhk}: ${unpriced.join(", ")}. Add it in Masters > Prices first, or type the price for this booking.`, 400);
+      }
+      for (const l of quote.lines) if (l.price !== null) newPrices[l.sub_service] = l.price;
+    }
+
+    // A typed price wins over the master price.
+    for (const [sub, price] of Object.entries(typed)) {
+      if (lockOf(sub)) continue;
+      if (!samePrice(newPrices[sub], price)) handEdited.add(sub);
+      newPrices[sub] = price;
+    }
+
+    // Billing-page PO lines that still carry the old price follow the new one.
+    for (const j of jobs) {
+      const line = lines[j.id];
+      if (!line || lockOf(j.sub_service)) continue;
+      const was = oldPrices[j.sub_service];
+      const now = newPrices[j.sub_service];
+      if (samePrice(line.amount, was) && !samePrice(was, now)) {
+        await conn.query("UPDATE brigade_po_lines SET amount = ?, updated_by_user_id = ? WHERE id = ?", [now, user.id, line.id]);
+        line.amount = now;
+        linesUpdated += 1;
+      }
+    }
+
+    // ---- Client PO typed at booking ----
+    if (input.client_po) {
+      const po = readPo({ client_po: input.client_po }, { strict: true });
+      const changedNumber = (po.number || "").toLowerCase() !== (oldPo.number || "").toLowerCase();
+      if (changedNumber && anyInvoiced) {
+        throw withStatus("A service of this booking is already invoiced, so its PO number cannot change", 400);
+      }
+      if (changedNumber && linkedLines.length) {
+        throw withStatus(
+          `${linkedLines.map((j) => j.code).join(", ")} ${linkedLines.length === 1 ? "is" : "are"} on PO ${linkedLines[0] && lines[linkedLines[0].id].po_number} on the Billing page - change the PO there`,
+          400
+        );
+      }
+      newPo = po;
+    }
+
+    const newTotal = round2(Object.values(newPrices).reduce((sum, p) => sum + (Number(p) || 0), 0));
+    await conn.query(
+      `UPDATE brigade_booking_details
+          SET bhk = ?, prices = ?, total_price = ?, client_po_number = ?, po_source = ?, po_date = ?, po_amount = ?
+        WHERE booking_id = ?`,
+      [newBhk, JSON.stringify(newPrices), newTotal, newPo.number, newPo.source, newPo.date, newPo.amount, bookingId]
+    );
+
+    // ---- History on every job of the booking ----
+    const poChanged = JSON.stringify(newPo) !== JSON.stringify(oldPo);
+    for (const j of jobs) {
+      const parts = [];
+      if (newBhk !== oldBhk) parts.push(`BHK ${oldBhk} -> ${newBhk}`);
+      const was = oldPrices[j.sub_service];
+      const now = newPrices[j.sub_service];
+      if (!samePrice(was, now)) parts.push(`price ${rupeeText(was)} -> ${rupeeText(now)}${handEdited.has(j.sub_service) ? " (typed for this booking)" : ""}`);
+      else if (newBhk !== oldBhk && lockOf(j.sub_service)) parts.push(`price kept at ${rupeeText(was)} (${lockOf(j.sub_service).toLowerCase()})`);
+      if (poChanged) {
+        parts.push(
+          (newPo.number || "") !== (oldPo.number || "")
+            ? `PO ${oldPo.number || "none"} -> ${newPo.number || "none"}`
+            : "PO details updated"
+        );
+      }
+      if (!parts.length) continue;
+      await conn.query(
+        `INSERT INTO job_history (id, job_id, action, message, metadata, visible_to_client, created_by_user_id, created_at)
+         VALUES (?, ?, 'BOOKING_EDITED', ?, ?, 0, ?, NOW())`,
+        [uuid(), j.id, `Booking edited: ${parts.join(" · ")}`.slice(0, 1000), JSON.stringify({ booking_id: bookingId, from: { bhk: oldBhk, price: was ?? null, po: oldPo }, to: { bhk: newBhk, price: now ?? null, po: newPo } }), user.id]
+      );
+    }
+  }
+
+  const newTotal = round2(Object.values(newPrices).reduce((sum, p) => sum + (Number(p) || 0), 0));
+  const [bhkTypes] = await conn.query("SELECT name FROM brigade_bhk_types WHERE is_active = 1 ORDER BY sort_order ASC, name ASC");
+
+  return {
+    booking_id: bookingId,
+    booking_code: names?.booking_code || null,
+    company_id: bd.company_id,
+    property: names?.property || null,
+    site_name: names?.site_name || null,
+    flat_number: bd.flat_number,
+    bhk: newBhk,
+    total_price: newTotal,
+    client_po: newPo,
+    bhk_types: bhkTypes.map((t) => t.name),
+    services: jobs.map((j) => ({
+      job_id: j.id,
+      code: j.code,
+      sub_service: j.sub_service,
+      status: j.status,
+      date: serviceDate(j),
+      price: newPrices[j.sub_service] ?? null,
+      old_price: oldPrices[j.sub_service] ?? null,
+      locked: lockOf(j.sub_service),
+      invoiced_in: invoices[j.id] || [],
+      po_line: lines[j.id] ? { po_number: lines[j.id].po_number, amount: lines[j.id].amount } : null,
+    })),
+    can_change_bhk: subServices.some((s) => !lockOf(s)),
+    po_number_lock:
+      anyInvoiced
+        ? "A service is already invoiced, so the PO number cannot change"
+        : linkedLines.length
+          ? `Services are on PO ${lines[linkedLines[0].id].po_number} on the Billing page - change the PO there`
+          : null,
+    changes: {
+      bhk: newBhk !== oldBhk ? { from: oldBhk, to: newBhk } : null,
+      total: !samePrice(oldTotal, newTotal) ? { from: oldTotal, to: newTotal } : null,
+      po: JSON.stringify(newPo) !== JSON.stringify(oldPo),
+      prices_typed: [...handEdited],
+      master_updated: masterUpdated,
+      master_note: masterNote,
+      po_lines_updated: linesUpdated,
+    },
+  };
+}
+
+async function runBookingEdit(req, res, { input, save }) {
+  let conn;
+  try {
+    if (!canEditBrigadeBooking(req.user)) throw withStatus("Only the Brigade Executive can edit a Brigade booking", 403);
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const result = await applyBookingEdit(conn, String(req.params.bookingId), input, req.user);
+    if (save) await conn.commit();
+    else await conn.rollback();
+    res.json(result);
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    sendError(res, err, save ? "Failed to save the booking" : "Failed to load the booking");
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// GET /api/brigade/bookings/:bookingId/edit
+const getBookingForEdit = (req, res) => runBookingEdit(req, res, { input: null, save: false });
+// POST /api/brigade/bookings/:bookingId/edit/preview { bhk, client_po }
+const previewBookingEdit = (req, res) => runBookingEdit(req, res, { input: req.body || {}, save: false });
+// PUT /api/brigade/bookings/:bookingId { bhk, client_po }
+const saveBookingEdit = (req, res) => runBookingEdit(req, res, { input: req.body || {}, save: true });
+
+/* ------------------------------------------------------------------ */
 /* Flat requests: step 1 of a Brigade booking (flat only, no job yet)  */
 /* ------------------------------------------------------------------ */
 
@@ -958,10 +1277,13 @@ async function createFlatRequest(req, res) {
         );
       }
       const quote = await quoteServices(pool, flat, subServices);
-      if (quote.missing.length) {
-        throw withStatus(`No price set for ${flat.flat_number} (${flat.bhk}): ${quote.missing.join(", ")}`, 400);
+      // A price typed on the form is saved with the pending flat (this booking only).
+      const typed = readCustomPrices(body.custom_prices, subServices);
+      const unpriced = quote.missing.filter((s) => typed[s] === undefined);
+      if (unpriced.length) {
+        throw withStatus(`No price set for ${flat.flat_number} (${flat.bhk}): ${unpriced.join(", ")}`, 400);
       }
-      lines = quote.lines;
+      lines = quote.lines.map((l) => (typed[l.sub_service] !== undefined ? { ...l, price: typed[l.sub_service] } : l));
     }
     const po = readPo(body);
     const notes = trimString(body.notes) || null;
@@ -1168,7 +1490,7 @@ async function getJobDetails(req, res) {
     if (!(await canSeeJob(req.user, jobId))) throw withStatus("Job not found", 404);
 
     const [[row]] = await pool.query(
-      `SELECT j.sub_service, bd.flat_number, bd.bhk, bd.prices, bd.total_price,
+      `SELECT j.sub_service, j.booking_id, bd.flat_number, bd.bhk, bd.prices, bd.total_price,
               bd.client_po_number, bd.po_source, bd.po_date, bd.po_amount,
               co.name AS property, s.name AS site_name
        FROM jobs j
@@ -1188,6 +1510,7 @@ async function getJobDetails(req, res) {
 
     res.json({
       is_brigade: true,
+      booking_id: row.booking_id, // for Edit booking
       property: row.property,
       site_name: row.site_name,
       flat_number: row.flat_number,
@@ -1329,6 +1652,23 @@ function toAmount(value) {
 
 function round2(value) {
   return Math.round(value * 100) / 100;
+}
+
+// Prices typed on the form for this booking only - { sub_service: price }. The price master is never
+// changed. Only the booked services are read; an empty value means "use the master price".
+const MAX_TYPED_PRICE = 10000000;
+function readCustomPrices(value, subServices) {
+  const out = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [sub, raw] of Object.entries(value)) {
+    if (!subServices.includes(sub)) continue;
+    if (raw === "" || raw === null || raw === undefined) continue;
+    const price = parsePrice(raw);
+    if (price === null) throw withStatus(`Enter a valid price for ${sub}`, 400);
+    if (price > MAX_TYPED_PRICE) throw withStatus(`The price for ${sub} is too high`, 400);
+    out[sub] = price;
+  }
+  return out;
 }
 
 function toBillingService(row) {
@@ -2331,6 +2671,9 @@ module.exports = {
   deletePrice,
   getQuote,
   createBrigadeBooking,
+  getBookingForEdit,
+  previewBookingEdit,
+  saveBookingEdit,
   listBrigadeBookings,
   getJobDetails,
   getVisitPhotos,
