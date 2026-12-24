@@ -12,8 +12,10 @@ import {
   InboxIcon,
   CalendarIcon,
   ChartIcon,
+  CloseIcon,
   DocumentIcon,
   PinIcon,
+  SunIcon,
   TrophyIcon,
   UsersIcon,
 } from '../../components/icons';
@@ -34,6 +36,7 @@ import type { LeadTask } from '../types';
 import { TeamVisitsTimeline } from '../TeamVisitsTimeline';
 import { ShiftCard } from './FieldDayScreens';
 import { LeadWash, useLoad, useMe } from '../ui';
+import { FlameIcon, SnowIcon } from '../Temperature';
 import { targetPercent } from '../TargetCard';
 import { MyPulseCard, MyPulseSkeleton, TeamPeopleRow, type TeamPerson } from '../TeamHomeParts';
 import { loadTeam } from './ReportScreens';
@@ -120,6 +123,12 @@ export function SalesExecHome() {
   const counts = useMemo(() => countByGroup(leads), [leads]);
   // Pushed pages (with a back arrow), since there is no tab bar to come back by.
   const openGroup = (group: StageGroup) => navigation.navigate('LeadList', { group });
+  const temps = useMemo(() => {
+    const n = { HOT: 0, WARM: 0, COLD: 0 };
+    for (const l of leads) if (l.temperature) n[l.temperature] += 1;
+    return n;
+  }, [leads]);
+  const openTemp = (temperature: 'HOT' | 'WARM' | 'COLD') => navigation.navigate('LeadList', { temperature });
   const shortcuts: QuickActionProps[] = [
     { icon: <CalendarIcon size={19} color={WHITE} />, label: 'Follow-ups', tone: 'accent', onPress: () => navigation.navigate('LeadFollowUpsList') },
     { icon: <ClipboardListIcon size={19} color={WHITE} />, label: 'All Leads', tone: 'info', count: counts.all, onPress: () => openGroup('all') },
@@ -147,13 +156,18 @@ export function SalesExecHome() {
               target={data.mine?.target ?? 0}
               onPress={() => navigation.navigate('LeadPerformance')}
               stats={[
-                { value: counts.won, label: 'won', icon: TrophyIcon, tint: '#D97706', onPress: () => openGroup('won') },
-                { value: counts.meeting, label: counts.meeting === 1 ? 'follow-up' : 'follow-ups', icon: CalendarIcon, tint: '#DB2777', onPress: () => openGroup('meeting') },
-                { value: counts.quoted, label: counts.quoted === 1 ? 'quote' : 'quotes', icon: DocumentIcon, tint: '#0891B2', onPress: () => openGroup('quoted') },
+                { value: temps.HOT, label: 'Hot', icon: FlameIcon, tint: '#DC2626', onPress: () => openTemp('HOT') },
+                { value: temps.WARM, label: 'Warm', icon: SunIcon, tint: '#D97706', onPress: () => openTemp('WARM') },
+                { value: temps.COLD, label: 'Cold', icon: SnowIcon, tint: '#0284C7', onPress: () => openTemp('COLD') },
+              ]}
+              moreStats={[
+                { value: counts.won, label: 'Won', icon: TrophyIcon, tint: '#16A34A', onPress: () => openGroup('won') },
+                { value: counts.closed, label: 'Lost', icon: CloseIcon, tint: '#64748B', onPress: () => openGroup('closed') },
+                { value: counts.quoted, label: counts.quoted === 1 ? 'Quote' : 'Quotes', icon: DocumentIcon, tint: '#7C3AED', onPress: () => openGroup('quoted') },
               ]}
             />
           ) : (
-            <MyPulseSkeleton />
+            <MyPulseSkeleton twoRows />
           )}
         </HomeBand>
 

@@ -63,7 +63,7 @@ const factory = (t: CrmTheme) => ({
 // Lead list - a tab for telecaller / manager, a pushed screen for sales
 // ---------------------------------------------------------------------------
 
-type ListRoute = RouteProp<{ Leads: { group?: StageGroup; at?: number; kind?: LeadKind } | undefined }, 'Leads'>;
+type ListRoute = RouteProp<{ Leads: { group?: StageGroup; at?: number; kind?: LeadKind; temperature?: LeadTemperature } | undefined }, 'Leads'>;
 type LeadKind = 'commercial' | 'residential';
 const KINDS: { value: LeadKind; label: string }[] = [
   { value: 'commercial', label: 'Commercial' },
@@ -90,7 +90,7 @@ export function LeadListScreen() {
   const [group, setGroup] = useState<StageGroup>(route.params?.group ?? 'all');
   // Hot / Warm / Cold chips sit in the same row as the stages: picking one shows all leads with that tag.
   // Hot / Warm / Cold, or 'NEEDS_QUOTE' = Hot with no quotation yet (as on the web).
-  const [temp, setTemp] = useState<LeadTemperature | 'NEEDS_QUOTE' | null>(null);
+  const [temp, setTemp] = useState<LeadTemperature | 'NEEDS_QUOTE' | null>(route.params?.temperature ?? null);
   const [query, setQuery] = useState('');
   // Commercial (the pipeline) or Residential (home-service leads) - not for the telecaller.
   const [kind, setKind] = useState<LeadKind>(route.params?.kind ?? 'commercial');
@@ -99,14 +99,20 @@ export function LeadListScreen() {
   const wanted = route.params?.group;
   const wantedKind = route.params?.kind;
   const at = route.params?.at;
+  const wantedTemp = route.params?.temperature;
   useEffect(() => {
     if (wanted) {
       setGroup(wanted);
       setTemp(null);
       setKind('commercial');
     }
+    if (wantedTemp) {
+      setGroup('all');
+      setTemp(wantedTemp);
+      setKind('commercial');
+    }
     if (wantedKind) setKind(wantedKind);
-  }, [wanted, wantedKind, at]);
+  }, [wanted, wantedKind, wantedTemp, at]);
 
   const { persona, myId } = useMe();
   const residentialToo = persona === 'sales' || persona === 'sales_manager';

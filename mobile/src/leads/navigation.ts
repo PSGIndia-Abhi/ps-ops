@@ -17,7 +17,8 @@ export type LeadStackParamList = {
   /** A lead's quotations on their own page (opened from Manage lead). */
   LeadQuotations: { leadId: string; name: string };
   /** `kind: 'residential'` opens on the Residential tab. */
-  LeadList: { group?: StageGroup; kind?: 'commercial' | 'residential' } | undefined;
+  /** `temperature`: open on all leads tagged Hot / Warm / Cold. */
+  LeadList: { group?: StageGroup; kind?: 'commercial' | 'residential'; temperature?: 'HOT' | 'WARM' | 'COLD' } | undefined;
   LeadNew: undefined;
   /** `canQualify`: the lead is at a stage where the call can also mark it genuine / not genuine. */
   LeadCall: { leadId: string; name: string; contact: string; stage: PipelineStage; canQualify: boolean };

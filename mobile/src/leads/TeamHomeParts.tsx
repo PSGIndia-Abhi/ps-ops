@@ -239,8 +239,14 @@ const myFactory = (t: CrmTheme) => ({
   amount: { fontSize: 28, lineHeight: 34, fontWeight: '900' as const, color: t.textPrimary },
   bar: { height: 5, borderRadius: 3, backgroundColor: t.surfaceAlt, marginTop: 8, overflow: 'hidden' as const },
   barFill: { height: 5, borderRadius: 3 },
+  targetLine: { flexDirection: 'row' as const, alignItems: 'center' as const, marginTop: 7, gap: 6 },
+  targetLabel: { fontSize: 12, fontWeight: '600' as const, color: t.textSecondary },
+  targetValue: { fontSize: 12, fontWeight: '800' as const, color: t.textPrimary },
+  targetDot: { width: 3, height: 3, borderRadius: 2, backgroundColor: t.textSecondary, opacity: 0.6 },
+  targetLeft: { fontSize: 12, fontWeight: '700' as const },
   pct: { fontSize: 14, fontWeight: '900' as const, color: t.textPrimary },
   stats: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: 14 },
+  statsNext: { marginTop: spacing.sm },
   plainRow: { flexDirection: 'row' as const, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: t.border },
   plainStat: { flex: 1, alignItems: 'center' as const },
   plainDivider: { borderLeftWidth: 1, borderLeftColor: t.border },
@@ -275,11 +281,14 @@ export function MyPulseCard({
   onPress,
   heading = 'My target',
   plainStats = false,
+  moreStats,
 }: {
   month?: string;
   achieved: number;
   target: number;
   stats: PulseStat[];
+  /** A second row of tiles under the first (tile style only). */
+  moreStats?: PulseStat[];
   onPress: () => void;
   /** "My target" on a sales executive's home, "Team target" on the heads of sales'. */
   heading?: string;
@@ -316,6 +325,18 @@ export function MyPulseCard({
               <View style={[styles.barFill, { width: `${Math.min(100, pct ?? 0)}%`, backgroundColor: ring }]} />
             </View>
           )}
+          {/* The target itself, and what is left to reach it */}
+          {target > 0 && (
+            <View style={styles.targetLine}>
+              <Text style={styles.targetLabel}>
+                Target <Text style={styles.targetValue}>{formatINR(target)}</Text>
+              </Text>
+              <View style={styles.targetDot} />
+              <Text style={[styles.targetLeft, { color: achieved >= target ? theme.success : theme.primary }]} numberOfLines={1}>
+                {achieved >= target ? 'Achieved' : `${formatINR(target - achieved)} to go`}
+              </Text>
+            </View>
+          )}
         </View>
       <ProgressRing
           size={60}
@@ -348,8 +369,9 @@ export function MyPulseCard({
           ))}
         </View>
       ) : (
-        <View style={styles.stats}>
-          {stats.map((s) => {
+        [stats, ...(moreStats?.length ? [moreStats] : [])].map((row, r) => (
+        <View key={r} style={[styles.stats, r > 0 && styles.statsNext]}>
+          {row.map((s) => {
             const Icon = s.icon;
             return (
               <Pressable
@@ -368,15 +390,17 @@ export function MyPulseCard({
   );
           })}
         </View>
+        ))
       )}
     </Pressable>
   );
 }
 
 /** The month card's place while it loads (a plain white block). */
-export function MyPulseSkeleton() {
+/** `twoRows`: the card has a second row of tiles (the sales executive's home). */
+export function MyPulseSkeleton({ twoRows = false }: { twoRows?: boolean }) {
   const { styles } = useCrmStyles(myFactory);
-  return <View style={styles.skeleton} />;
+  return <View style={[styles.skeleton, twoRows && { height: 272 }]} />;
 }
 
 export function TeamPulseSkeleton() {
