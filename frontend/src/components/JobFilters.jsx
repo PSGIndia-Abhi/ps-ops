@@ -14,6 +14,7 @@ export default function JobFilters({
   showTechnician = false,
   showCompany = false,
   onReset,
+  resetDisabled = false, // true: nothing to reset (greyed out, not clickable)
 }) {
   function update(key, value) {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -27,6 +28,8 @@ export default function JobFilters({
           value={filters.status}
           options={statusOptions}
           onChange={(v) => update("status", v)}
+          multiple
+          countLabel={(n) => `${n} statuses`}
         />
       </div>
 
@@ -39,6 +42,8 @@ export default function JobFilters({
             onChange={(v) => update("companyId", v)}
             searchable
             searchPlaceholder="Search company…"
+            multiple
+            countLabel={(n) => `${n} companies`}
           />
         </div>
       )}
@@ -70,6 +75,8 @@ export default function JobFilters({
             onChange={(v) => update("supervisorId", v)}
             searchable
             searchPlaceholder="Search supervisor…"
+            multiple
+            countLabel={(n) => `${n} supervisors`}
           />
         </div>
       )}
@@ -83,6 +90,8 @@ export default function JobFilters({
             onChange={(v) => update("technicianId", v)}
             searchable
             searchPlaceholder="Search technician…"
+            multiple
+            countLabel={(n) => `${n} technicians`}
             className="align-right"
           />
         </div>
@@ -92,6 +101,7 @@ export default function JobFilters({
         <button
           type="button"
           onClick={onReset}
+          disabled={resetDisabled}
           className="job-filter-reset"
         >
           Reset

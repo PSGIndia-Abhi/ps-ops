@@ -107,35 +107,47 @@ export function getCompanyOptions(jobs) {
   );
 }
 
+// A filter value as a list: the Status / Company / Supervisor / Technician filters tick several
+// (an array); an older saved single value counts as one; "" or [] = all.
+export function filterList(value) {
+  if (Array.isArray(value)) return value;
+  return value ? [value] : [];
+}
+
 function matchesSupervisor(job, supervisorId) {
-  if (!supervisorId) return true;
+  const ids = filterList(supervisorId);
+  if (!ids.length) return true;
   const sup = job?.supervisor;
   if (!sup) return false;
   if (typeof sup === "object") {
     const id = resolveId(sup, resolveDisplayName(sup, ""));
-    return toStringSafe(id) === supervisorId;
+    return ids.includes(toStringSafe(id));
   }
-  return toStringSafe(sup) === supervisorId;
+  return ids.includes(toStringSafe(sup));
 }
 
+// Any ticked technician is on the job's team.
 function matchesTechnician(job, technicianId) {
-  if (!technicianId) return true;
+  const ids = filterList(technicianId);
+  if (!ids.length) return true;
   const team = Array.isArray(job?.team) ? job.team : [];
   return team.some((member) => {
     if (member == null) return false;
     if (typeof member === "object") {
       const id = resolveId(member, resolveDisplayName(member, ""));
-      return toStringSafe(id) === technicianId;
+      return ids.includes(toStringSafe(id));
     }
-    return toStringSafe(member) === technicianId;
+    return ids.includes(toStringSafe(member));
   });
 }
 
+// companyId: one id, or a list of ids (the Company filter ticks several); empty = all companies.
 function matchesCompany(job, companyId) {
-  if (!companyId) return true;
+  const ids = filterList(companyId);
+  if (!ids.length) return true;
   const value =
     job?.company_id || job?.companyId || job?.company?.id || "";
-  return toStringSafe(value) === companyId;
+  return ids.includes(toStringSafe(value));
 }
 
 function getJobDate(job) {
@@ -194,7 +206,8 @@ export function jobDisplayStatus(job) {
 export function filterJobs(jobs, filters) {
   return jobs.filter((job) => {
     const status = jobDisplayStatus(job);
-    if (filters.status && status !== filters.status) return false;
+    const statuses = filterList(filters.status);
+    if (statuses.length && !statuses.includes(status)) return false;
     if (!matchesSupervisor(job, filters.supervisorId)) return false;
     if (!matchesTechnician(job, filters.technicianId)) return false;
     if (!matchesCompany(job, filters.companyId)) return false;

@@ -178,7 +178,7 @@ export default function AdminLayout() {
 
   /* ---------------- "LOGS" SIDEBAR GROUP ---------------- */
   // Site Audits, Reassign Log, Collection Log (the Accountant Panel's audit log) and Feedback Log
-  // under one collapsible "Logs" item. Opens by itself on any of its pages.
+  // under one collapsible "Audits" item. Opens by itself on any of its pages.
   const inLogsGroup = ["/admin/audits", "/admin/reassign-log", "/admin/audit-log", "/admin/feedback-log"].some(isActive);
   const [logsOpen, setLogsOpen] = useState(inLogsGroup);
   const [wasInLogs, setWasInLogs] = useState(inLogsGroup);
@@ -313,7 +313,7 @@ export default function AdminLayout() {
                 onClick={() => setLogsOpen((open) => !open)}
                 aria-expanded={logsOpen}
               >
-                <span className="nav-ico"><HiOutlineQueueList aria-hidden="true" /></span>Logs
+                <span className="nav-ico"><HiOutlineQueueList aria-hidden="true" /></span>Audits
                 <span className="nav-chevron">{logsOpen ? "▾" : "▸"}</span>
               </button>
 
@@ -577,7 +577,7 @@ export default function AdminLayout() {
               Reports
             </button>
           )}
-          {/* Logs */}
+          {/* Audits group */}
           {isAdmin && (
             <button
               onClick={() => {

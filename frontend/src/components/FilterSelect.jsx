@@ -7,7 +7,15 @@ import "./FilterSelect.css";
 // search box for long lists. ↑ ↓ Enter pick, Esc or a click outside closes.
 // Same look as the Service cards filters (pages/serviceCards/ServiceCards.jsx).
 //   options: [{ value, label }]
-export default function FilterSelect({ label, value, options, onChange, searchable = false, searchPlaceholder = "Search…", className = "" }) {
+// multiple: every row gets a checkbox and several can be ticked; value / onChange use an array of
+//   the ticked values. Nothing ticked = no filter (everything shows). The first option (value "",
+//   e.g. "All companies") ticks every row, and clicking it again unticks them all; any single row
+//   can be ticked / unticked. The list stays open while ticking. countLabel(n) is the button text
+//   when more than one is ticked.
+export default function FilterSelect({
+  label, value, options, onChange, searchable = false, searchPlaceholder = "Search…", className = "",
+  multiple = false, countLabel = (n) => `${n} selected`,
+}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -19,6 +27,18 @@ export default function FilterSelect({ label, value, options, onChange, searchab
   const q = query.trim().toLowerCase();
   const shown = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
   const current = options.find((o) => o.value === value) || options[0];
+  // multiple: the ticked values (an older single value is read as one tick).
+  const picked = multiple ? (Array.isArray(value) ? value : value ? [value] : []) : [];
+  const allValues = multiple ? options.filter((o) => o.value !== "").map((o) => o.value) : [];
+  const allOn = allValues.length > 0 && allValues.every((v) => picked.includes(v));
+  const isOn = (o) => (multiple ? (o.value === "" ? allOn : picked.includes(o.value)) : o.value === value);
+  const buttonText = !multiple
+    ? current?.label
+    : allOn || picked.length === 0
+      ? options[0]?.label
+      : picked.length === 1
+        ? options.find((o) => o.value === picked[0])?.label || countLabel(1)
+        : countLabel(picked.length);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -40,6 +60,16 @@ export default function FilterSelect({ label, value, options, onChange, searchab
   }
 
   function pick(o) {
+    if (multiple) {
+      // "All" ticks every row, or unticks them all when every row is ticked. Any other row is
+      // ticked / unticked on its own. The list stays open.
+      if (o.value === "") {
+        onChange(allOn ? [] : allValues);
+        return;
+      }
+      onChange(picked.includes(o.value) ? picked.filter((v) => v !== o.value) : [...picked, o.value]);
+      return;
+    }
     onChange(o.value);
     setOpen(false);
     buttonRef.current?.focus();
@@ -81,7 +111,7 @@ export default function FilterSelect({ label, value, options, onChange, searchab
         aria-expanded={open}
       >
         {label && <span className="fsel-label">{label}</span>}
-        <b title={current?.label}>{current?.label}</b>
+        <b title={buttonText}>{buttonText}</b>
         <HiOutlineChevronDown className="fsel-caret" aria-hidden="true" />
       </button>
       {open && (
@@ -100,20 +130,21 @@ export default function FilterSelect({ label, value, options, onChange, searchab
               />
             </div>
           )}
-          <ul className="fsel-list" role="listbox" ref={listRef}>
+          <ul className="fsel-list" role="listbox" aria-multiselectable={multiple || undefined} ref={listRef}>
             {shown.length === 0 && <li className="fsel-empty">Nothing matches “{query.trim()}”.</li>}
             {shown.map((o, i) => (
               <li
                 key={o.value || "__all"}
                 role="option"
-                aria-selected={o.value === value}
-                className={`${o.value === value ? "selected" : ""} ${i === active ? "active" : ""}`}
+                aria-selected={isOn(o)}
+                className={`${isOn(o) ? "selected" : ""} ${i === active ? "active" : ""} ${multiple ? "fsel-multi" : ""}`}
                 onMouseEnter={() => setActive(i)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(o)}
               >
+                {multiple && <input type="checkbox" className="fsel-check" checked={isOn(o)} readOnly tabIndex={-1} aria-hidden="true" />}
                 <span>{o.label}</span>
-                {o.value === value && <HiOutlineCheck aria-hidden="true" />}
+                {!multiple && o.value === value && <HiOutlineCheck aria-hidden="true" />}
               </li>
             ))}
           </ul>

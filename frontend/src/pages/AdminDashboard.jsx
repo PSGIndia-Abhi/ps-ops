@@ -8,7 +8,7 @@ import CreateBookingModal from "../components/CreateBookingModal";
 import BrigadeBookingModal from "./brigade/BrigadeBookingModal";
 import { apiFetch } from "../api";
 import JobFilters from "../components/JobFilters";
-import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptions, STATUS_OPTIONS, jobDisplayStatus } from "../utils/jobFilters";
+import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptions, STATUS_OPTIONS, jobDisplayStatus, filterList } from "../utils/jobFilters";
 import Pagination from "../components/Pagination";
 import { getTotalPages, paginate } from "../utils/pagination";
 import "./AdminDashboard.css";
@@ -148,12 +148,13 @@ export default function AdminDashboard() {
   const [error, setError] = useState(null);
 
   const defaultFilters = {
-    status: "",
+    // Status / Supervisor / Technician / Company: ticked values, [] = all
+    status: [],
     startDate: "",
     endDate: "",
-    supervisorId: "",
-    technicianId: "",
-    companyId: "",
+    supervisorId: [],
+    technicianId: [],
+    companyId: [],
   };
   // Filters, search and page are kept for this browser tab (sessionStorage), so opening a job and
   // coming back shows the same list. Only the Reset button clears them. The key carries the role
@@ -330,17 +331,20 @@ export default function AdminDashboard() {
   // how many jobs it would list.
   const statusCounts = useMemo(() => {
     const counts = new Map();
-    for (const job of filterJobs(sourceJobs, { ...filters, status: "" })) {
+    for (const job of filterJobs(sourceJobs, { ...filters, status: [] })) {
       if (!matchesSearch(job, searchQuery)) continue;
       const status = jobDisplayStatus(job);
       counts.set(status, (counts.get(status) || 0) + 1);
     }
     return counts;
   }, [sourceJobs, filters, searchQuery]);
-  const statusTabs = STATUS_OPTIONS.filter((o) => o.value && (statusCounts.get(o.value) || filters.status === o.value));
+  // Ticked statuses (the Status filter and the tabs share them; [] = all).
+  const pickedStatuses = filterList(filters.status);
+  const statusTabs = STATUS_OPTIONS.filter((o) => o.value && (statusCounts.get(o.value) || pickedStatuses.includes(o.value)));
   const allCount = [...statusCounts.values()].reduce((sum, n) => sum + n, 0);
   const filtersActive = Boolean(
-    filters.startDate || filters.endDate || filters.supervisorId || filters.technicianId || filters.companyId
+    filters.startDate || filters.endDate || filterList(filters.supervisorId).length ||
+      filterList(filters.technicianId).length || filterList(filters.companyId).length
   );
   // Never past the last page (e.g. after a refresh returns fewer jobs).
   const currentPage = Math.min(page, getTotalPages(filteredJobs.length, JOBS_PER_PAGE));
@@ -533,9 +537,9 @@ export default function AdminDashboard() {
           <button
             type="button"
             role="tab"
-            aria-selected={!filters.status}
-            className={`dash-tab ${!filters.status ? "active" : ""}`}
-            onClick={() => setFilters({ ...filters, status: "" })}
+            aria-selected={!pickedStatuses.length}
+            className={`dash-tab ${!pickedStatuses.length ? "active" : ""}`}
+            onClick={() => setFilters({ ...filters, status: [] })}
           >
             All <span>{allCount}</span>
           </button>
@@ -544,9 +548,13 @@ export default function AdminDashboard() {
               key={o.value}
               type="button"
               role="tab"
-              aria-selected={filters.status === o.value}
-              className={`dash-tab ${filters.status === o.value ? "active" : ""} s-${o.value}`}
-              onClick={() => setFilters({ ...filters, status: filters.status === o.value ? "" : o.value })}
+              aria-selected={pickedStatuses.includes(o.value)}
+              className={`dash-tab ${pickedStatuses.includes(o.value) ? "active" : ""} s-${o.value}`}
+              // A tab shows that status alone; clicking it again goes back to all.
+              onClick={() => setFilters({
+                ...filters,
+                status: pickedStatuses.length === 1 && pickedStatuses[0] === o.value ? [] : [o.value],
+              })}
             >
               {statusLabel(o.value)} <span>{statusCounts.get(o.value) || 0}</span>
             </button>
@@ -563,6 +571,8 @@ export default function AdminDashboard() {
               setFilters(defaultFilters);
               setSearch("");
             }}
+            // Nothing to reset: no filter, status or search set.
+            resetDisabled={!filtersActive && !filterList(filters.status).length && !search}
             supervisorOptions={supervisorOptions}
             technicianOptions={technicianOptions}
             companyOptions={companyOptions}

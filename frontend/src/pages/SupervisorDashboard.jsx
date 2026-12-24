@@ -69,12 +69,13 @@ export default function SupervisorDashboard() {
   const [error, setError] = useState(null);
   const [viewMode, setViewMode] = useState("active");
   const defaultFilters = {
-    status: "",
+    // Status / Supervisor / Technician / Company: ticked values, [] = all
+    status: [],
     startDate: "",
     endDate: "",
-    supervisorId: "",
-    technicianId: "",
-    companyId: "",
+    supervisorId: [],
+    technicianId: [],
+    companyId: [],
   };
   const [filters, setFilters] = useState(defaultFilters);
   const [technicians, setTechnicians] = useState([]);
