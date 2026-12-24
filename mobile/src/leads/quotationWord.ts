@@ -30,7 +30,7 @@ const SIGNATORY = { name: "Prashanth Shetty", designation: "Authorised Signatory
 // Keep the PDF and both Word copies (web and app) alike.
 const WELCOME = {
   headline: "YOUR PREMISES. OUR COMMITMENT.",
-  subline: { PEST: "A tailored pest-management plan is ready for your review.", GENERAL: "A tailored service plan is ready for your review." },
+  subline: { PEST: "A customised pest-management plan is ready for your review.", GENERAL: "A customised service plan is ready for your review." },
   letter:
     "Thank you for choosing to move forward with Bestserve. We have prepared the service plan below around your premises and requirements. Our focus is simple: dependable service, responsible treatment and clear reporting after every visit.",
   stats: [
@@ -244,6 +244,27 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   // the headline, the line under it and the letter
   out.push(`<p style="margin:0 0 4pt 0;font-size:22pt;font-weight:bold;color:${C.ink}">${esc(WELCOME.headline)}</p>`);
   out.push(`<p style="margin:0 0 12pt 0;font-size:11pt;font-weight:bold;color:#0a7fd6;border-left:3pt solid ${C.red};padding-left:6pt">${esc(q.proposalType === "GENERAL" ? WELCOME.subline.GENERAL : WELCOME.subline.PEST)}</p>`);
+  // under the headline (as in the PDF)
+  // your service proposal: the particulars
+  const particulars = [
+    ...(meta.number ? [["Quotation No", meta.number]] : []),
+    ["Valid Until", longDate(validUntil)],
+    ["Contract", q.oneTimeService ? q.contractPeriodText || "One-time Service" : `${q.contractMonths || 12} Month${(q.contractMonths || 12) > 1 ? "s" : ""}`],
+    ["Prepared For", q.customer?.name || ""],
+  ];
+  out.push(eyebrow("Your service proposal"));
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef"><tr>
+  ${particulars
+    .map(
+      ([k, v], i) => `<td style="padding:8pt 12pt;vertical-align:top;${i > 0 ? "border-left:1px solid #e6e9ef;" : ""}">
+      <p style="margin:0;font-size:6.8pt;font-weight:bold;letter-spacing:1pt;color:${C.muted};text-transform:uppercase">${esc(k)}</p>
+      <p style="margin:2pt 0 0 0;font-size:9.6pt;font-weight:bold;color:${C.ink}">${esc(v)}</p></td>`
+    )
+    .join("")}
+</tr></table>`);
+  out.push(spacer(12));
+
   out.push(p(`<b style="color:${C.ink}">Dear Sir / Madam,</b>`, "margin-bottom:6pt"));
   out.push(p(esc(WELCOME.letter), "margin-bottom:12pt"));
 
@@ -257,7 +278,7 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
       <p style="margin:0;font-size:8.8pt;color:${C.muted}">${esc(label)}</p></td>`
     )
     .join("")}</tr></table>`);
-  out.push(spacer(12));
+  out.push(spacer(18));
 
   // ---- the customer app, with the Google Play badge - straight under the figures
   out.push(`
@@ -288,25 +309,8 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
 
   out.push(spacer(14));
 
-  // your service proposal: the particulars
-  const particulars = [
-    ...(meta.number ? [["Quotation No", meta.number]] : []),
-    ["Valid Until", longDate(validUntil)],
-    ["Contract", q.oneTimeService ? q.contractPeriodText || "One-time Service" : `${q.contractMonths || 12} Month${(q.contractMonths || 12) > 1 ? "s" : ""}`],
-    ["Prepared For", q.customer?.name || ""],
-  ];
-  out.push(eyebrow("Your service proposal"));
-  out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef"><tr>
-  ${particulars
-    .map(
-      ([k, v], i) => `<td style="padding:8pt 12pt;vertical-align:top;${i > 0 ? "border-left:1px solid #e6e9ef;" : ""}">
-      <p style="margin:0;font-size:6.8pt;font-weight:bold;letter-spacing:1pt;color:${C.muted};text-transform:uppercase">${esc(k)}</p>
-      <p style="margin:2pt 0 0 0;font-size:9.6pt;font-weight:bold;color:${C.ink}">${esc(v)}</p></td>`
-    )
-    .join("")}
-</tr></table>`);
-  out.push(spacer(12));
+  // page 1 ends with the client app; the service plan starts on a new page (as in the PDF)
+  out.push('<br clear="all" style="page-break-before:always">');
 
   // the customer's specific request, above the services (as on the PDF)
   if (q.specificRequest) {
@@ -389,33 +393,41 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   const final = totals.final ?? totals.primary;
   const perWord = `${PER_WORD[main]}${q.perOutlet ? " + per outlet" : ""}`;
   if (planTable) {
+    // a proper grid (as in the PDF): Service | Defence area | Treatment method | Coverage area |
+    // Frequency; each service's name in one shaded cell spanning its rows, numbered 01, 02...
     const PCOLS = [
-      { label: "Service", w: 27 },
-      { label: "Treatment method", w: 27 },
-      { label: "Coverage area", w: 28 },
-      { label: "Frequency", w: 18 },
+      { label: "Service", w: 21 },
+      { label: "Defence area", w: 19 },
+      { label: "Treatment method", w: 21 },
+      { label: "Coverage area", w: 25 },
+      { label: "Frequency", w: 14 },
     ];
-    // the defence area under the service's name, when it says something the name does not
-    const defence = (name: string, area: string) => (area && !String(name).toLowerCase().includes(String(area).toLowerCase()) ? area : "");
-    const side = "border-left:1px solid #e6e9ef;border-right:1px solid #e6e9ef;";
+    const grid = "border:1px solid #dde2ea;";
     const rowsHtml = services
-      .map((sv: any, si: number) =>
-        (sv.rows || [])
+      .map((sv: any, si: number) => {
+        const list = sv.rows || [];
+        return list
           .map((r: any, k: number) => {
-            const top = si > 0 && k === 0 ? "border-top:1.2pt solid #c3cad6;" : "border-top:1px solid #e6e9ef;";
-            const sub = defence(sv.name, r.defense_area);
-            const name = k === 0 ? `<p style="margin:0;font-size:9.2pt;font-weight:bold;color:${C.ink}">${esc(sv.name)}</p>` : "";
-            const subHtml = sub ? `<p style="margin:${k === 0 ? "2pt" : "0"} 0 0 0;font-size:8.4pt;color:${C.muted}">${esc(sub)}</p>` : "";
-            return `<tr>${td(name + subHtml || "&nbsp;", top + side)}${[r.material_used, r.treatment_area, r.frequency]
-              .map((v) => td(cellHtml(v, { size: 9.2, color: C.body }), top + side))
+            const top = k === 0 && si > 0 ? "border-top:1.2pt solid #b9c2d0;" : "";
+            const name =
+              k === 0
+                ? td(
+                    `<p style="margin:0;font-size:7pt;font-weight:bold;letter-spacing:0.6pt;color:#0a7fd6">${pad2(si + 1)}</p><p style="margin:2pt 0 0 0;font-size:9pt;font-weight:bold;color:${C.ink}">${esc(sv.name)}</p>`,
+                    `background:#f3f6fa;${grid}${top}`
+                  ).replace("<td ", `<td rowspan="${list.length}" `)
+                : "";
+            const area = String(r.defense_area || "").trim();
+            const areaHtml = area ? `<p style="margin:0;font-size:8.8pt;font-weight:bold;color:${C.ink}">${esc(area)}</p>` : `<p style="margin:0;font-size:8.8pt;color:${C.muted}">-</p>`;
+            return `<tr>${name}${td(areaHtml, grid + top)}${[r.material_used, r.treatment_area, r.frequency]
+              .map((v) => td(cellHtml(v, { size: 8.8, color: C.body }), grid + top))
               .join("")}</tr>`;
           })
-          .join("")
-      )
+          .join("");
+      })
       .join("");
     out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#ffffff">
-  <tr>${PCOLS.map((c) => td(`<p style="margin:0;font-size:7.4pt;font-weight:bold;letter-spacing:0.9pt;color:#ffffff;text-transform:uppercase">${esc(c.label)}</p>`, `width:${c.w}%;background:${C.navy}`)).join("")}</tr>
+  <tr>${PCOLS.map((c) => td(`<p style="margin:0;font-size:7pt;font-weight:bold;letter-spacing:0.8pt;color:#ffffff;text-transform:uppercase">${esc(c.label)}</p>`, `width:${c.w}%;background:${C.navy};border:1px solid ${C.navy}`)).join("")}</tr>
   ${rowsHtml}
 </table>`);
     // the package box: the package on navy at the left, the price on blue at the right
@@ -461,14 +473,21 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}${q.perOutlet ? " + per outlet" : ""}.`;
   out.push(p(esc(`All charges are exclusive of GST.  ${words}`), `margin-top:6pt;font-size:8.4pt;color:${C.muted}`));
 
-  // ---- what we will deliver: four ticks in a row
+  // ---- what we will deliver: the ticks in two columns, each point on one line (as in the PDF)
   out.push(spacer(8));
+  const deliverRows: string[][] = [];
+  for (let i = 0; i < WELCOME.deliver.length; i += 2) deliverRows.push(WELCOME.deliver.slice(i, i + 2));
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef;page-break-inside:avoid">
-  <tr><td colspan="${WELCOME.deliver.length}" style="padding:10pt 14pt 4pt 14pt">${eyebrow("What we will deliver")}</td></tr>
-  <tr>${WELCOME.deliver
-    .map((item) => `<td style="width:${100 / WELCOME.deliver.length}%;vertical-align:top;padding:0 8pt 10pt 14pt;font-size:9pt;font-weight:bold;color:${C.ink}"><span style="color:#0a7fd6">&#10003;</span>&nbsp; ${esc(item)}</td>`)
-    .join("")}</tr>
+  <tr><td colspan="2" style="padding:10pt 14pt 4pt 14pt">${eyebrow("What we will deliver")}</td></tr>
+  ${deliverRows
+    .map(
+      (row, ri) =>
+        `<tr>${row
+          .map((item) => `<td style="width:50%;vertical-align:top;padding:0 8pt ${ri === deliverRows.length - 1 ? 10 : 4}pt 14pt;font-size:9.4pt;font-weight:bold;color:${C.ink}"><span style="color:#0a7fd6">&#10003;</span>&nbsp; ${esc(item)}</td>`)
+          .join("")}</tr>`
+    )
+    .join("")}
 </table>`);
 
   // ---- value added + terms

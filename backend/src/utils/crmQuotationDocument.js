@@ -24,7 +24,7 @@ const SIGNATORY = { name: "Prashanth Shetty", title: "Authorised Signatory", pho
 const WELCOME = {
   headline: "YOUR PREMISES. OUR COMMITMENT.",
   // by the proposal type picked in the builder (PEST / GENERAL)
-  subline: { PEST: "A tailored pest-management plan is ready for your review.", GENERAL: "A tailored service plan is ready for your review." },
+  subline: { PEST: "A customised pest-management plan is ready for your review.", GENERAL: "A customised service plan is ready for your review." },
   letter:
     "Thank you for choosing to move forward with Bestserve. We have prepared the service plan below around your premises and requirements. Our focus is simple: dependable service, responsible treatment and clear reporting after every visit.",
   // [figure, what it is]
@@ -571,6 +571,16 @@ function draw(doc, q, meta) {
   // and the clients we serve, with the contact band at the foot of the last page.
   bigHeader();
 
+  // Page 1: tag and date, headline, the proposal's particulars, the letter, the three figures and the
+  // client app; the service plan starts on page 2. The room left over is shared between the gaps (up to 40 pt
+  // each), so page 1 is filled evenly instead of ending in a large empty space.
+  font("B", 10.5);
+  const dearH = doc.heightOfString("Dear Sir / Madam,", { width: W, lineGap: 3 });
+  font("R", 10.4);
+  const letterH = doc.heightOfString(WELCOME.letter, { width: W, lineGap: 3.5 });
+  const page1End = 140 + 40 + 64 + (14 + 48 + 20) + (dearH + 8) + (letterH + 20) + 98 + 160;
+  const spread = Math.max(0, Math.min(40, (BOTTOM - 14 - page1End) / 5));
+
   // tag + date (a preview looks exactly like the saved quotation - no "draft" marking)
   y = 140;
   const tagText = q.revised ? "REVISED QUOTATION" : "QUOTATION";
@@ -581,18 +591,37 @@ function draw(doc, q, meta) {
   // the date chosen in the builder (noon IST, so it prints as that day), else the day it is made
   const shownDate = q.quotationDate ? new Date(`${q.quotationDate}T12:00:00+05:30`) : meta.date;
   font("B", 10, C.ink).text(longDate(shownDate), R - 200, y + 5, { width: 200, align: "right", lineBreak: false });
-  y += 40;
+  y += 40 + spread;
 
   // the headline, and the line under it
   font("XB", 24, C.ink).text(WELCOME.headline, L, y, { width: W, lineBreak: false });
   y += 34;
   doc.rect(L, y + 1, 3, 13).fill(C.red);
   font("SB", 11, C.blue).text(WELCOME.subline[q.proposalType] || WELCOME.subline.PEST, L + 11, y, { width: W - 11, lineBreak: false });
-  y += 30;
+  y += 30 + spread;
+
+  // your service proposal: the particulars in a light card (a preview has no quotation number yet, so it is left out)
+  eyebrow("Your service proposal", L, y);
+  y += 14;
+  const particulars = [
+    ...(meta.draft ? [] : [["Quotation No", meta.number]]),
+    ["Valid Until", longDate(validUntil)],
+    ["Contract", contractPeriodLabel(q)],
+    ["Prepared For", q.customer.name],
+  ];
+  doc.roundedRect(L, y, W, 48, 10).fillAndStroke(C.card, C.line);
+  const pw = (W - 36) / particulars.length;
+  particulars.forEach(([k, v], i) => {
+    const px = L + 18 + i * pw;
+    if (i > 0) doc.moveTo(px - 12, y + 11).lineTo(px - 12, y + 37).lineWidth(0.7).strokeColor(C.line).stroke();
+    font("B", 6.8, C.muted).text(k.toUpperCase(), px, y + 12, { characterSpacing: 1.1, lineBreak: false });
+    font("B", 9.6, C.ink).text(v, px, y + 25, { width: pw - 16, height: 12, ellipsis: true });
+  });
+  y += 48 + 20 + spread;
 
   // the letter
   paragraph("Dear Sir / Madam,", { fontName: "B", size: 10.5, color: C.ink, after: 8 });
-  paragraph(WELCOME.letter, { size: 10.4, gap: 3.5, after: 20 });
+  paragraph(WELCOME.letter, { size: 10.4, gap: 3.5, after: 20 + spread });
 
   // the figures: three white tiles in a row, each with a coloured icon badge and a thin colour line at the foot
   {
@@ -637,31 +666,12 @@ function draw(doc, q, meta) {
       font("XB", 20, C.navy).text(fig, tx, y + 12, { width: x + tw - tx - 10, lineBreak: false });
       font("SB", 8.6, C.muted).text(label, tx, y + 37, { width: x + tw - tx - 8, lineBreak: false, ellipsis: true });
     });
-    y += th + 20;
+    y += th + 34 + spread; // room for the phone, which stands a little above the app card
   }
 
-  // the customer app, straight under the figures
+  // the customer app, straight under the figures - the end of page 1
   appCard();
-  y += 24;
-
-  // your service proposal: the particulars in a light card (a preview has no quotation number yet, so it is left out)
-  eyebrow("Your service proposal", L, y);
-  y += 14;
-  const particulars = [
-    ...(meta.draft ? [] : [["Quotation No", meta.number]]),
-    ["Valid Until", longDate(validUntil)],
-    ["Contract", contractPeriodLabel(q)],
-    ["Prepared For", q.customer.name],
-  ];
-  doc.roundedRect(L, y, W, 48, 10).fillAndStroke(C.card, C.line);
-  const pw = (W - 36) / particulars.length;
-  particulars.forEach(([k, v], i) => {
-    const px = L + 18 + i * pw;
-    if (i > 0) doc.moveTo(px - 12, y + 11).lineTo(px - 12, y + 37).lineWidth(0.7).strokeColor(C.line).stroke();
-    font("B", 6.8, C.muted).text(k.toUpperCase(), px, y + 12, { characterSpacing: 1.1, lineBreak: false });
-    font("B", 9.6, C.ink).text(v, px, y + 25, { width: pw - 16, height: 12, ellipsis: true });
-  });
-  y += 48 + 24;
+  newPage();
 
   // the customer's specific request, in a light card above the services
   if (q.specificRequest) {
@@ -1001,71 +1011,95 @@ function draw(doc, q, meta) {
     }
   }
 
-  // the plan table (package quotes): Service | Treatment method | Coverage area | Frequency, a navy
-  // heading row, a row per treatment. The service's name is on its first row, with the defence area
-  // under it when that says something the name does not. A long table runs on with its heading again.
+  // the plan table (package quotes): a proper grid - Service | Defence area | Treatment method |
+  // Coverage area | Frequency - with a navy heading row and a row per treatment. Each service's name
+  // sits in one shaded cell down the left, spanning all its rows (numbered 01, 02...); column and row
+  // lines throughout, a darker line where the next service starts. A long table runs on with its
+  // heading again, and a service cut by the page shows its name again ("contd.").
   if (planTable) {
     const PCOLS = [
-      { label: "Service", f: 0.27 },
-      { label: "Treatment method", f: 0.27 },
-      { label: "Coverage area", f: 0.28 },
-      { label: "Frequency", f: 0.18 },
+      { label: "Service", f: 0.21 },
+      { label: "Defence area", f: 0.19 },
+      { label: "Treatment method", f: 0.21 },
+      { label: "Coverage area", f: 0.25 },
+      { label: "Frequency", f: 0.14 },
     ];
     const pX = [];
     PCOLS.reduce((x, c) => (pX.push(x), x + c.f * W), L);
-    const cw = (ci) => PCOLS[ci].f * W - 20;
-    const PHEAD = 24;
-    const defence = (name, area) => (area && !name.toLowerCase().includes(area.toLowerCase()) ? area : "");
-    const rows = q.services.flatMap((s) =>
-      s.rows.map((r, k) => ({ first: k === 0, name: k === 0 ? s.name : "", sub: defence(s.name, r.defense_area), cells: [r.material_used, r.treatment_area, r.frequency] }))
+    const colW = (ci) => PCOLS[ci].f * W;
+    const tw = (ci) => colW(ci) - 16; // text width inside a cell
+    const PHEAD = 26;
+    const GRID = "#dde2ea";
+    const GROUP = "#b9c2d0";
+    const TINT = "#f3f6fa";
+    const rows = q.services.flatMap((s, si) =>
+      s.rows.map((r, k) => ({ si, k, last: k === s.rows.length - 1, name: s.name, cells: [r.defense_area || "-", r.material_used, r.treatment_area, r.frequency] }))
     );
-    const cellH = (row) => {
-      let h0 = 0;
-      if (row.name) {
-        font("B", 9.2);
-        h0 += doc.heightOfString(row.name, { width: cw(0), lineGap: 1 });
-      }
-      if (row.sub) {
-        font("R", 8.4);
-        h0 += (row.name ? 2 : 0) + doc.heightOfString(row.sub, { width: cw(0), lineGap: 1 });
-      }
-      font("R", 9.2);
-      return Math.max(h0, ...row.cells.map((c, ci) => doc.heightOfString(c, { width: cw(ci + 1), lineGap: 1 }))) + 16;
+    const nameText = (row, contd) => `${row.name}${contd ? " (contd.)" : ""}`;
+    // the service cell's height: its number and name (only on the row that shows them)
+    const nameH = (row, contd) => {
+      font("B", 9, C.ink);
+      return 12 + doc.heightOfString(nameText(row, contd), { width: tw(0), lineGap: 1 });
+    };
+    const rowH = (row, showName, contd) => {
+      font("R", 8.8);
+      const cells = Math.max(...row.cells.map((c, ci) => doc.heightOfString(c, { width: tw(ci + 1), lineGap: 1.5 })));
+      return Math.max(cells, showName ? nameH(row, contd) : 0) + 16;
     };
     const head = () => {
-      doc.roundedRect(L, y, W, PHEAD, 6).fill(C.navy);
+      doc.roundedRect(L, y, W, PHEAD, 7).fill(C.navy);
       doc.rect(L, y + PHEAD / 2, W, PHEAD / 2).fill(C.navy);
-      PCOLS.forEach((c, ci) => font("B", 7.4, "#ffffff").text(c.label.toUpperCase(), pX[ci] + 10, y + 9, { characterSpacing: 0.9, lineBreak: false }));
+      PCOLS.forEach((c, ci) => {
+        if (ci > 0) doc.moveTo(pX[ci], y + 6).lineTo(pX[ci], y + PHEAD - 6).lineWidth(0.6).strokeColor("#2c4166").stroke();
+        font("B", 7, "#ffffff").text(c.label.toUpperCase(), pX[ci] + 8, y + 10, { width: colW(ci) - 12, characterSpacing: 0.8, lineBreak: false });
+      });
       y += PHEAD;
     };
     // The heading, the table and the package box start on this page when they all fit, or when there
     // is a fair amount of room (the table then runs on); else on the next. The last row stays with
     // the package box.
-    const tableH = PHEAD + rows.reduce((sum, r) => sum + cellH(r), 0);
+    const tableH = PHEAD + rows.reduce((sum, r) => sum + rowH(r, r.k === 0, false), 0);
     const pkgH = q.totals.discount > 0 ? 84 : 72;
     const room = BOTTOM - y;
     if (16 + tableH + pkgH > room && room < 200) newPage();
     eyebrow("Service plan", L, y);
     y += 16;
     head();
+    let onPage = true; // false right after a page break: the next row shows the service again
     rows.forEach((row, ri) => {
-      const h = cellH(row);
+      let showName = row.k === 0;
+      let contd = false;
+      let h = rowH(row, showName, contd);
       if (y + h + (ri === rows.length - 1 ? pkgH : 0) > BOTTOM) {
-        hLine(y, C.line, 0.7); // close the table on this page
+        hLine(y, GROUP, 0.9); // close the table on this page
         newPage();
         head();
+        onPage = false;
       }
-      doc.rect(L, y, W, h).fill("#ffffff");
-      // a light line between the rows, a darker one where the next service starts
-      if (ri > 0) hLine(y, row.first ? "#c3cad6" : C.line, row.first ? 0.9 : 0.7);
-      doc.moveTo(L, y).lineTo(L, y + h).moveTo(R, y).lineTo(R, y + h).lineWidth(0.7).strokeColor(C.line).stroke();
-      let cy = y + 8;
-      if (row.name) {
-        font("B", 9.2, C.ink).text(row.name, pX[0] + 10, cy, { width: cw(0), lineGap: 1 });
-        cy += doc.heightOfString(row.name, { width: cw(0), lineGap: 1 }) + 2;
+      if (!onPage && !showName) {
+        showName = true;
+        contd = true;
+        h = rowH(row, true, true);
       }
-      if (row.sub) font("R", 8.4, C.muted).text(row.sub, pX[0] + 10, cy, { width: cw(0), lineGap: 1 });
-      row.cells.forEach((c, ci) => font("R", 9.2, C.body).text(c, pX[ci + 1] + 10, y + 8, { width: cw(ci + 1), lineGap: 1 }));
+      onPage = true;
+      // the service cell (shaded) and the white treatment cells
+      doc.rect(L, y, colW(0), h).fill(TINT);
+      doc.rect(pX[1], y, W - colW(0), h).fill("#ffffff");
+      // lines: a darker one across where a service starts, a light one between its treatments (not
+      // through the service cell, which spans them)
+      if (row.k === 0 && ri > 0) hLine(y, GROUP, 0.9);
+      else if (row.k > 0 && !contd) hLine(y, GRID, 0.6, pX[1], R);
+      PCOLS.forEach((_, ci) => {
+        if (ci > 0) doc.moveTo(pX[ci], y).lineTo(pX[ci], y + h).lineWidth(0.6).strokeColor(ci === 1 ? GROUP : GRID).stroke();
+      });
+      doc.moveTo(L, y).lineTo(L, y + h).moveTo(R, y).lineTo(R, y + h).lineWidth(0.8).strokeColor(GROUP).stroke();
+      if (showName) {
+        font("B", 7, C.blue).text(pad2(row.si + 1), pX[0] + 8, y + 9, { lineBreak: false, characterSpacing: 0.6 });
+        font("B", 9, C.ink).text(nameText(row, contd), pX[0] + 8, y + 20, { width: tw(0), lineGap: 1 });
+      }
+      row.cells.forEach((c, ci) =>
+        font(ci === 0 ? "SB" : "R", 8.8, c === "-" ? C.muted : ci === 0 ? C.ink : C.body).text(c, pX[ci + 1] + 8, y + 9, { width: tw(ci + 1), lineGap: 1.5 })
+      );
       y += h;
     });
   }
@@ -1154,21 +1188,22 @@ function draw(doc, q, meta) {
   }
   paragraph(`All charges are exclusive of GST.  ${words}`, { size: 8.4, color: C.muted, after: 6 });
 
-  // ---- what we will deliver: four ticks in a row, in a light card
+  // ---- what we will deliver: the ticks in two columns, each point on one line, in a light card
   {
-    const n = WELCOME.deliver.length;
-    const colW = (W - 28) / n;
-    font("SB", 9);
-    const th = Math.max(...WELCOME.deliver.map((t) => doc.heightOfString(t, { width: colW - 22, lineGap: 1.5 })));
-    const h = th + 50;
+    const cols = 2;
+    const colW = (W - 28) / cols;
+    const rowsN = Math.ceil(WELCOME.deliver.length / cols);
+    const lineH = 18;
+    const h = 38 + rowsN * lineH + 8;
     y += 12;
     ensure(h);
     doc.roundedRect(L, y, W, h, 12).fillAndStroke(C.card, C.line);
     eyebrow("What we will deliver", L + 14, y + 15);
     WELCOME.deliver.forEach((item, i) => {
-      const x = L + 14 + i * colW;
-      check(x, y + 36);
-      font("SB", 9, C.ink).text(item, x + 14, y + 34, { width: colW - 22, lineGap: 1.5 });
+      const x = L + 14 + (i % cols) * colW;
+      const iy = y + 34 + Math.floor(i / cols) * lineH;
+      check(x, iy + 2);
+      font("SB", 9.4, C.ink).text(item, x + 15, iy, { width: colW - 24, lineBreak: false, ellipsis: true });
     });
     y += h;
   }

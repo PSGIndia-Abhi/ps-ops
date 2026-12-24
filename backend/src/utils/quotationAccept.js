@@ -14,8 +14,14 @@ const crypto = require("crypto");
 // same host as the email's download links). Not FRONTEND_URL - on the server that is the company
 // website (www.bestserve.in, without https://), which has no such pages, so the links failed there.
 // QUOTATION_ACCEPT_BASE_URL can point them elsewhere; a missing https:// is added.
+// On a developer's machine (FRONTEND_URL is a localhost address, e.g. http://localhost:5173) the
+// links open the local web app instead, so Accept / Need More Info can be tried end to end locally.
+// The live server's FRONTEND_URL is the company website, never localhost, so it keeps bestserve.co.in.
+const LOCAL_WEB = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(String(process.env.FRONTEND_URL || "").trim())
+  ? String(process.env.FRONTEND_URL).trim()
+  : "";
 const WEB_BASE = (() => {
-  const raw = String(process.env.QUOTATION_ACCEPT_BASE_URL || "https://bestserve.co.in").trim().replace(/\/+$/, "");
+  const raw = String(process.env.QUOTATION_ACCEPT_BASE_URL || (LOCAL_WEB ? LOCAL_WEB : "https://bestserve.co.in")).trim().replace(/\/+$/, "");
   return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
 })();
 
