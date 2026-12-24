@@ -252,12 +252,41 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>${WELCOME.stats
     .map(
       ([fig, label]: string[], i: number) =>
-        `${i ? '<td style="width:2%">&nbsp;</td>' : ""}<td style="width:32%;background:${C.card};border:1px solid #e6e9ef;border-left:3pt solid ${i === 1 ? "#0a7fd6" : C.red};padding:8pt 12pt">
+        `${i ? '<td style="width:2%">&nbsp;</td>' : ""}<td style="width:32%;background:#ffffff;border:1px solid #e6e9ef;border-bottom:3pt solid ${["#c8102e", "#0a7fd6", "#0f2340"][i % 3]};padding:8pt 12pt">
       <p style="margin:0;font-size:20pt;font-weight:bold;color:${C.navy}">${esc(fig)}</p>
       <p style="margin:0;font-size:8.8pt;color:${C.muted}">${esc(label)}</p></td>`
     )
     .join("")}</tr></table>`);
   out.push(spacer(12));
+
+  // ---- the customer app, with the Google Play badge - straight under the figures
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#0a7fd6"><tr>
+  <td style="padding:12pt 16pt 4pt 16pt">
+    <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:#cfe6fb">CLIENT APP</p>
+    <p style="margin:2pt 0 0 0;font-size:14pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
+    <p style="margin:2pt 0 0 0;font-size:9pt;color:#e3f0fc">${esc(WELCOME.appText)}</p>
+  </td>
+</tr><tr><td style="padding:4pt 16pt 4pt 16pt">
+  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${[0, 2, 4]
+    .map(
+      (start) =>
+        `<tr>${WELCOME.appFeatures
+          .slice(start, start + 2)
+          .map((feature) => `<td style="width:50%;padding:3pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff"><span style="color:#ffffff">&#10003;</span>&nbsp; ${esc(feature)}</td>`)
+          .join("")}</tr>`
+    )
+    .join("")}</table>
+</td></tr><tr><td style="padding:8pt 16pt 12pt 16pt">
+  <a href="${esc(WELCOME.appUrl)}">${
+    badgeSrc
+      ? `<img src="${badgeSrc}" width="113" height="34" alt="Get it on Google Play" border="0">`
+      : `<span style="background:#000000;color:#ffffff;font-size:9.6pt;font-weight:bold;padding:4pt 12pt">&nbsp;GET IT ON Google Play&nbsp;</span>`
+  }</a>
+  <span style="font-size:8pt;color:#e3f0fc">&nbsp;&nbsp; Available for Android phones</span>
+</td></tr></table>`);
+
+  out.push(spacer(14));
 
   // your service proposal: the particulars
   const particulars = [
@@ -475,7 +504,7 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
     }</p></td>`;
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;page-break-inside:avoid"><tr>
-  ${button("LET&#39;S GO AHEAD", "#0a7fd6", meta.acceptUrl)}<td style="width:2%">&nbsp;</td>${button("NEED MORE INFO", C.red, meta.infoUrl)}
+  ${button("LET&#39;S GO AHEAD", "#16a34a", meta.acceptUrl)}<td style="width:2%">&nbsp;</td>${button("NEED MORE INFO", C.red, meta.infoUrl)}
 </tr></table>`);
 
   // ---- the clients we serve: the logos that loaded, six to a row
@@ -491,7 +520,7 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
     out.push(spacer(16));
     out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #e6e9ef;page-break-inside:avoid">
-  <tr><td colspan="6" style="padding:10pt 14pt 4pt 14pt">${eyebrow("Trusted by 400+ businesses")}</td></tr>
+  <tr><td colspan="6" style="padding:10pt 14pt 4pt 14pt">${eyebrow("Our valued clients")}</td></tr>
   ${rows
     .map(
       (row) => `<tr>${row
@@ -504,34 +533,6 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
     .join("")}
 </table>`);
   }
-
-  // ---- the customer app, with the Google Play badge
-  out.push(spacer(16));
-  out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#0a7fd6"><tr>
-  <td style="padding:12pt 16pt 4pt 16pt">
-    <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:#cfe6fb">CLIENT APP</p>
-    <p style="margin:2pt 0 0 0;font-size:14pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
-    <p style="margin:2pt 0 0 0;font-size:9pt;color:#e3f0fc">${esc(WELCOME.appText)}</p>
-  </td>
-</tr><tr><td style="padding:4pt 16pt 4pt 16pt">
-  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${[0, 2, 4]
-    .map(
-      (start) =>
-        `<tr>${WELCOME.appFeatures
-          .slice(start, start + 2)
-          .map((feature) => `<td style="width:50%;padding:3pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff"><span style="color:#ffffff">&#10003;</span>&nbsp; ${esc(feature)}</td>`)
-          .join("")}</tr>`
-    )
-    .join("")}</table>
-</td></tr><tr><td style="padding:8pt 16pt 12pt 16pt">
-  <a href="${esc(WELCOME.appUrl)}">${
-    badgeSrc
-      ? `<img src="${badgeSrc}" width="113" height="34" alt="Get it on Google Play" border="0">`
-      : `<span style="background:#000000;color:#ffffff;font-size:9.6pt;font-weight:bold;padding:4pt 12pt">&nbsp;GET IT ON Google Play&nbsp;</span>`
-  }</a>
-  <span style="font-size:8pt;color:#e3f0fc">&nbsp;&nbsp; Available for Android phones</span>
-</td></tr></table>`);
 
   // contact band
   out.push(spacer(24));

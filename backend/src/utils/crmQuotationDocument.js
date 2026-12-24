@@ -57,6 +57,8 @@ const PLAY_BADGE = path.join(__dirname, "../../assets/google-play-badge.png");
 const PLAY_BADGE_RATIO = 564 / 168;
 // The clients' logos - the same files and order as the quotation email's.
 const CLIENT_LOGOS = CLIENTS.map(([file]) => path.join(__dirname, "../../assets/email/clients", `${file}.png`));
+// White icons for the three figures (the quotation email's); the third (trained technicians) is drawn.
+const STAT_ICONS = ["stat-years", "stat-clients", null].map((f) => (f ? path.join(__dirname, "../../assets/email/icons", `${f}.png`) : null));
 
 class QuotationInputError extends Error {}
 
@@ -366,7 +368,7 @@ const FONTS = {
 const C = {
   // body: near-black for easy reading (was #3b4252)
   navy: "#0f2340", ink: "#14213d", body: "#1f2937", muted: "#5b6472", line: "#e6e9ef",
-  card: "#f6f7f9", red: "#c8102e", blue: "#0a7fd6", sky: "#8cc8f5", onNavy: "#c9d3e3", pillSoft: "#e8eef7",
+  card: "#f6f7f9", red: "#c8102e", blue: "#0a7fd6", green: "#16a34a", sky: "#8cc8f5", onNavy: "#c9d3e3", pillSoft: "#e8eef7",
 };
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
@@ -495,11 +497,78 @@ function draw(doc, q, meta) {
     doc.text(COMPANY.contact.replace(/\s*\|\s*/g, "  ·  "), R - 320, 81, { width: 320, align: "right" });
   }
 
+  // the customer app: a bright blue card (a gradient, so it stands apart from the dark header) - what
+  // it does, the Google Play badge, and a phone on the right. Drawn under the three figures.
+  // The badge and the whole card open the app on Google Play.
+  function appCard() {
+    const h = 160;
+    ensure(h + 8);
+    const top = y;
+    const phoneW = 88;
+    const phoneH = 170;
+    const textW = W - phoneW - 70;
+    const grad = doc.linearGradient(L, top, R, top + h);
+    grad.stop(0, "#0a7fd6").stop(1, "#0b4fa3");
+    doc.roundedRect(L, top, W, h, 16).fill(grad);
+    // soft rings behind the phone
+    doc.save();
+    doc.roundedRect(L, top, W, h, 16).clip();
+    doc.circle(R - 66, top + h / 2, 92).fillOpacity(0.1).fill("#ffffff");
+    doc.circle(R - 66, top + h / 2, 60).fillOpacity(0.12).fill("#ffffff");
+    doc.restore();
+    doc.fillOpacity(1);
+
+    eyebrow("Client app", L + 24, top + 20, "#cfe6fb");
+    font("XB", 15, "#ffffff").text(WELCOME.appTitle, L + 24, top + 33, { width: textW, lineBreak: false });
+    font("R", 9, "#e3f0fc").text(WELCOME.appText, L + 24, top + 54, { width: textW, lineBreak: false });
+    const colW = textW / 2;
+    WELCOME.appFeatures.forEach((t, i) => {
+      const x = L + 24 + (i % 2) * colW;
+      const fy = top + 72 + Math.floor(i / 2) * 15;
+      check(x, fy + 1.5, "#ffffff");
+      font("SB", 8.3, "#ffffff").text(t, x + 14, fy, { width: colW - 18, lineBreak: false, ellipsis: true });
+    });
+    // Get it on Google Play
+    const badgeH = 28;
+    const badgeW = badgeH * PLAY_BADGE_RATIO;
+    const by2 = top + h - badgeH - 16;
+    doc.image(PLAY_BADGE, L + 24, by2, { height: badgeH });
+    font("R", 7.8, "#e3f0fc").text("Available for Android phones", L + 24 + badgeW + 12, by2 + 11, { lineBreak: false });
+
+    // the phone: dark body, white screen with the logo and a few service cards
+    const px = R - 66 - phoneW / 2;
+    const py = top + h / 2 - phoneH / 2 - 6;
+    doc.roundedRect(px, py, phoneW, phoneH, 15).fill("#0b1220");
+    doc.roundedRect(px + 4, py + 4, phoneW - 8, phoneH - 8, 11.5).fill("#ffffff");
+    doc.roundedRect(px + phoneW / 2 - 12, py + 8, 24, 5, 2.5).fill("#0b1220"); // camera notch
+    const sx = px + 11;
+    const sw = phoneW - 22;
+    doc.image(LOGO, sx, py + 20, { height: 13 });
+    doc.roundedRect(sx, py + 40, sw, 26, 6).fill(C.blue);
+    doc.roundedRect(sx + 7, py + 47, sw * 0.45, 4, 2).fill("#ffffff");
+    doc.roundedRect(sx + 7, py + 55, sw * 0.3, 3.5, 1.75).fillOpacity(0.7).fill("#ffffff");
+    doc.fillOpacity(1);
+    for (let i = 0; i < 3; i += 1) {
+      const cy = py + 74 + i * 24;
+      doc.roundedRect(sx, cy, sw, 19, 5).fill(C.card);
+      doc.circle(sx + 8, cy + 9.5, 4).fill(i === 1 ? C.red : C.blue);
+      doc.roundedRect(sx + 16, cy + 5, sw * 0.5, 3.5, 1.75).fill("#c3cad6");
+      doc.roundedRect(sx + 16, cy + 11, sw * 0.32, 3, 1.5).fill("#dde2ea");
+    }
+    // the bottom navigation
+    doc.moveTo(sx - 4, py + phoneH - 26).lineTo(sx + sw + 4, py + phoneH - 26).lineWidth(0.6).strokeColor(C.line).stroke();
+    [0, 1, 2, 3].forEach((i) => doc.circle(sx + 8 + i * ((sw - 16) / 3), py + phoneH - 16, 3).fill(i === 0 ? C.blue : "#c3cad6"));
+
+    doc.link(L + 24, by2, badgeW, badgeH, WELCOME.appUrl);
+    doc.link(L, top, W, h, WELCOME.appUrl);
+    y = top + h;
+  }
+
   // ================= the quotation =================
   // In the order of the "BestServe Welcome Quote" format: the header, the headline and a short letter,
-  // the three figures, the proposal's particulars, the customer's request, the service plan and its
+  // the three figures, the customer app (Google Play), the proposal's particulars, the customer's request, the service plan and its
   // price, what we will deliver, value added / terms, the two buttons (go ahead / need more info),
-  // the clients we serve and the customer app (Google Play), with the contact band at the foot of the last page.
+  // and the clients we serve, with the contact band at the foot of the last page.
   bigHeader();
 
   // tag + date (a preview looks exactly like the saved quotation - no "draft" marking)
@@ -525,21 +594,55 @@ function draw(doc, q, meta) {
   paragraph("Dear Sir / Madam,", { fontName: "B", size: 10.5, color: C.ink, after: 8 });
   paragraph(WELCOME.letter, { size: 10.4, gap: 3.5, after: 20 });
 
-  // the figures: three tiles in a row
+  // the figures: three white tiles in a row, each with a coloured icon badge and a thin colour line at the foot
   {
     const n = WELCOME.stats.length;
     const gap = 12;
     const tw = (W - gap * (n - 1)) / n;
-    const th = 58;
+    const th = 64;
+    const looks = [
+      ["#e0313f", C.red],
+      [C.blue, "#0b4fa3"],
+      [C.navy, "#1e3a68"],
+    ];
     WELCOME.stats.forEach(([fig, label], i) => {
       const x = L + i * (tw + gap);
-      doc.roundedRect(x, y, tw, th, 12).fillAndStroke(C.card, C.line);
-      doc.roundedRect(x + 16, y + 14, 3, 30, 1.5).fill(i === 1 ? C.blue : C.red);
-      font("XB", 20, C.navy).text(fig, x + 28, y + 11, { width: tw - 40, lineBreak: false });
-      font("SB", 9, C.muted).text(label, x + 28, y + 37, { width: tw - 40, lineBreak: false });
+      const [c1, c2] = looks[i % looks.length];
+      doc.roundedRect(x, y, tw, th, 12).fillAndStroke("#ffffff", C.line);
+      // the colour line at the foot, inside the rounded card
+      doc.save();
+      doc.roundedRect(x, y, tw, th, 12).clip();
+      doc.rect(x, y + th - 3, tw, 3).fill(c1);
+      doc.restore();
+      // the icon badge
+      const bs = 34;
+      const bx = x + 14;
+      const by = y + (th - 3 - bs) / 2;
+      const g = doc.linearGradient(bx, by, bx + bs, by + bs);
+      g.stop(0, c1).stop(1, c2);
+      doc.roundedRect(bx, by, bs, bs, 10).fill(g);
+      if (STAT_ICONS[i]) doc.image(STAT_ICONS[i], bx + 8, by + 8, { width: bs - 16, height: bs - 16 });
+      else {
+        // a shield with a tick (trained technicians)
+        const cx = bx + bs / 2;
+        const top = by + 8;
+        doc.moveTo(cx, top).lineTo(cx + 8, top + 3).lineTo(cx + 8, top + 9)
+          .bezierCurveTo(cx + 8, top + 14, cx + 4, top + 17, cx, top + 19)
+          .bezierCurveTo(cx - 4, top + 17, cx - 8, top + 14, cx - 8, top + 9)
+          .lineTo(cx - 8, top + 3).closePath().lineWidth(1.6).lineJoin("round").strokeColor("#ffffff").stroke();
+        doc.moveTo(cx - 3.6, top + 9.6).lineTo(cx - 0.8, top + 12.4).lineTo(cx + 4, top + 7).lineWidth(1.6).lineCap("round").strokeColor("#ffffff").stroke();
+        doc.lineCap("butt").lineJoin("miter");
+      }
+      const tx = bx + bs + 12;
+      font("XB", 20, C.navy).text(fig, tx, y + 12, { width: x + tw - tx - 10, lineBreak: false });
+      font("SB", 8.6, C.muted).text(label, tx, y + 37, { width: x + tw - tx - 8, lineBreak: false, ellipsis: true });
     });
-    y += th + 24;
+    y += th + 20;
   }
+
+  // the customer app, straight under the figures
+  appCard();
+  y += 24;
 
   // your service proposal: the particulars in a light card (a preview has no quotation number yet, so it is left out)
   eyebrow("Your service proposal", L, y);
@@ -1117,7 +1220,7 @@ function draw(doc, q, meta) {
     y += th + 14;
     const gap = 12;
     const bw = (W - gap) / 2;
-    [["Let's go ahead", C.blue, meta.acceptUrl], ["Need more info", C.red, meta.infoUrl]].forEach(([label, color, url], i) => {
+    [["Let's go ahead", C.green, meta.acceptUrl], ["Need more info", C.red, meta.infoUrl]].forEach(([label, color, url], i) => {
       const bx = L + i * (bw + gap);
       doc.roundedRect(bx, y, bw, bh, 8).fill(color);
       font("B", 10, "#ffffff").text(label.toUpperCase(), bx, y + bh / 2 - 6, { width: bw, align: "center", characterSpacing: 1.4, lineBreak: false });
@@ -1135,7 +1238,7 @@ function draw(doc, q, meta) {
     y += 26;
     ensure(h);
     doc.roundedRect(L, y, W, h, 12).fillAndStroke("#ffffff", C.line);
-    eyebrow("Trusted by 400+ businesses", L + 16, y + 16);
+    eyebrow("Our valued clients", L + 16, y + 16);
     CLIENT_LOGOS.forEach((file, i) => {
       const cx = L + 12 + (i % per) * cellW;
       const cy = y + 38 + Math.floor(i / per) * cellH;
@@ -1144,73 +1247,6 @@ function draw(doc, q, meta) {
     y += h;
   }
 
-  // the customer app: a bright blue card (a gradient, so it stands apart from the dark header) - what
-  // it does, the Google Play badge, and a phone on the right.
-  // The badge and the whole card open the app on Google Play.
-  {
-    const h = 160;
-    y += 20;
-    ensure(h + 8);
-    const top = y;
-    const phoneW = 88;
-    const phoneH = 170;
-    const textW = W - phoneW - 70;
-    const grad = doc.linearGradient(L, top, R, top + h);
-    grad.stop(0, "#0a7fd6").stop(1, "#0b4fa3");
-    doc.roundedRect(L, top, W, h, 16).fill(grad);
-    // soft rings behind the phone
-    doc.save();
-    doc.roundedRect(L, top, W, h, 16).clip();
-    doc.circle(R - 66, top + h / 2, 92).fillOpacity(0.1).fill("#ffffff");
-    doc.circle(R - 66, top + h / 2, 60).fillOpacity(0.12).fill("#ffffff");
-    doc.restore();
-    doc.fillOpacity(1);
-
-    eyebrow("Client app", L + 24, top + 20, "#cfe6fb");
-    font("XB", 15, "#ffffff").text(WELCOME.appTitle, L + 24, top + 33, { width: textW, lineBreak: false });
-    font("R", 9, "#e3f0fc").text(WELCOME.appText, L + 24, top + 54, { width: textW, lineBreak: false });
-    const colW = textW / 2;
-    WELCOME.appFeatures.forEach((t, i) => {
-      const x = L + 24 + (i % 2) * colW;
-      const fy = top + 72 + Math.floor(i / 2) * 15;
-      check(x, fy + 1.5, "#ffffff");
-      font("SB", 8.3, "#ffffff").text(t, x + 14, fy, { width: colW - 18, lineBreak: false, ellipsis: true });
-    });
-    // Get it on Google Play
-    const badgeH = 28;
-    const badgeW = badgeH * PLAY_BADGE_RATIO;
-    const by2 = top + h - badgeH - 16;
-    doc.image(PLAY_BADGE, L + 24, by2, { height: badgeH });
-    font("R", 7.8, "#e3f0fc").text("Available for Android phones", L + 24 + badgeW + 12, by2 + 11, { lineBreak: false });
-
-    // the phone: dark body, white screen with the logo and a few service cards
-    const px = R - 66 - phoneW / 2;
-    const py = top + h / 2 - phoneH / 2 - 6;
-    doc.roundedRect(px, py, phoneW, phoneH, 15).fill("#0b1220");
-    doc.roundedRect(px + 4, py + 4, phoneW - 8, phoneH - 8, 11.5).fill("#ffffff");
-    doc.roundedRect(px + phoneW / 2 - 12, py + 8, 24, 5, 2.5).fill("#0b1220"); // camera notch
-    const sx = px + 11;
-    const sw = phoneW - 22;
-    doc.image(LOGO, sx, py + 20, { height: 13 });
-    doc.roundedRect(sx, py + 40, sw, 26, 6).fill(C.blue);
-    doc.roundedRect(sx + 7, py + 47, sw * 0.45, 4, 2).fill("#ffffff");
-    doc.roundedRect(sx + 7, py + 55, sw * 0.3, 3.5, 1.75).fillOpacity(0.7).fill("#ffffff");
-    doc.fillOpacity(1);
-    for (let i = 0; i < 3; i += 1) {
-      const cy = py + 74 + i * 24;
-      doc.roundedRect(sx, cy, sw, 19, 5).fill(C.card);
-      doc.circle(sx + 8, cy + 9.5, 4).fill(i === 1 ? C.red : C.blue);
-      doc.roundedRect(sx + 16, cy + 5, sw * 0.5, 3.5, 1.75).fill("#c3cad6");
-      doc.roundedRect(sx + 16, cy + 11, sw * 0.32, 3, 1.5).fill("#dde2ea");
-    }
-    // the bottom navigation
-    doc.moveTo(sx - 4, py + phoneH - 26).lineTo(sx + sw + 4, py + phoneH - 26).lineWidth(0.6).strokeColor(C.line).stroke();
-    [0, 1, 2, 3].forEach((i) => doc.circle(sx + 8 + i * ((sw - 16) / 3), py + phoneH - 16, 3).fill(i === 0 ? C.blue : "#c3cad6"));
-
-    doc.link(L + 24, by2, badgeW, badgeH, WELCOME.appUrl);
-    doc.link(L, top, W, h, WELCOME.appUrl);
-    y = top + h;
-  }
   y += 16;
 
   // the contact band needs the foot of the last page
