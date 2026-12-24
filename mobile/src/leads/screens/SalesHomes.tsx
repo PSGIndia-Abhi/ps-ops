@@ -9,9 +9,7 @@ import { useAuth } from '../../auth/AuthContext';
 import {
   BellIcon,
   BriefcaseIcon,
-  InboxIcon,
   CalendarIcon,
-  ChartIcon,
   CloseIcon,
   DocumentIcon,
   PinIcon,
@@ -27,8 +25,6 @@ import { todayStr } from '../../tasks/format';
 import { spacing } from '../../theme';
 import * as api from '../api';
 import { HomeBand, QuickAction, SectionTitle, TILE_OVERLAP, type QuickActionProps } from '../homeParts';
-import { useTicketsTab } from '../../feedback/ticketsTabContext';
-import { useHelpRow } from '../../helpdesk/useHelpRow';
 import { NewLeadFab } from '../NewLeadFab';
 import type { LeadRootStackParamList, LeadTabParamList } from '../navigation';
 import { countByGroup, type StageGroup } from '../stage';
@@ -96,8 +92,6 @@ export function SalesExecHome() {
   const { myId, myIdNum } = useMe();
   const insets = useSafeAreaInsets();
   const { canSwitch, openSwitcher } = useAppSwitch();
-  const tickets = useTicketsTab();
-  const help = useHelpRow('Sales home');
   // No tab bar for the sales executive: the avatar opens More (profile, switch app, sign out) as a page.
   const openMore = () => navigation.navigate('LeadMore');
   const band = { ...baseBand, onProfile: canSwitch ? () => openSwitcher(openMore) : openMore, onLogo: canSwitch ? () => openSwitcher(openMore) : undefined };
@@ -132,12 +126,7 @@ export function SalesExecHome() {
   const shortcuts: QuickActionProps[] = [
     { icon: <CalendarIcon size={19} color={WHITE} />, label: 'Follow-ups', tone: 'accent', onPress: () => navigation.navigate('LeadFollowUpsList') },
     { icon: <ClipboardListIcon size={19} color={WHITE} />, label: 'All Leads', tone: 'info', count: counts.all, onPress: () => openGroup('all') },
-    { icon: <ChartIcon size={19} color={WHITE} />, label: 'Performance', tone: 'success', onPress: () => navigation.navigate('LeadPerformance') },
     { icon: <BellIcon size={19} color={WHITE} />, label: 'Reminders', tone: 'warning', onPress: () => navigation.navigate('LeadReminders') },
-    ...(tickets.show
-      ? [{ icon: <InboxIcon size={19} color={WHITE} />, label: 'Tickets', tone: 'danger' as const, count: tickets.count || undefined, onPress: () => navigation.navigate('FeedbackTickets') }]
-      : []),
-    { icon: <help.Icon size={19} color={WHITE} />, label: help.label === 'Help & Support' ? 'Help' : help.label, tone: 'info', count: help.badge || undefined, onPress: help.open },
   ];
 
   return (
