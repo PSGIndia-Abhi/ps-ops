@@ -365,6 +365,8 @@ router.delete("/:id", auth, requirePermission(PERMISSIONS.DELETE_CONTACT), async
     }
 
     await pool.query("UPDATE companies SET is_active = 0 WHERE id = ?", [id]);
+    // Its feedback schedules stop too (no new feedback calls for a deleted customer).
+    await require("../services/feedbackSchedule.service").deactivateSchedulesFor({ companyId: id });
 
     res.json({ success: true, deleted: true });
   } catch (err) {

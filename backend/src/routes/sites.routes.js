@@ -408,6 +408,8 @@ router.delete("/:id", auth, requirePermission(PERMISSIONS.DELETE_CONTACT), async
     }
 
     await pool.query("UPDATE sites SET is_active = 0, updated_at = NOW() WHERE id = ?", [id]);
+    // Its own feedback schedules stop too (no new feedback calls for a deleted site).
+    await require("../services/feedbackSchedule.service").deactivateSchedulesFor({ siteId: id });
 
     res.json({ success: true, deleted: true, soft_deleted: true });
   } catch (err) {

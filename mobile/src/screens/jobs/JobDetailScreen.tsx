@@ -46,7 +46,7 @@ import {
   LocationServicesDisabledError,
   type DeviceLocation,
 } from '../../utils/location';
-import { formatDate, formatTime } from '../../utils/date';
+import { formatDate, formatTime, hasClockTime } from '../../utils/date';
 import { initialsFor } from '../../utils/name';
 import { colors, radii, spacing, typography } from '../../theme';
 import type { JobDetail, JobHistoryEntry, JobStatus } from '../../types/job';
@@ -570,8 +570,8 @@ export function JobDetailScreen({ route, navigation }: Props) {
             const shown = history.filter(
               (entry) =>
                 !(showWorkPhotos && WORK_PHOTO_ACTIONS.includes(entry.action)) &&
-                // Technicians don't need the back-office "Job created" entry.
-                !(isTechnician && entry.action === 'CREATED'),
+                // Technicians don't need the back-office assignment entries (created / assigned / reassigned).
+                !(isTechnician && ['CREATED', 'ASSIGNED', 'REASSIGNED'].includes(entry.action)),
             );
             return shown.length === 0 ? (
               <Text style={styles.emptyText}>No activity yet.</Text>
@@ -951,7 +951,8 @@ function VisitRow({
         <StatusBadge status={visit.status} />
       </View>
       <Text style={styles.visitMeta}>
-        {formatDate(visit.scheduled_date)} · {formatTime(visit.scheduled_date)}
+        {formatDate(visit.scheduled_date)}
+        {hasClockTime(visit.scheduled_date) ? ` · ${formatTime(visit.scheduled_date)}` : ''}
       </Text>
       {visit.technicians.length > 0 && (
         <Text style={styles.visitMeta}>{visit.technicians.map((t) => t.name).join(', ')}</Text>
@@ -1052,7 +1053,7 @@ function TechnicianActionBar({
       <View style={containerStyle}>
         <View style={styles.bottomBarStatus}>
           <ClockIcon size={16} color={colors.warningText} />
-          <Text style={styles.bottomBarStatusText}>Waiting for supervisor approval</Text>
+          <Text style={styles.bottomBarStatusText}>Waiting for approval</Text>
         </View>
       </View>
     );

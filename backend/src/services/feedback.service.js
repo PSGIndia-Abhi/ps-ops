@@ -3098,6 +3098,9 @@ async function feedbackCustomers() {
      JOIN sites s ON s.id = j.company_id
      JOIN companies co ON co.id = s.company_id
      WHERE ${SERVICE_VISIT}
+       -- deleted (switched off) customers and sites are left out of the picker; their past
+       -- calls, tickets and reports stay where they are
+       AND COALESCE(s.is_active, 1) = 1 AND COALESCE(co.is_active, 1) = 1
      GROUP BY co.id, s.id
      ORDER BY co.name, s.name`
   );

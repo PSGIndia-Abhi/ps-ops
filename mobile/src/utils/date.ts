@@ -14,6 +14,17 @@ export function formatDate(value: string | null | undefined): string {
   return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
+/**
+ * True when the value carries a real clock time, not a bare date that defaulted to midnight
+ * (a booking made without a time). Used to hide "12:00 AM" when no time was set.
+ */
+export function hasClockTime(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return false;
+  return date.getHours() !== 0 || date.getMinutes() !== 0;
+}
+
 export function isToday(value: string | null | undefined): boolean {
   if (!value) return false;
   const date = new Date(value);

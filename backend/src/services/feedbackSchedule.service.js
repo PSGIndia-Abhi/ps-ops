@@ -422,7 +422,35 @@ async function rulesBySite(rules) {
     const cur = bySite.get(r.site_id);
     bySite.set(r.site_id, { rules: cur?.own ? [...cur.rules, r] : [r], companyId: r.company_id, own: true });
   }
+  // Only sites that are still active, of a customer that is still active: a deleted site or company
+  // (switched off) gets no new calls and is not in the forecast. Its past calls stay as they are.
+  if (bySite.size) {
+    const [live] = await pool.query(
+      `SELECT s.id FROM sites s JOIN companies co ON co.id = s.company_id
+        WHERE s.id IN (?) AND COALESCE(s.is_active, 1) = 1 AND COALESCE(co.is_active, 1) = 1`,
+      [[...bySite.keys()]]
+    );
+    const keep = new Set(live.map((s) => String(s.id)));
+    for (const id of [...bySite.keys()]) if (!keep.has(String(id))) bySite.delete(id);
+  }
   return bySite;
+}
+
+/**
+ * Switches off the feedback schedules of a deleted site, or of a deleted customer (all its own
+ * and its sites' schedules). Called when a site / company is deleted (switched off). Best effort:
+ * a failure never stops the delete. -> how many were switched off.
+ */
+async function deactivateSchedulesFor({ siteId = null, companyId = null }, executor = pool) {
+  try {
+    const [res] = siteId
+      ? await executor.query("UPDATE feedback_schedules SET is_active = 0 WHERE is_active = 1 AND site_id = ?", [siteId])
+      : await executor.query("UPDATE feedback_schedules SET is_active = 0 WHERE is_active = 1 AND company_id = ?", [companyId]);
+    return res.affectedRows || 0;
+  } catch (err) {
+    if (err?.code !== "ER_NO_SUCH_TABLE") console.error("Feedback schedules switch-off failed:", err?.message || err);
+    return 0;
+  }
 }
 
 // Adds the calls that are due today (or were due and not made yet). Returns how many it added.
@@ -689,4 +717,4 @@ async function ensureDueCalls(maxAgeMs = 5 * 60000) {
   return running;
 }
 
-module.exports = { listSchedules, scheduleOptions, saveSchedule, deleteSchedule, generateDueCalls, ensureDueCalls, upcomingCallList, takeUpcomingCall, ruleText, MODES };
+module.exports = { listSchedules, scheduleOptions, saveSchedule, deleteSchedule, generateDueCalls, ensureDueCalls, upcomingCallList, takeUpcomingCall, ruleText, MODES, deactivateSchedulesFor };

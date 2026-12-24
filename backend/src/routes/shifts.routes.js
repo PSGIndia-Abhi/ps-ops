@@ -1066,7 +1066,9 @@ router.put("/home-location/:technicianId", auth, async (req, res) => {
 // PETROL REPORT
 // GET /api/shifts/petrol-report?from=YYYY-MM-DD&to=YYYY-MM-DD[&technicianId=][&format=xlsx&rate=]
 // Admin only, at most 31 days. Km per technician per day from the saved route:
-//   start point (home) -> saved points in time order -> end point.
+//   start point (home) -> saved points in time order -> end point -> back to home.
+// The return-to-home leg is added only when a home location is saved, so the figure is a
+// full round trip even when the shift is ended at the site rather than back at home.
 // Points with accuracy over 100 m, or a jump faster than 120 km/h from the last kept point, are
 // left out. The page multiplies km by the rate typed on it; format=xlsx downloads the same report
 // (with the rate when given).
@@ -1119,8 +1121,16 @@ function shiftKm(shift, points) {
     prev = { lat, lng, ts, gps: true };
   }
 
+  // Final legs: extend to where End was pressed, then back to the saved home, so a full
+  // round trip home -> site -> home is counted even when the shift is ended at the site.
+  // No home saved -> no return leg (falls back to home -> points -> end).
+  let last = prev;
   if (prev && shift.end_latitude !== null && shift.end_longitude !== null) {
-    meters += distanceMeters(prev.lat, prev.lng, Number(shift.end_latitude), Number(shift.end_longitude));
+    last = { lat: Number(shift.end_latitude), lng: Number(shift.end_longitude) };
+    meters += distanceMeters(prev.lat, prev.lng, last.lat, last.lng);
+  }
+  if (last && shift.home_latitude !== null && shift.home_longitude !== null) {
+    meters += distanceMeters(last.lat, last.lng, Number(shift.home_latitude), Number(shift.home_longitude));
   }
 
   return { km: meters / 1000, points: points.length, dropped };
