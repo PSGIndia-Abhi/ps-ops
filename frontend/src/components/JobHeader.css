@@ -224,3 +224,34 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+
+/* Visit booked without a time */
+.jh-visit-notime {
+  font-size: 12px;
+  font-weight: 600;
+  color: #94a3b8;
+  background: #f1f5f9;
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+
+/* Reassign (filled) + Reschedule (outlined) - same look as the Jobs list selection row */
+.jh-reassign + .jh-reassign {
+  margin-left: 0;
+}
+.jh-reassign.jh-reassign-primary {
+  border-color: #0284c7;
+  background: #0284c7;
+  color: #fff;
+}
+.jh-reassign.jh-reassign-primary:hover {
+  background: #0369a1;
+}
+.jh-reassign.jh-reassign-outline {
+  border-color: #0284c7;
+  background: #fff;
+  color: #0284c7;
+}
+.jh-reassign.jh-reassign-outline:hover {
+  background: #f0f9ff;
+}

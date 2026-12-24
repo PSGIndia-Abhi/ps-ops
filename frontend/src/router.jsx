@@ -61,6 +61,7 @@ const SiteContactsPage = lazy(() => import("./pages/SiteContactsPage"));
 const AdminTickets = lazy(() => import("./pages/AdminTickets"));
 const AdminAuditLog = lazy(() => import("./pages/AdminAuditLog"));
 const AdminReassignLog = lazy(() => import("./pages/AdminReassignLog"));
+const AdminFeedbackLog = lazy(() => import("./pages/AdminFeedbackLog"));
 const ContactsPage = lazy(() => import("./pages/contactsPage"));
 const TemporaryWorkerHome = lazy(() => import("./pages/TemporaryWorkerHome"));
 const TrackingHistory = lazy(() => import("./pages/TrackingHistory"));
@@ -283,6 +284,7 @@ const router = createBrowserRouter([
       { path: "audit-log", element: <ProtectedRoute allowedRoles={["admin"]}><AdminAuditLog /></ProtectedRoute> },
       // Reassign Log: every reassign / reschedule, old -> new by name. Admin; admin assistant for its own branch.
       { path: "reassign-log", element: <ProtectedRoute allowedRoles={["admin", "admin_assistant"]}><AdminReassignLog /></ProtectedRoute> },
+      { path: "feedback-log", element: <ProtectedRoute allowedRoles={["admin"]}><AdminFeedbackLog /></ProtectedRoute> },
       { path: "profile", element: <ProfilePage /> },
       { path: "contacts", element: <ContactsPage /> },
       { path: "contacts/:contactId", element: <ContactsPage /> },

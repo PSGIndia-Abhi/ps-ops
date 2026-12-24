@@ -5,12 +5,14 @@ import { useState, useEffect } from "react";
 import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
-import AuditsNav from "../pages/audits/AuditsNav";
 import { useAreaSwitches } from "../components/areaSwitch";
 import {
   HiOutlineBriefcase,
   HiOutlineBuildingOffice2,
   HiOutlineBuildingStorefront,
+  HiOutlineBanknotes,
+  HiOutlineChatBubbleLeftRight,
+  HiOutlineQueueList,
   HiOutlineCalendarDays,
   HiOutlineClipboardDocumentCheck,
   HiOutlineClock,
@@ -22,7 +24,6 @@ import {
   HiOutlineArrowsRightLeft,
   HiOutlinePresentationChartLine,
   HiOutlineRectangleGroup,
-  HiOutlineShieldCheck,
   HiOutlineSquare3Stack3D,
   HiOutlineSquares2X2,
   HiOutlineTicket,
@@ -40,8 +41,8 @@ import {
   subscribePendingGroupManagementCounts,
 } from "../utils/groupManagementNotice";
 
-/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Companies, Contacts and
-   Group Management. Its data is limited to its own branch by the backend (Branch Admin rules). These are
+/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Reports, Service Cards and
+   Reassign Log (no Master: Companies, Contacts and Group Management are hidden and blocked). Its data is limited to its own branch by the backend (Branch Admin rules). These are
    the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
 const ASSISTANT_PATHS = [
   /^\/admin\/?$/,
@@ -50,10 +51,7 @@ const ASSISTANT_PATHS = [
   /^\/admin\/service-requests(\/|$)/,
   /^\/admin\/reports\/?$/,
   /^\/admin\/reports\/(technicians|supervisors)(\/|$)/, // only these two reports for the assistant
-  /^\/admin\/companies(\/|$)/,
-  /^\/admin\/contacts(\/|$)/,
   /^\/admin\/sites\/[^/]+\/contacts/,
-  /^\/admin\/group-management(\/|$)/,
   /^\/admin\/service-cards(\/|$)/, // own branch only (the backend limits it)
   /^\/admin\/reassign-log\/?$/, // own branch only (the backend limits it)
   /^\/admin\/profile(\/|$)/,
@@ -177,6 +175,17 @@ export default function AdminLayout() {
     "/admin/tickets",
   ].some(isActive);
   const [masterOpen, setMasterOpen] = useState(inMasterGroup);
+
+  /* ---------------- "LOGS" SIDEBAR GROUP ---------------- */
+  // Site Audits, Reassign Log, Collection Log (the Accountant Panel's audit log) and Feedback Log
+  // under one collapsible "Logs" item. Opens by itself on any of its pages.
+  const inLogsGroup = ["/admin/audits", "/admin/reassign-log", "/admin/audit-log", "/admin/feedback-log"].some(isActive);
+  const [logsOpen, setLogsOpen] = useState(inLogsGroup);
+  const [wasInLogs, setWasInLogs] = useState(inLogsGroup);
+  if (inLogsGroup !== wasInLogs) {
+    setWasInLogs(inLogsGroup);
+    if (inLogsGroup) setLogsOpen(true);
+  }
   const [wasInMaster, setWasInMaster] = useState(inMasterGroup);
   if (inMasterGroup !== wasInMaster) {
     setWasInMaster(inMasterGroup);
@@ -285,8 +294,6 @@ export default function AdminLayout() {
                 </button>
               )}
 
-              {isAdmin && <AuditsNav base="/admin" icon={<HiOutlineClipboardDocumentCheck aria-hidden="true" />} />}
-
               {/* Reports > Technicians: admin and admin assistant (own branch) */}
               {(isAdmin || isAssistant) && (
                 <button
@@ -297,28 +304,59 @@ export default function AdminLayout() {
                 </button>
               )}
 
-              {/* Reassign Log: every reassign / reschedule of a job, old -> new by name
-                  (admin; admin assistant for its own branch). */}
+              {/* Logs: Site Audits, Reassign Log, Collection Log, Feedback Log.
+                  The admin assistant sees only Reassign Log (own branch). */}
               {(isAdmin || isAssistant) && (
-                <button
-                  className={`nav-btn ${isActive("/admin/reassign-log") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/reassign-log")}
-                >
-                  <span className="nav-ico"><HiOutlineArrowsRightLeft aria-hidden="true" /></span>Reassign Log
-                </button>
+                <>
+              <button
+                className={`nav-btn ${inLogsGroup ? "parent-active" : ""}`}
+                onClick={() => setLogsOpen((open) => !open)}
+                aria-expanded={logsOpen}
+              >
+                <span className="nav-ico"><HiOutlineQueueList aria-hidden="true" /></span>Logs
+                <span className="nav-chevron">{logsOpen ? "▾" : "▸"}</span>
+              </button>
+
+              {logsOpen && (
+                <div className="nav-sub">
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/audits") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/audits")}
+                    >
+                      <span className="nav-ico"><HiOutlineClipboardDocumentCheck aria-hidden="true" /></span>Site Audits
+                    </button>
+                  )}
+                  <button
+                    className={`nav-btn nav-sub-btn ${isActive("/admin/reassign-log") ? "active" : ""}`}
+                    onClick={() => navigate("/admin/reassign-log")}
+                  >
+                    <span className="nav-ico"><HiOutlineArrowsRightLeft aria-hidden="true" /></span>Reassign Log
+                  </button>
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/audit-log") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/audit-log")}
+                    >
+                      <span className="nav-ico"><HiOutlineBanknotes aria-hidden="true" /></span>Collection Log
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/feedback-log") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/feedback-log")}
+                    >
+                      <span className="nav-ico"><HiOutlineChatBubbleLeftRight aria-hidden="true" /></span>Feedback Log
+                    </button>
+                  )}
+                </div>
+              )}
+                </>
               )}
 
-              {/* Audit Log: who changed what in the Accountant Panel (admin only). */}
-              {isAdmin && (
-                <button
-                  className={`nav-btn ${isActive("/admin/audit-log") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/audit-log")}
-                >
-                  <span className="nav-ico"><HiOutlineShieldCheck aria-hidden="true" /></span>Audit Log
-                </button>
-              )}
-
-              {/* Master (setup) last. */}
+              {/* Master (setup) last. Not for the admin assistant (Booking Panel). */}
+              {!isAssistant && (
+                <>
               <button
                 className={`nav-btn ${inMasterGroup ? "parent-active" : ""}`}
                 onClick={() => setMasterOpen((open) => !open)}
@@ -440,6 +478,8 @@ export default function AdminLayout() {
                   )}
                 </div>
               )}
+                </>
+              )}
 
             </nav>
 
@@ -527,16 +567,6 @@ export default function AdminLayout() {
               Client Accounts
             </button>
           )}
-          {isAdmin && (
-            <button
-              onClick={() => {
-                setMobilePanel(null);
-                navigate("/admin/audits");
-              }}
-            >
-              Site Audits
-            </button>
-          )}
           {(isAdmin || isAssistant) && (
             <button
               onClick={() => {
@@ -545,6 +575,17 @@ export default function AdminLayout() {
               }}
             >
               Reports
+            </button>
+          )}
+          {/* Logs */}
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/audits");
+              }}
+            >
+              Site Audits
             </button>
           )}
           {(isAdmin || isAssistant) && (
@@ -564,26 +605,40 @@ export default function AdminLayout() {
                 navigate("/admin/audit-log");
               }}
             >
-              Audit Log
+              Collection Log
             </button>
           )}
-          {/* Master (setup) items last. */}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/companies");
-            }}
-          >
-            Companies
-          </button>
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/contacts");
-            }}
-          >
-            Contacts
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/feedback-log");
+              }}
+            >
+              Feedback Log
+            </button>
+          )}
+          {/* Master (setup) items last. Not for the admin assistant. */}
+          {!isAssistant && (
+            <>
+              <button
+                onClick={() => {
+                  setMobilePanel(null);
+                  navigate("/admin/companies");
+                }}
+              >
+                Companies
+              </button>
+              <button
+                onClick={() => {
+                  setMobilePanel(null);
+                  navigate("/admin/contacts");
+                }}
+              >
+                Contacts
+              </button>
+            </>
+          )}
           {role?.trim() === "admin" && (
             <button
               onClick={() => {
@@ -642,15 +697,17 @@ export default function AdminLayout() {
               </button>
             </>
           )}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/group-management");
-            }}
-          >
-            Group Management
-            {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
-          </button>
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/group-management");
+              }}
+            >
+              Group Management
+              {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
+            </button>
+          )}
           {!isAssistant && (
             <button
               onClick={() => {

@@ -21,8 +21,6 @@ const REASONS = ["Client asked", "Technician unavailable", "Weather", "Material 
 const PICK_ROLES = ["admin", "branch_admin", "admin_assistant", "brigade_executive", "Operations Manager", "Service Coordinator", "feedback_collector"];
 
 
-// Selected technicians shown as chips above the list; the rest as "+N more".
-const CHIP_LIMIT = 6;
 // visit: the job page passes its open visit. Left out (Jobs page "Reassign / Reschedule" with one job),
 // the dialog loads the job's open visit itself - the earliest one not done or cancelled.
 // mode: "both" (job page: date + team), "reassign" (supervisor + technicians) or "reschedule" (date & time).
@@ -45,11 +43,14 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
   const [date, setDate] = useState(initialDate || "");
   const [time, setTime] = useState(initialTime || "");
   const [supervisorId, setSupervisorId] = useState(startSupervisor);
-  const [techIds, setTechIds] = useState(startTechs);
+  // Starts empty: the technicians ticked here REPLACE the current ones (shown first, tagged "Current").
+  // Nobody ticked = the current technicians stay.
+  const [techIds, setTechIds] = useState([]);
   const [supervisors, setSupervisors] = useState([]);
   const [technicians, setTechnicians] = useState([]);
   const [techSearch, setTechSearch] = useState("");
   const [supOpen, setSupOpen] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
   const [supSearch, setSupSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -145,16 +146,27 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
   }, [supervisors, supSearch, startSupervisor]);
   const chosenSup = supervisors.find((s) => String(s.id) === supervisorId);
 
-  const toggleTech = (id) => setTechIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  const selectedTechs = technicians.filter((t) => techIds.includes(Number(t.id)));
-  const allShownSelected = shownTechs.length > 0 && shownTechs.every((t) => techIds.includes(Number(t.id)));
-  const toggleAllShown = () => {
-    const ids = shownTechs.map((t) => Number(t.id));
-    setTechIds((prev) => (allShownSelected ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]));
+  // One technician only: picking someone replaces the current team; picking them again clears it.
+  const toggleTech = (id) => setTechIds((prev) => (prev.includes(id) ? [] : [id]));
+  // "Abhishek, Kiran +3" for the closed Technicians field.
+  const techNames = (ids) => {
+    const names = ids.map(
+      (id) =>
+        technicians.find((t) => Number(t.id) === Number(id))?.name ||
+        (job?.team || []).find((m) => Number(m?.id) === Number(id))?.name ||
+        "Unknown"
+    );
+    return names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ");
   };
+  // A single current technician can't be ticked (it is the one being replaced). With 2+ current
+  // technicians they can be ticked, to keep some and drop the others (e.g. "testcust3, Akash -> Akash").
+  const lockCurrent = startTechs.length < 2;
+  const isLocked = (id) => lockCurrent && startTechs.includes(Number(id));
+
 
   const dateChanged = showDate && canReschedule && (date !== (initialDate || "") || time !== (initialTime || ""));
-  const sameTechs = techIds.length === startTechs.length && techIds.every((id) => startTechs.includes(id));
+  const newTechIds = techIds.length ? techIds : startTechs;
+  const sameTechs = newTechIds.length === startTechs.length && newTechIds.every((id) => startTechs.includes(id));
   const teamChanged = showTeam && ((!isSupervisor && supervisorId !== startSupervisor) || !sameTechs);
 
   async function save(e) {
@@ -191,7 +203,7 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
         }
         const res = await apiFetch("/api/jobs/assign", {
           method: "POST",
-          body: JSON.stringify({ jobIds: [job.id], supervisorId: sup, technicianIds: techIds, scope: "current", reason }),
+          body: JSON.stringify({ jobIds: [job.id], supervisorId: sup, technicianIds: newTechIds, scope: "current", reason }),
         });
         if (!res?.ok) {
           const data = await safeJson(res);
@@ -248,7 +260,10 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
                 type="button"
                 id="rr-supervisor"
                 className={`rr-sup-btn ${supOpen ? "open" : ""}`}
-                onClick={() => setSupOpen((o) => !o)}
+                onClick={() => {
+                  setSupOpen((o) => !o);
+                  setTechOpen(false);
+                }}
                 disabled={loading}
                 aria-expanded={supOpen}
               >
@@ -273,12 +288,14 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
                     ) : (
                       shownSups.map((s) => {
                         const on = String(s.id) === supervisorId;
+                        const isCurrent = String(s.id) === startSupervisor;
                         return (
-                          <label key={s.id} className={`awo-tech-row ${on ? "active" : ""}`}>
+                          <label key={s.id} className={`awo-tech-row ${on ? "active" : ""} ${isCurrent ? "rr-row-current" : ""}`}>
                             <input
                               type="radio"
                               name="rr-supervisor"
                               checked={on}
+                              disabled={isCurrent}
                               onChange={() => {
                                 setSupervisorId(String(s.id));
                                 setSupOpen(false);
@@ -304,41 +321,48 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
             <div className="awo-tech-head">
               <span className="bg-label">Technicians</span>
               <span className="bg-field-hint">
-                {techIds.length ? `${techIds.length} selected` : `${technicians.length} available`}
+                {techIds.length
+                  ? "Replaces the current team"
+                  : startTechs.length
+                    ? "None ticked - current team stays"
+                    : `${technicians.length} available`}
               </span>
             </div>
+            {/* Same dropdown as Supervisor: a field showing the team, opening a searchable list. */}
+            <button
+              type="button"
+              className={`rr-sup-btn ${techOpen ? "open" : ""}`}
+              onClick={() => {
+                setTechOpen((o) => !o);
+                setSupOpen(false);
+              }}
+              disabled={loading}
+              aria-expanded={techOpen}
+            >
+              <span className="rr-sup-name">
+                {loading
+                  ? "Loading…"
+                  : techIds.length
+                    ? techNames(techIds)
+                    : startTechs.length
+                      ? techNames(startTechs)
+                      : "Select technicians"}
+              </span>
+              {!loading && !techIds.length && startTechs.length > 0 && <span className="bg-chip ok">Current</span>}
+              {techIds.length > 0 && <span className="bg-chip accent">New</span>}
+              <span className="rr-sup-caret" aria-hidden="true">▾</span>
+            </button>
+
+            {techOpen && (
+            <>
             <input
               type="search"
               value={techSearch}
               onChange={(e) => setTechSearch(e.target.value)}
               placeholder="Search technician or branch"
               aria-label="Search technicians"
+              autoFocus
             />
-
-            {selectedTechs.length > 0 && (
-              <div className="awo-selected">
-                {selectedTechs.slice(0, CHIP_LIMIT).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className="awo-selected-chip"
-                    onClick={() => toggleTech(Number(t.id))}
-                    aria-label={`Remove ${t.name}`}
-                  >
-                    {t.name} <span aria-hidden="true">×</span>
-                  </button>
-                ))}
-                {selectedTechs.length > CHIP_LIMIT && (
-                  <span className="awo-selected-more">+{selectedTechs.length - CHIP_LIMIT} more</span>
-                )}
-                {selectedTechs.length > 1 && (
-                  <button type="button" className="awo-selected-clear" onClick={() => setTechIds([])}>
-                    Clear all
-                  </button>
-                )}
-              </div>
-            )}
-
             <div className="awo-tech-list rr-tech-list">
               {loading ? (
                 <div className="bgm-search-empty"><BrandLoader variant="inline" label="Loading technicians" /></div>
@@ -348,16 +372,19 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
                 </div>
               ) : (
                 <>
-                  <label className="awo-tech-row awo-tech-all">
-                    <input type="checkbox" checked={allShownSelected} onChange={toggleAllShown} />
-                    <span>{query ? `Select all ${shownTechs.length} shown` : "Select all"}</span>
-                  </label>
                   {shownTechs.map((t) => {
                     const id = Number(t.id);
                     const on = techIds.includes(id);
                     return (
-                      <label key={id} className={`awo-tech-row ${on ? "active" : ""}`}>
-                        <input type="checkbox" checked={on} onChange={() => toggleTech(id)} />
+                      <label key={id} className={`awo-tech-row ${on ? "active" : ""} ${isLocked(id) ? "rr-row-current" : ""}`}>
+                        <input
+                          type="radio"
+                          name="rr-technician"
+                          checked={on}
+                          disabled={isLocked(id)}
+                          onChange={() => toggleTech(id)}
+                          onClick={() => on && toggleTech(id)}
+                        />
                         <span className="awo-tech-name">{t.name}</span>
                         {startTechs.includes(id) && <span className="bg-chip ok">Current</span>}
                         {t.branch_name && <span className="bg-chip muted">{t.branch_name}</span>}
@@ -367,9 +394,68 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
                 </>
               )}
             </div>
+            </>
+            )}
           </div>
 
           )}
+
+          {/* What will change, old -> new (e.g. "testcust3 -> Akash") */}
+          {(() => {
+            const nameOf = (id) =>
+              (job?.team || []).find((m) => Number(m?.id) === Number(id))?.name ||
+              technicians.find((t) => Number(t.id) === Number(id))?.name ||
+              "Unknown";
+            const rows = [];
+            if (showTeam && !isSupervisor && supervisorId !== startSupervisor) {
+              rows.push({
+                key: "sup",
+                label: "Supervisor",
+                from: job?.supervisor?.name || "None",
+                to: chosenSup?.name || "None",
+                undo: () => setSupervisorId(startSupervisor),
+              });
+            }
+            if (showTeam && techIds.length && !sameTechs) {
+              rows.push({
+                key: "tech",
+                label: techIds.length === 1 && startTechs.length <= 1 ? "Technician" : "Technicians",
+                from: startTechs.map(nameOf).join(", ") || "None",
+                to: techIds.map(nameOf).join(", "),
+                undo: () => setTechIds([]),
+              });
+            }
+            if (dateChanged) {
+              const fmt = (d, t) => [d ? d.split("-").reverse().join("/") : "", t].filter(Boolean).join(" ");
+              rows.push({
+                key: "date",
+                label: "Visit",
+                from: fmt(initialDate, initialTime) || "Not set",
+                to: fmt(date, time),
+                undo: () => {
+                  setDate(initialDate || "");
+                  setTime(initialTime || "");
+                },
+              });
+            }
+            if (!rows.length) return null;
+            return (
+              <div className="rr-change" aria-live="polite">
+                <span className="bg-label">Change</span>
+                {rows.map((r) => (
+                  <div key={r.key} className="rr-change-row">
+                    <span className="rr-change-label">{r.label}</span>
+                    <span className="rr-change-from">{r.from}</span>
+                    <span className="rr-change-arrow" aria-label="changes to">→</span>
+                    <strong className="rr-change-to">{r.to}</strong>
+                    <button type="button" className="rr-change-undo" onClick={r.undo}>
+                      Undo
+                    </button>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Reason (required) - kept with the change for the Timeline and Reports > Technicians */}
           <div className="bg-field">

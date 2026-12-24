@@ -8,7 +8,7 @@ import CreateBookingModal from "../components/CreateBookingModal";
 import BrigadeBookingModal from "./brigade/BrigadeBookingModal";
 import { apiFetch } from "../api";
 import JobFilters from "../components/JobFilters";
-import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptions, STATUS_OPTIONS } from "../utils/jobFilters";
+import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptions, STATUS_OPTIONS, jobDisplayStatus } from "../utils/jobFilters";
 import Pagination from "../components/Pagination";
 import { getTotalPages, paginate } from "../utils/pagination";
 import "./AdminDashboard.css";
@@ -256,17 +256,32 @@ export default function AdminDashboard() {
     };
   }, []);
 
+  // Completed / cancelled jobs can't be reassigned or rescheduled (the job page hides these too).
+  const closedSelectedCount = jobs.filter(
+    (j) => selectedJobIds.includes(j.id) && ["COMPLETED", "CANCELED", "CANCELLED"].includes(String(j.status || "").toUpperCase())
+  ).length;
+  const closedHint = closedSelectedCount
+    ? `${closedSelectedCount} selected job${closedSelectedCount === 1 ? " is" : "s are"} completed or cancelled and can't be reassigned or rescheduled`
+    : "";
+  const untickClosed = () =>
+    setSelectedJobIds((prev) =>
+      prev.filter((id) => {
+        const j = jobs.find((x) => x.id === id);
+        return !(j && ["COMPLETED", "CANCELED", "CANCELLED"].includes(String(j.status || "").toUpperCase()));
+      })
+    );
+
   useEffect(() => {
     if (!setActionsConfig) return undefined;
 
     setActionsConfig({
       onCreate: () => setIsCreateOpen(true),
       onAssign: () => openAssign("both"),
-      disableAssign: selectedJobIds.length === 0,
+      disableAssign: selectedJobIds.length === 0 || closedSelectedCount > 0,
     });
 
     return () => setActionsConfig(null);
-  }, [setActionsConfig, selectedJobIds.length]);
+  }, [setActionsConfig, selectedJobIds.length, closedSelectedCount]);
 
   const supervisorOptions = useMemo(() => {
     if (supervisors.length > 0) {
@@ -317,7 +332,7 @@ export default function AdminDashboard() {
     const counts = new Map();
     for (const job of filterJobs(sourceJobs, { ...filters, status: "" })) {
       if (!matchesSearch(job, searchQuery)) continue;
-      const status = job.display_status || job.status || "";
+      const status = jobDisplayStatus(job);
       counts.set(status, (counts.get(status) || 0) + 1);
     }
     return counts;
@@ -595,21 +610,35 @@ export default function AdminDashboard() {
               {selectedJobIds.length > 0 && (
                 <div className="dash-count-actions" role="status">
                   <strong>{selectedJobIds.length} selected</strong>
-                  <button type="button" className="dash-btn-primary" onClick={() => openAssign("reassign")}>
+                  <button
+                    type="button"
+                    className="dash-btn-primary"
+                    onClick={() => openAssign("reassign")}
+                    disabled={closedSelectedCount > 0}
+                    title={closedHint || "Change the supervisor and technicians"}
+                  >
                     Reassign
                   </button>
                   <button
                     type="button"
                     className="dash-btn-outline"
                     onClick={() => openAssign("reschedule")}
-                    disabled={selectedJobIds.length !== 1}
-                    title={selectedJobIds.length !== 1 ? "Select one job to reschedule" : "Change the visit date & time"}
+                    disabled={selectedJobIds.length !== 1 || closedSelectedCount > 0}
+                    title={closedHint || (selectedJobIds.length !== 1 ? "Select one job to reschedule" : "Change the visit date & time")}
                   >
                     Reschedule
                   </button>
                   <button type="button" className="dash-btn" onClick={() => setSelectedJobIds([])}>
                     Clear
                   </button>
+                  {closedSelectedCount > 0 && (
+                    <span className="dash-closed-note">
+                      {closedSelectedCount} completed/cancelled ·{" "}
+                      <button type="button" className="dash-link" onClick={untickClosed}>
+                        Untick them
+                      </button>
+                    </span>
+                  )}
                 </div>
               )}
             </div>

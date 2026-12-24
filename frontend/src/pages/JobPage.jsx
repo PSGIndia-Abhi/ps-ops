@@ -53,6 +53,7 @@ export default function JobPage() {
   const [job, setJob] = useState(null);
   const [history, setHistory] = useState([]);
   const [visits, setVisits] = useState([]);
+  // false, or the dialog mode: "reassign" (supervisor / technician) or "reschedule" (date & time).
   const [reassignOpen, setReassignOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // { title, message, confirmLabel, run }
   const [showMap, setShowMap] = useState(false); // the site map loads only after "View map"
@@ -1091,7 +1092,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
             // Supervisor is plain text now: it is changed from "Reassign / Reschedule". (The old assign
             // dialog, AssignWorkOrderModal, stays mounted below for when it is needed again.)
             setIsAssignOpen={null}
-            onReassign={canAssign && !["COMPLETED", "CANCELED"].includes(String(job.status || "").toUpperCase()) ? () => setReassignOpen(true) : null}
+            onReassign={canAssign && !["COMPLETED", "CANCELED"].includes(String(job.status || "").toUpperCase()) ? (mode) => setReassignOpen(mode || "both") : null}
             visitSummary={visitSummary}
             visitAction={visitAction}
           />
@@ -1137,7 +1138,12 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
                       <div className="job-schedule-field">
                         <span>Date of service</span>
                         <div className="job-schedule-value">
-                          {formatDate(job.start_date)}
+                          {formatDate(summaryVisit?.scheduled_date || job.start_date)}
+                          {" · "}
+                          {(() => {
+                            const t = formatTime(summaryVisit?.scheduled_date || job.start_date);
+                            return t && t !== "-" ? t : "Time not set";
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -1602,6 +1608,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
         {reassignOpen && (
           <ReassignRescheduleDialog
             job={job}
+            mode={reassignOpen}
             visit={openVisit}
             initialDate={openVisit ? toDateInputValue(openVisit.scheduled_date) : ""}
             initialTime={openVisit ? toTimeInputValue(openVisit.scheduled_date) : ""}

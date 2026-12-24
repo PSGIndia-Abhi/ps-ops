@@ -1,4 +1,5 @@
 import "./JobRow.css";
+import { jobDisplayStatus } from "../utils/jobFilters";
 //updated
 import { useNavigate } from "react-router-dom";
 import { formatDate } from "../utils/date";
@@ -31,7 +32,8 @@ export default function JobRow({
       ? `Requested by: ${requestedByName || "Contact"}${requestedByIdText}`
       : "Not Available";
   const service = job.title || job.service_type || "Service Not Available";
-  const displayStatus = job.display_status || job.status || "";
+  // Same status as the job page (Pending once the date has passed, Awaiting Approval, ...).
+  const displayStatus = job.display_status || jobDisplayStatus(job) || "";
   const location = job.site || job.company_site || job.address || "Not Available";
   const workType = job.companyname ? "Corporate Work Order" : "Individual Customer";
   // Set only on the Brigade Executive dashboard, for Brigade booking jobs.
@@ -43,6 +45,25 @@ export default function JobRow({
     .map((member) => member?.name)
     .filter(Boolean)
     .join(", ");
+
+  // Latest reassign (from the Jobs list API): "testcust3 -> Akash". Shown only while the job still
+  // has the team that reassign gave it, and only for the part that changed.
+  const last = job.last_reassign;
+  const sameList = (a, b) => a.length === b.length && a.every((n) => b.includes(n));
+  const currentTechList = (Array.isArray(job.team) ? job.team : []).map((m) => m?.name).filter(Boolean);
+  const techChange =
+    last &&
+    !sameList(last.old_technician_names, last.new_technician_names) &&
+    sameList(last.new_technician_names, currentTechList)
+      ? last.old_technician_names.join(", ") || "None"
+      : null;
+  const supChange =
+    last &&
+    last.old_supervisor_name &&
+    last.old_supervisor_name !== last.new_supervisor_name &&
+    last.new_supervisor_name === job.supervisor?.name
+      ? last.old_supervisor_name
+      : null;
 
   // "View all": straight to the job's page (same as View / Update in the expanded card).
   function openJob(event) {
@@ -103,13 +124,29 @@ export default function JobRow({
               <div className="job-info-block">
                 <div className="job-supervisor-label">Supervisor</div>
                 <div className="job-supervisor-name">
-                  {job.supervisor?.name || "Not Available"}
+                  {supChange ? (
+                    <span className="job-change">
+                      <span className="job-change-old">{supChange}</span>
+                      <span className="job-change-arrow" aria-label="changed to">→</span>
+                      {job.supervisor?.name}
+                    </span>
+                  ) : (
+                    job.supervisor?.name || "Not Available"
+                  )}
                 </div>
               </div>
               <div className="job-info-block">
                 <div className="job-supervisor-label">Technician</div>
                 <div className="job-supervisor-name">
-                  {technicianNames || "Not Available"}
+                  {techChange ? (
+                    <span className="job-change">
+                      <span className="job-change-old">{techChange}</span>
+                      <span className="job-change-arrow" aria-label="changed to">→</span>
+                      {technicianNames || "None"}
+                    </span>
+                  ) : (
+                    technicianNames || "Not Available"
+                  )}
                 </div>
               </div>
             </div>

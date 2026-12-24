@@ -9,10 +9,9 @@ const resolveId = (obj, fallback) =>
 export const STATUS_OPTIONS = [
   { value: "", label: "All Status" }, // no status picked; shown in the jobs filter dropdown
 
-  { value: "CREATED", label: "Created" },
+  // "Created" and "Lost" are not offered: no listed job is ever in them (see jobDisplayStatus).
   { value: "NOT_STARTED", label: "Not Started" },
   { value: "PENDING", label: "Pending" },
-  { value: "LOST", label: "Lost" },
   { value: "AWAITING_APPROVAL", label: "Awaiting Approval" },
   { value: "IN_PROGRESS", label: "In Progress" },
   { value: "PAUSED", label: "Paused" },
@@ -171,9 +170,30 @@ function matchesDateRange(job, startDate, endDate) {
   return true;
 }
 
+// The status a job shows, as on the job page (backend GET /api/jobs/:id display_status), worked out
+// here because the jobs list only sends the saved status:
+//   AWAITING_APPROVAL - in progress / paused with approval pending or a visit awaiting approval
+//   PENDING           - not started and its date has passed (the job page's "Lost" counts here too)
+//   otherwise the saved status (NOT_STARTED, IN_PROGRESS, PAUSED, COMPLETED, CANCELED).
+export function jobDisplayStatus(job) {
+  const status = String(job?.status || "").toUpperCase();
+  const approval = String(job?.approval_status || "").toUpperCase();
+  // Waiting for approval: the job is marked pending approval, or one of its visits was submitted
+  // for approval (has_visit_awaiting_approval, from the jobs list API).
+  if ((approval === "PENDING" || job?.has_visit_awaiting_approval) && (status === "IN_PROGRESS" || status === "PAUSED")) {
+    return "AWAITING_APPROVAL";
+  }
+  if (status === "NOT_STARTED" && job?.start_date) {
+    const start = new Date(job.start_date);
+    if (!Number.isNaN(start.getTime()) && start < new Date()) return "PENDING";
+  }
+  if (status === "CREATED") return "NOT_STARTED";
+  return status;
+}
+
 export function filterJobs(jobs, filters) {
   return jobs.filter((job) => {
-    const status = job?.display_status || job?.status || "";
+    const status = jobDisplayStatus(job);
     if (filters.status && status !== filters.status) return false;
     if (!matchesSupervisor(job, filters.supervisorId)) return false;
     if (!matchesTechnician(job, filters.technicianId)) return false;

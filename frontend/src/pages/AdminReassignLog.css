@@ -26,3 +26,14 @@
     width: 140px;
   }
 }
+
+/* Feedback Log page (AdminFeedbackLog.jsx): same layout, 2 drop-downs instead of 3. */
+@media (min-width: 1401px) {
+  .fl-filters.rl-filters.ac-audit-filters {
+    grid-template-columns: auto auto repeat(2, 190px) minmax(0, 1fr) auto auto;
+  }
+}
+.fl-answers { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.fl-answers li { line-height: 1.35; }
+.fl-good { color: #15803d; font-weight: 600; }
+.fl-bad { color: #b91c1c; font-weight: 600; }

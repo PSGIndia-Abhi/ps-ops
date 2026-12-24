@@ -144,6 +144,7 @@ app.use("/api/invoices", invoicesRoutes);
 app.use("/api/payments", paymentsRoutes);
 app.use("/api/audit-logs", auditRoutes);
 app.use("/api/reassign-log", require("./src/routes/reassign-log.routes")); // Admin > Reassign Log
+app.use("/api/feedback-log", require("./src/routes/feedback-log.routes")); // Admin > Logs > Feedback Log
 // Accountant Panel > Reports (Collection Report, monthly collection targets).
 app.use("/api/reports", reportsRoutes);
 app.use("/api/tasks", tasksRoutes);

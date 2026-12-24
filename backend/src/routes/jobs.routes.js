@@ -392,6 +392,7 @@ router.get(
           j.team,
           COALESCE(j.is_archived, 0) AS is_archived,
           v.next_visit_date,
+          COALESCE(v.has_visit_awaiting_approval, 0) AS has_visit_awaiting_approval,
 
           -- Supervisor
           u.name AS supervisor_name,
@@ -428,7 +429,8 @@ router.get(
         LEFT JOIN (
           SELECT
             job_id,
-            DATE_FORMAT(MIN(scheduled_date), '%Y-%m-%d %H:%i:%s') AS next_visit_date
+            DATE_FORMAT(MIN(scheduled_date), '%Y-%m-%d %H:%i:%s') AS next_visit_date,
+            MAX(status = 'AWAITING_APPROVAL') AS has_visit_awaiting_approval
           FROM job_visits
           WHERE status IN ('SCHEDULED', 'IN_PROGRESS', 'AWAITING_APPROVAL')
             AND scheduled_date IS NOT NULL
@@ -472,6 +474,9 @@ router.get(
           start_date: row.start_date,
           dueDate: row.due_date,
           next_visit_date: row.next_visit_date,
+          // A visit submitted for approval (the job itself stays IN_PROGRESS): the list shows
+          // the job as "Awaiting approval", like the job page.
+          has_visit_awaiting_approval: !!Number(row.has_visit_awaiting_approval),
           notes: row.notes,
           address: row.address,
 
@@ -576,7 +581,45 @@ router.get(
         });
       }
 
-
+      // Staff: each job's latest reassign (old -> new names) so the Jobs list can show
+      // "testcust3 -> Akash". Names come from the REASSIGNED history entry's metadata.
+      if (req.user.role !== "client" && finalJobs.length) {
+        try {
+          const [reassignRows] = await pool.query(
+            `SELECT job_id, metadata, created_at
+             FROM job_history
+             WHERE action = 'REASSIGNED'
+             ORDER BY created_at DESC, id DESC`
+          );
+          const lastReassign = new Map();
+          for (const row of reassignRows) {
+            const key = String(row.job_id);
+            if (lastReassign.has(key)) continue;
+            let meta = row.metadata;
+            if (typeof meta === "string") {
+              try {
+                meta = JSON.parse(meta);
+              } catch {
+                meta = null;
+              }
+            }
+            if (!meta) continue;
+            lastReassign.set(key, {
+              at: row.created_at,
+              old_supervisor_name: meta.old_supervisor_name || null,
+              new_supervisor_name: meta.new_supervisor_name || null,
+              old_technician_names: Array.isArray(meta.old_technician_names) ? meta.old_technician_names : [],
+              new_technician_names: Array.isArray(meta.new_technician_names) ? meta.new_technician_names : [],
+            });
+          }
+          finalJobs = finalJobs.map((job) => {
+            const last = lastReassign.get(String(job.id));
+            return last ? { ...job, last_reassign: last } : job;
+          });
+        } catch (reassignErr) {
+          console.error("Jobs list: last reassign lookup failed:", reassignErr.message);
+        }
+      }
 
       res.json(finalJobs);
     } catch (err) {
@@ -597,8 +640,11 @@ router.get("/:jobId", auth, requirePermission(PERMISSIONS.VIEW_JOB), async (req,
   SELECT
     j.*,
     CASE
-      WHEN j.approval_status = 'PENDING'
-        AND j.status IN ('IN_PROGRESS', 'PAUSED')
+      WHEN j.status IN ('IN_PROGRESS', 'PAUSED')
+        AND (
+          j.approval_status = 'PENDING'
+          OR EXISTS (SELECT 1 FROM job_visits av WHERE av.job_id = j.id AND av.status = 'AWAITING_APPROVAL')
+        )
         THEN 'AWAITING_APPROVAL'
       WHEN j.status = 'NOT_STARTED'
         AND j.start_date IS NOT NULL

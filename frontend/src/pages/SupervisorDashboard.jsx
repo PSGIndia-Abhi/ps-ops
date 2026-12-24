@@ -144,17 +144,25 @@ export default function SupervisorDashboard() {
     };
   }, []);
 
+  // Completed / cancelled jobs can't be reassigned or rescheduled (the job page hides these too).
+  const closedSelectedCount = jobs.filter(
+    (j) => selectedJobIds.includes(j.id) && ["COMPLETED", "CANCELED", "CANCELLED"].includes(String(j.status || "").toUpperCase())
+  ).length;
+  const closedHint = closedSelectedCount
+    ? `${closedSelectedCount} selected job${closedSelectedCount === 1 ? " is" : "s are"} completed or cancelled and can't be reassigned or rescheduled`
+    : "";
+
   useEffect(() => {
     if (!setActionsConfig) return undefined;
 
     setActionsConfig({
       onCreate: () => setIsCreateOpen(true),
       onAssign: () => openAssign("both"),
-      disableAssign: viewMode === "summary" || selectedJobIds.length === 0,
+      disableAssign: viewMode === "summary" || selectedJobIds.length === 0 || closedSelectedCount > 0,
     });
 
     return () => setActionsConfig(null);
-  }, [setActionsConfig, selectedJobIds.length, viewMode]);
+  }, [setActionsConfig, selectedJobIds.length, viewMode, closedSelectedCount]);
 
   const technicianOptions = useMemo(() => {
     if (technicians.length > 0) {
@@ -350,15 +358,16 @@ export default function SupervisorDashboard() {
           </button>
 
           <button
-            disabled={viewMode === "summary" || selectedJobIds.length === 0}
+            disabled={viewMode === "summary" || selectedJobIds.length === 0 || closedSelectedCount > 0}
             onClick={() => openAssign("reassign")}
+            title={closedHint || undefined}
           >
             Reassign
           </button>
           <button
-            disabled={viewMode === "summary" || selectedJobIds.length !== 1}
+            disabled={viewMode === "summary" || selectedJobIds.length !== 1 || closedSelectedCount > 0}
             onClick={() => openAssign("reschedule")}
-            title={selectedJobIds.length > 1 ? "Select one job to reschedule" : "Change the visit date & time"}
+            title={closedHint || (selectedJobIds.length > 1 ? "Select one job to reschedule" : "Change the visit date & time")}
           >
             Reschedule
           </button>

@@ -899,3 +899,18 @@
   color: #075985;
   font-variant-numeric: tabular-nums;
 }
+
+/* Latest reassign on the card: "testcust3 -> Akash" */
+.job-change {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.job-change-old {
+  color: inherit;
+}
+.job-change-arrow {
+  color: #0284c7;
+  font-weight: 800;
+}
