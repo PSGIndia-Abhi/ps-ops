@@ -31,7 +31,7 @@ import type { LeadStackParamList } from '../navigation';
 import { mapsPoint, usePlace } from '../PlaceLine';
 import { CheckIcon, ChevronDownIcon, StarIcon } from '../../crm/ui/crmIcons';
 import { BanIcon, RepeatIcon } from '../../tasks/ui/taskIcons';
-import { VISIT_OUTCOMES, visitOutcomeText, type VisitNext } from '../stage';
+import { markedCold, VISIT_OUTCOMES, visitOutcomeText, type VisitNext } from '../stage';
 import type { Coords, Meeting, PipelineLead } from '../types';
 import { errorMessage, GradientFill, MEETING_STATUS_META, MeetingRow, meetingWhen, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { VisitPhotosCard, VisitPhotoStrip, type VisitPhotoState } from '../VisitPhotos';
@@ -590,7 +590,8 @@ export function MeetingScreen() {
                 <Text style={styles.sectionTitle}>{checkedIn ? 'How did the visit go?' : 'Could not visit?'}</Text>
                 {outcomeMissing && <Text style={styles.outcomeError}>Choose how the visit went</Text>}
                 <View style={styles.outcomeGrid}>
-                  {VISIT_OUTCOMES.map((o) => {
+                  {/* A lead marked Cold gets no quotation: "Quotation provided" is not offered. */}
+                  {VISIT_OUTCOMES.filter((o) => !(o.next === 'quote' && lead && markedCold(lead))).map((o) => {
                     const on = outcomeKey === o.key;
                     const ol = OUTCOME_LOOK[o.key] ?? OUTCOME_LOOK.interested;
                     return (

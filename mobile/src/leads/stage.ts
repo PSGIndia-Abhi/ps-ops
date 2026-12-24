@@ -89,6 +89,15 @@ export type LeadAction =
  * - Quotations and converting are sales work: not offered to telecallers
  *   (they hold no CONVERT_LEAD), nor before the lead is verified.
  */
+/**
+ * Marked Cold by a person (when it was added, or later) - not a Hot / Warm lead that cooled to Cold
+ * by itself. A lead marked Cold gets no quotation: no Create Quotation, no "Quotation provided" visit
+ * outcome, no "Send quotation" tag. Marking it Warm or Hot brings them back.
+ */
+export function markedCold(lead: Pick<PipelineLead, 'temperaturePicked'>): boolean {
+  return lead.temperaturePicked === 'COLD';
+}
+
 export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: string): LeadAction[] {
   // A customer still gets follow-ups (renewals, add-on services) from whoever owns the lead or the
   // sales manager, and a (revised) quotation from the heads of sales - the sales manager, and the
@@ -115,7 +124,7 @@ export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: stri
   } else {
     actions.push('meeting', 'call', 'followUp');
     if (persona === 'telecaller') actions.push('reject');
-    else actions.push('quote', 'convert', 'lost');
+    else actions.push(...(markedCold(lead) ? [] : (['quote'] as LeadAction[])), 'convert', 'lost');
   }
 
   if (canManage && lead.providerId) actions.push('feedback');

@@ -21,8 +21,9 @@ const HEAD_ROLES = ['sales_manager', 'Managing Director', 'Personal Assistant', 
 const CLOSED = ['CONVERTED', 'WON', 'NOT_GENUINE', 'LOST', 'CANCELLED'];
 
 /** A Hot lead with no quotation yet - it shows the "Send quotation" tag (as on the web). */
-export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'>): boolean {
-  return lead.temperature === 'HOT' && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
+export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked'>>): boolean {
+  // never on a lead marked Cold (see markedCold in ./stage)
+  return lead.temperature === 'HOT' && lead.temperaturePicked !== 'COLD' && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
 }
 
 /** "12 Dec" from 'YYYY-MM-DD'. */
@@ -198,7 +199,7 @@ export function TemperatureChip({ value }: { value?: LeadTemperature | null }) {
 }
 
 /** "Send quotation" tag for a Hot lead with no quotation yet. Nothing otherwise. */
-export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> }) {
+export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked'>> }) {
   const { styles, theme } = useCrmStyles(factory);
   const show = needsQuotation(lead);
   // A slow blink (no box), so it catches the eye on the list without shouting.
