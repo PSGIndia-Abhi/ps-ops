@@ -13,7 +13,7 @@ const multer = require("multer");
 const minioClient = require("../lib/minio");
 const { normalizeQuotationContent, renderQuotationPdf, QuotationInputError } = require("../utils/crmQuotationDocument");
 const { MAX_SIGNATURE_BYTES, signatureImageType, streamToBuffer, findSignature, loadSignatureImage } = require("../utils/userSignature");
-const { buildQuotationEmail, verifyQuotationLink, PROFILE_URL } = require("../utils/quotationEmail");
+const { buildQuotationEmail, buildAcceptanceEmail, buildInfoRequestEmail, verifyQuotationLink, PROFILE_URL } = require("../utils/quotationEmail");
 const { quotationAcceptUrl, verifyAcceptLink, quotationInfoUrl, verifyInfoLink } = require("../utils/quotationAccept");
 const { Readable } = require("stream");
 const { sendQuotationEmail } = require("../utils/mailer");
@@ -715,6 +715,113 @@ function acceptSummary({ row, content, state, validUntilYmd }) {
   };
 }
 
+/**
+ * Who a quotation's confirmation emails go to: the address(es) the quotation was last emailed to, else
+ * the lead's email; the person who made the quotation in CC. `to` is empty when there is no address.
+ */
+async function quotationConfirmationRecipients(row) {
+  const [[sent]] = await pool.query(
+    `SELECT note FROM crm_lead_history
+      WHERE lead_id = ? AND action = 'QUOTATION_EMAILED' AND note LIKE CONCAT(?, ' emailed to %')
+      ORDER BY changed_at DESC, id DESC LIMIT 1`,
+    [row.lead_id, row.quotation_number]
+  );
+  const [[lead]] = await pool.query("SELECT customer_email FROM crm_leads WHERE id = ?", [row.lead_id]);
+  const fromNote = sent
+    ? String(sent.note).slice(`${row.quotation_number} emailed to `.length).replace(/\s*\(CC [^)]*\)\s*$/, "")
+    : "";
+  const split = (v) => String(v || "").split(/[,;\s]+/).map((e) => e.trim()).filter((e) => EMAIL_RE.test(e));
+  const to = [...new Set((split(fromNote).length ? split(fromNote) : split(lead?.customer_email)).map((e) => e.toLowerCase()))];
+  const [[maker]] = await pool.query("SELECT email FROM users WHERE id = ?", [row.created_by]);
+  const makerEmail = String(maker?.email || "").trim();
+  const cc = EMAIL_RE.test(makerEmail) && !to.includes(makerEmail.toLowerCase()) ? [makerEmail] : [];
+  return { to, cc };
+}
+
+/**
+ * Emails the customer that their acceptance was received (utils/quotationEmail.js buildAcceptanceEmail),
+ * to quotationConfirmationRecipients. Logged in the lead's history as ACCEPTANCE_CONFIRMATION_EMAILED.
+ * Throws on failure.
+ */
+async function emailAcceptanceConfirmation(quotationId) {
+  const q = await loadAcceptable(quotationId);
+  if (!q || q.state !== "ACCEPTED") return;
+  const { row, content } = q;
+  const { to, cc } = await quotationConfirmationRecipients(row);
+  if (!to.length) {
+    console.warn(`Quotation ${row.quotation_number} accepted: no customer email, confirmation not sent`);
+    return;
+  }
+
+  const summary = acceptSummary(q);
+  const sender = (await preparedBy(row.created_by)) || content?.preparedBy || null;
+  const { subject, html, text } = buildAcceptanceEmail({
+    quotationId: row.id,
+    quotationNumber: row.quotation_number,
+    clientName: summary.client_name,
+    total: summary.total,
+    billing: summary.billing,
+    services: summary.services,
+    acceptedName: row.accepted_name,
+    acceptedDesignation: row.accepted_designation,
+    acceptedAt: row.accepted_at,
+    sender,
+  });
+  await sendQuotationEmail({ to, cc, subject, html, text });
+
+  try {
+    await logLeadHistory(pool, row.lead_id, "ACCEPTANCE_CONFIRMATION_EMAILED", {
+      note: `${row.quotation_number} acceptance confirmation emailed to ${to.join(", ")}${cc.length ? ` (CC ${cc.join(", ")})` : ""}`.slice(0, 500),
+      changedBy: null,
+    });
+  } catch (err) {
+    console.error("Acceptance email history failed:", err.message);
+  }
+}
+
+/**
+ * Emails the customer that their NEED MORE INFO request was received (buildInfoRequestEmail), to
+ * quotationConfirmationRecipients. Logged as INFO_REQUEST_CONFIRMATION_EMAILED. Throws on failure.
+ */
+async function emailInfoRequestConfirmation(quotationId) {
+  const q = await loadAcceptable(quotationId);
+  if (!q) return;
+  const { row, content } = q;
+  const [[ask]] = await pool.query(
+    `SELECT info_request_name, info_request_message, DATE_FORMAT(info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at
+       FROM crm_lead_quotations WHERE id = ?`,
+    [row.id]
+  );
+  if (!ask?.info_requested_at) return;
+  const { to, cc } = await quotationConfirmationRecipients(row);
+  if (!to.length) {
+    console.warn(`Quotation ${row.quotation_number} more info asked: no customer email, confirmation not sent`);
+    return;
+  }
+
+  const summary = acceptSummary(q);
+  const sender = (await preparedBy(row.created_by)) || content?.preparedBy || null;
+  const { subject, html, text } = buildInfoRequestEmail({
+    quotationId: row.id,
+    quotationNumber: row.quotation_number,
+    clientName: summary.client_name,
+    askedName: ask.info_request_name,
+    question: ask.info_request_message,
+    askedAt: ask.info_requested_at,
+    sender,
+  });
+  await sendQuotationEmail({ to, cc, subject, html, text });
+
+  try {
+    await logLeadHistory(pool, row.lead_id, "INFO_REQUEST_CONFIRMATION_EMAILED", {
+      note: `${row.quotation_number} more-info confirmation emailed to ${to.join(", ")}${cc.length ? ` (CC ${cc.join(", ")})` : ""}`.slice(0, 500),
+      changedBy: null,
+    });
+  } catch (err) {
+    console.error("More-info email history failed:", err.message);
+  }
+}
+
 router.get("/public/quotations/:quotationId/accept", async (req, res) => {
   try {
     if (!verifyAcceptLink(req.params.quotationId, req.query.s)) {
@@ -764,6 +871,10 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     });
     if (accepted) {
       notifyLead(q.row.lead_id, "QUOTATION_ACCEPTED", { extra: { reason: q.row.quotation_number, name, salesId: q.row.created_by } });
+      // The customer's confirmation email - in the background, so the page does not wait for it and
+      // a mail problem never undoes the acceptance. Only on the first acceptance (accepting again
+      // changes nothing above), so it is sent once.
+      emailAcceptanceConfirmation(q.row.id).catch((err) => console.error("Quotation acceptance email failed:", err?.message || err));
     }
     res.json(acceptSummary(await loadAcceptable(req.params.quotationId)));
   } catch (err) {
@@ -832,6 +943,9 @@ router.post("/public/quotations/:quotationId/more-info", async (req, res) => {
     });
     if (saved) {
       notifyLead(q.row.lead_id, "QUOTATION_INFO_REQUESTED", { extra: { reason: q.row.quotation_number, name, message, salesId: q.row.created_by } });
+      // The customer's confirmation email, in the background (never fails the request). Sent each time
+      // they ask - asking again replaces the earlier question.
+      emailInfoRequestConfirmation(q.row.id).catch((err) => console.error("Quotation more-info email failed:", err?.message || err));
     }
     res.json(acceptSummary(await loadAcceptable(req.params.quotationId)));
   } catch (err) {

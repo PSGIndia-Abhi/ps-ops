@@ -597,4 +597,195 @@ function buildAgreementEmail({ agreementId, clientName, fileName, sender, signed
   return { subject, html, text };
 }
 
-module.exports = { buildQuotationEmail, buildAgreementEmail, verifyQuotationLink, verifyAgreementLink, PROFILE_URL, CLIENTS };
+// ---- the "quotation accepted" confirmation email ---------------------------------------------
+
+const PER_BILLING = { MONTHLY: "per month", YEARLY: "per year", ONE_TIME: "one-time" };
+const inrAmount = (n) => `Rs. ${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(Number(n) || 0)}`;
+
+/** "2026-12-24 14:05:09" (India time, as stored) -> "24 December 2026, 2:05 pm". */
+function istDateTime(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(value || ""));
+  if (!m) return "";
+  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const h = Number(m[4]);
+  return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}, ${h % 12 || 12}:${m[5]} ${h < 12 ? "am" : "pm"}`;
+}
+
+/** One label / value row of the confirmation card. */
+const detailRow = (label, valueHtml, last = false, divider = "#DCEFE2") =>
+  `<tr><td valign="top" style="padding:10px 12px 10px 0;width:38%;font-size:13.5px;line-height:1.45;color:#5B6472;${last ? "" : `border-bottom:1px solid ${divider};`}">${label}</td>` +
+  `<td valign="top" style="padding:10px 0;font-size:14.5px;line-height:1.45;font-weight:bold;color:#0E2A47;${last ? "" : `border-bottom:1px solid ${divider};`}">${valueHtml}</td></tr>`;
+
+/**
+ * The confirmation sent to the customer right after they accept a quotation online: the same design
+ * as the quotation email, with what was accepted, by whom and when, and what happens next.
+ * @param {{ quotationId?: string, quotationNumber: string, clientName: string, total: number, billing?: string|null,
+ *           services?: {name: string, plan?: string}[], acceptedName: string, acceptedDesignation?: string|null,
+ *           acceptedAt: string, sender: { name?: string, designation?: string, phone?: string } | null }} p
+ */
+function buildAcceptanceEmail({ quotationId, quotationNumber, clientName, total, billing = null, services = [], acceptedName, acceptedDesignation = null, acceptedAt, sender }) {
+  const client = String(clientName || "").trim();
+  const number = String(quotationNumber || "").trim();
+  const quotationUrl = quotationId ? quotationDownloadUrl(quotationId) : null;
+  const per = billing && PER_BILLING[billing] ? ` ${PER_BILLING[billing]}` : "";
+  const amount = `${inrAmount(total)} + GST${per}`;
+  const when = istDateTime(acceptedAt);
+  const by = `${String(acceptedName || "").trim()}${acceptedDesignation ? ` (${String(acceptedDesignation).trim()})` : ""}`;
+  const serviceNames = (services || []).map((x) => String(x?.name || "").trim()).filter(Boolean);
+  const contactName = sender?.name?.trim() || "";
+  const contactPhone = sender?.phone?.trim() || "";
+  const subject = `Quotation Accepted${number ? ` - ${number}` : ""}${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
+
+  const rows = [
+    ["Quotation", esc(number || "-")],
+    ...(client ? [["For", esc(client)]] : []),
+    ...(serviceNames.length ? [["Services", serviceNames.map(esc).join("<br>")]] : []),
+    ["Amount", esc(amount)],
+    ["Accepted by", esc(by)],
+    ...(when ? [["Accepted on", esc(when)]] : []),
+  ];
+  const card = box(
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:18px 18px 4px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="40" valign="middle"><div style="width:34px;height:34px;line-height:34px;border-radius:17px;background:#16A34A;color:#FFFFFF;font-size:19px;font-weight:bold;text-align:center;">&#10003;</div></td>
+<td valign="middle" style="padding-left:10px;"><div style="font-size:11px;font-weight:bold;letter-spacing:1px;color:#15803D;">CONFIRMED</div><div style="font-size:17px;font-weight:bold;color:#0E2A47;line-height:1.3;">Your acceptance has been received</div></td>
+</tr></table>
+</td></tr><tr><td style="padding:8px 18px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows.map(([l, v], i) => detailRow(l, v, i === rows.length - 1)).join("")}</table>
+</td></tr>${quotationUrl ? `<tr><td style="padding:0 18px 18px;">${downloadButton(quotationUrl)}</td></tr>` : ""}</table>`,
+    "background:#F0FAF3;border:1.5px solid #B7E4C7;border-radius:14px;",
+    ' bgcolor="#F0FAF3"'
+  );
+  const next = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:16px;line-height:16px;font-size:1px;">&nbsp;</td></tr></table>` + box(
+    `<div style="font-size:16px;font-weight:bold;color:#0E2A47;padding-bottom:8px;">What happens next</div>
+<div style="font-size:14px;line-height:1.6;color:#2B3440;">${contactName ? `<strong>${esc(contactName)}</strong>` : "Our team"} will call you to confirm the details and schedule the first service.</div>
+<div style="font-size:14px;line-height:1.6;color:#2B3440;padding-top:8px;">Questions? Call ${contactPhone ? `<a href="${esc(telHref(contactPhone))}" style="color:#0070A8;text-decoration:none;font-weight:bold;">${esc(contactPhone)}</a>` : COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#0070A8;text-decoration:none;font-weight:bold;">${p}</a>`).join(" / ")} or reply to this email.</div>`,
+    "padding:16px 18px;background:#F5F8FC;border:1px solid #E3EAF3;border-radius:14px;",
+    ' bgcolor="#F5F8FC"'
+  );
+
+  const html = renderEmail({
+    subject,
+    preheader: `Thank you - we have received your acceptance of quotation ${number}.`,
+    intro: `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear ${esc(String(acceptedName || "").trim() || "Sir/Madam")},</p>
+<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
+<p style="margin:0;">Thank you for accepting our quotation${client ? ` for <strong>${esc(client)}</strong>` : ""}. This email confirms what was accepted.</p>`,
+    main: card + next,
+    closing: "Thank you for choosing Bestserve. We look forward to serving you.",
+    sender,
+  });
+
+  const text = [
+    `Dear ${String(acceptedName || "").trim() || "Sir/Madam"},`,
+    "",
+    "Greetings from Bestserve Pest Management Pvt. Ltd.",
+    "",
+    `Thank you for accepting our quotation${client ? ` for ${client}` : ""}. This email confirms what was accepted.`,
+    "",
+    `Quotation: ${number || "-"}`,
+    ...(client ? [`For: ${client}`] : []),
+    ...(serviceNames.length ? [`Services: ${serviceNames.join(", ")}`] : []),
+    `Amount: ${amount}`,
+    `Accepted by: ${by}`,
+    ...(when ? [`Accepted on: ${when}`] : []),
+    ...(quotationUrl ? [`Download the quotation: ${quotationUrl}`] : []),
+    "",
+    "What happens next:",
+    `${contactName || "Our team"} will call you to confirm the details and schedule the first service.`,
+    `Questions? Call ${contactPhone || COMPANY_PHONES.join(" / ")} or reply to this email.`,
+    "",
+    "Thank you for choosing Bestserve. We look forward to serving you.",
+    "",
+    ...textSignature(sender),
+  ].join("\n");
+
+  return { subject, html, text };
+}
+
+// ---- the "need more info" confirmation email --------------------------------------------------
+
+/**
+ * Sent to the customer right after they tap NEED MORE INFO and send their question: we have it, and
+ * who will call them. The same design as the quotation email.
+ * @param {{ quotationId?: string, quotationNumber: string, clientName: string, askedName: string, question?: string|null,
+ *           askedAt: string, sender: { name?: string, designation?: string, phone?: string } | null }} p
+ */
+function buildInfoRequestEmail({ quotationId, quotationNumber, clientName, askedName, question = null, askedAt, sender }) {
+  const client = String(clientName || "").trim();
+  const number = String(quotationNumber || "").trim();
+  const who = String(askedName || "").trim();
+  const asked = String(question || "").trim();
+  const quotationUrl = quotationId ? quotationDownloadUrl(quotationId) : null;
+  const when = istDateTime(askedAt);
+  const contactName = sender?.name?.trim() || "";
+  const contactPhone = sender?.phone?.trim() || "";
+  const subject = `We received your question${number ? ` - ${number}` : ""}${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
+
+  const rows = [
+    ["Quotation", esc(number || "-")],
+    ...(client ? [["For", esc(client)]] : []),
+    ["Asked by", esc(who || "-")],
+    ...(asked ? [["Your question", esc(asked).replace(/\r?\n/g, "<br>")]] : []),
+    ...(when ? [["Received on", esc(when)]] : []),
+  ];
+  const card = box(
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:18px 18px 4px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="40" valign="middle"><div style="width:34px;height:34px;line-height:34px;border-radius:17px;background:#0A7FD6;color:#FFFFFF;font-size:18px;font-weight:bold;text-align:center;">?</div></td>
+<td valign="middle" style="padding-left:10px;"><div style="font-size:11px;font-weight:bold;letter-spacing:1px;color:#0A6AB8;">REQUEST RECEIVED</div><div style="font-size:17px;font-weight:bold;color:#0E2A47;line-height:1.3;">We will call you with the details</div></td>
+</tr></table>
+</td></tr><tr><td style="padding:8px 18px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows.map(([l, v], i) => detailRow(l, v, i === rows.length - 1, "#D6E8F7")).join("")}</table>
+</td></tr>${quotationUrl ? `<tr><td style="padding:0 18px 18px;">${downloadButton(quotationUrl)}</td></tr>` : ""}</table>`,
+    "background:#F0F7FD;border:1.5px solid #BFDDF5;border-radius:14px;",
+    ' bgcolor="#F0F7FD"'
+  );
+  const phones = contactPhone
+    ? `<a href="${esc(telHref(contactPhone))}" style="color:#0070A8;text-decoration:none;font-weight:bold;">${esc(contactPhone)}</a>`
+    : COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#0070A8;text-decoration:none;font-weight:bold;">${p}</a>`).join(" / ");
+  const next = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:16px;line-height:16px;font-size:1px;">&nbsp;</td></tr></table>` + box(
+    `<div style="font-size:16px;font-weight:bold;color:#0E2A47;padding-bottom:8px;">What happens next</div>
+<div style="font-size:14px;line-height:1.6;color:#2B3440;">${contactName ? `<strong>${esc(contactName)}</strong>` : "Our team"} will call you shortly with the information you need.</div>
+<div style="font-size:14px;line-height:1.6;color:#2B3440;padding-top:8px;">Need it sooner? Call ${phones} or reply to this email.</div>`,
+    "padding:16px 18px;background:#F5F8FC;border:1px solid #E3EAF3;border-radius:14px;",
+    ' bgcolor="#F5F8FC"'
+  );
+
+  const html = renderEmail({
+    subject,
+    preheader: `Thank you - we have received your question on quotation ${number}. Our team will call you shortly.`,
+    intro: `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear ${esc(who || "Sir/Madam")},</p>
+<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
+<p style="margin:0;">Thank you for your interest in our quotation${client ? ` for <strong>${esc(client)}</strong>` : ""}. We have received your request for more information.</p>`,
+    main: card + next,
+    closing: "Thank you for considering Bestserve. We look forward to speaking with you.",
+    sender,
+  });
+
+  const text = [
+    `Dear ${who || "Sir/Madam"},`,
+    "",
+    "Greetings from Bestserve Pest Management Pvt. Ltd.",
+    "",
+    `Thank you for your interest in our quotation${client ? ` for ${client}` : ""}. We have received your request for more information.`,
+    "",
+    `Quotation: ${number || "-"}`,
+    ...(client ? [`For: ${client}`] : []),
+    `Asked by: ${who || "-"}`,
+    ...(asked ? [`Your question: ${asked}`] : []),
+    ...(when ? [`Received on: ${when}`] : []),
+    ...(quotationUrl ? [`Download the quotation: ${quotationUrl}`] : []),
+    "",
+    "What happens next:",
+    `${contactName || "Our team"} will call you shortly with the information you need.`,
+    `Need it sooner? Call ${contactPhone || COMPANY_PHONES.join(" / ")} or reply to this email.`,
+    "",
+    "Thank you for considering Bestserve. We look forward to speaking with you.",
+    "",
+    ...textSignature(sender),
+  ].join("\n");
+
+  return { subject, html, text };
+}
+
+module.exports = { buildQuotationEmail, buildAgreementEmail, buildAcceptanceEmail, buildInfoRequestEmail, verifyQuotationLink, verifyAgreementLink, PROFILE_URL, CLIENTS };
