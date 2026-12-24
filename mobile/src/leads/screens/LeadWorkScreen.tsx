@@ -342,6 +342,8 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   QUOTATION_SENT: { title: 'Quotation sent', tone: 'info', icon: (c) => <SendIcon size={14} color={c} /> },
   QUOTATION_EMAILED: { title: 'Quotation emailed to client', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
   QUOTATION_ACCEPTED: { title: 'Quotation accepted by customer', tone: 'success', icon: (c) => <CheckCircleIcon size={15} color={c} /> },
+  CUSTOMER_LINKED: { title: 'Added for an existing customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
+  QUOTATION_INFO_REQUESTED: { title: 'Customer asked for more info', tone: 'warning', icon: (c) => <AlertCircleIcon size={15} color={c} /> },
   CONVERTED: { title: 'Converted to customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_CREATED: { title: 'Agreement created', tone: 'accent', icon: (c) => <DocumentIcon size={15} color={c} /> },
   CONTRACT_TYPE_SET: { title: 'One-time / AMC set', tone: 'success', icon: (c) => <TagIcon size={15} color={c} /> },

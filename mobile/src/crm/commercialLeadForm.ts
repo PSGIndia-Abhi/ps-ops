@@ -36,13 +36,18 @@ export function splitDesignation(stored: string | null | undefined): { designati
 export const designationText = (designation: string, other: string) =>
   (designation === 'Other' ? other : designation).trim();
 
-/** The four sources a commercial lead may come from. 'referral' / 'other' are codes the server always accepts. */
-export const SOURCE_OPTIONS: Option<string>[] = [
+/** Every source choice with its name. 'referral' / 'other' are codes the server always accepts. */
+const ALL_SOURCE_OPTIONS: Option<string>[] = [
   { value: 'cold_call', label: 'Cold call' },
   { value: 'referral', label: 'Referral' },
   { value: 'telecall', label: 'Telecall' },
   { value: 'other', label: 'Other' },
 ];
+/**
+ * The sources offered on the form: Cold call, Referral, Telecall. "Other" is no longer offered (a
+ * Cold lead still saves as 'other', and an older lead with it keeps it when edited).
+ */
+export const SOURCE_OPTIONS: Option<string>[] = ALL_SOURCE_OPTIONS.filter(o => o.value !== 'other');
 
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
 const IS_COLD_CALL = (s: string) => squash(s).startsWith('coldcall');
@@ -72,7 +77,7 @@ export function sourceToSave(choice: string, masterNames: string[] | null): stri
 
 /** How a choice reads on screen. */
 export const sourceChoiceLabel = (choice: string | null) =>
-  SOURCE_OPTIONS.find(o => o.value === choice)?.label ?? leadSourceLabel(choice);
+  ALL_SOURCE_OPTIONS.find(o => o.value === choice)?.label ?? leadSourceLabel(choice);
 
 const SOURCE_PREFIX = 'Source: ';
 const CONTACTS_HEAD = 'Other contacts:';

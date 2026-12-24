@@ -16,7 +16,7 @@ import { generateQuotation, getActiveQuoteMaster, getQuotationContent, previewQu
 import { useToast } from "./hooks";
 import { PriceTableEditor } from "./PriceTable";
 import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
-import { frequencyNames, frequencyOptions, planVisits, servicePrice, sortPlans, startPlanFor, unitPriceOf } from "./quoteOptions";
+import { frequencyNames, frequencyOptions, isDailyPlan, planVisits, planVisitsOn, servicePrice, sortPlans, startPlanFor, unitPriceOf } from "./quoteOptions";
 import { Alert, Button, Empty, Field, Modal, Note, SkeletonRows } from "./ui";
 
 /** Today as 'YYYY-MM-DD' in the browser's local time (the default quotation date). */
@@ -116,26 +116,31 @@ export function PreviewOverlay({ url, fileName, onClose, title = "Preview - draf
  * changed for this quotation), worked out again whenever the plan, frequency or rate changes; the
  * price itself can still be typed over.
  */
-function ServicePick({ service, pick, plans, frequencies, onChange, onRemove, tried = false }) {
+function ServicePick({ service, pick, plans, frequencies, quotationDate, onChange, onRemove, tried = false }) {
   const setRow = (i, key, value) => onChange({ rows: pick.rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)) });
   const hasRate = pick.rate !== "" && Number(pick.rate) >= 0;
-  // The price for `visits` services: visits x the rate; with no rate, the older price chart's.
-  const priceText = (p, visits, rate = pick.rate) => {
-    if (rate !== "" && Number(rate) >= 0) return String(Math.round(Number(rate) * (Number(visits) || 0) * 100) / 100);
-    const v = servicePrice({ ...service, service_price: null }, p, visits);
-    return v === undefined ? "0" : String(v);
-  };
+  const priceText = (p, visits, rate = pick.rate) => pickPriceText(service, p, visits, rate);
 
-  // Picking a plan sets every row's frequency text (e.g. Weekly Once); the Frequency (number of services)
-  // stays as typed (0 to start) and the price follows Frequency x Rate. All can still be changed.
+  // Picking a plan sets every row's frequency text (e.g. Weekly Once) and fills in the Frequency from
+  // the plan (Daily: the days in the quotation date's month - see planVisitsOn); a plan with no number
+  // keeps the Frequency as typed. The price follows Frequency x Rate. All can still be changed.
   function choosePlan(planId) {
     const next = plans.find((p) => p.id === planId);
     if (!next) return onChange({ planId });
-    onChange({ planId, ...(hasRate ? { price: priceText(next, pick.visits) } : {}), rows: pick.rows.map((r) => ({ ...r, frequency: next.name })) });
+    const filled = planVisitsOn(next, quotationDate);
+    const visits = filled === null ? pick.visits : String(filled);
+    onChange({
+      planId,
+      visits,
+      visitsAuto: filled !== null,
+      ...(hasRate ? { price: priceText(next, visits) } : {}),
+      rows: pick.rows.map((r) => ({ ...r, frequency: next.name })),
+    });
   }
   function setVisits(text) {
     const visits = text.replace(/\D/g, "").slice(0, 4);
-    onChange({ visits, ...(hasRate ? { price: priceText(plan, visits) } : {}) });
+    // Typed by hand: a later change of the quotation date no longer changes it.
+    onChange({ visits, visitsAuto: false, ...(hasRate ? { price: priceText(plan, visits) } : {}) });
   }
   function setRate(text) {
     const rate = text.replace(/[^\d.]/g, "").slice(0, 10);
@@ -303,20 +308,29 @@ function ClausePicker({ title, clauses, checked, onToggle, extra, onExtra }) {
   );
 }
 
+/** The price text for `visits` services: visits x the rate; with no rate, the older price chart's. */
+function pickPriceText(service, plan, visits, rate) {
+  if (rate !== "" && rate !== undefined && Number(rate) >= 0) return String(Math.round(Number(rate) * (Number(visits) || 0) * 100) / 100);
+  const v = servicePrice({ ...service, service_price: null }, plan, visits);
+  return v === undefined ? "0" : String(v);
+}
+
 // A service as it starts on the quotation: its treatment rows from the master, on the plan named
-// like those rows' frequency (else the first monthly plan). Frequency 0 and price 0 until they are entered.
-function startPick(service, plans) {
+// like those rows' frequency (else the first monthly plan). The Frequency comes from that plan (Daily:
+// the days in the quotation date's month), else 0 to be typed; the price is Frequency x Rate.
+function startPick(service, plans, quotationDate) {
   const plan = startPlanFor(service, plans);
-  // The frequency starts at 0: the sales person enters it (it is mandatory), not the plan.
-  const visits = 0;
-  const price = 0;
+  const filled = planVisitsOn(plan, quotationDate);
+  const visits = filled === null ? 0 : filled;
   const unit = unitPriceOf(service);
+  const price = unit !== null ? pickPriceText(service, plan, visits, String(unit)) : "0";
   const frequency = plan?.name || "";
   return {
     planId: plan?.id || "",
     visits: String(visits),
+    visitsAuto: filled !== null,
     rate: unit !== null ? String(unit) : "",
-    price: price !== undefined ? String(price) : "",
+    price,
     rows: service.treatments.length
       ? service.treatments.map((t) => ({ defense_area: t.defense_area, material_used: t.material_used, treatment_area: t.treatment_area, frequency: frequency || t.frequency }))
       : [{ ...BLANK_ROW, frequency }],
@@ -488,7 +502,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         } else {
           const asked = leadServices.map((id) => m.services.find((s) => s.id === id)).filter(Boolean);
           if (asked.length) {
-            setPicks(Object.fromEntries(asked.map((s) => [s.id, startPick(s, m.plans)])));
+            setPicks(Object.fromEntries(asked.map((s) => [s.id, startPick(s, m.plans, todayYmd())])));
             setOrder(asked.map((s) => s.id));
           }
         }
@@ -560,7 +574,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       removeService(service.id);
       return;
     }
-    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans) }));
+    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans, quotationDate) }));
     setOrder((o) => [...o, service.id]);
   }
   function removeService(id) {
@@ -572,6 +586,27 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     setOrder((o) => o.filter((x) => x !== id));
   }
   const updatePick = (id, patch) => setPicks((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
+  // A new quotation date: a Daily plan's Frequency that came from the plan follows the new month
+  // (e.g. 31 -> 28), and its price with it. A Frequency typed by hand is left alone.
+  function changeQuotationDate(ymd) {
+    setQuotationDate(ymd);
+    if (!master) return;
+    setPicks((all) => {
+      let changed = false;
+      const next = { ...all };
+      for (const [id, p] of Object.entries(all)) {
+        const plan = master.plans.find((x) => x.id === p.planId);
+        if (!p.visitsAuto || !isDailyPlan(plan)) continue;
+        const filled = planVisitsOn(plan, ymd);
+        if (filled === null || String(filled) === p.visits) continue;
+        const visits = String(filled);
+        const service = serviceById.get(id);
+        next[id] = { ...p, visits, ...(p.rate !== "" && Number(p.rate) >= 0 && service ? { price: pickPriceText(service, plan, visits, p.rate) } : {}) };
+        changed = true;
+      }
+      return changed ? next : all;
+    });
+  }
   const toggleClause = (id) =>
     setChecked((s) => {
       const next = new Set(s);
@@ -795,6 +830,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                     pick={picks[id]}
                     plans={master.plans}
                     frequencies={frequencyNames(master)}
+                    quotationDate={quotationDate}
                     onChange={(patch) => updatePick(id, patch)}
                     onRemove={() => removeService(id)}
                     tried={tried}
@@ -979,7 +1015,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                 />
               </Field>
               <Field label="Quotation date (printed on the PDF)">
-                <input className="lm-input" type="date" value={quotationDate} onChange={(e) => setQuotationDate(e.target.value)} />
+                <input className="lm-input" type="date" value={quotationDate} onChange={(e) => changeQuotationDate(e.target.value)} />
               </Field>
               <Field label="Valid for (days)">
                 <input className="lm-input" inputMode="numeric" value={validDays} onChange={(e) => setValidDays(e.target.value.replace(/\D/g, "").slice(0, 3))} />

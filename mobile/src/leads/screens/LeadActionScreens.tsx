@@ -1113,7 +1113,6 @@ export function LeadMeetingRescheduleScreen() {
 
 export function LeadCloseScreen() {
   const { leadId, name, mode } = useRoute<RouteProp<LeadStackParamList, 'LeadClose'>>().params;
-  const { styles } = useCrmStyles(factory);
   const { saving, error, setError, submit } = useSubmit();
   const [reasons, setReasons] = useState<NamedOption[]>([]);
   const [reasonId, setReasonId] = useState<string | null>(null);
@@ -1141,9 +1140,6 @@ export function LeadCloseScreen() {
 
   return (
     <FormShell title={reject ? 'Reject lead' : 'Mark as lost'} subtitle={name} error={error} submitLabel={reject ? 'Reject lead' : 'Mark as lost'} onSubmit={onSave} saving={saving} danger>
-      <Text style={styles.help}>
-        {reject ? 'Use this when the lead is not genuine. It closes the lead.' : 'Use this when a genuine opportunity did not close. It closes the lead.'}
-      </Text>
       {reasons.length > 0 && (
         <SelectField
           label="Reason"

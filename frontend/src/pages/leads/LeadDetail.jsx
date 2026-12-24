@@ -207,7 +207,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
     setWording(q.id);
     try {
       const content = await getQuotationContent(lead.id, q.id);
-      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName, acceptUrl: q.acceptUrl });
+      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName, acceptUrl: q.acceptUrl, infoUrl: q.infoUrl });
     } catch (err) {
       toast(err.message || "Could not make the Word file.", true);
     } finally {
@@ -271,8 +271,21 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                     <Badge tone="success">
                       <FiCheck aria-hidden="true" /> Accepted
                     </Badge>
+                  ) : q.infoRequestedAt ? (
+                    <Badge tone="warn">
+                      <FiMessageCircle aria-hidden="true" /> Needs more info
+                    </Badge>
                   ) : (
                     <Badge tone="violet">{q.status === "SENT" ? "Sent" : q.status}</Badge>
+                  )}
+                  {/* The customer tapped NEED MORE INFO in the PDF and sent this (not shown once accepted or cancelled). */}
+                  {!!q.infoRequestedAt && !q.acceptedAt && q.status !== "CANCELLED" && (
+                    <div className="muted" style={{ marginTop: 6, fontSize: 12, maxWidth: 260 }}>
+                      <div style={{ whiteSpace: "nowrap" }}>
+                        Asked by {q.infoRequestName} · {dateTime(q.infoRequestedAt)}
+                      </div>
+                      {!!q.infoRequestMessage && <div style={{ marginTop: 3, color: "var(--lm-text, #1f2937)", whiteSpace: "pre-wrap" }}>&ldquo;{q.infoRequestMessage}&rdquo;</div>}
+                    </div>
                   )}
                   {/* Accepted by the customer on the online Accept page (button in the PDF / email). */}
                   {!!q.acceptedAt && (
@@ -596,6 +609,9 @@ function DetailsPanel({ lead, provider, onCall }) {
         <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
         <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
         <Info label="Address">{lead.address}</Info>
+        {!!lead.execAddress && lead.execAddress !== lead.address && (
+          <Info label="Executive location">{lead.execAddress}</Info>
+        )}
         <Info label="Pincode">{lead.pincode || "Not added"}</Info>
         <Info label="Remarks">
           <span style={{ whiteSpace: "pre-line" }}>{lead.requirement}</span>

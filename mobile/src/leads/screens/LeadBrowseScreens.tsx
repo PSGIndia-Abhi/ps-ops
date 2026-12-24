@@ -70,6 +70,12 @@ const KINDS: { value: LeadKind; label: string }[] = [
   { value: 'residential', label: 'Residential' },
 ];
 
+/** The list's order: Hot leads first, then Warm, then Cold, then leads without one (as the chip shows); newest first within each. */
+const TEMP_RANK: Record<LeadTemperature, number> = { HOT: 0, WARM: 1, COLD: 2 };
+const tempRank = (l: PipelineLead) => (l.temperature ? TEMP_RANK[l.temperature] : 3);
+const byTemperatureThenDate = (a: PipelineLead, b: PipelineLead) =>
+  tempRank(a) - tempRank(b) || (b.createdAt || '').localeCompare(a.createdAt || '');
+
 /** The day a lead was added, on this phone's calendar ('YYYY-MM-DD'). */
 const addedOn = (l: PipelineLead) => {
   const d = new Date(l.createdAt.includes('T') ? l.createdAt : l.createdAt.replace(' ', 'T'));
@@ -167,7 +173,7 @@ export function LeadListScreen() {
           l.phone.includes(q) ||
           (l.leadNumber ?? '').toLowerCase().includes(q) ||
           (l.pincode ?? '').includes(q)),
-    );
+    ).sort(byTemperatureThenDate);
   }, [data, group, temp, query]);
   const tempCounts = useMemo(() => {
     const out: Record<LeadTemperature, number> = { HOT: 0, WARM: 0, COLD: 0 };
@@ -175,6 +181,28 @@ export function LeadListScreen() {
     return out;
   }, [data]);
   const needQuoteCount = useMemo(() => (data ?? []).filter((l: PipelineLead) => needsQuotation(l)).length, [data]);
+  /** A Hot / Warm / Cold chip (not for telecallers - they do not mark Hot / Warm / Cold). */
+  const tempChip = (k: LeadTemperature) => {
+    const on = temp === k;
+    const c = toneColors(theme, k === 'HOT' ? 'danger' : k === 'WARM' ? 'warning' : 'info');
+    return (
+      <Pressable
+        key={k}
+        onPress={() => {
+          setTemp(on ? null : k);
+          setGroup('all');
+        }}
+        accessibilityRole="button"
+        accessibilityState={{ selected: on }}
+        style={[styles.chip, styles.tempChip, on ? { backgroundColor: c.fg, borderColor: c.fg } : { borderColor: c.bg }]}
+      >
+        <View style={[styles.tempDot, { backgroundColor: on ? '#FFFFFF' : c.fg }]} />
+        <Text style={[styles.chipText, on ? styles.chipTextOn : { color: c.fg }]}>
+          {TEMPERATURE_LABEL[k]} ({tempCounts[k]})
+        </Text>
+      </Pressable>
+    );
+  };
 
   return (
     // Pushed (no tab bar under it): keep the list clear of the phone's own bottom bar too.
@@ -206,7 +234,9 @@ export function LeadListScreen() {
       <ActiveFilterChips items={activeFilters} />
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          {groups.map((g) => {
+          {/* All, then Hot / Warm / Cold, then the stages - see the order below. */}
+          {[...groups.filter((g) => g === 'all'), ...(persona !== 'telecaller' ? TEMPERATURES : []), ...groups.filter((g) => g !== 'all')].map((g) => {
+            if (g === 'HOT' || g === 'WARM' || g === 'COLD') return tempChip(g);
             const on = !temp && group === g;
             return (
               <Pressable
@@ -225,29 +255,6 @@ export function LeadListScreen() {
               </Pressable>
             );
           })}
-          {/* Not for telecallers - they do not mark Hot / Warm / Cold. */}
-          {persona !== 'telecaller' &&
-            TEMPERATURES.map((k) => {
-              const on = temp === k;
-              const c = toneColors(theme, k === 'HOT' ? 'danger' : k === 'WARM' ? 'warning' : 'info');
-              return (
-                <Pressable
-                  key={k}
-                  onPress={() => {
-                    setTemp(on ? null : k);
-                    setGroup('all');
-                  }}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  style={[styles.chip, styles.tempChip, on ? { backgroundColor: c.fg, borderColor: c.fg } : { borderColor: c.bg }]}
-                >
-                  <View style={[styles.tempDot, { backgroundColor: on ? '#FFFFFF' : c.fg }]} />
-                  <Text style={[styles.chipText, on ? styles.chipTextOn : { color: c.fg }]}>
-                    {TEMPERATURE_LABEL[k]} ({tempCounts[k]})
-                  </Text>
-                </Pressable>
-              );
-            })}
           {/* Hot leads with no quotation yet - the ones to send a quotation to. */}
           {persona !== 'telecaller' && (() => {
             const on = temp === 'NEEDS_QUOTE';

@@ -309,19 +309,21 @@ function downloadButton(href) {
 }
 
 /**
- * "Happy with the proposal?" and a green Accept button: opens the public page where the customer
- * accepts the quotation online (utils/quotationAccept.js). Not shown once it is accepted.
+ * "Happy with the proposal?" with two buttons, as in the PDF: a green Accept (the public page where the
+ * customer accepts the quotation online) and a red Need More Info (the public page where they send
+ * their question) - see utils/quotationAccept.js. Not shown once it is accepted. The buttons sit side
+ * by side and wrap one under the other on a narrow phone.
  */
-function acceptBlock(href) {
+function acceptBlock(href, infoHref = null) {
+  const button = (url, label, bg) =>
+    `<a href="${esc(url)}" target="_blank" style="display:inline-block;margin:5px 6px;padding:13px 26px;font-size:15px;line-height:20px;font-weight:bold;color:#FFFFFF;background:${bg};text-decoration:none;border-radius:10px;white-space:nowrap;">${label}</a>`;
   // a gap above it (margins on table cells are not reliable in email apps)
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:16px;line-height:16px;font-size:1px;">&nbsp;</td></tr></table>` + box(
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:18px 18px 6px;text-align:center;">
 <div style="font-size:17px;line-height:1.4;font-weight:bold;color:#0E2A47;">Happy with the proposal?</div>
-<div style="font-size:14px;line-height:1.5;color:#5B6472;padding-top:4px;">Accept it online in one click - our team will call you to schedule the first service.</div>
-</td></tr><tr><td align="center" style="padding:12px 18px 18px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="#16A34A" style="background:#16A34A;border-radius:10px;">
-<a href="${esc(href)}" target="_blank" style="display:inline-block;padding:13px 34px;font-size:16px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:10px;white-space:nowrap;">&#10003;&nbsp; Accept Quotation</a>
-</td></tr></table>
+<div style="font-size:14px;line-height:1.5;color:#5B6472;padding-top:4px;">Accept it online in one click - our team will call you to schedule the first service.${infoHref ? " Have a question? Tap Need More Info and we will call you." : ""}</div>
+</td></tr><tr><td align="center" style="padding:8px 12px 14px;font-size:0;line-height:0;">
+${button(href, "&#10003;&nbsp; Accept Quotation", "#16A34A")}${infoHref ? button(infoHref, "&#63;&nbsp; Need More Info", "#DC2626") : ""}
 </td></tr></table>`,
     "background:#F0FAF3;border:1.5px solid #B7E4C7;border-radius:14px;",
     ' bgcolor="#F0FAF3"'
@@ -487,7 +489,7 @@ const ABOUT_TEXT = [
  * The email's subject, HTML and plain-text bodies. `quotationId` makes the quotation's download link.
  * @param {{ quotationId?: string, clientName: string, fileName: string, sender: { name?: string, designation?: string, phone?: string } | null }} p
  */
-function buildQuotationEmail({ quotationId, clientName, fileName, sender, acceptUrl = null }) {
+function buildQuotationEmail({ quotationId, clientName, fileName, sender, acceptUrl = null, infoUrl = null }) {
   const quotationUrl = quotationId ? quotationDownloadUrl(quotationId) : null;
   const client = String(clientName || "").trim();
   const subject = `Pest Control Proposal${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
@@ -500,7 +502,7 @@ function buildQuotationEmail({ quotationId, clientName, fileName, sender, accept
 <p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
 <p style="margin:0;">Please find attached our <strong>pest control proposal</strong>${forClient}. You can also download it, along with our <strong>company profile</strong>, below.</p>`,
     main: `${quotationCard({ fileName, href: quotationUrl })}
-${acceptUrl ? acceptBlock(acceptUrl) : ""}
+${acceptUrl ? acceptBlock(acceptUrl, infoUrl) : ""}
 ${profileButton(PROFILE_DOWNLOAD_URL)}`,
     closing: "Looking forward to working together.",
     sender,
@@ -514,6 +516,7 @@ ${profileButton(PROFILE_DOWNLOAD_URL)}`,
     `Please find attached our pest control proposal${client ? ` for ${client}` : ""}.`,
     ...(quotationUrl ? [`Download the quotation: ${quotationUrl}`] : []),
     ...(acceptUrl ? [`Happy with the proposal? Accept it online: ${acceptUrl}`] : []),
+    ...(acceptUrl && infoUrl ? [`Have a question? Ask for more information: ${infoUrl}`] : []),
     `Download our company profile: ${PROFILE_DOWNLOAD_URL}`,
     "",
     ...ABOUT_TEXT,
@@ -594,4 +597,4 @@ function buildAgreementEmail({ agreementId, clientName, fileName, sender, signed
   return { subject, html, text };
 }
 
-module.exports = { buildQuotationEmail, buildAgreementEmail, verifyQuotationLink, verifyAgreementLink, PROFILE_URL };
+module.exports = { buildQuotationEmail, buildAgreementEmail, verifyQuotationLink, verifyAgreementLink, PROFILE_URL, CLIENTS };

@@ -168,7 +168,14 @@ export type CommercialLeadFormErrors = Partial<Record<CommercialErrorKey, string
 export function validateCommercialLead(
   values: CommercialLeadFormValues,
   hasLocation = false,
-  extra: { askTemperature?: boolean; basic?: boolean; competitorName?: string; competitorEnd?: string | null } = {},
+  extra: {
+    askTemperature?: boolean;
+    basic?: boolean;
+    competitorName?: string;
+    competitorEnd?: string | null;
+    /** The lead's address was typed by hand: its pincode may be left empty (checked only when given). */
+    pincodeOptional?: boolean;
+  } = {},
 ): CommercialLeadFormErrors {
   const errors: CommercialLeadFormErrors = {};
 
@@ -176,7 +183,7 @@ export function validateCommercialLead(
   if (!values.industryType) errors.industryType = 'Select the segment.';
   if (values.companyName.trim().length < 2) errors.companyName = 'Enter the company / business name.';
   if (!hasLocation && !values.address.trim()) {
-    errors.address = 'Your location could not be read - type the address, or try again.';
+    errors.address = "Type the lead's address.";
   }
   if (values.customerName.trim().length < 2) errors.customerName = "Enter the contact person's name.";
 
@@ -201,7 +208,8 @@ export function validateCommercialLead(
     errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
   }
 
-  const pincode = pincodeError(values.pincode.trim());
+  const pin = values.pincode.trim();
+  const pincode = extra.pincodeOptional && !pin ? null : pincodeError(pin);
   if (pincode) errors.pincode = pincode;
 
   // A Cold lead keeps the basics only (segment, contact, competitor): no source or services asked.

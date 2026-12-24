@@ -5,7 +5,7 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { CalendarIcon, CloseIcon, DocumentIcon, PlusIcon, ShieldIcon } from '../../components/icons';
+import { CalendarIcon, CloseIcon, DocumentIcon, PhoneIcon, PinIcon, PlusIcon, ShieldIcon } from '../../components/icons';
 import { fmtDateShort, todayStr } from '../../tasks/format';
 import { DateSheet } from '../../tasks/ui/sheets';
 import { CheckIcon, ChevronDownIcon } from '../../crm/ui/crmIcons';
@@ -22,7 +22,7 @@ import type { LeadStackParamList } from '../navigation';
 import * as quote from '../quotation';
 import { PriceTableEditor, priceTableForSave, priceTableFromContent, priceTableTotal, type PriceTable } from '../PriceTableEditor';
 import { QuotationPdfDialog, SendQuotationDialog } from '../QuotationDialogs';
-import { planVisits, servicePrice, startPlanFor, type Billing, type ContractType, type MasterPlan, type MasterService, type QuoteMaster, type SavedQuotationContent, type TreatmentRow } from '../quotation';
+import { isDailyPlan, planVisits, planVisitsOn, servicePrice, startPlanFor, type Billing, type ContractType, type MasterPlan, type MasterService, type QuoteMaster, type SavedQuotationContent, type TreatmentRow } from '../quotation';
 import { isConvertedStage } from '../stage';
 import { clearQuoteDraft, loadQuoteDraft, quoteDraftKey, saveQuoteDraft, type QuoteDraft } from '../quoteDraft';
 import { errorMessage, FieldRow, LeadButton, LeadScreen, LeadTopBar, PickField, useLoad, useMe } from '../ui';
@@ -41,7 +41,16 @@ type Nav = NativeStackNavigationProp<LeadStackParamList>;
  * visits: the Frequency - services in the plan's period. rate: one service's price (from the master,
  * can be changed here). price = visits x rate, and can still be typed over.
  */
-type Pick = { planId: string; visits: string; rate: string; price: string; rows: TreatmentRow[]; open: boolean };
+type Pick = {
+  planId: string;
+  visits: string;
+  /** The Frequency came from the plan (not typed): a Daily one follows a new quotation date's month. */
+  visitsAuto?: boolean;
+  rate: string;
+  price: string;
+  rows: TreatmentRow[];
+  open: boolean;
+};
 
 const hasRate = (rate: string) => rate !== '' && Number(rate) >= 0;
 /** visits x rate; with no rate, the older price chart's price for the plan. */
@@ -153,19 +162,22 @@ export function LeadQuoteBuilderScreen() {
 
 /**
  * A service as it starts on the quotation: its treatment rows from the master, on the plan named like
- * those rows' frequency (else the first monthly plan). Frequency 0 and price 0 until they are entered.
+ * those rows' frequency (else the first monthly plan). The Frequency comes from that plan (Daily: the
+ * days in the quotation date's month), else 0 to be typed; the price is Frequency x Rate.
  */
-function startPick(service: MasterService, plans: QuoteMaster['plans']): Pick {
+function startPick(service: MasterService, plans: QuoteMaster['plans'], quotationDate?: string): Pick {
   const plan = startPlanFor(service, plans);
-  // The frequency starts at 0: the sales person enters it (it is mandatory), not the plan.
-  const visits = 0;
-  const price = 0;
+  const filled = planVisitsOn(plan, quotationDate);
+  const visits = filled === null ? 0 : filled;
+  const rate = service.servicePrice !== null ? String(service.servicePrice) : '';
+  const price = hasRate(rate) ? priceFor(service, plan, visits, rate) ?? 0 : 0;
   const frequency = plan?.name || '';
   return {
     planId: plan?.id || '',
     visits: String(visits),
-    rate: service.servicePrice !== null ? String(service.servicePrice) : '',
-    price: price !== undefined ? String(price) : '',
+    visitsAuto: filled !== null,
+    rate,
+    price: String(price),
     rows: service.treatments.length ? service.treatments.map((t) => ({ ...t, frequency: frequency || t.frequency })) : [{ ...BLANK_ROW, frequency }],
     open: false,
   };
@@ -209,7 +221,7 @@ function blankStart(master: QuoteMaster, customer: Start['customer'], asked: str
   return {
     customer,
     order: asked.filter((id) => master.services.some((s) => s.id === id)),
-    picks: Object.fromEntries(services.map((s) => [s.id, startPick(s, master.plans)])),
+    picks: Object.fromEntries(services.map((s) => [s.id, startPick(s, master.plans, todayStr())])),
     // A new quotation starts as one package price: the total of the picked services' prices (as on the web).
     mode: 'PACKAGE',
     pkg: { amount: '', billing: 'MONTHLY', planLabel: '', description: '' },
@@ -518,7 +530,7 @@ function Builder({
   // ---- services
   function toggleService(service: MasterService) {
     if (picks[service.id]) return removeService(service.id);
-    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans) }));
+    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans, quotationDate) }));
     setOrder((o) => [...o, service.id]);
   }
   function removeService(id: string) {
@@ -530,21 +542,51 @@ function Builder({
     setOrder((o) => o.filter((x) => x !== id));
   }
   const updatePick = (id: string, patch: Partial<Pick>) => setPicks((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
-  // Picking a plan sets every row's frequency text; the Frequency (number of services) is typed, and the
-  // price = Frequency x the price per service. All can still be changed.
+  // Picking a plan sets every row's frequency text and fills in the Frequency from the plan (Daily: the
+  // days in the quotation date's month - see planVisitsOn); a plan with no number keeps the Frequency as
+  // typed. The price = Frequency x the price per service. All can still be changed.
   function choosePlan(service: MasterService, planId: string) {
     const plan = planById.get(planId);
     const p = picks[service.id];
     if (!plan) return updatePick(service.id, { planId });
-    // The plan no longer fills in the frequency: it stays as typed (0 to start), and the price follows it x the rate.
-    const price = hasRate(p.rate) ? priceFor(service, plan, p.visits, p.rate) : undefined;
-    updatePick(service.id, { planId, ...(price !== undefined ? { price: String(price) } : {}), rows: p.rows.map((r) => ({ ...r, frequency: plan.name })) });
+    const filled = planVisitsOn(plan, quotationDate);
+    const visits = filled === null ? p.visits : String(filled);
+    const price = hasRate(p.rate) ? priceFor(service, plan, visits, p.rate) : undefined;
+    updatePick(service.id, {
+      planId,
+      visits,
+      visitsAuto: filled !== null,
+      ...(price !== undefined ? { price: String(price) } : {}),
+      rows: p.rows.map((r) => ({ ...r, frequency: plan.name })),
+    });
   }
   function setVisits(service: MasterService, text: string) {
     const visits = text.replace(/\D/g, '').slice(0, 4);
     const p = picks[service.id];
     const price = hasRate(p.rate) ? priceFor(service, planById.get(p.planId), visits, p.rate) : undefined;
-    updatePick(service.id, { visits, ...(price !== undefined ? { price: String(price) } : {}) });
+    // Typed by hand: a later change of the quotation date no longer changes it.
+    updatePick(service.id, { visits, visitsAuto: false, ...(price !== undefined ? { price: String(price) } : {}) });
+  }
+  // A new quotation date: a Daily plan's Frequency that came from the plan follows the new month
+  // (e.g. 31 -> 28), and its price with it. A Frequency typed by hand is left alone.
+  function changeQuotationDate(ymd: string) {
+    setQuotationDate(ymd);
+    setPicks((all) => {
+      let changed = false;
+      const next = { ...all };
+      for (const [id, p] of Object.entries(all)) {
+        const plan = planById.get(p.planId);
+        if (!p.visitsAuto || !isDailyPlan(plan)) continue;
+        const filled = planVisitsOn(plan, ymd);
+        if (filled === null || String(filled) === p.visits) continue;
+        const visits = String(filled);
+        const service = serviceById.get(id);
+        const price = service && hasRate(p.rate) ? priceFor(service, plan, visits, p.rate) : undefined;
+        next[id] = { ...p, visits, ...(price !== undefined ? { price: String(price) } : {}) };
+        changed = true;
+      }
+      return changed ? next : all;
+    });
   }
   function setRate(service: MasterService, text: string) {
     const rate = digits(text).slice(0, 10);
@@ -727,9 +769,34 @@ function Builder({
               </>
             ) : (
               <View>
-                <Text style={styles.customerName}>{customer.name || 'Customer name'}</Text>
-                {!!customer.address && <Text style={styles.muted}>{customer.address}</Text>}
-                {!!customer.phone && <Text style={styles.muted}>{customer.phone}</Text>}
+                <View style={styles.custTop}>
+                  <View style={styles.custAvatar}>
+                    <Text style={styles.custAvatarText}>{initialsOf(customer.name)}</Text>
+                  </View>
+                  <View style={styles.custTopText}>
+                    <Text style={styles.custLabel}>Prepared for</Text>
+                    <Text style={[styles.customerName, !customer.name && styles.custEmpty]} numberOfLines={2}>
+                      {customer.name || 'Add the customer name'}
+                    </Text>
+                    {!!customer.phone && (
+                      <View style={styles.custPhoneChip}>
+                        <PhoneIcon size={12} color={theme.primary} />
+                        <Text style={styles.custPhone}>{customer.phone}</Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+                {!!customer.address && (
+                  <View style={styles.custAddress}>
+                    <View style={styles.custAddressIcon}>
+                      <PinIcon size={16} color="#fff" />
+                    </View>
+                    <View style={styles.custTopText}>
+                      <Text style={styles.custLabel}>Site address</Text>
+                      <Text style={styles.custAddressText}>{customer.address}</Text>
+                    </View>
+                  </View>
+                )}
               </View>
             )}
           </Section>
@@ -1036,7 +1103,7 @@ function Builder({
               value={quotationDate}
               title="Quotation date"
               onPick={(d) => {
-                setQuotationDate(d);
+                changeQuotationDate(d);
                 setDateSheet(false);
               }}
             />
@@ -1228,8 +1295,15 @@ function Builder({
 }
 
 /** A numbered section card. */
+/** "Meee Foods" -> "MF"; one word -> its first letter. */
+const initialsOf = (name: string) => {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  return (words.length > 1 ? words[0][0] + words[1][0] : words[0][0]).toUpperCase();
+};
+
 function Section({ no, title, hint, action, children, onLayoutY }: { no: number; title: string; hint?: string; action?: { label: string; onPress: () => void }; children: React.ReactNode; onLayoutY?: (no: number, y: number) => void }) {
-  const { styles } = useCrmStyles(factory);
+  const { styles, theme } = useCrmStyles(factory);
   return (
     <View style={styles.section} onLayout={onLayoutY ? (e) => onLayoutY(no, e.nativeEvent.layout.y) : undefined}>
       <View style={styles.sectionHead}>
@@ -1238,8 +1312,14 @@ function Section({ no, title, hint, action, children, onLayoutY }: { no: number;
         </View>
         <Text style={styles.sectionTitle}>{title}</Text>
         {!!action && (
-          <Pressable onPress={action.onPress} hitSlop={10} accessibilityRole="button">
-            <Text style={styles.link}>{action.label}</Text>
+          <Pressable
+            onPress={action.onPress}
+            hitSlop={8}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.sectionAction, pressed && styles.pressed]}
+          >
+            {action.label === 'Edit' && <PencilIcon size={13} color={theme.primary} />}
+            <Text style={styles.sectionActionText}>{action.label}</Text>
           </Pressable>
         )}
       </View>
@@ -1408,7 +1488,53 @@ const factory = (t: CrmTheme) => ({
   sectionNoText: { ...typography.captionMedium, color: '#fff' },
   sectionTitle: { ...typography.subtitle, color: t.textPrimary, flex: 1 },
 
-  customerName: { ...typography.bodyMedium, color: t.textPrimary, marginBottom: 2 },
+  customerName: { ...typography.subtitle, fontSize: 18, fontWeight: '800' as const, color: t.textPrimary, marginTop: 1 },
+  // The Customer summary: who the quotation is for, with the address and phone on their own lines.
+  custTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
+  custAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: t.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    shadowColor: t.primary,
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+  },
+  custAvatarText: { fontSize: 20, fontWeight: '800' as const, color: '#fff', letterSpacing: 0.5 },
+  custTopText: { flex: 1, minWidth: 0 },
+  custLabel: { ...typography.caption, fontSize: 10.5, fontWeight: '700' as const, letterSpacing: 0.8, textTransform: 'uppercase' as const, color: t.textMuted },
+  custEmpty: { color: t.textMuted, fontWeight: '400' as const, fontStyle: 'italic' as const },
+  custPhoneChip: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    alignSelf: 'flex-start' as const,
+    gap: 6,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    backgroundColor: t.primarySoftBg,
+  },
+  custPhone: { ...typography.captionMedium, fontWeight: '700' as const, color: t.primary, letterSpacing: 0.4 },
+  custAddress: {
+    flexDirection: 'row' as const,
+    alignItems: 'flex-start' as const,
+    gap: spacing.md,
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: t.surfaceAlt,
+    borderLeftWidth: 3,
+    borderLeftColor: t.primary,
+  },
+  custAddressIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: t.primary, alignItems: 'center' as const, justifyContent: 'center' as const },
+  custAddressText: { ...typography.body, color: t.textPrimary, lineHeight: 21, marginTop: 2 },
+  sectionAction: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radii.pill, backgroundColor: t.primarySoftBg },
+  sectionActionText: { ...typography.captionMedium, fontWeight: '700' as const, color: t.primary },
 
   tiles: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm, marginBottom: spacing.sm },
   tile: {

@@ -1,13 +1,16 @@
 // A saved quotation as a Word document (.doc), so it can be opened and edited in Word.
 //
 // It is built here in the browser from the quotation's saved details (GET .../content), in the same
-// order and style as the PDF the server draws (backend/src/utils/crmQuotationDocument.js): the cover
-// letter, the scope & charges (services, the price table, the total), then value added services,
-// terms, our commitment and acceptance. Word cannot copy the PDF's rounded cards exactly, so they
+// order and style as the PDF the server draws (backend/src/utils/crmQuotationDocument.js), the
+// "BestServe Welcome Quote" order: the headline and letter, the figures, the particulars, the
+// service plan and its price, what we will deliver, value added / terms, the LET'S GO AHEAD / NEED
+// MORE INFO buttons, the clients' logos and the customer app (Google Play). Word cannot copy the PDF's rounded cards exactly, so they
 // become plain shaded tables - the same content and colours, laid out cleanly and fully editable.
 //
 // The file is a single-file web page (MHTML) that Word opens as a document, with the logo inside it.
 // No library is needed for this.
+
+import { API_BASE } from "../../api";
 
 const COMPANY = {
   name: "Bestserve Pest Management Pvt. Ltd.",
@@ -18,32 +21,20 @@ const COMPANY = {
 };
 const SIGNATORY = { name: "Prashanth Shetty", designation: "Authorised Signatory", phone: "+91 96204 27000" };
 
-// Page 1: the welcome page. The same wording as the PDF (backend/src/utils/crmQuotationDocument.js,
-// WELCOME) - keep the two alike.
+// The page's wording - the same as the PDF's (backend/src/utils/crmQuotationDocument.js, WELCOME).
+// Keep the PDF and both Word copies (web and app) alike.
 const WELCOME = {
-  title: "Welcome to Bestserve",
-  tagline: "Here To Complete Rather Than Compete",
-  intro:
-    "Thank you for considering us. We are a professionally managed pest control company that keeps commercial premises clean, safe and pest-free - with integrated pest management (IPM) planned around each site and each client.",
+  headline: "YOUR PREMISES. OUR COMMITMENT.",
+  subline: { PEST: "A tailored pest-management plan is ready for your review.", GENERAL: "A tailored service plan is ready for your review." },
+  letter:
+    "Thank you for choosing to move forward with Bestserve. We have prepared the service plan below around your premises and requirements. Our focus is simple: dependable service, responsible treatment and clear reporting after every visit.",
   stats: [
     ["14+", "Years of experience"],
     ["400+", "Corporate clients"],
     ["100+", "Trained technicians"],
   ],
-  pillars: [
-    {
-      title: "Our values",
-      items: ["Safety first for people, food and the environment", "Honest advice and transparent pricing", "On time, every visit", "Respect for your premises"],
-    },
-    {
-      title: "Our mission",
-      items: ["Pest-free premises, all year round", "Prevention, not only treatment", "Eco-friendly methods wherever possible", "A partner our clients trust"],
-    },
-    {
-      title: "Our assurance",
-      items: ["Trained, certified technicians", "Approved chemicals, used as per guidelines", "A service report after every visit", "Quick response to every complaint"],
-    },
-  ],
+  deliver: ["Trained technicians", "Approved chemicals used as per guidelines", "Service report after every visit", "Responsive support"],
+  nextStep: "Choose an option below. Our team will connect with you to confirm the next step and schedule the first service.",
   appTitle: "Download the BestServe app",
   appText: "Your services, reports and documents - all in one place.",
   // What the customer app (client-app) offers.
@@ -62,6 +53,17 @@ const WELCOME = {
 const LOGO_URL = `${import.meta.env.BASE_URL || "/"}Bestserve-1-2-1024x402.png`;
 // Google's official "Get it on Google Play" badge (frontend/public), linked to WELCOME.appUrl.
 const PLAY_BADGE_URL = `${import.meta.env.BASE_URL || "/"}google-play-badge.png`;
+const BADGE_LOCATION = "file:///C:/bestserve-quotation/google-play.png";
+// The clients' logos - the quotation email's files (backend/assets/email/clients, served publicly at
+// /api/public/email-assets), in the same order: [file, width, height] in pixels.
+const CLIENT_LOGOS = [
+  ["taj-sats", 237, 120], ["mtr", 149, 120], ["empire", 240, 75], ["kitchens", 142, 120], ["swiggy", 103, 120], ["rameshwaram", 156, 120],
+  ["makemytrip", 240, 87], ["narayana-health", 240, 104], ["narayana-nethralaya", 240, 106], ["nimhans", 120, 120], ["cadabams", 185, 120], ["nu-hospitals", 158, 120],
+  ["kalpataru", 240, 57], ["lsg-sky-chefs", 240, 95], ["toit", 98, 120], ["chai-days", 155, 120], ["dhruvatare", 131, 120], ["promount", 240, 85],
+  ["adarsh", 240, 86], ["br-ambedkar", 123, 120], ["sds-rajiv-gandhi", 121, 120], ["drdo", 120, 120], ["organic", 237, 120], ["health-glow", 240, 111],
+];
+const CLIENT_LOGO_BASE = `${API_BASE || ""}/api/public/email-assets/clients`;
+const clientLocation = (file) => `file:///C:/bestserve-quotation/client-${file}.png`;
 
 const C = {
   // body: near-black for easy reading (was #3b4252)
@@ -90,8 +92,6 @@ const esc = (s) =>
 const inr0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 const rupees = (n) => `₹${inr0.format(Number(n) || 0)}`;
 const pad2 = (n) => String(n).padStart(2, "0");
-// "A", "A and B", "A, B and C"
-const joinNames = (names) => (names.length <= 1 ? names[0] || "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 const longDate = (d) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" });
 
 const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen",
@@ -161,7 +161,6 @@ const p = (html, style = "") => `<p style="margin:0 0 8pt 0;font-size:10.5pt;col
 const eyebrow = (text, color = C.red) =>
   `<p style="margin:0 0 4pt 0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:${color};text-transform:uppercase">${esc(text)}</p>`;
 const spacer = (pt) => `<p style="margin:0;font-size:${pt}pt;line-height:${pt}pt">&nbsp;</p>`;
-const pageBreak = `<br clear="all" style="page-break-before:always;mso-break-type:page-break">`;
 const td = (html, style = "") => `<td style="padding:6pt 8pt;vertical-align:top;${style}">${html}</td>`;
 
 // The price table's column widths (percent) from its text, so a short column like "Sl No" stays narrow.
@@ -181,16 +180,19 @@ function priceTableWidths(t) {
 
 // ---- the document ----------------------------------------------------------------
 
-function documentHtml(q, meta, logoSrc, badgeSrc = "") {
+function documentHtml(q, meta, logoSrc, logos = [], badgeSrc = "") {
   const date = meta.date;
   const validUntil = new Date(date.getTime() + (q.validDays || 30) * 86400000);
   const by = q.preparedBy?.name ? q.preparedBy : SIGNATORY;
   const docLabel = meta.number ? `Quotation ${meta.number}` : "Quotation";
   const services = q.services || [];
+  // The date chosen in the builder is the one printed at the top (Valid Until still counts from the day it was made).
+  const picked = /^\d{4}-\d{2}-\d{2}$/.test(String(q.quotationDate || "")) ? new Date(`${q.quotationDate}T12:00:00`) : null;
+  const shownDate = picked && !Number.isNaN(picked.getTime()) ? picked : date;
   const out = [];
 
-  // The dark-blue header band with the logo (on a white tile) and the company's details (page 1 and
-  // the cover letter), the red / blue line under it - as on the PDF.
+  // The dark-blue header band with the logo (on a white tile) and the company's details, the red /
+  // blue line under it - as on the PDF.
   const header = `
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.navy}">
   <tr>
@@ -213,12 +215,24 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
   <td style="width:28%;height:3pt;background:#0a7fd6;font-size:2pt;line-height:2pt">&nbsp;</td>
 </tr></table>`;
 
-  // ================= 0. welcome page (same wording as the PDF) =================
+  // ================= the quotation (the "BestServe Welcome Quote" order, as on the PDF) =================
   out.push(header);
-  out.push(spacer(16));
-  out.push(`<p style="margin:0 0 4pt 0;font-size:24pt;font-weight:bold;color:${C.ink}">${esc(WELCOME.title)}</p>`);
-  out.push(`<p style="margin:0 0 10pt 0;font-size:11pt;font-weight:bold;color:#0a7fd6;border-left:3pt solid ${C.red};padding-left:6pt">${esc(WELCOME.tagline)}</p>`);
-  out.push(p(esc(WELCOME.intro), "margin-bottom:12pt"));
+  out.push(spacer(14));
+
+  // tag + date
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
+  <td style="vertical-align:middle"><span style="background:${C.red};color:#ffffff;font-size:8pt;font-weight:bold;letter-spacing:1.6pt;padding:3pt 10pt">&nbsp;${q.revised ? "REVISED QUOTATION" : "QUOTATION"}&nbsp;</span></td>
+  <td style="vertical-align:middle;text-align:right;font-size:10pt;font-weight:bold;color:${C.ink}">${esc(longDate(shownDate))}</td>
+</tr></table>`);
+  out.push(spacer(10));
+
+  // the headline, the line under it and the letter
+  out.push(`<p style="margin:0 0 4pt 0;font-size:22pt;font-weight:bold;color:${C.ink}">${esc(WELCOME.headline)}</p>`);
+  out.push(`<p style="margin:0 0 12pt 0;font-size:11pt;font-weight:bold;color:#0a7fd6;border-left:3pt solid ${C.red};padding-left:6pt">${esc(q.proposalType === "GENERAL" ? WELCOME.subline.GENERAL : WELCOME.subline.PEST)}</p>`);
+  out.push(p(`<b style="color:${C.ink}">Dear Sir / Madam,</b>`, "margin-bottom:6pt"));
+  out.push(p(esc(WELCOME.letter), "margin-bottom:12pt"));
+
   // the figures
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>${WELCOME.stats
@@ -229,65 +243,16 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
       <p style="margin:0;font-size:8.8pt;color:${C.muted}">${esc(label)}</p></td>`
     )
     .join("")}</tr></table>`);
-  out.push(spacer(10));
-  const ticks = (items) => items.map((t) => `<p style="margin:0 0 4pt 0;font-size:9pt;color:${C.body}"><span style="color:#0a7fd6;font-weight:bold">&#10003;</span>&nbsp; ${esc(t)}</p>`).join("");
-  const boxTitle = (t) => `<p style="margin:0 0 6pt 0;font-size:11.5pt;font-weight:bold;color:${C.ink}">${esc(t)}</p>`;
-  const tops = [C.red, "#0a7fd6", C.navy];
-  out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>${WELCOME.pillars
-    .map(
-      (pl, i) =>
-        `${i ? '<td style="width:2%">&nbsp;</td>' : ""}<td style="width:32%;vertical-align:top;border:1px solid #e6e9ef;border-top:3pt solid ${tops[i]};padding:10pt 12pt">${boxTitle(pl.title)}${ticks(pl.items)}</td>`
-    )
-    .join("")}</tr></table>`);
   out.push(spacer(12));
-  // the customer app, with the Google Play badge
-  out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#0a7fd6"><tr>
-  <td style="padding:12pt 16pt 4pt 16pt">
-    <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:#cfe6fb">CLIENT APP</p>
-    <p style="margin:2pt 0 0 0;font-size:14pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
-    <p style="margin:2pt 0 0 0;font-size:9pt;color:#e3f0fc">${esc(WELCOME.appText)}</p>
-  </td>
-</tr><tr><td style="padding:4pt 16pt 4pt 16pt">
-  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${[0, 2, 4]
-    .map(
-      (start) =>
-        `<tr>${WELCOME.appFeatures
-          .slice(start, start + 2)
-          .map((t) => `<td style="width:50%;padding:3pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff"><span style="color:#ffffff">&#10003;</span>&nbsp; ${esc(t)}</td>`)
-          .join("")}</tr>`
-    )
-    .join("")}</table>
-</td></tr><tr><td style="padding:8pt 16pt 12pt 16pt">
-  <a href="${esc(WELCOME.appUrl)}">${
-    badgeSrc
-      ? `<img src="${badgeSrc}" width="113" height="34" alt="Get it on Google Play" border="0">`
-      : `<span style="background:#000000;color:#ffffff;font-size:9.6pt;font-weight:bold;padding:4pt 12pt">&nbsp;GET IT ON Google Play&nbsp;</span>`
-  }</a>
-  <span style="font-size:8pt;color:#e3f0fc">&nbsp;&nbsp; Available for Android phones</span>
-</td></tr></table>`);
 
-  // ================= 1. cover letter =================
-  out.push(pageBreak);
-  out.push(header);
-  out.push(spacer(14));
-
-  // tag + date
-  out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
-  <td style="vertical-align:middle"><span style="background:${C.red};color:#ffffff;font-size:8pt;font-weight:bold;letter-spacing:1.6pt;padding:3pt 10pt">&nbsp;${q.revised ? "REVISED QUOTATION" : "QUOTATION"}&nbsp;</span></td>
-  <td style="vertical-align:middle;text-align:right;font-size:10pt;font-weight:bold;color:${C.ink}">${esc(longDate(date))}</td>
-</tr></table>`);
-  out.push(spacer(8));
-
-  // particulars
+  // your service proposal: the particulars
   const particulars = [
     ...(meta.number ? [["Quotation No", meta.number]] : []),
     ["Valid Until", longDate(validUntil)],
-    ["Contract Period", q.oneTimeService ? q.contractPeriodText || "One-time Service" : `${q.contractMonths || 12} Month${(q.contractMonths || 12) > 1 ? "s" : ""}`],
-    ...(meta.leadNumber ? [["Reference", meta.leadNumber]] : []),
+    ["Contract", q.oneTimeService ? q.contractPeriodText || "One-time Service" : `${q.contractMonths || 12} Month${(q.contractMonths || 12) > 1 ? "s" : ""}`],
+    ["Prepared For", q.customer?.name || ""],
   ];
+  out.push(eyebrow("Your service proposal"));
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef"><tr>
   ${particulars
@@ -298,38 +263,8 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
     )
     .join("")}
 </tr></table>`);
-  out.push(spacer(14));
+  out.push(spacer(12));
 
-  // prepared for
-  out.push(eyebrow("Prepared for", C.muted));
-  out.push(`<p style="margin:0 0 3pt 0;font-size:17pt;font-weight:bold;color:${C.ink}">${esc(q.customer?.name)}</p>`);
-  for (const line of [q.customer?.address, q.customer?.phone].filter(Boolean)) {
-    out.push(`<p style="margin:0;font-size:9.6pt;color:${C.muted}">${esc(line)}</p>`);
-  }
-  out.push(`<p style="margin:12pt 0 16pt 0;border-bottom:1px solid #e6e9ef;font-size:2pt">&nbsp;</p>`);
-
-  // title + subject
-  // the proposal title, in bold - nothing under it (the subject is not printed)
-  out.push(`<p style="margin:0 0 4pt 0;font-size:22pt;font-weight:bold;color:${C.ink}">${esc(q.proposalType === "GENERAL" ? "Proposal for General Services" : "Proposal for Pest Control Services")}</p>`);
-  // the services picked, on a second line in regular weight
-  out.push(`<p style="margin:0 0 16pt 0;font-size:12pt;font-weight:normal;color:${C.body}">${esc(`Proposal for ${joinNames(services.map((s) => s.name))}`)}</p>`);
-
-  // letter
-  out.push(p("Dear Sir / Madam,"));
-  out.push(p("Thank you for your interest in our pest control services."));
-  out.push(p("We would be glad to serve your premises with an eco-friendly approach to pest control, creating a healthy environment for your staff and customers."));
-  out.push(p("Please find our proposal and treatment method on the following pages for your consideration. Feel free to contact us for any further information."));
-  out.push(p("We look forward to your favourable reply and to working together towards a pest-free environment.", "margin-bottom:14pt"));
-  // signed off by the company only - no name or designation (as on the PDF)
-  out.push(p("Yours faithfully,", "margin-bottom:6pt"));
-  out.push(`<p style="margin:0;font-size:12pt;font-weight:bold;color:${C.ink}">${esc(COMPANY.name)}</p>`);
-
-  // ================= 2. scope & charges =================
-  out.push(pageBreak);
-  out.push(eyebrow("Scope of work & charges"));
-  // no count in the heading ("Services for your premises", not "2 services ...")
-  out.push(`<p style="margin:0 0 4pt 0;font-size:20pt;font-weight:bold;color:${C.ink}">${esc(services.length === 1 ? services[0].name : "Services for your premises")}</p>`);
-  out.push(p(esc(`Treatment plan and charges for ${q.customer?.name || ""}.`), `color:${C.muted};margin-bottom:14pt`));
   // the customer's specific request, above the services (as on the PDF)
   if (q.specificRequest) {
     out.push(`<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef;margin-bottom:12pt"><tr><td style="padding:10pt 14pt">`);
@@ -337,6 +272,11 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
     out.push(p(esc(q.specificRequest).replace(/\n/g, "<br>"), "margin:0"));
     out.push(`</td></tr></table>`);
   }
+
+  // ---- the service plan: a package price gets one table and the package box (as in the format);
+  // separate prices or the salesperson's own price table keep the service cards and the price box.
+  const planTable = q.pricing?.mode === "PACKAGE" && !q.priceTable?.header;
+  out.push(eyebrow("Service plan"));
 
   const card = (no, title, pill, dark, inner) => `
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef">
@@ -351,7 +291,7 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
 </table>`;
   const ruled = `border:1px solid ${C.line};`;
 
-  services.forEach((s, si) => {
+  (planTable ? [] : services).forEach((s, si) => {
     const pkg = q.pricing?.mode === "PACKAGE";
     const pill = pkg ? "Included in package" : `${rupees(s.price)} + GST${PER[s.billing] || ""}`;
     const table = `
@@ -391,16 +331,8 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
   }
 
   // ---- the price: the earlier light box with a thin blue border, the amount in regular weight
-  // (not bold) - as on the PDF. The special discount shows only when one is given.
-  // a small grey note above the box (as on the PDF): the default wording becomes a note about the
-  // services numbered above; text the salesperson typed is shown as it is
-  if (q.pricing?.mode === "PACKAGE" && !t?.header) {
-    const nums = services.length > 1 ? `01 – ${pad2(services.length)}` : "01";
-    const note = /^Pest management services .* as per scope above$/.test(q.pricing.description || "")
-      ? `The price below covers all the services listed above (${nums}).`
-      : q.pricing.description || "";
-    out.push(p(esc(`${note}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}`), `font-size:9pt;color:${C.muted}`));
-  }
+  // (not bold) - as on the PDF. The special discount shows only when one is given. A package quote
+  // gets the plan table and the package box instead.
   const totals = q.totals || {};
   const main = totals.primaryBilling || "ONE_TIME";
   const others = [
@@ -413,12 +345,64 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
   const discount = totals.discount || 0;
   const final = totals.final ?? totals.primary;
   const perWord = `${PER_WORD[main]}${q.perOutlet ? " + per outlet" : ""}`;
+  if (planTable) {
+    const PCOLS = [
+      { label: "Service", w: 27 },
+      { label: "Treatment method", w: 27 },
+      { label: "Coverage area", w: 28 },
+      { label: "Frequency", w: 18 },
+    ];
+    // the defence area under the service's name, when it says something the name does not
+    const defence = (name, area) => (area && !String(name).toLowerCase().includes(String(area).toLowerCase()) ? area : "");
+    const side = "border-left:1px solid #e6e9ef;border-right:1px solid #e6e9ef;";
+    const rowsHtml = services
+      .map((sv, si) =>
+        (sv.rows || [])
+          .map((r, k) => {
+            const top = si > 0 && k === 0 ? "border-top:1.2pt solid #c3cad6;" : "border-top:1px solid #e6e9ef;";
+            const sub = defence(sv.name, r.defense_area);
+            const name = k === 0 ? `<p style="margin:0;font-size:9.2pt;font-weight:bold;color:${C.ink}">${esc(sv.name)}</p>` : "";
+            const subHtml = sub ? `<p style="margin:${k === 0 ? "2pt" : "0"} 0 0 0;font-size:8.4pt;color:${C.muted}">${esc(sub)}</p>` : "";
+            return `<tr>${td(name + subHtml || "&nbsp;", top + side)}${[r.material_used, r.treatment_area, r.frequency]
+              .map((v) => td(cellHtml(v, { size: 9.2, color: C.body }), top + side))
+              .join("")}</tr>`;
+          })
+          .join("")
+      )
+      .join("");
+    out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#ffffff">
+  <tr>${PCOLS.map((c) => td(`<p style="margin:0;font-size:7.4pt;font-weight:bold;letter-spacing:0.9pt;color:#ffffff;text-transform:uppercase">${esc(c.label)}</p>`, `width:${c.w}%;background:${C.navy}`)).join("")}</tr>
+  ${rowsHtml}
+</table>`);
+    // the package box: the package on navy at the left, the price on blue at the right
+    const pkgName = ({ MONTHLY: "One combined monthly package", YEARLY: "One combined yearly package (AMC)", ONE_TIME: "One combined package" })[main];
+    const pkgSub = [
+      /^Pest management services .* as per scope above$/.test(q.pricing.description || "") ? "All listed services included" : q.pricing.description,
+      q.pricing.planLabel,
+      q.perOutlet ? "Per outlet" : "",
+    ]
+      .filter(Boolean)
+      .join("  ·  ");
+    out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;page-break-inside:avoid"><tr>
+  <td style="width:55%;background:${C.navy};padding:12pt 14pt;vertical-align:middle">
+    <p style="margin:0;font-size:8.4pt;font-weight:bold;letter-spacing:1.2pt;color:#ffffff;text-transform:uppercase">${esc(pkgName)}</p>
+    <p style="margin:3pt 0 0 0;font-size:9.6pt;color:${C.onNavy}">${esc(pkgSub)}</p>
+  </td>
+  <td style="width:45%;background:#0a7fd6;padding:12pt 14pt;vertical-align:middle;text-align:right">
+    ${discount > 0 ? `<p style="margin:0;text-align:right;font-size:8.4pt;color:#dbeafe">${esc(`${rupees(totals.primary)}  -  ${rupees(discount)} special discount`)}</p>` : ""}
+    <p style="margin:0;text-align:right;font-size:22pt;font-weight:bold;color:#ffffff">${esc(rupees(final))}</p>
+    <p style="margin:0;text-align:right;font-size:8.4pt;font-weight:bold;color:#e3f0fc">${esc(`+ GST${PER[main] || ""}${q.perOutlet ? " / outlet" : ""}`)}</p>
+  </td>
+</tr></table>`);
+  }
   const right = discount > 0
     ? `<p style="margin:0;text-align:right;font-size:9.4pt;color:${C.body}">Subtotal&nbsp;&nbsp;${esc(rupees(totals.primary))} + GST</p>
        <p style="margin:2pt 0;text-align:right;font-size:9.4pt;color:${C.body}">Special discount&nbsp;&nbsp;- ${esc(rupees(discount))}</p>
        <p style="margin:6pt 0 0 0;text-align:right;font-size:9.4pt;color:${C.ink}">Final amount</p>`
     : `<p style="margin:0;text-align:right;font-size:9.4pt;color:${C.ink}">Final amount</p>`;
-  out.push(`
+  if (!planTable) out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #0a7fd6;page-break-inside:avoid"><tr>
   <td style="padding:14pt 16pt;vertical-align:top">
     <p style="margin:0;font-size:7.6pt;font-weight:bold;letter-spacing:1.5pt;color:#0a7fd6;text-transform:uppercase">${esc(totalLabel)}</p>
@@ -434,7 +418,17 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
   const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}${q.perOutlet ? " + per outlet" : ""}.`;
   out.push(p(esc(`All charges are exclusive of GST.  ${words}`), `margin-top:6pt;font-size:8.4pt;color:${C.muted}`));
 
-  // ================= 3. closing =================
+  // ---- what we will deliver: four ticks in a row
+  out.push(spacer(8));
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef;page-break-inside:avoid">
+  <tr><td colspan="${WELCOME.deliver.length}" style="padding:10pt 14pt 4pt 14pt">${eyebrow("What we will deliver")}</td></tr>
+  <tr>${WELCOME.deliver
+    .map((item) => `<td style="width:${100 / WELCOME.deliver.length}%;vertical-align:top;padding:0 8pt 10pt 14pt;font-size:9pt;font-weight:bold;color:${C.ink}"><span style="color:#0a7fd6">&#10003;</span>&nbsp; ${esc(item)}</td>`)
+    .join("")}</tr>
+</table>`);
+
+  // ---- value added + terms
   const lists = [
     ...((q.valueAdded || []).length ? [["Value added services", q.valueAdded]] : []),
     ...((q.terms || []).length ? [["Terms & conditions", q.terms]] : []),
@@ -456,31 +450,74 @@ function documentHtml(q, meta, logoSrc, badgeSrc = "") {
 </tr></table>`);
   }
 
-  // our commitment
+  // ---- your next step: LET'S GO AHEAD opens the online Accept page, NEED MORE INFO the page where
+  // the customer asks for more information
   out.push(spacer(16));
-  out.push(eyebrow("Our commitment"));
-  out.push(`<p style="margin:0 0 8pt 0;font-size:17pt;font-weight:bold;color:${C.ink}">A plan built around your premises</p>`);
-  out.push(
-    p(
-      `This quotation is customised for <b style="color:${C.ink}">${esc(q.customer?.name)}</b> and can be adjusted further to your requirements. ` +
-        "We do not work from standard rates or packages: our in-house team of experts shapes each service around the client's needs."
-    )
-  );
-
-  // acceptance
-  out.push(`<p style="margin:14pt 0 14pt 0;border-bottom:1px solid #e6e9ef;font-size:2pt">&nbsp;</p>`);
-  out.push(eyebrow("Acceptance"));
-  out.push(spacer(6));
-  const acceptBtn = `<span style="background:#16a34a;color:#ffffff;font-size:9.5pt;font-weight:bold;padding:4pt 12pt">&nbsp;Accept Quotation&nbsp;</span>`;
-  out.push(spacer(14));
+  out.push(eyebrow("Your next step"));
+  out.push(p(esc(WELCOME.nextStep), "margin-bottom:10pt"));
+  const button = (label, color, url) =>
+    `<td style="width:49%;background:${color};padding:10pt 0;text-align:center"><p style="margin:0;text-align:center;font-size:10pt;font-weight:bold;letter-spacing:1.4pt;color:#ffffff">${
+      url ? `<a href="${esc(url)}" style="color:#ffffff;text-decoration:none">${label}</a>` : label
+    }</p></td>`;
   out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
-  <td style="vertical-align:middle">&nbsp;</td>
-  <td style="vertical-align:middle;white-space:nowrap;width:150pt;text-align:right">${
-    meta.acceptUrl ? `<a href="${esc(meta.acceptUrl)}" style="text-decoration:none">${acceptBtn}</a>` : acceptBtn
-  }
-  </td>
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;page-break-inside:avoid"><tr>
+  ${button("LET&#39;S GO AHEAD", "#0a7fd6", meta.acceptUrl)}<td style="width:2%">&nbsp;</td>${button("NEED MORE INFO", C.red, meta.infoUrl)}
 </tr></table>`);
+
+  // ---- the clients we serve: the logos that loaded, six to a row
+  const shown = CLIENT_LOGOS.filter(([file]) => logos.includes(clientLocation(file)));
+  if (shown.length) {
+    const rows = [];
+    for (let i = 0; i < shown.length; i += 6) rows.push(shown.slice(i, i + 6));
+    // each logo fitted in a 66 x 30 pt box
+    const fit = (w, h) => {
+      const k = Math.min(66 / w, 30 / h);
+      return [Math.round(w * k), Math.round(h * k)];
+    };
+    out.push(spacer(16));
+    out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #e6e9ef;page-break-inside:avoid">
+  <tr><td colspan="6" style="padding:10pt 14pt 4pt 14pt">${eyebrow("Trusted by 400+ businesses")}</td></tr>
+  ${rows
+    .map(
+      (row) => `<tr>${row
+        .map(([file, w, h]) => {
+          const [fw, fh] = fit(w, h);
+          return `<td style="width:16.6%;text-align:center;vertical-align:middle;padding:6pt 4pt"><img src="${clientLocation(file)}" width="${fw}" height="${fh}" alt=""></td>`;
+        })
+        .join("")}</tr>`
+    )
+    .join("")}
+</table>`);
+  }
+
+  // ---- the customer app, with the Google Play badge
+  out.push(spacer(16));
+  out.push(`
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#0a7fd6"><tr>
+  <td style="padding:12pt 16pt 4pt 16pt">
+    <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:#cfe6fb">CLIENT APP</p>
+    <p style="margin:2pt 0 0 0;font-size:14pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
+    <p style="margin:2pt 0 0 0;font-size:9pt;color:#e3f0fc">${esc(WELCOME.appText)}</p>
+  </td>
+</tr><tr><td style="padding:4pt 16pt 4pt 16pt">
+  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${[0, 2, 4]
+    .map(
+      (start) =>
+        `<tr>${WELCOME.appFeatures
+          .slice(start, start + 2)
+          .map((feature) => `<td style="width:50%;padding:3pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff"><span style="color:#ffffff">&#10003;</span>&nbsp; ${esc(feature)}</td>`)
+          .join("")}</tr>`
+    )
+    .join("")}</table>
+</td></tr><tr><td style="padding:8pt 16pt 12pt 16pt">
+  <a href="${esc(WELCOME.appUrl)}">${
+    badgeSrc
+      ? `<img src="${badgeSrc}" width="113" height="34" alt="Get it on Google Play" border="0">`
+      : `<span style="background:#000000;color:#ffffff;font-size:9.6pt;font-weight:bold;padding:4pt 12pt">&nbsp;GET IT ON Google Play&nbsp;</span>`
+  }</a>
+  <span style="font-size:8pt;color:#e3f0fc">&nbsp;&nbsp; Available for Android phones</span>
+</td></tr></table>`);
 
   // contact band
   out.push(spacer(24));
@@ -519,18 +556,21 @@ ${out.join("\n")}
 /**
  * Builds the quotation's Word file and saves it to the user's computer.
  *   content: the saved quotation details (getQuotationContent)
- *   meta: { number, sentAt, leadNumber, fileName, acceptUrl } - acceptUrl: the customer's online Accept link
+ *   meta: { number, sentAt, leadNumber, fileName, acceptUrl, infoUrl } - the customer's online Accept and
+ *   "Need more info" links (the two buttons)
  */
 export async function downloadQuotationWord(content, meta) {
   const date = meta.sentAt ? new Date(String(meta.sentAt).slice(0, 10) + "T00:00:00") : new Date();
-  const [logo, badge] = await Promise.all([loadImage(LOGO_URL), loadImage(PLAY_BADGE_URL)]);
+  // the logo, and the clients' logos (any that do not load are left out)
+  const [logo, badge, ...clientImages] = await Promise.all([loadImage(LOGO_URL), loadImage(PLAY_BADGE_URL), ...CLIENT_LOGOS.map(([file]) => loadImage(`${CLIENT_LOGO_BASE}/${file}.png`))]);
+  const clients = CLIENT_LOGOS.map(([file], i) => ({ location: clientLocation(file), bytes: clientImages[i] })).filter((c) => c.bytes);
   const logoLocation = "file:///C:/bestserve-quotation/logo.png";
-  const badgeLocation = "file:///C:/bestserve-quotation/google-play.png";
   const html = documentHtml(
     content,
-    { number: meta.number, leadNumber: meta.leadNumber, acceptUrl: meta.acceptUrl, date: Number.isNaN(date.getTime()) ? new Date() : date },
+    { number: meta.number, leadNumber: meta.leadNumber, acceptUrl: meta.acceptUrl, infoUrl: meta.infoUrl, date: Number.isNaN(date.getTime()) ? new Date() : date },
     logo ? logoLocation : "",
-    badge ? badgeLocation : "",
+    clients.map((c) => c.location),
+    badge ? BADGE_LOCATION : "",
   );
 
   const boundary = "----=_BestserveQuotation";
@@ -550,7 +590,10 @@ export async function downloadQuotationWord(content, meta) {
     parts.push(`--${boundary}`, "Content-Type: image/png", "Content-Transfer-Encoding: base64", `Content-Location: ${logoLocation}`, "", base64Lines(logo), "");
   }
   if (badge) {
-    parts.push(`--${boundary}`, "Content-Type: image/png", "Content-Transfer-Encoding: base64", `Content-Location: ${badgeLocation}`, "", base64Lines(badge), "");
+    parts.push(`--${boundary}`, "Content-Type: image/png", "Content-Transfer-Encoding: base64", `Content-Location: ${BADGE_LOCATION}`, "", base64Lines(badge), "");
+  }
+  for (const c of clients) {
+    parts.push(`--${boundary}`, "Content-Type: image/png", "Content-Transfer-Encoding: base64", `Content-Location: ${c.location}`, "", base64Lines(c.bytes), "");
   }
   parts.push(`--${boundary}--`, "");
 

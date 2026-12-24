@@ -99,6 +99,8 @@ function toLead(row, closingNote) {
     altPhone: row.alternate_phone || "",
     email: row.email || row.customer_email || "",
     address: row.location || "",
+    // Where the sales executive was when they added it from the app ("" when not known).
+    execAddress: row.exec_location || "",
     pincode: row.pincode || "",
     area: areaOf(row.location),
     source: sourceLabel(row.lead_source),
@@ -225,6 +227,17 @@ function toActivity(row) {
       // Saved as "QT-2026-000013 accepted online by Name (Designation)".
       const [, ...rest] = note.split(" accepted online by ");
       return { ...base, type: "WON", text: "Quotation accepted by the customer", note: rest.length ? `Accepted online by ${rest.join(" accepted online by ")}` : "" };
+    }
+    case "CUSTOMER_LINKED":
+      return { ...base, type: "STATUS", text: `Added for an existing customer${who}`, note: "Its conversion uses the same company" };
+    case "QUOTATION_INFO_REQUESTED": {
+      // Saved as "QT-2026-000013 more info asked by Name: their question".
+      const [, ...rest] = note.split(" more info asked by ");
+      const asked = rest.join(" more info asked by ");
+      const cut = asked.indexOf(": ");
+      const by = cut >= 0 ? asked.slice(0, cut) : asked;
+      const question = cut >= 0 ? asked.slice(cut + 2) : "";
+      return { ...base, type: "STATUS", text: `Customer asked for more information${by ? ` (${by})` : ""}`, note: question };
     }
     case "FOLLOW_UP_SCHEDULED":
       return { ...base, type: "STATUS", text: `Call back scheduled${who}`, note: readableNote(note) };
@@ -754,6 +767,10 @@ export async function submitLead(input, actor) {
         notes: input.requirement?.trim() || "",
         contact_designation: input.designation?.trim() || "",
         reference_by: input.referenceBy?.trim() || "",
+        // where the executive was when adding it (Your Location), kept beside the lead's address
+        ...(input.execLocation ? { exec_location: input.execLocation } : {}),
+        // a lead for a customer we already have: its conversion uses that company (no duplicate)
+        ...(input.customerCompanyId ? { customer_company_id: input.customerCompanyId } : {}),
         industry_type: input.industry || null,
         services_requested: input.services || [],
         // Sales manager: who the lead goes to (a sales executive, or themselves).
@@ -1212,6 +1229,18 @@ export async function getConversion(leadId) {
 /** The Managing Director, Personal Assistant, sales manager and admin may give a new lead an earlier date. */
 export const canSetLeadDate = () => ["Managing Director", "Personal Assistant", "sales_manager", "admin"].includes(localStorage.getItem("role") || "");
 
+/** "Existing? > Customer" on the new-lead form: only the sales manager, MD, PA (and admin). */
+export const canPickCustomer = () => ["Managing Director", "Personal Assistant", "sales_manager", "admin"].includes(localStorage.getItem("role") || "");
+
+/**
+ * GET /api/crm/customers?q= - our customers (companies) matching the text, each with its sites
+ * ({ id, name, address, pincode }) and the lead it already has ({ id, lead_number, company_name, stage } or null).
+ */
+export async function searchCustomers(q) {
+  const rows = await request(`/api/crm/customers?q=${encodeURIComponent(q)}`);
+  return Array.isArray(rows) ? rows : [];
+}
+
 /** Only the Managing Director / Personal Assistant (and admin) choose or change a conversion date. */
 export const canSetConversionDate = () => ["Managing Director", "Personal Assistant", "admin"].includes(localStorage.getItem("role") || "");
 
@@ -1286,6 +1315,11 @@ const toQuotation = (row) => ({
   acceptedName: row.accepted_name || "",
   acceptedDesignation: row.accepted_designation || "",
   acceptUrl: row.accept_url || "", // the customer's online Accept link (for the Word file)
+  // The customer tapped NEED MORE INFO in the quotation and sent this (the latest request); null if never.
+  infoRequestedAt: wall(row.info_requested_at),
+  infoRequestName: row.info_request_name || "",
+  infoRequestMessage: row.info_request_message || "",
+  infoUrl: row.info_url || "", // the customer's online "Need more info" link (for the Word file)
 });
 
 /** POST /leads/{id}/quotations/{qid}/cancel - takes a quotation back; it is kept, marked Cancelled. */

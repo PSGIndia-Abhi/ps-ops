@@ -12,6 +12,7 @@ const factory = (t: CrmTheme) => ({
     color: t.textSecondary,
     marginBottom: spacing.xxs,
   },
+  labelStrong: { fontWeight: '700' as const, color: t.textPrimary },
   row: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -76,6 +77,8 @@ interface CrmTextFieldProps extends TextInputProps {
   boxStyle?: StyleProp<ViewStyle>;
   /** Shows a green tick: the value has been checked and is good. */
   valid?: boolean;
+  /** A bold, dark label (default: the lighter grey one). */
+  strongLabel?: boolean;
 }
 
 export const CrmTextField = forwardRef<
@@ -90,6 +93,7 @@ export const CrmTextField = forwardRef<
     accessory,
     prefix,
     valid,
+    strongLabel,
     boxStyle,
     style,
     multiline,
@@ -102,7 +106,7 @@ export const CrmTextField = forwardRef<
 
   return (
     <View style={styles.container}>
-      {!!label && <Text style={styles.label}>{label}</Text>}
+      {!!label && <Text style={[styles.label, strongLabel && styles.labelStrong]}>{label}</Text>}
       <View
         style={[
           styles.row,

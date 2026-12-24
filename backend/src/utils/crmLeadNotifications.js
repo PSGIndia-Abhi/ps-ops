@@ -43,7 +43,8 @@ function when(value) {
 
 /**
  * event: SUBMITTED | VERIFIED | NOT_GENUINE | MEETING_SCHEDULED | MEETING_RESCHEDULED |
- *        MEETING_CANCELLED | VISIT_COMPLETED | QUOTATION_SENT | QUOTATION_ACCEPTED | CONVERTED | LOST |
+ *        MEETING_CANCELLED | VISIT_COMPLETED | QUOTATION_SENT | QUOTATION_ACCEPTED | QUOTATION_INFO_REQUESTED |
+ *        CONVERTED | LOST |
  *        FEEDBACK | FOLLOW_UP_ASSIGNED
  * extra: { scheduledAt, salesId, reason, message, assignedTo, dueAt }
  */
@@ -110,6 +111,13 @@ async function notifyLead(leadId, event, { actorId = null, extra = {} } = {}) {
         await send([extra.salesId, lead.assigned_sales_employee_id, ...(await leadManagers())], "LEAD_QUOTATION_ACCEPTED",
           `Quotation accepted: ${name}`, `${extra.reason || "The quotation"} was accepted online${extra.name ? ` by ${extra.name}` : ""}. Call the customer to take it forward.`);
         break;
+      case "QUOTATION_INFO_REQUESTED": {
+        // the customer tapped NEED MORE INFO in the quotation: the same people as an acceptance
+        const msg = extra.message ? `: "${String(extra.message).slice(0, 140)}"` : ".";
+        await send([extra.salesId, lead.assigned_sales_employee_id, ...(await leadManagers())], "LEAD_QUOTATION_INFO",
+          `Customer needs more info: ${name}`, `${extra.name || "The customer"} asked for more information on ${extra.reason || "the quotation"}${msg} Call them back.`);
+        break;
+      }
       case "CONVERTED":
         await send([...(await leadManagers()), lead.assigned_telecaller_id, lead.assigned_sales_employee_id, staffCreator], "LEAD_CONVERTED",
           `Lead converted: ${name}`, `${lead.lead_number || "The lead"} is now a customer.`);

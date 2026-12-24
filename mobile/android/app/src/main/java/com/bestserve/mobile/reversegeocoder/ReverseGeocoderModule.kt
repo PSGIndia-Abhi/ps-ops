@@ -66,6 +66,59 @@ class ReverseGeocoderModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
+  /**
+   * The 6-digit pincode for a typed address ("14, 3rd Main, Indiranagar, Bengaluru"), or null when
+   * it cannot be found. The same Android geocoder, the other way round: it fills the lead's pincode
+   * when the rep types the lead's address by hand. Never rejects.
+   */
+  @ReactMethod
+  fun pincodeForAddress(address: String, promise: Promise) {
+    val text = address.trim()
+    if (text.length < 5 || !Geocoder.isPresent()) {
+      promise.resolve(null)
+      return
+    }
+    // Looked up in India only, so a short address never matches a place abroad.
+    val query = if (text.contains("india", ignoreCase = true)) text else "$text, India"
+    try {
+      val geocoder = Geocoder(reactContext, Locale("en", "IN"))
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        geocoder.getFromLocationName(
+          query,
+          1,
+          object : Geocoder.GeocodeListener {
+            override fun onGeocode(addresses: MutableList<Address>) {
+              promise.resolve(pincode(addresses))
+            }
+
+            override fun onError(errorMessage: String?) {
+              promise.resolve(null)
+            }
+          },
+        )
+      } else {
+        executor.execute {
+          try {
+            @Suppress("DEPRECATION")
+            promise.resolve(pincode(geocoder.getFromLocationName(query, 1)))
+          } catch (e: Exception) {
+            promise.resolve(null)
+          }
+        }
+      }
+    } catch (e: Exception) {
+      promise.resolve(null)
+    }
+  }
+
+  private fun pincode(addresses: List<Address>?): String? {
+    val first = addresses?.firstOrNull() ?: return null
+    if (first.countryCode != null && first.countryCode != "IN") return null
+    val pin = first.postalCode?.trim()
+      ?: Regex("\\b[1-9]\\d{5}\\b").find(first.getAddressLine(0) ?: "")?.value
+    return pin?.takeIf { Regex("^[1-9]\\d{5}$").matches(it) }
+  }
+
   private fun addressLine(addresses: List<Address>?): String? =
     addresses?.firstOrNull()?.getAddressLine(0)?.trim()?.takeIf { it.isNotEmpty() }
 }

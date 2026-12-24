@@ -15,7 +15,8 @@ const {
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, findLeadAssignee, assignmentFor,
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
-  leadTemperatures, temperatureFields, readPincode, saveLeadPincode,
+  leadTemperatures, temperatureFields, readPincode, saveLeadPincode, saveLeadExecLocation,
+  canPickCustomer, activeCompanyId, saveLeadCustomerCompany,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const { notifyUsers } = require("../services/notifications.service");
@@ -108,6 +109,11 @@ function toLead(row) {
     amount: Number(row.amount),
     coupon_code: row.coupon_code || "",
     location: row.location || "",
+    // Commercial leads: where the sales executive was when they added it (their fetched address).
+    // Empty before migration 20261222 or when not given.
+    exec_location: row.exec_location || "",
+    // the existing customer (companies.id) this lead is for - its conversion uses that company
+    customer_company_id: row.customer_company_id || null,
     pincode: row.pincode || "", // commercial leads; empty before migration 20261202 or when not given
     lead_source: row.lead_source || null,
     reference_by: row.reference_by || "",
@@ -292,6 +298,77 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
 });
 
 // GET /api/crm/leads/:id
+// GET /api/crm/customers?q= -- "Existing? > Customer" on the new-lead form (sales manager / MD / PA /
+// admin): our customers (`companies`) whose name or code matches, each with its active sites (the
+// address and pincode to fill in) and the lead it already has - an open lead linked to it, else the
+// lead it was converted from. With a lead, the form opens that lead; without, it starts a new lead
+// linked to the company.
+router.get("/customers", auth, requirePermission("CRM_CREATE_LEAD"), async (req, res) => {
+  if (!canPickCustomer(req)) return res.status(403).json({ error: "Only the sales manager, MD or PA can pick an existing customer" });
+  const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 80) : "";
+  if (q.length < 2) return res.json([]);
+  const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  try {
+    const [companies] = await pool.query(
+      `SELECT id, name, display_name, code FROM companies
+        WHERE is_active = 1 AND (name LIKE ? OR display_name LIKE ? OR code LIKE ?)
+        ORDER BY name ASC LIMIT 20`,
+      [like, like, like]
+    );
+    if (!companies.length) return res.json([]);
+    const ids = companies.map((c) => c.id);
+    const [sites] = await pool.query(
+      `SELECT s.id, s.company_id, s.name, s.address, s.city, s.state, l.postal_code
+         FROM sites s LEFT JOIN locations l ON l.id = s.location_id
+        WHERE s.is_active = 1 AND s.company_id IN (?) ORDER BY s.name ASC`,
+      [ids]
+    );
+    const [converted] = await pool.query(
+      `SELECT c.company_id, l.id, l.lead_number, l.company_name, l.pipeline_stage
+         FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+        WHERE c.company_id IN (?) ORDER BY c.converted_at DESC`,
+      [ids]
+    );
+    let open = [];
+    try {
+      [open] = await pool.query(
+        `SELECT customer_company_id AS company_id, id, lead_number, company_name, pipeline_stage
+           FROM crm_leads
+          WHERE customer_company_id IN (?) AND COALESCE(pipeline_stage, '') NOT IN ('LOST', 'NOT_GENUINE', 'WON', 'CONVERTED')
+            AND COALESCE(lead_status, '') <> 'converted'
+          ORDER BY created_at DESC`,
+        [ids]
+      );
+    } catch (err) {
+      if (err?.code !== "ER_BAD_FIELD_ERROR") throw err; // before migration 20261223b: no linked leads yet
+    }
+    const firstFor = (rows, id) => rows.find((r) => r.company_id === id) || null;
+    const pin = (p) => (/^[1-9]\d{5}$/.test(String(p || "").trim()) ? String(p).trim() : "");
+    res.json(
+      companies.map((c) => {
+        const lead = firstFor(open, c.id) || firstFor(converted, c.id);
+        return {
+          id: c.id,
+          name: c.display_name || c.name,
+          code: c.code || "",
+          sites: sites
+            .filter((s) => s.company_id === c.id)
+            .map((s) => {
+              const base = String(s.address || "").trim();
+              const extra = [s.city, s.state].map((x) => String(x || "").trim()).filter((x) => x && !base.toLowerCase().includes(x.toLowerCase()));
+              const address = [base, ...extra].filter(Boolean).join(", ").slice(0, 255);
+              return { id: s.id, name: s.name || "", address, pincode: pin(s.postal_code) || (address.match(/(?:^|\D)([1-9]\d{5})(?!\d)/) || [])[1] || "" };
+            }),
+          lead: lead ? { id: lead.id, lead_number: lead.lead_number || "", company_name: lead.company_name || "", stage: lead.pipeline_stage || "" } : null,
+        };
+      })
+    );
+  } catch (err) {
+    console.error("CRM customer search error:", err);
+    res.status(500).json({ error: "Could not search customers" });
+  }
+});
+
 router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
     const [[row]] = await pool.query(`${LEAD_WITH_CREATOR_SQL} WHERE l.id = ? LIMIT 1`, [req.params.id]);
@@ -497,6 +574,9 @@ async function readCommercialFields(body, lead) {
   if (alternatePhone && alternatePhone.length !== 10) {
     return { error: "Alternate number must be a valid 10-digit phone number" };
   }
+  // Where the executive was (the app's fetched address); optional, older builds do not send it.
+  const execLocation = typeof body.exec_location === "string" ? body.exec_location.trim() : "";
+  if (execLocation.length > 255) return { error: "Your location address is too long (max 255)" };
   // Pincode: asked on the web form; optional here so app builds that do not send it still save.
   const pincode = readPincode(body.pincode);
   if (pincode === false) return { error: "Pincode must be 6 digits" };
@@ -515,7 +595,7 @@ async function readCommercialFields(body, lead) {
   if (!LEAD_STATUSES.includes(lead.leadStatus)) return { error: "Invalid lead status" };
 
   return {
-    values: { companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode },
+    values: { companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode, execLocation },
   };
 }
 
@@ -549,12 +629,29 @@ async function createCommercialLead(req, res, lead) {
     return res.status(500).json({ error: "Failed to save lead" });
   }
   if (read.error) return res.status(400).json({ error: read.error });
-  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode } =
+  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation } =
     read.values;
   const competitor = readCompetitor(req.body || {});
   if (competitor.error) return res.status(400).json({ error: competitor.error });
   const leadDate = readLeadDate(req);
   if (leadDate.error) return res.status(leadDate.status).json({ error: leadDate.error });
+
+  // A lead for a customer we already have ("Existing? > Customer"): linked to that company, so its
+  // conversion uses it instead of adding a second one. Sales manager / MD / PA / admin only.
+  const body = req.body || {};
+  let customerCompanyId = null;
+  if (body.customer_company_id !== undefined && body.customer_company_id !== null && body.customer_company_id !== "") {
+    if (!canPickCustomer(req)) {
+      return res.status(403).json({ error: "Only the sales manager, MD or PA can add a lead for an existing customer" });
+    }
+    try {
+      customerCompanyId = await activeCompanyId(pool, body.customer_company_id);
+    } catch (err) {
+      console.error("CRM lead customer lookup error:", err);
+      return res.status(500).json({ error: "Failed to save lead" });
+    }
+    if (!customerCompanyId) return res.status(400).json({ error: "That customer was not found. Pick it again." });
+  }
 
   // The sales manager (MANAGE_LEADS) / admin may give the new lead to someone straight away:
   // `assign_to` = a sales executive, a telecaller, or themselves (see assignmentFor).
@@ -639,6 +736,11 @@ async function createCommercialLead(req, res, lead) {
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, id]);
       }
       if (pincode) await saveLeadPincode(conn, id, pincode);
+      if (execLocation) await saveLeadExecLocation(conn, id, execLocation);
+      if (customerCompanyId) {
+        await saveLeadCustomerCompany(conn, id, customerCompanyId);
+        await logLeadHistory(conn, id, "CUSTOMER_LINKED", { note: `For existing customer ${customerCompanyId}`, changedBy: req.user.id });
+      }
       await logLeadHistory(conn, id, "CREATE", { note: `Submitted by user #${req.user.id}`, changedBy: req.user.id });
       if (leadDate.date) {
         await conn.query("UPDATE crm_leads SET created_at = ? WHERE id = ?", [`${leadDate.date} 12:00:00`, id]);
@@ -770,6 +872,8 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
       }
       // Only when sent: an app build without the pincode field never clears it.
       if (body.pincode !== undefined) await saveLeadPincode(pool, existing.id, v.pincode);
+      // Likewise the executive's location: only app builds that send it can change it.
+      if (body.exec_location !== undefined) await saveLeadExecLocation(pool, existing.id, v.execLocation);
     } else {
       const leadSource = body.lead_source || null;
       if (leadSource !== null && !LEAD_SOURCES.includes(leadSource)) {

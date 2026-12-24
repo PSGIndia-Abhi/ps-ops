@@ -106,3 +106,15 @@
   .qa-hero h1 { font-size: 30px; }
   .qa-card { padding: 26px; }
 }
+
+/* "Need more info" page (PublicQuotationMoreInfo.jsx): a message box, a red send button, a blue tick */
+.qa-field textarea {
+  min-height: 120px; resize: vertical; border: 1px solid #d5dbe5; border-radius: 12px; padding: 12px 14px; font: inherit; font-size: 16px; line-height: 1.5;
+  color: var(--qa-ink); background: #fff; transition: border-color .2s, box-shadow .2s;
+}
+.qa-field textarea:focus { outline: 0; border-color: var(--qa-blue); box-shadow: 0 0 0 4px rgba(10, 127, 214, .12); }
+.qa-count { justify-self: end; font-size: 12px; color: var(--qa-muted); }
+.qa-ask { background: var(--qa-red); box-shadow: 0 10px 24px rgba(200, 16, 46, .28); }
+.qa-ask:hover { box-shadow: 0 14px 28px rgba(200, 16, 46, .34); }
+.qa-state-icon.info { background: var(--qa-blue); box-shadow: 0 0 0 10px rgba(10, 127, 214, .12); }
+.qa-quote { margin: 4px auto 10px; max-width: 460px; padding: 12px 14px; border-radius: 12px; background: var(--qa-card); color: var(--qa-ink); font-size: 14px; line-height: 1.55; text-align: left; white-space: pre-wrap; }

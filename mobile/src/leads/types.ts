@@ -132,6 +132,13 @@ export interface Quotation {
   acceptedDesignation: string;
   /** The customer's online Accept link (put in the Word file); empty once accepted or cancelled. */
   acceptUrl: string;
+  /** When the customer last tapped NEED MORE INFO in the quotation and sent a request, else null. */
+  infoRequestedAt: string | null;
+  /** The name they typed, and their question (may be empty). */
+  infoRequestName: string;
+  infoRequestMessage: string;
+  /** The customer's online "Need more info" link (put in the Word file); empty once accepted or cancelled. */
+  infoUrl: string;
 }
 
 /** A file picked on this phone, in the shape React Native's FormData uploads from. */

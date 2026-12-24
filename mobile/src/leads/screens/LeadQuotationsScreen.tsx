@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { CheckCircleIcon, ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
+import { AlertCircleIcon, CheckCircleIcon, ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
@@ -64,6 +64,8 @@ export function LeadQuotationsScreen() {
             </View>
             {list.map((q) => {
               const cancelled = q.status === 'CANCELLED';
+              // asked for more information online, and not accepted or cancelled since
+              const needsInfo = !!q.infoRequestedAt && !q.acceptedAt && !cancelled;
               // The newest one that still stands is the one the customer is looking at.
               const latest = q.id === latestId;
               return (
@@ -115,6 +117,19 @@ export function LeadQuotationsScreen() {
                     </View>
                     {q.hasPdf && <ChevronRightIcon size={18} color={theme.textMuted} />}
                   </View>
+                  {/* The customer tapped NEED MORE INFO in the quotation and sent this - call them back. */}
+                  {needsInfo && (
+                    <View style={styles.qInfo}>
+                      <View style={styles.qInfoHead}>
+                        <AlertCircleIcon size={15} color={theme.warning} />
+                        <Text style={styles.qInfoTitle}>Customer needs more info</Text>
+                      </View>
+                      <Text style={styles.qInfoBy} numberOfLines={1}>
+                        {`${q.infoRequestName} · ${formatLeadWhen(q.infoRequestedAt ?? '')}`}
+                      </Text>
+                      {!!q.infoRequestMessage && <Text style={styles.qInfoMsg}>{`"${q.infoRequestMessage}"`}</Text>}
+                    </View>
+                  )}
                   <View style={styles.qBottom}>
                     <Text style={[styles.qAmount, cancelled && styles.qAmountCancelled]}>{formatINR(q.total)}</Text>
                     <View style={styles.qChips}>
@@ -123,10 +138,17 @@ export function LeadQuotationsScreen() {
                           <Text style={[styles.qChipText, q.contractType === 'AMC' ? styles.amcText : styles.onceText]}>{q.contractType === 'AMC' ? 'AMC' : 'One-time'}</Text>
                         </View>
                       )}
-                      <View style={[styles.qChip, cancelled ? styles.qChipCancelled : styles.qChipSent]}>
-                        <View style={[styles.qDot, { backgroundColor: cancelled ? theme.textMuted : theme.success }]} />
-                        <Text style={[styles.qChipText, { color: cancelled ? theme.textMuted : theme.successText }]}>{cancelled ? 'Cancelled' : q.acceptedAt ? 'Accepted' : actionLabel(q.status)}</Text>
-                      </View>
+                      {needsInfo ? (
+                        <View style={[styles.qChip, styles.qChipInfo]}>
+                          <View style={[styles.qDot, { backgroundColor: theme.warning }]} />
+                          <Text style={[styles.qChipText, styles.qChipInfoText]}>Needs info</Text>
+                        </View>
+                      ) : (
+                        <View style={[styles.qChip, cancelled ? styles.qChipCancelled : styles.qChipSent]}>
+                          <View style={[styles.qDot, { backgroundColor: cancelled ? theme.textMuted : theme.success }]} />
+                          <Text style={[styles.qChipText, { color: cancelled ? theme.textMuted : theme.successText }]}>{cancelled ? 'Cancelled' : q.acceptedAt ? 'Accepted' : actionLabel(q.status)}</Text>
+                        </View>
+                      )}
                     </View>
                   </View>
                 </Pressable>
@@ -158,6 +180,7 @@ export function LeadQuotationsScreen() {
                     leadNumber: lead.leadNumber,
                     fileName: pdfFor.fileName,
                     acceptUrl: pdfFor.acceptUrl,
+                    infoUrl: pdfFor.infoUrl,
                   })
               : undefined
           }
@@ -218,4 +241,12 @@ const factory = (t: CrmTheme) => ({
   amcText: { color: '#c2410c' },
   onceText: { color: '#0f766e' },
   qDot: { width: 6, height: 6, borderRadius: 3 },
+  // the customer's "need more info" request, in a soft amber box under the title
+  qInfo: { marginTop: spacing.md, padding: spacing.sm + 2, borderRadius: radii.lg, backgroundColor: t.warningBg, borderLeftWidth: 3, borderLeftColor: t.warning },
+  qInfoHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
+  qInfoTitle: { ...typography.captionMedium, fontWeight: '700' as const, color: t.textPrimary },
+  qInfoBy: { ...typography.caption, color: t.textMuted, marginTop: 3 },
+  qInfoMsg: { ...typography.body, fontSize: 14, color: t.textPrimary, marginTop: 4 },
+  qChipInfo: { backgroundColor: t.warningBg },
+  qChipInfoText: { color: t.warningText },
 });

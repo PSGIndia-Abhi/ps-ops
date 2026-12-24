@@ -14,12 +14,15 @@
 export const MAX_EXTRA_CONTACTS = 4;
 
 /** The four sources a commercial lead may come from. 'referral' / 'other' are codes the server always accepts. */
-export const SOURCE_OPTIONS = [
+const ALL_SOURCE_OPTIONS = [
   { value: "cold_call", label: "Cold call" },
   { value: "referral", label: "Referral" },
   { value: "telecall", label: "Telecall" },
   { value: "other", label: "Other" },
 ];
+// What the form offers - "Other" is no longer offered (as in the app). A lead saved earlier with
+// "Other" keeps it: the edit form adds the lead's own source to the list.
+export const SOURCE_OPTIONS = ALL_SOURCE_OPTIONS.filter((o) => o.value !== "other");
 
 const squash = (s) => String(s || "").toLowerCase().replace(/[^a-z]/g, "");
 const isColdCall = (s) => squash(s).startsWith("coldcall");
