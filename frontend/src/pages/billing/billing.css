@@ -1142,6 +1142,9 @@
 .bl-mcard.green { --acc: #059669; --acc2: #34d399; --tint: #ecfdf5; }
 .bl-mcard.purple { --acc: #7c3aed; --acc2: #a78bfa; --tint: #f5f3ff; }
 .bl-mcard.orange { --acc: #ea580c; --acc2: #fb923c; --tint: #fff7ed; }
+.bl-mcard.teal { --acc: #0d9488; --acc2: #2dd4bf; --tint: #f0fdfa; }
+.bl-mcard:disabled { cursor: progress; opacity: .85; }
+@media (min-width: 1400px) { .bl-mcards { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .bl-mcard-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
 .bl-mcard-icon { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-size: 21px; color: #fff; background: linear-gradient(135deg, var(--acc), var(--acc2)); box-shadow: 0 8px 18px color-mix(in srgb, var(--acc) 30%, transparent); }
 .bl-mcard-go { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #94a3b8; border: 1px solid #e5e7eb; background: #fff; transition: color .18s, border-color .18s, transform .18s; position: relative; z-index: 1; }

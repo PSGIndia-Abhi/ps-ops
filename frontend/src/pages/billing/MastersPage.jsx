@@ -1,14 +1,17 @@
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FiArrowUpRight, FiFileText, FiLayers, FiRepeat } from "react-icons/fi";
+import { FiArrowUpRight, FiDownload, FiFileText, FiLayers, FiRepeat, FiUsers } from "react-icons/fi";
 import { LuReceiptIndianRupee } from "react-icons/lu";
-import { useBilling } from "./billingApi";
+import { downloadFile, useBilling } from "./billingApi";
 import { BILLING_HOME } from "./access";
-import { CountUp } from "./ui";
+import { CountUp, Msg } from "./ui";
 
 // Masters: the lists billing is set up from, as one page of cards (no expanding menu).
 
 export default function MastersPage() {
   const navigate = useNavigate();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const { data: contracts } = useBilling("/contracts");
   const { data: pos } = useBilling("/pos");
   const { data: descriptions } = useBilling("/descriptions");
@@ -22,6 +25,20 @@ export default function MastersPage() {
     { key: "descriptions", icon: FiFileText, color: "purple", title: "Invoice Descriptions", text: "Wording printed on invoices", stat: activeOf(descriptions), statLabel: "In use" },
     { key: "frequencies", icon: FiRepeat, color: "orange", title: "Billing Frequencies", text: "Monthly, quarterly, half-yearly…", stat: activeOf(frequencies), statLabel: "In use" },
   ];
+
+  // Customer Names: one click downloads group, company, billing and display name of every active company.
+  async function downloadNames() {
+    if (downloading) return;
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      await downloadFile("/customer-names.xlsx", "Customer names.xlsx");
+    } catch (err) {
+      setDownloadError(err.message || "Could not download the file");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   return (
     <div className="ac-page">
@@ -48,7 +65,20 @@ export default function MastersPage() {
             </button>
           );
         })}
+        <button type="button" className="bl-mcard teal" onClick={downloadNames} disabled={downloading} aria-busy={downloading}>
+          <span className="bl-mcard-top">
+            <span className="bl-mcard-icon"><FiUsers /></span>
+            <span className="bl-mcard-go"><FiDownload /></span>
+          </span>
+          <span className="bl-mcard-stat">
+            <b>{downloading ? "…" : "Excel"}</b>
+            <small>{downloading ? "Preparing" : "One click"}</small>
+          </span>
+          <span className="bl-mcard-title">Customer Names</span>
+          <span className="bl-mcard-text">Group, company, billing and display name of every customer</span>
+        </button>
       </div>
+      {downloadError && <Msg error={downloadError} />}
     </div>
   );
 }

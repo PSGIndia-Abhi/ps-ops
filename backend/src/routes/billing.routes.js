@@ -77,6 +77,8 @@ router.put("/customer-profiles/:companyId/settings", can(P.MANAGE_BILLING_MASTER
 // Customers and billing profiles
 // The Service Coordinator picks the customer for a new service plan from this list too.
 router.get("/customers", canAny(P.VIEW_BILLING, P.MANAGE_SERVICE_PLANS), masters.listCustomers);
+// Masters > Customer Names: group, company, billing and display name of every active company, as Excel.
+router.get("/customer-names.xlsx", can(P.VIEW_BILLING), masters.customerNamesExcel);
 router.get("/profiles/:companyId", can(P.VIEW_BILLING), masters.getProfile);
 router.put("/profiles/:companyId", can(P.MANAGE_BILLING_MASTERS), masters.saveProfile);
 

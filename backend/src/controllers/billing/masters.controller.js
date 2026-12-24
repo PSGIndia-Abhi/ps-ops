@@ -731,8 +731,58 @@ const listChemicals = C.handle("Failed to load the chemicals", async (req, res) 
   res.json(rows.map((r) => r.name));
 });
 
+// GET /api/billing/customer-names.xlsx - one row per active company: Group name, Company name,
+// Billing name, Display name. Billing name is the company's own Bill To (billing_profiles); without
+// one, its group's Bill To (billing_group_profiles) marked "(group)"; otherwise blank (not set up yet).
+async function customerNamesExcel(req, res) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT g.name AS group_name, c.name AS company_name, c.display_name,
+              bp.billing_name AS own_billing, gp.billing_name AS group_billing
+         FROM companies c
+         LEFT JOIN group_name g ON g.id = c.group_id
+         LEFT JOIN billing_profiles bp ON bp.company_id = c.id
+         LEFT JOIN billing_group_profiles gp ON gp.group_id = c.group_id
+        WHERE c.is_active = 1
+        ORDER BY g.name IS NULL, g.name, c.name`
+    );
+    const ExcelJS = require("exceljs");
+    const wb = new ExcelJS.Workbook();
+    wb.creator = "BestServe";
+    const ws = wb.addWorksheet("Customer names", { views: [{ state: "frozen", ySplit: 1 }] });
+    ws.columns = [
+      { header: "Group name", key: "group", width: 34 },
+      { header: "Company name", key: "company", width: 44 },
+      { header: "Billing name", key: "billing", width: 44 },
+      { header: "Display name", key: "display", width: 34 },
+    ];
+    for (const r of rows) {
+      ws.addRow({
+        group: r.group_name || "\u2013",
+        company: r.company_name || "",
+        billing: r.own_billing || (r.group_billing ? `${r.group_billing} (group)` : ""),
+        display: r.display_name || "",
+      });
+    }
+    const head = ws.getRow(1);
+    head.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    head.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E3A8A" } };
+    head.alignment = { vertical: "middle" };
+    head.height = 22;
+    ws.autoFilter = { from: "A1", to: "D1" };
+    const name = "Customer names.xlsx";
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+  } catch (err) {
+    console.error("customerNamesExcel:", err);
+    res.status(500).json({ error: "Could not make the customer names file" });
+  }
+}
+
 module.exports = {
   GST_STATES,
+  customerNamesExcel,
   listChemicals,
   listCustomers,
   getProfile,
