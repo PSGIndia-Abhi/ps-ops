@@ -767,6 +767,16 @@
   .lm-existing-tags { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
   .lm-existing-customer { padding: 2px 9px; border-radius: 999px; background: #dcfce7; color: #15803d; font-size: 11px; font-weight: 800; }
   .lm-existing-go { flex: none; color: var(--lm-soft, #94a3b8); transition: transform .15s, color .15s; }
+  /* Existing? > Lead / Customer tabs (sales manager, MD, PA) */
+  .lm-existing-tabs { display: flex; gap: 6px; padding: 0 16px 10px; }
+  .lm-existing-tabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; border-radius: 10px; border: 1px solid var(--lm-line); background: #fff; color: var(--lm-muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+  .lm-existing-tabs button.on { background: var(--lm-primary-soft); border-color: var(--lm-primary); color: var(--lm-primary); }
+  .lm-existing-avatar.customer { background: linear-gradient(135deg, #16a34a, #166534); }
+  .lm-existing-avatar.site { background: #e0edff; color: #1d4ed8; font-size: 16px; }
+  .lm-existing-new { padding: 2px 9px; border-radius: 999px; background: #e0edff; color: #1d4ed8; font-size: 11px; font-weight: 800; }
+  .lm-existing-num { font-size: 11px; color: var(--lm-muted); }
+  .lm-existing-back { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--lm-line); background: #f8fafc; color: var(--lm-text); font: inherit; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer; }
+  .lm-existing-back:hover { background: var(--lm-primary-soft); }
   @media (max-width: 720px) { .lm-form-top { flex-direction: column-reverse; } }
   /* Lead location: locate and clear as round icons inside the field (as on the app's lead form) */
   .lm-addr-field { position: relative; .lm-input { padding-right: 92px; } }
@@ -1412,5 +1422,20 @@
   .lm-vp-viewer { position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, .9); display: grid; place-items: center; padding: 32px; cursor: zoom-out; }
   .lm-vp-viewer img { max-width: 100%; max-height: 100%; border-radius: 8px; cursor: default; }
   .lm-vp-viewer-close { position: absolute; top: 20px; right: 20px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; font-size: 20px; display: grid; place-items: center; cursor: pointer; }
+  /* the new / edit lead forms: bold, dark labels (as in the app) */
+  .lm-form-strong .lm-label { font-weight: 700; color: var(--lm-text); }
+  /* Your Location: read-only, from the browser location (as the app reads the phone's) */
+  .lm-myloc { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--lm-border); background: #f8fafc; color: var(--lm-text); font-size: 14px; line-height: 1.45; }
+  .lm-myloc.bad { border-color: var(--lm-danger); }
+  .lm-myloc-text { flex: 1; min-width: 0; }
+  .lm-myloc-text.muted { color: #64748b; }
+  .lm-myloc-retry { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; background: #e0edff; color: #1d4ed8; display: grid; place-items: center; cursor: pointer; }
+  .lm-myloc-retry:hover { background: #cfe2ff; }
+  .lm-same { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--lm-text); cursor: pointer; user-select: none; }
+  .lm-same input { width: 18px; height: 18px; accent-color: #1d4ed8; }
+  .lm-same.off { opacity: .55; cursor: default; }
+  /* the unfinished-lead offer at the top of the form */
+  .lm-draft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+  .lm-draft-actions { display: inline-flex; gap: 8px; }
 }
 @keyframes lm-vp-spin { to { transform: rotate(360deg); } }

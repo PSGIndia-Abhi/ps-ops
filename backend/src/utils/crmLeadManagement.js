@@ -512,9 +512,81 @@ async function leadPincodes(executor, leadIds) {
     throw err;
   }
 }
+/**
+ * Saves where the sales executive was when they added the lead (their fetched address; null
+ * clears it). Before migration 20261222 there is no column: it is then not kept, and the lead
+ * itself still saves.
+ */
+async function saveLeadExecLocation(executor, leadId, execLocation) {
+  try {
+    await executor.query("UPDATE crm_leads SET exec_location = ? WHERE id = ?", [execLocation || null, leadId]);
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("crm_leads.exec_location is missing - run migration 20261222_crm_lead_exec_location.sql");
+  }
+}
+
+// ---- a lead for a customer we already have ("Existing? > Customer" on the new-lead form)
+// Only the heads of sales (sales manager / MD / PA / MANAGE_LEADS) and admin pick a customer.
+const canPickCustomer = (req) => req.user.role === "admin" || isLeadHead(req);
+
+/** The id of an active company in `companies`, or null when there is none with that id. */
+async function activeCompanyId(executor, companyId) {
+  const id = typeof companyId === "string" || typeof companyId === "number" ? String(companyId).trim() : "";
+  if (!id || id.length > 20) return null;
+  const [[row]] = await executor.query("SELECT id FROM companies WHERE id = ? AND is_active = 1", [id]);
+  return row ? row.id : null;
+}
+
+/** Links a lead to an existing customer (migration 20261223b; a no-op before it is run). */
+async function saveLeadCustomerCompany(executor, leadId, companyId) {
+  try {
+    await executor.query("UPDATE crm_leads SET customer_company_id = ? WHERE id = ?", [companyId || null, leadId]);
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("crm_leads.customer_company_id is missing - run migration 20261223b_crm_lead_customer_company.sql");
+  }
+}
+
+/** The existing customer a lead is linked to, or null (none, or before migration 20261223b). */
+async function leadCustomerCompanyId(executor, leadId) {
+  try {
+    const [[row]] = await executor.query("SELECT customer_company_id FROM crm_leads WHERE id = ?", [leadId]);
+    return row?.customer_company_id || null;
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return null;
+    throw err;
+  }
+}
+
+/** lead id -> the executive's location, for the leads that have one (empty before migration 20261222). */
+async function leadExecLocations(executor, leadIds) {
+  if (!leadIds.length) return new Map();
+  try {
+    const [rows] = await executor.query(
+      "SELECT id, exec_location FROM crm_leads WHERE id IN (?) AND exec_location IS NOT NULL AND exec_location <> ''",
+      [leadIds]
+    );
+    return new Map(rows.map((r) => [r.id, r.exec_location]));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
+    throw err;
+  }
+}
+
+/**
+ * SQL: the lead (alias `alias`) is NOT one added as an existing customer ("Existing > Customer" for a
+ * customer we had before the Lead app - saved already converted, see crm.routes.js). Those are not
+ * new sales: every report and dashboard leaves them out of leads added, conversions and targets.
+ * Needs migration 20261224_crm_conversion_existing_customer.sql.
+ */
+const notExistingCustomerSql = (alias = "l") =>
+  `NOT EXISTS (SELECT 1 FROM crm_lead_conversions xc WHERE xc.lead_id = ${alias}.id AND xc.is_existing_customer = 1)`;
 
 module.exports = {
-  readPincode, saveLeadPincode, leadPincodes, loadQuoteSettings, discountLimitProblem,
+  notExistingCustomerSql,
+  readPincode, saveLeadPincode, leadPincodes, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
+  canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,
   loadIndustryTypes, isAllowedIndustryType, RESIDENCE_INDUSTRY, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,

@@ -164,6 +164,10 @@ const toQuotation = (r: Row): Quotation => ({
   acceptedName: str(r.accepted_name),
   acceptedDesignation: str(r.accepted_designation),
   acceptUrl: str(r.accept_url),
+  infoRequestedAt: idOrNull(r.info_requested_at),
+  infoRequestName: str(r.info_request_name),
+  infoRequestMessage: str(r.info_request_message),
+  infoUrl: str(r.info_url),
 });
 
 export async function getQuotations(id: string): Promise<Quotation[]> {
@@ -285,10 +289,44 @@ const toConversion = (r: Row): Conversion => ({
   creditedTo: r.credited_to === null || r.credited_to === undefined || r.credited_to === '' ? null : Number(r.credited_to),
   creditedToName: str(r.credited_to_name),
   contractType: r.contract_type === 'AMC' || r.contract_type === 'ONE_TIME' ? r.contract_type : null,
+  existingCustomer: Number(r.is_existing_customer) === 1,
 });
 
 /** The Managing Director, Personal Assistant, sales manager and admin may give a new lead an earlier date. */
 export const canSetLeadDate = (role?: string) => ['Managing Director', 'Personal Assistant', 'sales_manager', 'admin'].includes(role || '');
+
+/** "Existing > Customer" on the new-lead form: only the sales manager, MD, PA (and admin). */
+export const canPickCustomer = (role?: string) => ['Managing Director', 'Personal Assistant', 'sales_manager', 'admin'].includes(role || '');
+
+/** One of our customers (companies) for "Existing > Customer". */
+export interface CustomerMatch {
+  id: string;
+  name: string;
+  code: string;
+  /** Its active sites: the address and pincode to fill in. */
+  sites: { id: string; name: string; address: string; pincode: string }[];
+  /** The lead it already has (an open linked lead, else the lead it was converted from), or null. */
+  lead: { id: string; leadNumber: string; companyName: string; stage: string } | null;
+}
+
+/** GET /api/crm/customers?q= - our customers whose name or code matches. */
+export async function searchCustomers(q: string): Promise<CustomerMatch[]> {
+  const { data } = await httpClient.get<any[]>('/api/crm/customers', { params: { q } });
+  return (Array.isArray(data) ? data : []).map((c: any) => ({
+    id: String(c.id),
+    name: String(c.name ?? ''),
+    code: String(c.code ?? ''),
+    sites: (Array.isArray(c.sites) ? c.sites : []).map((s: any) => ({
+      id: String(s.id),
+      name: String(s.name ?? ''),
+      address: String(s.address ?? ''),
+      pincode: String(s.pincode ?? ''),
+    })),
+    lead: c.lead
+      ? { id: String(c.lead.id), leadNumber: String(c.lead.lead_number ?? ''), companyName: String(c.lead.company_name ?? ''), stage: String(c.lead.stage ?? '') }
+      : null,
+  }));
+}
 
 /** Only the Managing Director / Personal Assistant (and admin) choose or change a conversion date. */
 export const canSetConversionDate = (role?: string) => ['Managing Director', 'Personal Assistant', 'admin'].includes(role || '');

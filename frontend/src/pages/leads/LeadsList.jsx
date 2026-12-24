@@ -5,6 +5,10 @@ import { LEADS_HOME } from "./access";
 import { AddLeadModal, CallVerifyModal, ScheduleMeetingModal } from "./dialogs";
 import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, providerName, providerSources, useLeadData, userName } from "./leadsApi";
 import { NeedsQuotationChip, TemperatureChip } from "./temperature";
+
+/** The list's order: Hot leads first, then Warm, then Cold, then leads without one (as the chip shows). */
+const TEMP_RANK = { HOT: 0, WARM: 1, COLD: 2 };
+const tempRank = (lead) => TEMP_RANK[lead.temperature] ?? 3;
 import { compactMoney, dayLabel, nextAction } from "./format";
 import { useLoaded, usePaged } from "./hooks";
 import { Button, Card, Empty, Pager, SkeletonRows, StageBadge, Tabs } from "./ui";
@@ -186,7 +190,8 @@ export default function LeadsList() {
       .filter((l) => createdIn(created, l.createdAt))
       .filter((l) => !temperature || (temperature === "NONE" ? !l.temperature : temperature === "NEEDS_QUOTE" ? needsQuotation(l) : l.temperature === temperature))
       .filter((l) => !q || [l.company, l.contact, l.phone, l.number, l.area, l.pincode].some((v) => String(v).toLowerCase().includes(q)))
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      // Hot first, then Warm, then Cold, then leads without one; newest first within each.
+      .sort((a, b) => tempRank(a) - tempRank(b) || new Date(b.createdAt) - new Date(a.createdAt));
   }, [mine, active, source, creator, telecaller, salesPerson, created, temperature, query]);
 
   const paged = usePaged(shown, 8);

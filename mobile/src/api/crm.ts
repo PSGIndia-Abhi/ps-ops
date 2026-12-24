@@ -52,6 +52,7 @@ interface ApiLead {
   coupon_code: string;
   location: string;
   pincode?: string | null;
+  exec_location?: string | null;
   lead_source: LeadSource | null;
   reference_by: string;
   notes: string;
@@ -98,6 +99,7 @@ function toLead(row: ApiLead): Lead {
     coupon: row.coupon_code,
     location: row.location,
     pincode: row.pincode ?? '',
+    execLocation: row.exec_location ?? '',
     source: row.lead_source,
     referenceBy: row.reference_by ?? '',
     notes: row.notes,
@@ -152,6 +154,11 @@ function toApiBody(input: NewLeadInput) {
       ? {
           // Sent only when the form has it, so a save without it never clears the saved pincode.
           ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
+          // Likewise where the executive was: older saves without it leave the saved one alone.
+          ...(input.execLocation !== undefined ? { exec_location: input.execLocation } : {}),
+          // a lead for a customer we already have (new leads only): its conversion uses that company
+          ...('customerCompanyId' in input && input.customerCompanyId ? { customer_company_id: input.customerCompanyId } : {}),
+          ...('existingCustomer' in input && input.existingCustomer && input.customerCompanyId ? { existing_customer: true } : {}),
           competitor_name: input.competitorName ?? '',
           competitor_amount: input.competitorAmount ?? null,
           competitor_contract_end: input.competitorContractEnd ?? null,

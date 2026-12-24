@@ -79,6 +79,11 @@ export interface Lead {
   location: string;
   /** Commercial leads: the customer's 6-digit pincode ("" when not given - older leads). */
   pincode?: string;
+  /**
+   * Commercial leads: where the sales executive was when they added it (their fetched address) -
+   * the lead's own address stays in `location`. "" when not known (older leads).
+   */
+  execLocation?: string;
   source: LeadSource | null;
   /** Who referred this lead (free text). */
   referenceBy: string;
@@ -99,6 +104,13 @@ export type NewLeadInput = Omit<Lead, 'id' | 'createdAt' | 'pendingSync' | 'sync
   assignTo?: number;
   /** MD / PA / sales manager / admin, new commercial leads: an earlier lead date ("YYYY-MM-DD"); not set = today. */
   leadDate?: string;
+  /**
+   * Sales manager / MD / PA, new commercial leads: the existing customer (companies.id) picked in
+   * "Existing > Customer" - converting the lead uses that company instead of adding a duplicate.
+   */
+  customerCompanyId?: string;
+  /** With customerCompanyId: a customer we had before the app - saved already converted, not counted as a sale. */
+  existingCustomer?: boolean;
 };
 
 export const isCommercial = (lead: Pick<Lead, 'leadType'>): boolean => lead.leadType === 'commercial';

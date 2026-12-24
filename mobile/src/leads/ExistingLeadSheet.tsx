@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronRightIcon, CloseIcon } from '../components/icons';
+import { BriefcaseIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PinIcon, UsersIcon } from '../components/icons';
 import { radii, spacing, typography } from '../theme';
 import { SearchIcon } from '../crm/ui/crmIcons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
@@ -12,10 +12,27 @@ import { isConvertedStage, isTerminal } from './stage';
 import { LeadAvatar, StageBadge, errorMessage } from './ui';
 import type { PipelineLead } from './types';
 
+/** A customer without a lead, picked to start a new lead for it (its name and site address fill in). */
+export interface CustomerPick {
+  companyId: string;
+  name: string;
+  address: string;
+  pincode: string;
+}
+
+/** "Bengaluru · 3 sites" - a customer's sites in a line. */
+const sitesLine = (c: api.CustomerMatch) =>
+  c.sites.length === 0 ? 'No site on record' : c.sites.length === 1 ? c.sites[0].address || c.sites[0].name || '1 site' : `${c.sites.length} sites`;
+
 /**
  * "Existing lead?" on the New Lead form: when the person calling is already a lead (or a customer),
  * find them here and open their lead - the follow-up is added there - instead of adding a duplicate.
  * The list is the server's own lead list, so it holds only the leads this person may see.
+ *
+ * With `onPickCustomer` (the sales manager, MD and PA) it has a Customer tab too: our customers (the
+ * companies table). One that already has a lead opens that lead (`onOpenLeadId`) - the revised
+ * quotation or agreement is made there; one without starts the new lead with its name and site
+ * address, linked to it, so its conversion uses that company instead of adding a duplicate.
  */
 export function matchLeads(leads: PipelineLead[], text: string, limit = 30): PipelineLead[] {
   const q = text.trim().toLowerCase();
@@ -39,10 +56,16 @@ export function ExistingLeadSheet({
   visible,
   onClose,
   onPick,
+  onOpenLeadId,
+  onPickCustomer,
 }: {
   visible: boolean;
   onClose: () => void;
   onPick: (lead: PipelineLead) => void;
+  /** A customer that already has a lead: open it. */
+  onOpenLeadId?: (leadId: string) => void;
+  /** Offered only to the sales manager / MD / PA: a customer without a lead was picked. */
+  onPickCustomer?: (customer: CustomerPick) => void;
 }) {
   const { styles, theme } = useCrmStyles(factory);
   const insets = useSafeAreaInsets();
@@ -66,6 +89,43 @@ export function ExistingLeadSheet({
   const shown = useMemo(() => (leads ? matchLeads(leads, query) : []), [leads, query]);
   const typed = query.trim().length >= 2;
 
+  // ---- the Customer tab
+  const customers = !!onPickCustomer;
+  const [tab, setTab] = useState<'lead' | 'customer'>('lead');
+  const [result, setResult] = useState<{ q: string; rows: api.CustomerMatch[]; error: string }>({ q: '', rows: [], error: '' });
+  const [sitesOf, setSitesOf] = useState<api.CustomerMatch | null>(null);
+  const q = query.trim();
+  useEffect(() => {
+    if (!visible || !customers || tab !== 'customer' || q.length < 2 || result.q === q) return undefined;
+    let alive = true;
+    const timer = setTimeout(() => {
+      api
+        .searchCustomers(q)
+        .then((rows) => alive && setResult({ q, rows, error: '' }))
+        .catch((err) => alive && setResult({ q, rows: [], error: errorMessage(err, 'Could not search customers.') }));
+    }, 300);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [visible, customers, tab, q, result.q]);
+  const searching = tab === 'customer' && q.length >= 2 && result.q !== q;
+
+  function chooseSite(c: api.CustomerMatch, site?: api.CustomerMatch['sites'][number]) {
+    onPickCustomer?.({ companyId: c.id, name: c.name, address: site?.address ?? '', pincode: site?.pincode ?? '' });
+    setSitesOf(null);
+    setQuery('');
+  }
+  function pickCustomer(c: api.CustomerMatch) {
+    if (c.lead) {
+      onOpenLeadId?.(c.lead.id); // it already has a lead: the work goes there
+      return;
+    }
+    if (c.sites.length > 1) setSitesOf(c);
+    else chooseSite(c, c.sites[0]);
+  }
+  const customerTab = tab === 'customer';
+
   return (
     <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
       <View style={modalStyles.backdrop}>
@@ -73,20 +133,50 @@ export function ExistingLeadSheet({
           <View style={styles.handle} />
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Text style={styles.title}>Existing lead</Text>
-              <Text style={styles.sub}>Find the lead and open it to add the follow-up.</Text>
+              <Text style={styles.title}>{customers ? 'Existing' : 'Existing lead'}</Text>
+              <Text style={styles.sub}>
+                {customerTab ? 'A revised quotation or agreement for a customer we already have.' : 'Find the lead and open it to add the follow-up.'}
+              </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close" style={styles.close}>
               <CloseIcon size={18} color={theme.textSecondary} />
             </Pressable>
           </View>
 
+          {customers && (
+            <View style={styles.tabs} accessibilityRole="tablist">
+              {(
+                [
+                  ['lead', 'Lead', (c: string) => <UsersIcon size={16} color={c} />],
+                  ['customer', 'Customer', (c: string) => <BriefcaseIcon size={16} color={c} />],
+                ] as const
+              ).map(([key, label, icon]) => {
+                const on = tab === key;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => {
+                      setTab(key);
+                      setSitesOf(null);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: on }}
+                    style={[styles.tab, on && styles.tabOn]}
+                  >
+                    {icon(on ? theme.primary : theme.textMuted)}
+                    <Text style={[styles.tabText, on && styles.tabTextOn]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
           <View style={styles.search}>
             <SearchIcon size={18} color={theme.textMuted} />
             <TextInput
               value={query}
               onChangeText={setQuery}
-              placeholder="Company, contact or phone"
+              placeholder={customerTab ? 'Customer name or code' : 'Company, contact or phone'}
               placeholderTextColor={theme.textMuted}
               style={styles.searchInput}
               autoCorrect={false}
@@ -100,7 +190,95 @@ export function ExistingLeadSheet({
             )}
           </View>
 
-          {error ? (
+          {customerTab ? (
+            sitesOf ? (
+              <FlatList
+                data={sitesOf.sites}
+                keyExtractor={(item) => item.id}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.list}
+                ListHeaderComponent={
+                  <Pressable onPress={() => setSitesOf(null)} accessibilityRole="button" style={({ pressed }) => [styles.back, pressed && styles.rowPressed]}>
+                    <ChevronLeftIcon size={18} color={theme.textPrimary} />
+                    <Text style={styles.backText} numberOfLines={1}>
+                      {sitesOf.name} - pick the site
+                    </Text>
+                  </Pressable>
+                }
+                renderItem={({ item }) => (
+                  <Pressable
+                    onPress={() => chooseSite(sitesOf, item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Use ${item.name || 'this site'}`}
+                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                  >
+                    <View style={styles.siteIcon}>
+                      <PinIcon size={18} color={theme.primary} />
+                    </View>
+                    <View style={styles.rowText}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        {item.name || 'Site'}
+                      </Text>
+                      <Text style={styles.meta} numberOfLines={2}>
+                        {item.address || 'No address on record'}
+                      </Text>
+                    </View>
+                    <ChevronRightIcon size={18} color={theme.textMuted} />
+                  </Pressable>
+                )}
+              />
+            ) : q.length < 2 ? (
+              <View style={styles.center}>
+                <Text style={styles.message}>Type at least 2 letters of the customer&apos;s name.</Text>
+              </View>
+            ) : searching ? (
+              <RowListSkeleton count={4} />
+            ) : result.error ? (
+              <View style={styles.center}>
+                <Text style={styles.message}>{result.error}</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={result.rows}
+                keyExtractor={(item) => item.id}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={styles.list}
+                ListEmptyComponent={
+                  <View style={styles.center}>
+                    <Text style={styles.message}>{`No customer matches "${q}". Use the Lead tab, or fill in the form for a new customer.`}</Text>
+                  </View>
+                }
+                renderItem={({ item }) => (
+                  <Pressable
+                    onPress={() => pickCustomer(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.lead ? 'Open the lead of' : 'Add as a customer:'} ${item.name}`}
+                    style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+                  >
+                    <View style={styles.customerAvatar}>
+                      <Text style={styles.customerAvatarText}>{(item.name || '?').trim().charAt(0).toUpperCase()}</Text>
+                    </View>
+                    <View style={styles.rowText}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.meta} numberOfLines={1}>
+                        {[item.code, sitesLine(item)].filter(Boolean).join(' · ')}
+                      </Text>
+                      <View style={styles.tags}>
+                        <View style={[styles.chip, item.lead ? styles.chipLead : styles.chipNew]}>
+                          <Text style={[styles.chipText, item.lead ? styles.chipLeadText : styles.chipNewText]}>
+                            {item.lead ? `Open lead${item.lead.leadNumber ? ` · ${item.lead.leadNumber}` : ''}` : 'Add as customer'}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                    <ChevronRightIcon size={18} color={theme.textMuted} />
+                  </Pressable>
+                )}
+              />
+            )
+          ) : error ? (
             <View style={styles.center}>
               <Text style={styles.message}>{error}</Text>
             </View>
@@ -211,6 +389,43 @@ const factory = (t: CrmTheme) => ({
   tags: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 6 },
   center: { alignItems: 'center' as const, justifyContent: 'center' as const, padding: spacing.xl },
   message: { ...typography.body, color: t.textSecondary, textAlign: 'center' as const },
+  // Lead / Customer tabs (sales manager, MD, PA)
+  tabs: { flexDirection: 'row' as const, gap: spacing.sm, marginHorizontal: spacing.lg, marginBottom: spacing.sm },
+  tab: {
+    flex: 1,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    gap: 6,
+    minHeight: 42,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: t.border,
+    backgroundColor: t.surface,
+  },
+  tabOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
+  tabText: { ...typography.bodyMedium, color: t.textMuted },
+  tabTextOn: { color: t.primary, fontWeight: '700' as const },
+  customerAvatar: { width: 40, height: 40, borderRadius: 12, backgroundColor: t.successBg, alignItems: 'center' as const, justifyContent: 'center' as const },
+  customerAvatarText: { ...typography.bodyMedium, fontWeight: '800' as const, color: t.successText },
+  siteIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
+  chip: { paddingHorizontal: 9, paddingVertical: 2, borderRadius: radii.pill },
+  chipLead: { backgroundColor: t.successBg },
+  chipNew: { backgroundColor: t.primarySoftBg },
+  chipText: { ...typography.caption, fontSize: 11, fontWeight: '800' as const },
+  chipLeadText: { color: t.successText },
+  chipNewText: { color: t.primary },
+  back: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: t.border,
+    backgroundColor: t.surfaceAlt,
+  },
+  backText: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary, flex: 1 },
 });
 
 const modalStyles = StyleSheet.create({

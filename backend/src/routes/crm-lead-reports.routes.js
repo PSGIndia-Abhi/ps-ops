@@ -3,7 +3,7 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
-const { isValidDate, hasPerm, resolveVisibleUserIds, LEAD_ASSIGNEE_ROLES, temperatureSql } = require("../utils/crmLeadManagement");
+const { isValidDate, hasPerm, resolveVisibleUserIds, LEAD_ASSIGNEE_ROLES, temperatureSql, notExistingCustomerSql } = require("../utils/crmLeadManagement");
 const { buildLeadsReport } = require("../services/crmLeadsReport.service");
 
 class HttpError extends Error {
@@ -73,6 +73,7 @@ const LEAD_VALUE_SQL = `COALESCE(NULLIF(l.amount, 0), (SELECT q.total_amount FRO
 const CONVERTED_LEADS_SQL = `SELECT c.lead_id, COALESCE(l.assigned_sales_employee_id, c.converted_by) AS user_id,
     MAX(c.converted_at) AS converted_at, MAX(${LEAD_VALUE_SQL}) AS value
   FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+  WHERE c.is_existing_customer = 0
   GROUP BY c.lead_id, COALESCE(l.assigned_sales_employee_id, c.converted_by)`;
 
 // Hot / Warm / Cold counts for a person: open commercial leads they own (their sales executive,
@@ -117,8 +118,8 @@ router.get("/reports/sales-performance", auth, requirePermission("CRM_VIEW_LEAD"
     // submissions, as telecaller or sales-generated -- not leads merely
     // assigned to them).
     const [[{ leadsGenerated }]] = await pool.query(
-      `SELECT COUNT(*) AS leadsGenerated FROM crm_leads
-        WHERE lead_type = 'commercial' AND created_by_user_id = ? AND DATE(created_at) BETWEEN ? AND ?`,
+      `SELECT COUNT(*) AS leadsGenerated FROM crm_leads l
+        WHERE l.lead_type = 'commercial' AND l.created_by_user_id = ? AND DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}`,
       [employeeId, from, to]
     );
 
@@ -210,7 +211,7 @@ const MEETING_TYPES = { SITE_VISIT: "Site visit", OFFICE_MEETING: "Office follow
 const pretty = (code) => String(code || "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const PERFORMANCE_ITEMS = {
   leadsGenerated: `SELECT l.id AS lead_id, l.created_at AS at, NULL AS a, NULL AS b, l.amount AS amount
-      FROM crm_leads l WHERE l.lead_type = 'commercial' AND l.created_by_user_id = ? AND DATE(l.created_at) BETWEEN ? AND ?`,
+      FROM crm_leads l WHERE l.lead_type = 'commercial' AND l.created_by_user_id = ? AND DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}`,
   genuineLeads: `SELECT h.lead_id, MAX(h.changed_at) AS at, NULL AS a, NULL AS b, NULL AS amount
       FROM crm_lead_history h WHERE h.action = 'QUALIFY' AND h.note LIKE 'Marked GENUINE%' AND h.changed_by = ? AND DATE(h.changed_at) BETWEEN ? AND ?
       GROUP BY h.lead_id`,

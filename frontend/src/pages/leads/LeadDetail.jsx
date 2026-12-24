@@ -207,7 +207,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
     setWording(q.id);
     try {
       const content = await getQuotationContent(lead.id, q.id);
-      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName, acceptUrl: q.acceptUrl });
+      await downloadQuotationWord(content, { number: q.number, sentAt: q.sentAt, leadNumber: lead.number, fileName: q.fileName, acceptUrl: q.acceptUrl, infoUrl: q.infoUrl });
     } catch (err) {
       toast(err.message || "Could not make the Word file.", true);
     } finally {
@@ -271,8 +271,21 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                     <Badge tone="success">
                       <FiCheck aria-hidden="true" /> Accepted
                     </Badge>
+                  ) : q.infoRequestedAt ? (
+                    <Badge tone="warn">
+                      <FiMessageCircle aria-hidden="true" /> Needs more info
+                    </Badge>
                   ) : (
                     <Badge tone="violet">{q.status === "SENT" ? "Sent" : q.status}</Badge>
+                  )}
+                  {/* The customer tapped NEED MORE INFO in the PDF and sent this (not shown once accepted or cancelled). */}
+                  {!!q.infoRequestedAt && !q.acceptedAt && q.status !== "CANCELLED" && (
+                    <div className="muted" style={{ marginTop: 6, fontSize: 12, maxWidth: 260 }}>
+                      <div style={{ whiteSpace: "nowrap" }}>
+                        Asked by {q.infoRequestName} · {dateTime(q.infoRequestedAt)}
+                      </div>
+                      {!!q.infoRequestMessage && <div style={{ marginTop: 3, color: "var(--lm-text, #1f2937)", whiteSpace: "pre-wrap" }}>&ldquo;{q.infoRequestMessage}&rdquo;</div>}
+                    </div>
                   )}
                   {/* Accepted by the customer on the online Accept page (button in the PDF / email). */}
                   {!!q.acceptedAt && (
@@ -366,6 +379,17 @@ function SetContractType({ lead }) {
   const toast = useToast();
   const [asking, setAsking] = useState(null); // "ONE_TIME" | "AMC"
   const [busy, setBusy] = useState(false);
+  // An existing customer (Existing > Customer) is not counted in targets, so One-time / AMC is not asked.
+  const [existing, setExisting] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    getConversion(lead.id)
+      .then((c) => alive && setExisting(!!c?.existingCustomer))
+      .catch(() => alive && setExisting(false));
+    return () => {
+      alive = false;
+    };
+  }, [lead.id]);
   const label = (k) => (k === "AMC" ? "AMC" : "One-time");
 
   async function save(close) {
@@ -381,6 +405,7 @@ function SetContractType({ lead }) {
   }
 
   const pill = { border: 0, borderRadius: 999, padding: "7px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer", background: "#fff", color: "var(--lm-navy)" };
+  if (existing !== false) return null;
   return (
     <div className="lm-stop" style={{ flexWrap: "wrap" }}>
       <FiAlertTriangle />
@@ -449,11 +474,11 @@ function ConversionCard({ lead, isAdmin, canPerson }) {
         state.error
       ) : (
         <span>
-          Customer created: <b>{c.companyName}</b> ({c.companyId})
-          {c.convertedBy ? ` by ${c.convertedBy}` : ""}
+          {c.existingCustomer ? "Existing customer" : "Customer created"}: <b>{c.companyName}</b> ({c.companyId})
+          {c.convertedBy ? ` ${c.existingCustomer ? "added by" : "by"} ${c.convertedBy}` : ""}
           {c.convertedAt ? (backdated ? `, converted on ${dayLabel(c.convertedAt)} (entered ${dateTime(c.recordedAt)})` : `, ${dateTime(c.convertedAt)}`) : ""}
-          {c.creditedToName ? ` - counts for ${c.creditedToName}` : ""}
-          {c.notes ? ` - ${c.notes}` : ""}
+          {c.existingCustomer ? " - not counted as a new sale" : c.creditedToName ? ` - counts for ${c.creditedToName}` : ""}
+          {c.notes && !c.existingCustomer ? ` - ${c.notes}` : ""}
           {isAdmin && (
             <>
               {" "}
@@ -596,6 +621,9 @@ function DetailsPanel({ lead, provider, onCall }) {
         <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
         <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
         <Info label="Address">{lead.address}</Info>
+        {!!lead.execAddress && lead.execAddress !== lead.address && (
+          <Info label="Executive location">{lead.execAddress}</Info>
+        )}
         <Info label="Pincode">{lead.pincode || "Not added"}</Info>
         <Info label="Remarks">
           <span style={{ whiteSpace: "pre-line" }}>{lead.requirement}</span>

@@ -112,6 +112,35 @@ export async function getQuoteMaster(): Promise<QuoteMaster> {
 /** The Frequency a plan starts with: its services per period, 1 for one-time (or when not set). */
 export const planVisits = (plan?: MasterPlan | null) => (!plan || plan.billing === 'ONE_TIME' ? 1 : plan.visits_per_month || 1);
 
+/** A Daily plan ("Daily", "Daily (Weekly 6 Days)"): its Frequency follows the month's days. */
+export const isDailyPlan = (plan?: MasterPlan | null) => /\bdaily\b/i.test(plan?.name || '');
+
+/**
+ * The Frequency filled in when a plan is picked, for a quotation dated `ymd` ("YYYY-MM-DD"), as on the web:
+ *  - Daily: the days in that month (28 / 29 / 30 / 31); "Daily ... 6 Days": those days less the Sundays.
+ *  - One Time (no number in the master): 1.
+ *  - Any other plan: its services per period from the master (Weekly Once 4, Fortnightly 2, ...).
+ * null when the master has no number for the plan: the Frequency then stays as typed.
+ */
+export function planVisitsOn(plan: MasterPlan | null | undefined, ymd?: string): number | null {
+  if (!plan) return null;
+  if (isDailyPlan(plan)) {
+    const m = /^(\d{4})-(\d{2})/.exec(String(ymd || ''));
+    const now = new Date();
+    const year = m ? Number(m[1]) : now.getFullYear();
+    const month = m ? Number(m[2]) : now.getMonth() + 1;
+    const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    if (!/\b6\s*days?\b/i.test(plan.name)) return days;
+    let sundays = 0;
+    for (let d = 1; d <= days; d += 1) if (new Date(Date.UTC(year, month - 1, d)).getUTCDay() === 0) sundays += 1;
+    return days - sundays;
+  }
+  const n = Number(plan.visits_per_month);
+  if (n > 0) return n;
+  if (plan.billing === 'ONE_TIME' && /one\s*time/i.test(plan.name || '')) return 1;
+  return null;
+}
+
 /** visits x the price per service, else the older chart's price for the plan; undefined when neither is set. */
 export function servicePrice(service: MasterService, plan: MasterPlan | null | undefined, visits: number | string): number | undefined {
   if (service.servicePrice !== null) return Math.round(service.servicePrice * (Number(visits) || 0) * 100) / 100;
@@ -162,6 +191,10 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     acceptedName: '',
     acceptedDesignation: '',
     acceptUrl: '',
+    infoRequestedAt: null,
+    infoRequestName: '',
+    infoRequestMessage: '',
+    infoUrl: '',
   };
 }
 

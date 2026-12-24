@@ -235,7 +235,7 @@ async function contractRows(where, params, scope) {
        FROM crm_lead_conversions cv
        JOIN crm_leads l ON l.id = cv.lead_id
        JOIN users u ON u.id = l.assigned_sales_employee_id
-      WHERE cv.company_id IN (?)`,
+      WHERE cv.company_id IN (?) AND cv.is_existing_customer = 0`,
     [companyIds]
   );
   const [sites] = await pool.query(

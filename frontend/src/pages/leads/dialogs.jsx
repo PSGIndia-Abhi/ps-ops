@@ -1,7 +1,7 @@
 // The dialogs that move a lead along: verify a call, schedule, move or cancel
 // a meeting, record a visit, upload a quotation, edit the lead and close it.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiCrosshair, FiInfo, FiPlus, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiTrash2, FiUser, FiX, FiXCircle,
@@ -140,6 +140,61 @@ function PincodeField({ value, auto, error, onChange, onEdited }) {
       />
     </Field>
   );
+}
+
+/** Where I am now: the browser's location, turned into an address and its pincode by Google (as the app does with the phone's). */
+function readMyPlace(geocoding) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("This browser cannot read your location. Type the lead's address below."));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords }) => {
+        const fallback = `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+        try {
+          const res = geocoding ? await new geocoding.Geocoder().geocode({ location: { lat: coords.latitude, lng: coords.longitude } }) : null;
+          const top = res?.results?.[0];
+          const postal = top?.address_components?.find((c) => c.types.includes("postal_code"))?.long_name || "";
+          const address = (top?.formatted_address || fallback).slice(0, 255);
+          resolve({ address, pincode: /^[1-9]\d{5}$/.test(postal) ? postal : pinIn(address) });
+        } catch {
+          resolve({ address: fallback, pincode: "" });
+        }
+      },
+      () => reject(new Error("Could not read your location. Allow location for this site and try again, or type the lead's address below.")),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  });
+}
+
+/** The pincode Google gives for a typed address in India, or "" (none found, or Maps not loaded). */
+async function pincodeForAddress(geocoding, address) {
+  if (!geocoding || address.trim().length < 8) return "";
+  try {
+    const res = await new geocoding.Geocoder().geocode({ address, componentRestrictions: { country: "IN" } });
+    const postal = res?.results?.[0]?.address_components?.find((c) => c.types.includes("postal_code"))?.long_name || "";
+    return /^[1-9]\d{5}$/.test(postal) ? postal : "";
+  } catch {
+    return "";
+  }
+}
+
+// The unfinished new lead, kept in this browser (as the app keeps its draft) until it is saved or
+// "Start over" is picked: { values, contacts, temperature, sameAsMine, assignTo, leadDate, savedAt }.
+const draftKeyFor = (userId) => `bestserve.leadDraft.${userId || "me"}`;
+function isDraftEmpty(d, fixedSource) {
+  const v = d?.values || {};
+  const filled = Object.entries(v).some(([k, val]) => (Array.isArray(val) ? val.length > 0 : k === "source" ? !!val && val !== (fixedSource || "") : String(val ?? "").trim() !== ""));
+  return !filled && !(d?.contacts || []).length && !d?.temperature;
+}
+function readDraft(key, fixedSource) {
+  try {
+    const d = JSON.parse(localStorage.getItem(key) || "null");
+    return d && typeof d === "object" && d.values && !isDraftEmpty(d, fixedSource) ? d : null;
+  } catch {
+    return null;
+  }
 }
 
 const BLANK_LEAD = {
@@ -365,7 +420,7 @@ function CompetitorFields({ values, set, errors = {} }) {
  * The commercial lead form. Used as the provider's "Submit New Lead" page and
  * inside the Add Lead dialog. `onSaved(lead)` runs after a successful save.
  */
-export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixedSource }) {
+export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixedSource, onCustomerChange }) {
   const viewer = useViewer();
   const toast = useToast();
   const navigate = useNavigate();
@@ -421,6 +476,148 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   };
   const pin = usePincodeFromAddress("", "", (p) => set("pincode")({ target: { value: p } }));
 
+  // ---- Your Location (staff, as in the app): where I am now, read-only, with its pincode. Ticked
+  // "same as my location", it is the lead's address too; unticked, the lead's address is typed below
+  // and its pincode is optional (the one written in it, else Google's, else none).
+  const geocoding = useMapsLibrary("geocoding");
+  const geoRef = useRef(null);
+  geoRef.current = geocoding;
+  const [myAddress, setMyAddress] = useState("");
+  const [myPin, setMyPin] = useState("");
+  const [locating, setLocating] = useState(false);
+  const [locError, setLocError] = useState("");
+  const [sameAsMine, setSameAsMine] = useState(true);
+  const pinEdited = useRef(false); // a pincode typed by hand is not replaced by my location's
+  const [lookedUp, setLookedUp] = useState({ address: "", pin: "" });
+  const useMine = !provider && sameAsMine && (!!myAddress || locating);
+  async function readMine() {
+    setLocating(true);
+    setLocError("");
+    try {
+      const place = await readMyPlace(geoRef.current);
+      setMyAddress(place.address);
+      setMyPin(place.pincode);
+      if (place.pincode && !pinEdited.current) {
+        setValues((v) => ({ ...v, pincode: place.pincode }));
+        clear("pincode");
+      }
+      clear("address");
+    } catch (err) {
+      setLocError(err.message);
+    } finally {
+      setLocating(false);
+    }
+  }
+  // Read it once the form opens - when Google Maps is ready (for the address), or after 5 s without it.
+  const locStarted = useRef(false);
+  useEffect(() => {
+    if (provider || locStarted.current) return undefined;
+    const start = () => {
+      if (locStarted.current) return;
+      locStarted.current = true;
+      readMine();
+    };
+    if (geocoding) {
+      start();
+      return undefined;
+    }
+    const t = setTimeout(start, 5000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [geocoding, provider]);
+  function toggleSameAsMine() {
+    setSameAsMine((on) => !on);
+    setValues((v) => ({ ...v, address: "" }));
+    clear("address");
+    clear("pincode");
+  }
+  // The lead's own address (unticked): Google's pincode for it when none is written in it.
+  const typedAddress = values.address.trim();
+  useEffect(() => {
+    if (provider || useMine || !typedAddress || pinIn(typedAddress) || lookedUp.address === typedAddress) return undefined;
+    let alive = true;
+    const t = setTimeout(async () => {
+      const found = await pincodeForAddress(geoRef.current, typedAddress);
+      if (alive) setLookedUp({ address: typedAddress, pin: found });
+    }, 900);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [provider, useMine, typedAddress, lookedUp.address]);
+  const findingPin = !useMine && !!typedAddress && !pinIn(typedAddress) && lookedUp.address !== typedAddress;
+  const leadPin = useMine ? values.pincode.trim() : pinIn(typedAddress) || (lookedUp.address === typedAddress ? lookedUp.pin : "");
+
+  // ---- a customer we already have, with no lead in the app ("Existing > Customer", sales manager /
+  // MD / PA; one that has a lead opens it instead): the form takes its name and site address, asks
+  // no Hot / Warm / Cold, source or competitor, and the lead is saved already converted to that same
+  // company (no duplicate, not counted as a new sale). { id, name } or null.
+  const [customer, setCustomer] = useState(null);
+  // Tells the Add Lead window, so its subtitle fits an existing customer.
+  useEffect(() => {
+    onCustomerChange?.(!!customer);
+  }, [customer, onCustomerChange]);
+  function pickCustomer(c) {
+    setCustomer({ id: c.companyId, name: c.name });
+    setTemperature("");
+    clear("temperature");
+    clear("source");
+    setValues((v) => ({ ...v, company: c.name.slice(0, 150), address: c.address || "" }));
+    clear("company");
+    clear("address");
+    if (c.address) {
+      // the lead is at the customer's site, not where I am
+      setSameAsMine(false);
+      setLookedUp({ address: c.address.trim(), pin: c.pincode || "" });
+    }
+  }
+
+  // ---- the draft (staff, as in the app): offered when the form opens, saved as it is filled in
+  const draftKey = draftKeyFor(viewer.me.id);
+  const [draftOffer, setDraftOffer] = useState(() => (provider ? null : readDraft(draftKey, fixedSource)));
+  useEffect(() => {
+    if (provider || draftOffer) return undefined; // the offer is answered first, so it is not overwritten
+    const t = setTimeout(() => {
+      const d = { values, contacts, temperature, sameAsMine, assignTo, leadDate, customer };
+      try {
+        if (isDraftEmpty(d, fixedSource)) localStorage.removeItem(draftKey);
+        else localStorage.setItem(draftKey, JSON.stringify({ ...d, savedAt: Date.now() }));
+      } catch {
+        // storage full or blocked: the form works without a draft
+      }
+    }, 600);
+    return () => clearTimeout(t);
+  }, [provider, draftOffer, draftKey, fixedSource, values, contacts, temperature, sameAsMine, assignTo, leadDate, customer]);
+  function continueDraft() {
+    const d = draftOffer;
+    setValues({ ...BLANK_LEAD, source: fixedSource || "", ...d.values });
+    setContacts(Array.isArray(d.contacts) ? d.contacts : []);
+    setContactErrors([]);
+    setTemperature(d.temperature || "");
+    setSameAsMine(d.sameAsMine !== false);
+    setCustomer(d.customer?.id ? { id: String(d.customer.id), name: String(d.customer.name || "") } : null);
+    if (canAssign && d.assignTo) setAssignTo(String(d.assignTo));
+    if (askLeadDate && d.leadDate && d.leadDate <= today) setLeadDate(d.leadDate);
+    pinEdited.current = !!d.values?.pincode;
+    setErrors({});
+    setDraftOffer(null);
+  }
+  function startOver() {
+    try {
+      localStorage.removeItem(draftKey);
+    } catch {
+      // nothing to clear
+    }
+    setDraftOffer(null);
+  }
+  const clearDraft = () => {
+    try {
+      localStorage.removeItem(draftKey);
+    } catch {
+      // nothing to clear
+    }
+  };
+
   const duplicates = useMemo(() => findDuplicates(values), [values]);
   // A lead provider picks from the lead source master (their own list). Staff pick Cold call /
   // Referral / Telecall / Other, as in the app.
@@ -428,7 +625,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   function validate() {
     const found = {};
-    if (askTemperature && !temperature) found.temperature = "Select Hot, Warm or Cold.";
+    if (askTemperature && !customer && !temperature) found.temperature = "Select Hot, Warm or Cold.";
     if (!provider && !values.industry) found.industry = "Select the segment.";
     if (values.company.trim().length < 2) found.company = "Enter the company or customer name.";
     if (values.contact.trim().length < 2) found.contact = "Enter the contact person's name.";
@@ -437,14 +634,24 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
-    if (!values.address.trim()) found.address = "Enter the address.";
-    if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
+    if (provider) {
+      if (!values.address.trim()) found.address = "Enter the address.";
+      if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
+    } else if (useMine) {
+      // the lead is at my location: it must be read, and its pincode is needed
+      if (!myAddress) found.address = "Reading your location - one moment.";
+      if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
+    } else {
+      // the lead's own address, typed: the pincode is optional, but checked when given
+      if (!values.address.trim()) found.address = "Type the lead's address.";
+      if (values.pincode && pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
+    }
     if (!isCold) {
-      if (!values.source) found.source = "Choose the source of this lead.";
+      if (!values.source && !customer) found.source = "Choose the source of this lead.";
       else if (!provider && values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
       if (!provider && values.services.length === 0) found.services = "Select at least one service.";
     }
-    if (!provider && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
+    if (!provider && !customer && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) => extraContactProblems(c, [values.phone, values.altPhone, ...contacts.slice(0, i).flatMap((o) => [o.phone, o.alternatePhone])]));
@@ -476,32 +683,59 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (busy || !validate()) return;
     setBusy(true);
     try {
+      // The lead's pincode for a typed address: the one in it, else Google's (looked up now if it is still being found).
+      const typedPin = !provider && !useMine ? pinIn(typedAddress) || (lookedUp.address === typedAddress ? lookedUp.pin : await pincodeForAddress(geoRef.current, typedAddress)) : "";
       const input = provider
         ? values
         : {
             ...values,
+            address: useMine ? myAddress : values.address,
+            pincode: useMine ? values.pincode : typedPin,
+            execLocation: myAddress.trim(), // where the executive was (saved beside the lead's address)
+            customerCompanyId: customer?.id || undefined,
+            existingCustomer: !!customer,
             designation: designationText(values.designation, values.designationOther),
             // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
-            source: isCold ? "other" : sourceToSave(values.source, leadSourceNames()),
-            referenceBy: !isCold && values.source === "referral" ? values.referenceBy.trim() : "",
+            source: isCold || customer ? "other" : sourceToSave(values.source, leadSourceNames()),
+            referenceBy: !isCold && !customer && values.source === "referral" ? values.referenceBy.trim() : "",
             services: isCold ? [] : values.services,
             // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
-            requirement: composeRemarks(isCold ? "" : values.requirement, !isCold && values.source === "other" ? values.sourceOther : "", contacts),
+            requirement: composeRemarks(isCold ? "" : values.requirement, !isCold && !customer && values.source === "other" ? values.sourceOther : "", contacts),
+            // an existing customer has no competitor
+            ...(customer ? { competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "" } : {}),
           };
       const lead = await submitLead(
         { ...input, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
         viewer.me
       );
       await saveTemperature(lead.id);
-      toast(`Lead for ${lead.company || values.company} submitted`);
-      setValues({ ...BLANK_LEAD, source: fixedSource || "" });
+      const wasCustomer = !!customer;
+      toast(wasCustomer ? `${lead.company || values.company} added as an existing customer` : `Lead for ${lead.company || values.company} submitted`);
+      clearDraft();
+      // ready for the next lead: my location stays, with its pincode
+      setValues({ ...BLANK_LEAD, source: fixedSource || "", pincode: provider ? "" : myPin });
       setContacts([]);
       setContactErrors([]);
       setTemperature("");
       pin.reset();
+      pinEdited.current = false;
+      setSameAsMine(true);
+      setLookedUp({ address: "", pin: "" });
+      setCustomer(null);
       setLeadDate(today);
       onSaved?.(lead);
+      // its page, to make the quotation or agreement
+      if (wasCustomer) navigate(`${LEADS_HOME}/${lead.id}`);
     } catch (err) {
+      // the customer got a lead in the meantime: open that one instead of making a second
+      if (err.status === 409 && err.data?.lead_id) {
+        toast("This customer already has a lead - opening it.");
+        clearDraft();
+        setCustomer(null);
+        onCancel?.();
+        navigate(`${LEADS_HOME}/${err.data.lead_id}`);
+        return;
+      }
       toast(err.message || "Could not submit the lead.", true);
     } finally {
       setBusy(false);
@@ -510,7 +744,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   const cls = (key) => `lm-input${errors[key] ? " bad" : ""}`;
 
-  const temperatureBlock = askTemperature && (
+  const temperatureBlock = askTemperature && !customer && (
     <TemperatureChoice
       value={temperature}
       onChange={(t) => {
@@ -527,12 +761,12 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   // Segment "Residential": Hot / Warm / Cold and the segment stay on top; the residential form carries on below.
   if (isResidential) {
     return (
-      <div style={{ display: "grid", gap: 16 }}>
+      <div className="lm-form-strong" style={{ display: "grid", gap: 16 }}>
         <div className="lm-form-top">
           <div>{temperatureBlock}</div>
           <ExistingLeadPicker />
         </div>
-        <h3 className="lm-form-title"><FiBriefcase /> Business</h3>
+        <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>
         <div className="lm-form">{segmentField}</div>
         <ResidentialLeadForm
           beforeSave={() => {
@@ -541,6 +775,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             return false;
           }}
           onSaved={async (created) => {
+            clearDraft();
             await saveTemperature(created.id);
             onSaved?.(created);
             navigate(`${RESIDENTIAL_HOME}/${created.id}`);
@@ -552,7 +787,25 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   }
 
   return (
-    <form onSubmit={save} noValidate style={{ display: "grid", gap: 16 }}>
+    <form onSubmit={save} noValidate className={provider ? undefined : "lm-form-strong"} style={{ display: "grid", gap: 16 }}>
+      {draftOffer && (
+        <Note tone="info">
+          <span className="lm-draft">
+            <span>
+              <b>Continue your unfinished lead?</b> {draftOffer.values.company?.trim() || "A lead"} - saved{" "}
+              {new Date(draftOffer.savedAt || Date.now()).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true })}.
+            </span>
+            <span className="lm-draft-actions">
+              <Button size="sm" variant="ghost" onClick={startOver}>
+                Start over
+              </Button>
+              <Button size="sm" onClick={continueDraft}>
+                Continue
+              </Button>
+            </span>
+          </span>
+        </Note>
+      )}
       {providerPreview && (
         <Note tone="info">
           <b>Preview only.</b> Leads are submitted from a lead provider&apos;s own login, so they appear in that provider&apos;s list.
@@ -572,33 +825,109 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       ) : (
         <div className="lm-form-top">
           <div>{temperatureBlock}</div>
-          <ExistingLeadPicker />
+          <ExistingLeadPicker onPickCustomer={pickCustomer} />
         </div>
       )}
+      {!provider && customer && (
+        <Note tone="info">
+          <span className="lm-draft">
+            <span>
+              <b>Existing customer: {customer.name}.</b> It is saved as a converted customer of this company - no new company is added and it is not counted as a new sale. Quotations and agreements can be made on it.
+            </span>
+            <span className="lm-draft-actions">
+              <Button size="sm" variant="ghost" onClick={() => setCustomer(null)}>
+                Not this customer
+              </Button>
+            </span>
+          </span>
+        </Note>
+      )}
 
-      {!provider && <h3 className="lm-form-title"><FiBriefcase /> Business</h3>}
+      {!provider && <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>}
       <div className="lm-form">
         {/* The segment comes first, on its own row; the rest of the business follows below it. */}
         {segmentField}
         <Field label="Company / Customer Name" required error={errors.company} wide={!provider}>
           <input className={cls("company")} value={values.company} onChange={set("company")} placeholder="e.g. ABC Pharma Pvt Ltd" maxLength={150} />
         </Field>
-        <Field label="Address" required error={errors.address}>
-          {/* Google suggestions while typing; a picked place fills in its full address. Typed text is kept as it is too. */}
-          <PlacesSearchInput
-            value={values.address}
-            onInput={(text) => {
-              set("address")({ target: { value: text } });
-              pin.fromAddress(text);
-            }}
-            onSelect={(place) => {
-              set("address")({ target: { value: place.address.slice(0, 255) } });
-              pin.fromAddress(place.address, place.postalCode);
-            }}
-            inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
-          />
-        </Field>
-        <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
+        {provider ? (
+          <>
+            <Field label="Address" required error={errors.address}>
+              {/* Google suggestions while typing; a picked place fills in its full address. Typed text is kept as it is too. */}
+              <PlacesSearchInput
+                value={values.address}
+                onInput={(text) => {
+                  set("address")({ target: { value: text } });
+                  pin.fromAddress(text);
+                }}
+                onSelect={(place) => {
+                  set("address")({ target: { value: place.address.slice(0, 255) } });
+                  pin.fromAddress(place.address, place.postalCode);
+                }}
+                inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
+              />
+            </Field>
+            <PincodeField value={values.pincode} auto={pin.auto} error={errors.pincode} onChange={set("pincode")} onEdited={pin.edited} />
+          </>
+        ) : (
+          <>
+            {/* Your Location: read-only, from this browser's location - as the app reads the phone's. */}
+            <Field label="Your Location" error={useMine ? errors.address : ""}>
+              <span className={`lm-myloc${useMine && errors.address ? " bad" : ""}`}>
+                {locating && !myAddress ? (
+                  <>
+                    <span className="lm-spinner" /> Reading your location...
+                  </>
+                ) : myAddress ? (
+                  <span className="lm-myloc-text">{myAddress}</span>
+                ) : (
+                  <>
+                    <span className="lm-myloc-text muted">{locError || "Location not read yet."}</span>
+                    <button type="button" className="lm-myloc-retry" onClick={readMine} title="Read my location again" aria-label="Read my location again">
+                      <FiCrosshair />
+                    </button>
+                  </>
+                )}
+              </span>
+            </Field>
+            <Field
+              label="Pincode"
+              required={useMine}
+              error={errors.pincode}
+              hint={useMine ? (myPin && values.pincode === myPin ? "From your location - change it if needed." : "6 digits") : "Optional when the lead's address is typed below."}
+            >
+              <input
+                className={cls("pincode")}
+                value={values.pincode}
+                onChange={(e) => {
+                  pinEdited.current = true;
+                  set("pincode")(e);
+                }}
+                inputMode="numeric"
+                placeholder={useMine ? "6-digit pincode" : "6-digit pincode (optional)"}
+                maxLength={6}
+              />
+            </Field>
+            <label className={`lm-same${!myAddress && !locating ? " off" : ""}`}>
+              <input type="checkbox" checked={useMine} disabled={!myAddress && !locating} onChange={toggleSameAsMine} />
+              <span>Lead address is the same as my location</span>
+            </label>
+            {!useMine && (
+              <Field label="Lead Address" required error={errors.address} hint={findingPin ? "Finding the pincode for this address..." : leadPin ? `Pincode: ${leadPin}` : ""} wide>
+                <PlacesSearchInput
+                  value={values.address}
+                  onInput={(text) => set("address")({ target: { value: text } })}
+                  onSelect={(place) => {
+                    const address = place.address.slice(0, 255);
+                    set("address")({ target: { value: address } });
+                    setLookedUp({ address: address.trim(), pin: /^[1-9]\d{5}$/.test(place.postalCode || "") ? place.postalCode : "" });
+                  }}
+                  inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
+                />
+              </Field>
+            )}
+          </>
+        )}
       </div>
 
       {!provider && <h3 className="lm-form-title"><FiUser /> Contact</h3>}
@@ -642,7 +971,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
                 ))}
               </select>
             </Field>
-          ) : (
+          ) : customer ? null : (
             <>
               <Field label="Source of Lead" required error={errors.source}>
                 <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")}>
@@ -688,10 +1017,10 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         )}
         {!isCold && (
           <Field label={provider ? "Requirement / Description" : "Remarks"} error={errors.requirement} wide>
-            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional - e.g. Need pest control contract for factory and warehouse." />
+            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
           </Field>
         )}
-        {!provider && <CompetitorFields values={values} set={set} errors={errors} />}
+        {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
         {onCancel && (
@@ -709,13 +1038,15 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
 export function AddLeadModal({ onClose }) {
   const { persona } = useViewer();
-  const sub =
-    persona === "sales"
+  const [existingCustomer, setExistingCustomer] = useState(false);
+  const sub = existingCustomer
+    ? "Existing customer - saved as converted, not counted as a new sale"
+    : persona === "sales"
       ? "Your own commercial lead - it is verified and assigned to you straight away"
       : "Commercial lead - it joins the telecaller queue for verification";
   return (
     <Modal title="Add New Lead" sub={sub} onClose={onClose} wide>
-      {(close) => <LeadForm submitLabel="Add Lead" onSaved={close} onCancel={close} />}
+      {(close) => <LeadForm submitLabel="Add Lead" onSaved={close} onCancel={close} onCustomerChange={setExistingCustomer} />}
     </Modal>
   );
 }
@@ -1277,8 +1608,8 @@ export function EditLeadModal({ lead, onClose }) {
         </>
       )}
     >
-      <div style={{ display: "grid", gap: 16 }}>
-        <h3 className="lm-form-title"><FiBriefcase /> Business</h3>
+      <div className="lm-form-strong" style={{ display: "grid", gap: 16 }}>
+        <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>
         <div className="lm-form">
           <IndustryServiceFields values={values} setValues={setValues} errors={errors} required hideServices onTouched={clear} />
           <Field label="Company / Customer Name" required error={errors.company}>
@@ -1347,7 +1678,7 @@ export function EditLeadModal({ lead, onClose }) {
           )}
           <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
           <Field label="Remarks" wide>
-            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Optional" />
+            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Enter text" />
           </Field>
           <CompetitorFields values={values} set={set} errors={errors} />
         </div>

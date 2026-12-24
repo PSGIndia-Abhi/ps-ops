@@ -10,8 +10,14 @@ const crypto = require("crypto");
 // (a PDF is kept for a long time): the page refuses a cancelled quotation and one past its validity.
 // ---------------------------------------------------------------------------
 
-// The web app's address (the same host as the email's download links).
-const WEB_BASE = (process.env.QUOTATION_ACCEPT_BASE_URL || process.env.FRONTEND_URL || process.env.PUBLIC_API_BASE_URL || "https://bestserve.co.in").replace(/\/+$/, "");
+// The web app's address, where the public Accept / Need More Info pages are: bestserve.co.in (the
+// same host as the email's download links). Not FRONTEND_URL - on the server that is the company
+// website (www.bestserve.in, without https://), which has no such pages, so the links failed there.
+// QUOTATION_ACCEPT_BASE_URL can point them elsewhere; a missing https:// is added.
+const WEB_BASE = (() => {
+  const raw = String(process.env.QUOTATION_ACCEPT_BASE_URL || "https://bestserve.co.in").trim().replace(/\/+$/, "");
+  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+})();
 
 function acceptKey() {
   const secret = process.env.QUOTATION_LINK_SECRET || process.env.JWT_SECRET;
@@ -33,4 +39,26 @@ function verifyAcceptLink(quotationId, s) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-module.exports = { quotationAcceptUrl, verifyAcceptLink };
+// The NEED MORE INFO button: the same kind of signed link to /quotation/more-info/<quotationId>, with
+// its own purpose string (an Accept link cannot be used as a more-info link, or the other way round).
+function infoKey() {
+  const secret = process.env.QUOTATION_LINK_SECRET || process.env.JWT_SECRET;
+  if (!secret) throw new Error("JWT_SECRET is not set");
+  return crypto.createHmac("sha256", secret).update("crm-quotation-more-info-link").digest();
+}
+const infoSignature = (quotationId) => crypto.createHmac("sha256", infoKey()).update(String(quotationId)).digest("base64url");
+
+/** The public "Need more info" link for a quotation. */
+function quotationInfoUrl(quotationId) {
+  return `${WEB_BASE}/quotation/more-info/${encodeURIComponent(quotationId)}?s=${infoSignature(quotationId)}`;
+}
+
+/** True when `s` from a "Need more info" link is genuine for this quotation. */
+function verifyInfoLink(quotationId, s) {
+  if (typeof s !== "string" || !s) return false;
+  const want = Buffer.from(infoSignature(quotationId));
+  const got = Buffer.from(s);
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+
+module.exports = { quotationAcceptUrl, verifyAcceptLink, quotationInfoUrl, verifyInfoLink };

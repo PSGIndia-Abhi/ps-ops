@@ -517,6 +517,7 @@ async function operations(r) {
 // ---------------------------------------------------------------- SALES
 // Commercial leads move through pipeline_stage (NEW ... QUOTATION_SENT, WON,
 // LOST); residential leads use lead_status (new, contacted, converted, lost).
+const { notExistingCustomerSql } = require("../utils/crmLeadManagement");
 const WON = "(l.pipeline_stage = 'WON' OR l.lead_status = 'converted')";
 const LOST = "(l.pipeline_stage = 'LOST' OR l.lead_status = 'lost')";
 
@@ -527,8 +528,8 @@ async function sales(r) {
                 SUM(l.pipeline_stage IN ('QUOTATION_SENT','WON')
                     OR EXISTS (SELECT 1 FROM crm_lead_quotations q WHERE q.lead_id = l.id AND q.status <> 'CANCELLED')) quoted,
                 SUM(${WON}) won
-           FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ?`, [r.from, r.to]),
-    one(`SELECT COUNT(*) n FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ?`, [r.prevFrom, r.prevTo]),
+           FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}`, [r.from, r.to]),
+    one(`SELECT COUNT(*) n FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}`, [r.prevFrom, r.prevTo]),
     one(`SELECT SUM(UPPER(l.lead_temperature)='HOT') hot, SUM(UPPER(l.lead_temperature)='WARM') warm,
                 SUM(UPPER(l.lead_temperature)='COLD') cold
            FROM crm_leads l WHERE NOT ${WON} AND NOT ${LOST}`),
@@ -538,14 +539,14 @@ async function sales(r) {
             AND q.id = (SELECT q2.id FROM crm_lead_quotations q2 WHERE q2.lead_id = q.lead_id AND q2.status <> 'CANCELLED'
                          ORDER BY q2.created_at DESC LIMIT 1)`),
     one(`SELECT COUNT(*) n, COALESCE(SUM(l.amount),0) v FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
-          WHERE DATE(c.converted_at) BETWEEN ? AND ?`, [r.from, r.to]),
+          WHERE DATE(c.converted_at) BETWEEN ? AND ? AND c.is_existing_customer = 0`, [r.from, r.to]),
     one(`SELECT COALESCE(SUM(l.amount),0) v FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
-          WHERE DATE(c.converted_at) BETWEEN ? AND ?`, [r.prevFrom, r.prevTo]),
+          WHERE DATE(c.converted_at) BETWEEN ? AND ? AND c.is_existing_customer = 0`, [r.prevFrom, r.prevTo]),
     many(`SELECT u.name, COUNT(*) leads,
                  SUM(EXISTS (SELECT 1 FROM crm_lead_quotations q WHERE q.lead_id = l.id AND q.status <> 'CANCELLED')) quotes,
                  SUM(${WON}) won
             FROM crm_leads l JOIN users u ON u.id = l.assigned_sales_employee_id
-           WHERE DATE(l.created_at) BETWEEN ? AND ?
+           WHERE DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}
            GROUP BY u.id, u.name ORDER BY won DESC, leads DESC LIMIT 6`, [r.from, r.to]),
     one(`SELECT COUNT(*) planned, SUM(check_in_at IS NOT NULL) done FROM crm_lead_meetings
           WHERE DATE(scheduled_at) = CURDATE() AND status <> 'CANCELLED'`),
@@ -557,10 +558,10 @@ async function sales(r) {
   const mStart = `${months[0].key}-01`;
   const [sources, createdM, wonM] = await Promise.all([
     many(`SELECT COALESCE(NULLIF(TRIM(l.lead_source),''),'Not set') src, COUNT(*) n, SUM(${WON}) won
-            FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ?
+            FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}
            GROUP BY src ORDER BY n DESC LIMIT 5`, [r.from, r.to]),
-    many(`SELECT DATE_FORMAT(created_at,'%Y-%m') k, COUNT(*) n FROM crm_leads WHERE created_at >= ? GROUP BY k`, [mStart]),
-    many(`SELECT DATE_FORMAT(converted_at,'%Y-%m') k, COUNT(*) n FROM crm_lead_conversions WHERE converted_at >= ? GROUP BY k`, [mStart]),
+    many(`SELECT DATE_FORMAT(l.created_at,'%Y-%m') k, COUNT(*) n FROM crm_leads l WHERE l.created_at >= ? AND ${notExistingCustomerSql("l")} GROUP BY k`, [mStart]),
+    many(`SELECT DATE_FORMAT(converted_at,'%Y-%m') k, COUNT(*) n FROM crm_lead_conversions WHERE converted_at >= ? AND is_existing_customer = 0 GROUP BY k`, [mStart]),
   ]);
   const cm = new Map(createdM.map((x) => [x.k, num(x.n)]));
   const wm = new Map(wonM.map((x) => [x.k, num(x.n)]));
@@ -573,7 +574,7 @@ async function sales(r) {
            WHERE DATE(m.scheduled_at) = CURDATE() AND m.status <> 'CANCELLED' ORDER BY m.scheduled_at LIMIT 500`)),
     tileList("sales.won", many(`SELECT DATE_FORMAT(c.converted_at, '%Y-%m-%d') d, ${LEAD_NAME} lead_name, u.name person, l.amount v
             FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = l.assigned_sales_employee_id
-           WHERE DATE(c.converted_at) BETWEEN ? AND ? ORDER BY c.converted_at DESC LIMIT 500`, [r.from, r.to])),
+           WHERE DATE(c.converted_at) BETWEEN ? AND ? AND c.is_existing_customer = 0 ORDER BY c.converted_at DESC LIMIT 500`, [r.from, r.to])),
   ]);
 
   return {

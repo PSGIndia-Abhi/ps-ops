@@ -14,6 +14,7 @@ const factory = (t: CrmTheme) => ({
     color: t.textSecondary,
     marginBottom: spacing.xxs,
   },
+  labelStrong: { fontWeight: '700' as const, color: t.textPrimary },
   field: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -130,6 +131,8 @@ interface SelectFieldProps<T extends string> {
   compact?: boolean;
   /** Open the list right below the field, in the page (default: a sheet from the bottom). */
   inline?: boolean;
+  /** A bold, dark label (default: the lighter grey one). */
+  strongLabel?: boolean;
 }
 
 /** A dropdown that opens a bottom sheet - the touch-friendly way to pick from a list on a phone. */
@@ -145,6 +148,7 @@ export function SelectField<T extends string>({
   icon,
   compact = false,
   inline = false,
+  strongLabel = false,
 }: SelectFieldProps<T>) {
   const { styles, theme } = useCrmStyles(factory);
   const insets = useSafeAreaInsets();
@@ -157,7 +161,7 @@ export function SelectField<T extends string>({
 
   return (
     <View style={[styles.container, compact && styles.containerCompact]}>
-      <Text style={[styles.label, compact && styles.labelCompact]}>{label}</Text>
+      <Text style={[styles.label, compact && styles.labelCompact, strongLabel && styles.labelStrong]}>{label}</Text>
       <Pressable
         onPress={() => !disabled && setOpen((o) => (inline ? !o : true))}
         accessibilityRole="button"

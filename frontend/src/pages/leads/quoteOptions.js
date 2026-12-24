@@ -20,6 +20,35 @@ export const frequencyOptions = (names, current) => (current && !names.includes(
 /** The Frequency a plan starts with: its services per period, 1 for one-time (or when not set). */
 export const planVisits = (plan) => (!plan || plan.billing === "ONE_TIME" ? 1 : Number(plan.visits_per_month) || 1);
 
+/** A Daily plan ("Daily", "Daily (Weekly 6 Days)"): its Frequency follows the month's days. */
+export const isDailyPlan = (plan) => /\bdaily\b/i.test(plan?.name || "");
+
+/**
+ * The Frequency filled in when a plan is picked, for a quotation dated `ymd` ("YYYY-MM-DD"):
+ *  - Daily: the days in that month (28 / 29 / 30 / 31); "Daily ... 6 Days": those days less the Sundays.
+ *  - One Time (no number in the master): 1.
+ *  - Any other plan: its services per period from the master (Weekly Once 4, Fortnightly 2, ...).
+ * null when the master has no number for the plan: the Frequency then stays as typed.
+ */
+export function planVisitsOn(plan, ymd) {
+  if (!plan) return null;
+  if (isDailyPlan(plan)) {
+    const m = /^(\d{4})-(\d{2})/.exec(String(ymd || ""));
+    const now = new Date();
+    const year = m ? Number(m[1]) : now.getFullYear();
+    const month = m ? Number(m[2]) : now.getMonth() + 1;
+    const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    if (!/\b6\s*days?\b/i.test(plan.name)) return days;
+    let sundays = 0;
+    for (let d = 1; d <= days; d += 1) if (new Date(Date.UTC(year, month - 1, d)).getUTCDay() === 0) sundays += 1;
+    return days - sundays;
+  }
+  const n = Number(plan.visits_per_month);
+  if (n > 0) return n;
+  if (plan.billing === "ONE_TIME" && /one\s*time/i.test(plan.name || "")) return 1;
+  return null;
+}
+
 /** One service visit's price from the master, or null when not set. */
 export const unitPriceOf = (service) =>
   service?.service_price === null || service?.service_price === undefined || service?.service_price === "" ? null : Number(service.service_price);

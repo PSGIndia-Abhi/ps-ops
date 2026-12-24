@@ -342,6 +342,8 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   QUOTATION_SENT: { title: 'Quotation sent', tone: 'info', icon: (c) => <SendIcon size={14} color={c} /> },
   QUOTATION_EMAILED: { title: 'Quotation emailed to client', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
   QUOTATION_ACCEPTED: { title: 'Quotation accepted by customer', tone: 'success', icon: (c) => <CheckCircleIcon size={15} color={c} /> },
+  CUSTOMER_LINKED: { title: 'Added for an existing customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
+  QUOTATION_INFO_REQUESTED: { title: 'Customer asked for more info', tone: 'warning', icon: (c) => <AlertCircleIcon size={15} color={c} /> },
   CONVERTED: { title: 'Converted to customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_CREATED: { title: 'Agreement created', tone: 'accent', icon: (c) => <DocumentIcon size={15} color={c} /> },
   CONTRACT_TYPE_SET: { title: 'One-time / AMC set', tone: 'success', icon: (c) => <TagIcon size={15} color={c} /> },
@@ -518,7 +520,8 @@ export function LeadWorkScreen() {
   const quotedType = page?.quotations.find((q) => q.status !== 'CANCELLED' && q.contractType)?.contractType ?? null;
   const contractType = page?.conversion?.contractType ?? lead?.contractType ?? quotedType;
   // A customer converted before One-time / AMC was asked: the sales manager sets it once.
-  const askType = !!page?.conversion && !contractType && manager;
+  // Not asked for an existing customer (Existing > Customer): it is not counted in targets.
+  const askType = !!page?.conversion && !page.conversion.existingCustomer && !contractType && manager;
   const setType = (kind: 'ONE_TIME' | 'AMC') => {
     const label = kind === 'AMC' ? 'AMC' : 'One-time';
     appAlert(`Set as ${label}?`, `It counts in the ${label} tab of the sales target from now on. It cannot be changed afterwards.`, [
@@ -744,10 +747,12 @@ export function LeadWorkScreen() {
                   <CheckCircleIcon size={19} color={theme.primary} />
                 </View>
                 <View style={styles.flex1}>
-                  <Text style={styles.rowTitle}>Converted on {fmtDateShort(convertedOn || null)}</Text>
+                  <Text style={styles.rowTitle}>
+                    {conversion.existingCustomer ? 'Existing customer, added' : 'Converted on'} {fmtDateShort(convertedOn || null)}
+                  </Text>
                   <Text style={styles.rowHint} numberOfLines={2}>
                     {[
-                      conversion.creditedToName ? `Counts for ${conversion.creditedToName}` : '',
+                      conversion.existingCustomer ? 'Not counted as a new sale' : conversion.creditedToName ? `Counts for ${conversion.creditedToName}` : '',
                       backdated ? `entered ${fmtDateShort(conversion.recordedAt.slice(0, 10))}` : '',
                       canEditConversion ? 'tap to edit' : '',
                     ]
