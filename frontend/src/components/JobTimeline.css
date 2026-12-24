@@ -57,6 +57,51 @@
   z-index: 1;
 }
 
+.job-timeline .timeline-icon-booking-edited {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.job-timeline .timeline-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  align-self: center;
+}
+.job-timeline .timeline-tag-booking-edited {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #c2410c;
+}
+.job-timeline ul.timeline-changes {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.job-timeline ul.timeline-changes li {
+  position: relative;
+  padding-left: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.job-timeline ul.timeline-changes li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.6em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fb923c;
+}
+
 .job-timeline .timeline-content {
   flex: 1;
   min-width: 0;
@@ -120,4 +165,172 @@
 .job-timeline .attachment-thumb {
   border-radius: 10px;
   border-color: #e5e9f0;
+}
+
+/* ---------- Timeline tabs: Work history / Booking edits (job page only) ---------- */
+.job-timeline .timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.job-timeline .timeline-head > h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #1b1c1f;
+}
+.job-timeline .timeline-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #f1f4f9;
+}
+.job-timeline .timeline-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  margin: 0;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #5b6474;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: none;
+}
+.job-timeline .timeline-tabs button:hover { color: #1b1c1f; }
+.job-timeline .timeline-tabs button.on {
+  background: #fff;
+  color: #1d4ed8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+.job-timeline .timeline-tab-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.job-timeline .timeline-tabs button.on .timeline-tab-count { background: #ffedd5; color: #c2410c; }
+.job-timeline .timeline-subhead {
+  margin: 18px 0 2px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8a93a2;
+}
+
+.jwh-empty {
+  margin: 6px 0 14px;
+  padding: 16px 18px;
+  border: 1px dashed #dbe2ec;
+  border-radius: 14px;
+  background: #fafbfd;
+  color: #64748b;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.jwh { display: flex; flex-direction: column; gap: 12px; }
+.jwh-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.jwh-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #f8fbff 0%, #f1f6fe 100%);
+  border: 1px solid #e3ecfa;
+  min-width: 0;
+}
+.jwh-stat-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #64748b; }
+.jwh-stat-value { font-size: 17px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; }
+.jwh-stat-sub { font-size: 12px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jwh-visit {
+  border: 1px solid #eceff4;
+  border-radius: 14px;
+  padding: 14px 16px 10px;
+  background: #fff;
+}
+.jwh-visit-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.jwh-visit-title { font-size: 15px; font-weight: 800; color: #1b1c1f; }
+.jwh-visit-date { font-weight: 600; color: #5b6474; }
+.jwh-visit-team { margin-top: 2px; font-size: 12.5px; color: #64748b; }
+.jwh-pill {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #475569;
+}
+.jwh-pill-completed { background: #dcfce7; color: #166534; }
+.jwh-pill-in_progress { background: #dbeafe; color: #1d4ed8; }
+.jwh-pill-awaiting_approval { background: #fef3c7; color: #b45309; }
+.jwh-pill-missed, .jwh-pill-canceled { background: #fee2e2; color: #b91c1c; }
+.jwh-steps { display: flex; flex-direction: column; }
+.jwh-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px 110px 1fr;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13.5px;
+}
+.jwh-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 20px;
+  bottom: -8px;
+  width: 2px;
+  background: #eef1f6;
+}
+.jwh-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  align-self: center;
+  position: relative;
+  z-index: 1;
+}
+.jwh-step-start .jwh-dot { background: #3b82f6; }
+.jwh-step-end .jwh-dot { background: #8b5cf6; }
+.jwh-step-time .jwh-dot { background: #f59e0b; }
+.jwh-step-done .jwh-dot { background: #16a34a; }
+.jwh-step-missed .jwh-dot { background: #ef4444; }
+.jwh-step-label { font-weight: 700; color: #475569; }
+.jwh-step-value { color: #0f172a; font-weight: 600; font-variant-numeric: tabular-nums; }
+.jwh-step-time .jwh-step-value { color: #b45309; }
+.jwh-step-extra { font-weight: 500; color: #64748b; }
+@media (max-width: 720px) {
+  .jwh-summary { grid-template-columns: 1fr; }
+  .jwh-step { grid-template-columns: 14px 92px 1fr; }
 }

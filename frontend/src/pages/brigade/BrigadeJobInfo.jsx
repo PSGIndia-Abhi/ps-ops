@@ -10,20 +10,23 @@ const canEditBooking = () => [BRIGADE_ROLE, "admin"].includes(localStorage.getIt
 
 // After an edit: a team / date change shows elsewhere on the job page too, so the page reloads;
 // a BHK / PO change only needs this card to load again.
-function afterEdit(teamChanged, reloadCard) {
+function afterEdit(teamChanged, reloadCard, onEdited) {
   if (teamChanged) window.location.reload();
-  else reloadCard();
+  else {
+    reloadCard();
+    onEdited?.(); // the job timeline shows the new "Booking edited" entry straight away
+  }
 }
 
 // Brigade details on the job page. Renders nothing for jobs that are not
 // Brigade bookings. The Brigade Executive gets the flat card (every service of
 // the flat + PO billing); every other role keeps the booking details card.
-export default function BrigadeJobInfo({ jobId }) {
-  if (localStorage.getItem("role") === BRIGADE_ROLE) return <BrigadeFlatCard jobId={jobId} />;
-  return <BrigadeBookingCard jobId={jobId} />;
+export default function BrigadeJobInfo({ jobId, onEdited }) {
+  if (localStorage.getItem("role") === BRIGADE_ROLE) return <BrigadeFlatCard jobId={jobId} onEdited={onEdited} />;
+  return <BrigadeBookingCard jobId={jobId} onEdited={onEdited} />;
 }
 
-function BrigadeBookingCard({ jobId }) {
+function BrigadeBookingCard({ jobId, onEdited }) {
   const [info, setInfo] = useState(null);
   const [editing, setEditing] = useState(false);
   const [reload, setReload] = useState(0);
@@ -63,7 +66,7 @@ function BrigadeBookingCard({ jobId }) {
           onClose={() => setEditing(false)}
           onSaved={(_, opts) => {
             setEditing(false);
-            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1));
+            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1), onEdited);
           }}
         />
       )}
@@ -101,7 +104,7 @@ const STATE_LABEL = { completed: "Done", booked: "Booked", none: "Not booked" };
 
 // Brigade Executive: the job's flat — property, flat, BHK, this service's
 // price, every service of the flat with its state, and the PO billing figures.
-function BrigadeFlatCard({ jobId }) {
+function BrigadeFlatCard({ jobId, onEdited }) {
   const navigate = useNavigate();
   const [card, setCard] = useState(null);
   const [info, setInfo] = useState(null);
@@ -163,7 +166,7 @@ function BrigadeFlatCard({ jobId }) {
           onClose={() => setEditing(false)}
           onSaved={(_, opts) => {
             setEditing(false);
-            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1));
+            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1), onEdited);
           }}
         />
       )}

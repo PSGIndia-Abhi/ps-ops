@@ -1084,7 +1084,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
             visitAction={visitAction}
           />
 
-          <BrigadeJobInfo jobId={job.id} />
+          <BrigadeJobInfo jobId={job.id} onEdited={reloadHistory} />
 
           {canManageJobSchedule && (
             <section className="job-accordion job-schedule-card">
@@ -1535,7 +1535,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           />
 
 
-          <JobTimeline history={history} />
+          <JobTimeline history={history} visits={visits} />
 
           {/* Site map: loads only when asked (each load uses Google Maps credit). */}
           {hasSiteLocation && (

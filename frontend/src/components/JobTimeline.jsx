@@ -19,8 +19,13 @@ const readableMessage = (text) =>
   String(text ?? "").replace(/\b(CREATED|NOT_STARTED|IN_PROGRESS|PAUSED|COMPLETED|CANCELL?ED|SCHEDULED|AWAITING_APPROVAL|MISSED)\b/g, (w) => STATUS_WORDS[w] || w);
 import { API_BASE, apiFetch } from "../api";
 import { formatDateTime } from "../utils/date";
+import JobWorkHistory from "./JobWorkHistory";
 
-export default function JobTimeline({ history = [] }) {
+// `visits` given (job page): two tabs - Work history (visit times + activity) and Booking edits.
+// Not given (client updates page): the plain timeline, as before.
+export default function JobTimeline({ history = [], visits = null }) {
+  const tabbed = Array.isArray(visits);
+  const [tab, setTab] = useState("work");
   const [activeImage, setActiveImage] = useState(null);
   const [attachmentMap, setAttachmentMap] = useState({});
   const attachmentUrlRef = useRef({});
@@ -32,6 +37,13 @@ export default function JobTimeline({ history = [] }) {
     setTimeline(history);
   }, [history]);
 
+  const editItems = timeline.filter((h) => h.action === "BOOKING_EDITED");
+  const shownItems = !tabbed
+    ? timeline
+    : tab === "edits"
+      ? editItems
+      : timeline.filter((h) => h.action !== "BOOKING_EDITED");
+
   const actionMeta = (action) => {
     switch (action) {
       case "CREATED":
@@ -42,6 +54,14 @@ export default function JobTimeline({ history = [] }) {
         return { icon: "\uD83D\uDC64", label: "Assigned", className: "assigned" };
       case "STATUS_CHANGED":
         return { icon: "\u23F1", label: "Status", className: "status" };
+      case "VISIT_SUBMITTED":
+        return { icon: "\uD83D\uDCE4", label: "Sent for approval", className: "status" };
+      case "VISIT_APPROVED":
+        return { icon: "\u2705", label: "Visit approved", className: "assigned" };
+      case "REASSIGNED":
+        return { icon: "\uD83D\uDD01", label: "Team changed", className: "assigned" };
+      case "BOOKING_EDITED":
+        return { icon: "\u270F\uFE0F", label: "Booking edited", className: "booking-edited" };
       default:
         return { icon: "\uD83D\uDCCC", label: "Update", className: "default" };
     }
@@ -211,9 +231,46 @@ async function changeVisibility(itemId, newValue) {
   return (
     <>
       <div className="job-timeline">
-        <h3>Timeline</h3>
+        <div className="timeline-head">
+          <h3>Timeline</h3>
+          {tabbed && (
+            <div className="timeline-tabs" role="tablist" aria-label="Timeline view">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "work"}
+                className={tab === "work" ? "on" : ""}
+                onClick={() => setTab("work")}
+              >
+                Work history
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "edits"}
+                className={tab === "edits" ? "on" : ""}
+                onClick={() => setTab("edits")}
+              >
+                {"\u270F\uFE0F"} Booking edits
+                <span className="timeline-tab-count">{editItems.length}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-        {timeline.map((item) => (
+        {tabbed && tab === "work" && (
+          <>
+            <JobWorkHistory visits={visits} history={timeline} />
+            <h4 className="timeline-subhead">Activity</h4>
+          </>
+        )}
+        {tabbed && tab === "edits" && editItems.length === 0 && (
+          <div className="jwh-empty">
+            No booking edits yet. Changes made with Edit booking (BHK, price, client PO) show here: who changed it, when, and old {"\u2192"} new.
+          </div>
+        )}
+
+        {shownItems.map((item) => (
           <div key={item.id} className="timeline-item">
             <div className="timeline-icon">
               {(() => {
@@ -235,14 +292,30 @@ async function changeVisibility(itemId, newValue) {
                   {item.created_by || "System"}
                   {item.is_temporary_worker_comment ? " (One Time Access)" : ""}
                 </strong>
+                {item.action === "BOOKING_EDITED" && (
+                  <span className="timeline-tag timeline-tag-booking-edited">{"\u270F\uFE0F"} Booking edited</span>
+                )}
                 <span className="timeline-date">
                   {formatDateTime(item.created_at)}
                 </span>
               </div>
 
-              <div className="timeline-message">
-                {readableMessage(item.message)}
-              </div>
+              {item.action === "BOOKING_EDITED" ? (
+                // "Booking edited: BHK 3 BHK -> 2 BHK · price Rs. X -> Rs. Y" shown as one line per change.
+                <ul className="timeline-message timeline-changes">
+                  {String(item.message || "")
+                    .replace(/^Booking edited:\s*/, "")
+                    .split(" \u00B7 ")
+                    .filter(Boolean)
+                    .map((part, i) => (
+                      <li key={i}>{part.replace(/\s->\s/g, " \u2192 ")}</li>
+                    ))}
+                </ul>
+              ) : (
+                <div className="timeline-message">
+                  {readableMessage(item.message)}
+                </div>
+              )}
               {(role === "admin" || role === "supervisor") && (
                 // Who sees this entry - same as the old Internal / Client Visible radios.
                 <div className="timeline-visibility" role="radiogroup" aria-label="Who can see this">
