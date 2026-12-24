@@ -289,6 +289,7 @@ const toConversion = (r: Row): Conversion => ({
   creditedTo: r.credited_to === null || r.credited_to === undefined || r.credited_to === '' ? null : Number(r.credited_to),
   creditedToName: str(r.credited_to_name),
   contractType: r.contract_type === 'AMC' || r.contract_type === 'ONE_TIME' ? r.contract_type : null,
+  existingCustomer: Number(r.is_existing_customer) === 1,
 });
 
 /** The Managing Director, Personal Assistant, sales manager and admin may give a new lead an earlier date. */

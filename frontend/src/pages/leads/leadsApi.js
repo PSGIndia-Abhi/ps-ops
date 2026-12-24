@@ -771,6 +771,8 @@ export async function submitLead(input, actor) {
         ...(input.execLocation ? { exec_location: input.execLocation } : {}),
         // a lead for a customer we already have: its conversion uses that company (no duplicate)
         ...(input.customerCompanyId ? { customer_company_id: input.customerCompanyId } : {}),
+        // a customer we had before the app: saved already converted to it, not counted as a sale
+        ...(input.customerCompanyId && input.existingCustomer ? { existing_customer: true } : {}),
         industry_type: input.industry || null,
         services_requested: input.services || [],
         // Sales manager: who the lead goes to (a sales executive, or themselves).
@@ -1219,6 +1221,8 @@ export async function getConversion(leadId) {
       creditedTo: row.credited_to === null || row.credited_to === undefined ? "" : String(row.credited_to),
       creditedToName: row.credited_to_name || "",
       notes: row.notes || "",
+      // Added through Existing > Customer: a customer from before the Lead app - not a new sale.
+      existingCustomer: Number(row.is_existing_customer) === 1,
     };
   } catch (err) {
     if (err.status === 404) return null;

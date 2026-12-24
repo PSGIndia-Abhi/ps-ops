@@ -420,7 +420,7 @@ function CompetitorFields({ values, set, errors = {} }) {
  * The commercial lead form. Used as the provider's "Submit New Lead" page and
  * inside the Add Lead dialog. `onSaved(lead)` runs after a successful save.
  */
-export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixedSource }) {
+export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixedSource, onCustomerChange }) {
   const viewer = useViewer();
   const toast = useToast();
   const navigate = useNavigate();
@@ -548,12 +548,20 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   const findingPin = !useMine && !!typedAddress && !pinIn(typedAddress) && lookedUp.address !== typedAddress;
   const leadPin = useMine ? values.pincode.trim() : pinIn(typedAddress) || (lookedUp.address === typedAddress ? lookedUp.pin : "");
 
-  // ---- a lead for a customer we already have ("Existing? > Customer", sales manager / MD / PA):
-  // the form takes its name and site address, and the lead is linked to it - its conversion then
-  // uses that company instead of adding a duplicate. { id, name } or null.
+  // ---- a customer we already have, with no lead in the app ("Existing > Customer", sales manager /
+  // MD / PA; one that has a lead opens it instead): the form takes its name and site address, asks
+  // no Hot / Warm / Cold, source or competitor, and the lead is saved already converted to that same
+  // company (no duplicate, not counted as a new sale). { id, name } or null.
   const [customer, setCustomer] = useState(null);
+  // Tells the Add Lead window, so its subtitle fits an existing customer.
+  useEffect(() => {
+    onCustomerChange?.(!!customer);
+  }, [customer, onCustomerChange]);
   function pickCustomer(c) {
     setCustomer({ id: c.companyId, name: c.name });
+    setTemperature("");
+    clear("temperature");
+    clear("source");
     setValues((v) => ({ ...v, company: c.name.slice(0, 150), address: c.address || "" }));
     clear("company");
     clear("address");
@@ -617,7 +625,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   function validate() {
     const found = {};
-    if (askTemperature && !temperature) found.temperature = "Select Hot, Warm or Cold.";
+    if (askTemperature && !customer && !temperature) found.temperature = "Select Hot, Warm or Cold.";
     if (!provider && !values.industry) found.industry = "Select the segment.";
     if (values.company.trim().length < 2) found.company = "Enter the company or customer name.";
     if (values.contact.trim().length < 2) found.contact = "Enter the contact person's name.";
@@ -639,11 +647,11 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       if (values.pincode && pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     }
     if (!isCold) {
-      if (!values.source) found.source = "Choose the source of this lead.";
+      if (!values.source && !customer) found.source = "Choose the source of this lead.";
       else if (!provider && values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
       if (!provider && values.services.length === 0) found.services = "Select at least one service.";
     }
-    if (!provider && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
+    if (!provider && !customer && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) => extraContactProblems(c, [values.phone, values.altPhone, ...contacts.slice(0, i).flatMap((o) => [o.phone, o.alternatePhone])]));
@@ -685,20 +693,24 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             pincode: useMine ? values.pincode : typedPin,
             execLocation: myAddress.trim(), // where the executive was (saved beside the lead's address)
             customerCompanyId: customer?.id || undefined,
+            existingCustomer: !!customer,
             designation: designationText(values.designation, values.designationOther),
             // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
-            source: isCold ? "other" : sourceToSave(values.source, leadSourceNames()),
-            referenceBy: !isCold && values.source === "referral" ? values.referenceBy.trim() : "",
+            source: isCold || customer ? "other" : sourceToSave(values.source, leadSourceNames()),
+            referenceBy: !isCold && !customer && values.source === "referral" ? values.referenceBy.trim() : "",
             services: isCold ? [] : values.services,
             // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
-            requirement: composeRemarks(isCold ? "" : values.requirement, !isCold && values.source === "other" ? values.sourceOther : "", contacts),
+            requirement: composeRemarks(isCold ? "" : values.requirement, !isCold && !customer && values.source === "other" ? values.sourceOther : "", contacts),
+            // an existing customer has no competitor
+            ...(customer ? { competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "" } : {}),
           };
       const lead = await submitLead(
         { ...input, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
         viewer.me
       );
       await saveTemperature(lead.id);
-      toast(`Lead for ${lead.company || values.company} submitted`);
+      const wasCustomer = !!customer;
+      toast(wasCustomer ? `${lead.company || values.company} added as an existing customer` : `Lead for ${lead.company || values.company} submitted`);
       clearDraft();
       // ready for the next lead: my location stays, with its pincode
       setValues({ ...BLANK_LEAD, source: fixedSource || "", pincode: provider ? "" : myPin });
@@ -712,7 +724,18 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       setCustomer(null);
       setLeadDate(today);
       onSaved?.(lead);
+      // its page, to make the quotation or agreement
+      if (wasCustomer) navigate(`${LEADS_HOME}/${lead.id}`);
     } catch (err) {
+      // the customer got a lead in the meantime: open that one instead of making a second
+      if (err.status === 409 && err.data?.lead_id) {
+        toast("This customer already has a lead - opening it.");
+        clearDraft();
+        setCustomer(null);
+        onCancel?.();
+        navigate(`${LEADS_HOME}/${err.data.lead_id}`);
+        return;
+      }
       toast(err.message || "Could not submit the lead.", true);
     } finally {
       setBusy(false);
@@ -721,7 +744,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   const cls = (key) => `lm-input${errors[key] ? " bad" : ""}`;
 
-  const temperatureBlock = askTemperature && (
+  const temperatureBlock = askTemperature && !customer && (
     <TemperatureChoice
       value={temperature}
       onChange={(t) => {
@@ -809,7 +832,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         <Note tone="info">
           <span className="lm-draft">
             <span>
-              <b>Existing customer: {customer.name}.</b> When this lead is converted it stays with this customer - no new company is added.
+              <b>Existing customer: {customer.name}.</b> It is saved as a converted customer of this company - no new company is added and it is not counted as a new sale. Quotations and agreements can be made on it.
             </span>
             <span className="lm-draft-actions">
               <Button size="sm" variant="ghost" onClick={() => setCustomer(null)}>
@@ -948,7 +971,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
                 ))}
               </select>
             </Field>
-          ) : (
+          ) : customer ? null : (
             <>
               <Field label="Source of Lead" required error={errors.source}>
                 <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")}>
@@ -997,7 +1020,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
           </Field>
         )}
-        {!provider && <CompetitorFields values={values} set={set} errors={errors} />}
+        {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
         {onCancel && (
@@ -1015,13 +1038,15 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
 export function AddLeadModal({ onClose }) {
   const { persona } = useViewer();
-  const sub =
-    persona === "sales"
+  const [existingCustomer, setExistingCustomer] = useState(false);
+  const sub = existingCustomer
+    ? "Existing customer - saved as converted, not counted as a new sale"
+    : persona === "sales"
       ? "Your own commercial lead - it is verified and assigned to you straight away"
       : "Commercial lead - it joins the telecaller queue for verification";
   return (
     <Modal title="Add New Lead" sub={sub} onClose={onClose} wide>
-      {(close) => <LeadForm submitLabel="Add Lead" onSaved={close} onCancel={close} />}
+      {(close) => <LeadForm submitLabel="Add Lead" onSaved={close} onCancel={close} onCustomerChange={setExistingCustomer} />}
     </Modal>
   );
 }

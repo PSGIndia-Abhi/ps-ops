@@ -548,6 +548,25 @@ router.post("/leads", auth, requirePermission("CRM_CREATE_LEAD"), async (req, re
 // Reads and checks the commercial-only fields of a lead - shared by create and edit.
 // `lead` carries what the caller already read (location, referenceBy, amount, leadStatus).
 // -> { error } when something is wrong, otherwise { values }. Async: the source may come from the master.
+/**
+ * The lead a customer (companies.id) already has in the app, or null: an open lead linked to it
+ * ("Existing > Customer"), else the lead it was converted from. Used so a customer never gets two.
+ */
+async function existingCustomerLeadId(companyId) {
+  try {
+    const [[open]] = await pool.query(
+      `SELECT id FROM crm_leads WHERE customer_company_id = ? AND COALESCE(pipeline_stage, '') NOT IN ('LOST', 'NOT_GENUINE', 'CANCELLED')
+        ORDER BY created_at DESC LIMIT 1`,
+      [companyId]
+    );
+    if (open) return open.id;
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err; // customer_company_id not added yet
+  }
+  const [[converted]] = await pool.query("SELECT lead_id FROM crm_lead_conversions WHERE company_id = ? ORDER BY converted_at DESC LIMIT 1", [companyId]);
+  return converted ? converted.lead_id : null;
+}
+
 async function readCommercialFields(body, lead) {
   const companyName = typeof body.company_name === "string" ? body.company_name.trim() : "";
   const alternatePhone = typeof body.alternate_phone === "string" ? body.alternate_phone.replace(/\D/g, "") : "";
@@ -621,9 +640,14 @@ function readLeadDate(req) {
 }
 
 async function createCommercialLead(req, res, lead) {
+  // "Existing > Customer" for a customer we had before the Lead app (in companies, no lead here):
+  // saved already converted to that company - no Hot / Warm / Cold, source or competitor is asked,
+  // and it is not counted as a new sale (crm_lead_conversions.is_existing_customer, see below).
+  const existingCustomer = req.body?.existing_customer === true || req.body?.existing_customer === "true";
   let read;
   try {
-    read = await readCommercialFields(req.body || {}, lead);
+    const fields = existingCustomer && !req.body?.lead_source ? { ...req.body, lead_source: "other" } : req.body || {};
+    read = await readCommercialFields(fields, lead);
   } catch (err) {
     console.error("CRM lead source lookup error:", err);
     return res.status(500).json({ error: "Failed to save lead" });
@@ -651,6 +675,18 @@ async function createCommercialLead(req, res, lead) {
       return res.status(500).json({ error: "Failed to save lead" });
     }
     if (!customerCompanyId) return res.status(400).json({ error: "That customer was not found. Pick it again." });
+  }
+  if (existingCustomer) {
+    if (!customerCompanyId) return res.status(400).json({ error: "Pick the existing customer again." });
+    // One lead per customer: if it already has one here (open, or the one it was converted from),
+    // that lead is used - the app opens it - so no duplicate is made.
+    try {
+      const already = await existingCustomerLeadId(customerCompanyId);
+      if (already) return res.status(409).json({ error: "This customer already has a lead in the app.", lead_id: already });
+    } catch (err) {
+      console.error("CRM existing customer lead lookup error:", err);
+      return res.status(500).json({ error: "Failed to save lead" });
+    }
   }
 
   // The sales manager (MANAGE_LEADS) / admin may give the new lead to someone straight away:
@@ -690,9 +726,12 @@ async function createCommercialLead(req, res, lead) {
     const salesOwn = SALES_EXECUTIVE_ROLES.includes(req.user.role);
     // Assigned on the form: where it goes instead of the telecaller queue.
     const plan = assignee ? assignmentFor({ pipeline_stage: "NEW", assigned_telecaller_id: null }, assignee) : null;
-    const startStage = plan ? plan.stage : salesOwn ? "QUALIFIED" : "NEW";
-    const startSales = plan ? plan.salesId : salesOwn ? req.user.id : null;
-    const startTelecaller = plan ? plan.telecallerId : null;
+    // An existing customer is a customer already: converted from the start, no telecaller step,
+    // with the person it is assigned to (else who added it) as its sales person.
+    const startStage = existingCustomer ? "CONVERTED" : plan ? plan.stage : salesOwn ? "QUALIFIED" : "NEW";
+    const startSales = existingCustomer ? (plan?.salesId ?? req.user.id) : plan ? plan.salesId : salesOwn ? req.user.id : null;
+    const startTelecaller = existingCustomer ? null : plan ? plan.telecallerId : null;
+    const startStatus = existingCustomer ? "converted" : lead.leadStatus;
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
@@ -724,7 +763,7 @@ async function createCommercialLead(req, res, lead) {
           leadSource,
           lead.referenceBy || null,
           lead.notes || null,
-          lead.leadStatus,
+          startStatus,
           startStage,
           startSales,
           startTelecaller,
@@ -742,6 +781,17 @@ async function createCommercialLead(req, res, lead) {
         await logLeadHistory(conn, id, "CUSTOMER_LINKED", { note: `For existing customer ${customerCompanyId}`, changedBy: req.user.id });
       }
       await logLeadHistory(conn, id, "CREATE", { note: `Submitted by user #${req.user.id}`, changedBy: req.user.id });
+      if (existingCustomer) {
+        // Converted to the existing company (no new companies row), flagged so it is not counted.
+        await conn.query(
+          "INSERT INTO crm_lead_conversions (id, lead_id, company_id, converted_by, notes, is_existing_customer) VALUES (?, ?, ?, ?, ?, 1)",
+          [uuid(), id, customerCompanyId, req.user.id, "Added as an existing customer"]
+        );
+        await logLeadHistory(conn, id, "CONVERTED", {
+          note: `Added as an existing customer (${companyName}) - not counted as a new conversion`.slice(0, 500),
+          changedBy: req.user.id,
+        });
+      }
       if (leadDate.date) {
         await conn.query("UPDATE crm_leads SET created_at = ? WHERE id = ?", [`${leadDate.date} 12:00:00`, id]);
         const pretty = new Date(`${leadDate.date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
@@ -750,7 +800,7 @@ async function createCommercialLead(req, res, lead) {
       if (assignee) {
         const who = assignee.id === Number(req.user.id) ? "themselves" : `${assignee.name}${startTelecaller ? " (telecaller)" : ""}`;
         await logLeadHistory(conn, id, "ASSIGNED", { note: `Assigned to ${who}`.slice(0, 500), changedBy: req.user.id });
-      } else if (salesOwn) {
+      } else if (salesOwn && !existingCustomer) {
         await logLeadHistory(conn, id, "QUALIFY", { note: "Marked GENUINE - the sales executive's own lead, no telecaller call needed", changedBy: req.user.id });
       }
       await conn.commit();
@@ -768,13 +818,16 @@ async function createCommercialLead(req, res, lead) {
       if (assignee.id !== Number(req.user.id)) {
         notifyUsers([assignee.id], {
           type: "LEAD_ASSIGNED",
-          title: startTelecaller ? `Lead to verify: ${companyName}` : `New lead for you: ${companyName}`,
-          message: `${created.lead_number || "A lead"} was assigned to you${startTelecaller ? " for a verification call" : ""}.`,
+          title: existingCustomer ? `Existing customer for you: ${companyName}` : startTelecaller ? `Lead to verify: ${companyName}` : `New lead for you: ${companyName}`,
+          message: existingCustomer
+            ? `${created.lead_number || "A lead"} was added for an existing customer and assigned to you - quotations and agreements can be made on it.`
+            : `${created.lead_number || "A lead"} was assigned to you${startTelecaller ? " for a verification call" : ""}.`,
           entityType: "lead",
           entityId: id,
         }).catch(() => {});
       }
-    } else {
+    } else if (!existingCustomer) {
+      // (an existing customer needs no telecaller and is not news to the team)
       notifyLead(id, salesOwn ? "VERIFIED" : "SUBMITTED", { actorId: req.user.id });
     }
     res.status(201).json(toLead(created));

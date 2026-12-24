@@ -160,6 +160,8 @@ export interface Conversion {
   creditedToName: string;
   /** One-time or AMC, chosen at conversion (null for customers converted before it was asked). */
   contractType: 'ONE_TIME' | 'AMC' | null;
+  /** Added through Existing > Customer: a customer from before the Lead app - not counted as a new sale. */
+  existingCustomer: boolean;
 }
 
 /** A lead-related task due today (GET /api/crm/my-tasks/today). */

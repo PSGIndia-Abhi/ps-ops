@@ -574,7 +574,17 @@ async function leadExecLocations(executor, leadIds) {
   }
 }
 
+/**
+ * SQL: the lead (alias `alias`) is NOT one added as an existing customer ("Existing > Customer" for a
+ * customer we had before the Lead app - saved already converted, see crm.routes.js). Those are not
+ * new sales: every report and dashboard leaves them out of leads added, conversions and targets.
+ * Needs migration 20261224_crm_conversion_existing_customer.sql.
+ */
+const notExistingCustomerSql = (alias = "l") =>
+  `NOT EXISTS (SELECT 1 FROM crm_lead_conversions xc WHERE xc.lead_id = ${alias}.id AND xc.is_existing_customer = 1)`;
+
 module.exports = {
+  notExistingCustomerSql,
   readPincode, saveLeadPincode, leadPincodes, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,

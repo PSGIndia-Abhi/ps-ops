@@ -379,6 +379,17 @@ function SetContractType({ lead }) {
   const toast = useToast();
   const [asking, setAsking] = useState(null); // "ONE_TIME" | "AMC"
   const [busy, setBusy] = useState(false);
+  // An existing customer (Existing > Customer) is not counted in targets, so One-time / AMC is not asked.
+  const [existing, setExisting] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    getConversion(lead.id)
+      .then((c) => alive && setExisting(!!c?.existingCustomer))
+      .catch(() => alive && setExisting(false));
+    return () => {
+      alive = false;
+    };
+  }, [lead.id]);
   const label = (k) => (k === "AMC" ? "AMC" : "One-time");
 
   async function save(close) {
@@ -394,6 +405,7 @@ function SetContractType({ lead }) {
   }
 
   const pill = { border: 0, borderRadius: 999, padding: "7px 16px", fontWeight: 700, fontSize: 13, cursor: "pointer", background: "#fff", color: "var(--lm-navy)" };
+  if (existing !== false) return null;
   return (
     <div className="lm-stop" style={{ flexWrap: "wrap" }}>
       <FiAlertTriangle />
@@ -462,11 +474,11 @@ function ConversionCard({ lead, isAdmin, canPerson }) {
         state.error
       ) : (
         <span>
-          Customer created: <b>{c.companyName}</b> ({c.companyId})
-          {c.convertedBy ? ` by ${c.convertedBy}` : ""}
+          {c.existingCustomer ? "Existing customer" : "Customer created"}: <b>{c.companyName}</b> ({c.companyId})
+          {c.convertedBy ? ` ${c.existingCustomer ? "added by" : "by"} ${c.convertedBy}` : ""}
           {c.convertedAt ? (backdated ? `, converted on ${dayLabel(c.convertedAt)} (entered ${dateTime(c.recordedAt)})` : `, ${dateTime(c.convertedAt)}`) : ""}
-          {c.creditedToName ? ` - counts for ${c.creditedToName}` : ""}
-          {c.notes ? ` - ${c.notes}` : ""}
+          {c.existingCustomer ? " - not counted as a new sale" : c.creditedToName ? ` - counts for ${c.creditedToName}` : ""}
+          {c.notes && !c.existingCustomer ? ` - ${c.notes}` : ""}
           {isAdmin && (
             <>
               {" "}

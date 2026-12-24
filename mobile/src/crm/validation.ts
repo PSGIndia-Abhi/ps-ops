@@ -175,6 +175,8 @@ export function validateCommercialLead(
     competitorEnd?: string | null;
     /** The lead's address was typed by hand: its pincode may be left empty (checked only when given). */
     pincodeOptional?: boolean;
+    /** An existing customer ("Existing > Customer"): no source of lead is asked. */
+    noSource?: boolean;
   } = {},
 ): CommercialLeadFormErrors {
   const errors: CommercialLeadFormErrors = {};
@@ -214,7 +216,9 @@ export function validateCommercialLead(
 
   // A Cold lead keeps the basics only (segment, contact, competitor): no source or services asked.
   if (!extra.basic) {
-    if (!values.source) errors.source = 'Select where this lead came from.';
+    if (extra.noSource) {
+      // an existing customer: saved with source "other", nothing to check
+    } else if (!values.source) errors.source = 'Select where this lead came from.';
     else if (values.source === 'other' && !values.sourceOther.trim()) errors.sourceOther = 'Type where this lead came from.';
     if (values.services.length === 0) errors.services = 'Select at least one service.';
   }

@@ -252,7 +252,7 @@ export function ExistingLeadSheet({
                   <Pressable
                     onPress={() => pickCustomer(item)}
                     accessibilityRole="button"
-                    accessibilityLabel={`${item.lead ? 'Open the lead of' : 'New lead for'} ${item.name}`}
+                    accessibilityLabel={`${item.lead ? 'Open the lead of' : 'Add as a customer:'} ${item.name}`}
                     style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
                   >
                     <View style={styles.customerAvatar}>
@@ -268,7 +268,7 @@ export function ExistingLeadSheet({
                       <View style={styles.tags}>
                         <View style={[styles.chip, item.lead ? styles.chipLead : styles.chipNew]}>
                           <Text style={[styles.chipText, item.lead ? styles.chipLeadText : styles.chipNewText]}>
-                            {item.lead ? `Open lead${item.lead.leadNumber ? ` · ${item.lead.leadNumber}` : ''}` : 'New lead'}
+                            {item.lead ? `Open lead${item.lead.leadNumber ? ` · ${item.lead.leadNumber}` : ''}` : 'Add as customer'}
                           </Text>
                         </View>
                       </View>

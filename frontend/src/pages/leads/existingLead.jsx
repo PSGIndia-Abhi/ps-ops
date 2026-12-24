@@ -178,7 +178,7 @@ export function ExistingLeadPicker({ onPickCustomer } = {}) {
                       <small>{[c.code, sitesLine(c)].filter(Boolean).join(" · ")}</small>
                     </span>
                     <span className="lm-existing-tags">
-                      {c.lead ? <span className="lm-existing-customer">Open lead</span> : <span className="lm-existing-new">New lead</span>}
+                      {c.lead ? <span className="lm-existing-customer">Open lead</span> : <span className="lm-existing-new">Add as customer</span>}
                       {!!c.lead?.lead_number && <small className="lm-existing-num">{c.lead.lead_number}</small>}
                     </span>
                     <FiChevronRight className="lm-existing-go" />

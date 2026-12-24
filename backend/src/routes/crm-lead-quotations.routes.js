@@ -931,7 +931,7 @@ const CONVERSION_SELECT = `
   SELECT c.id, c.lead_id, c.company_id, c.converted_by, u.name AS converted_by_name,
          DATE_FORMAT(c.converted_at, '%Y-%m-%d %H:%i:%s') AS converted_at,
          DATE_FORMAT(c.recorded_at, '%Y-%m-%d %H:%i:%s') AS recorded_at,
-         c.notes, c.contract_type, co.name AS company_name,
+         c.notes, c.contract_type, c.is_existing_customer, co.name AS company_name,
          l.assigned_sales_employee_id AS credited_to, cu.name AS credited_to_name
     FROM crm_lead_conversions c
     LEFT JOIN users u ON u.id = c.converted_by

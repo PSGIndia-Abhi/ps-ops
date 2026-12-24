@@ -109,6 +109,8 @@ export type NewLeadInput = Omit<Lead, 'id' | 'createdAt' | 'pendingSync' | 'sync
    * "Existing > Customer" - converting the lead uses that company instead of adding a duplicate.
    */
   customerCompanyId?: string;
+  /** With customerCompanyId: a customer we had before the app - saved already converted, not counted as a sale. */
+  existingCustomer?: boolean;
 };
 
 export const isCommercial = (lead: Pick<Lead, 'leadType'>): boolean => lead.leadType === 'commercial';

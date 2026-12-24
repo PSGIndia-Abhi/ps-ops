@@ -158,6 +158,7 @@ function toApiBody(input: NewLeadInput) {
           ...(input.execLocation !== undefined ? { exec_location: input.execLocation } : {}),
           // a lead for a customer we already have (new leads only): its conversion uses that company
           ...('customerCompanyId' in input && input.customerCompanyId ? { customer_company_id: input.customerCompanyId } : {}),
+          ...('existingCustomer' in input && input.existingCustomer && input.customerCompanyId ? { existing_customer: true } : {}),
           competitor_name: input.competitorName ?? '',
           competitor_amount: input.competitorAmount ?? null,
           competitor_contract_end: input.competitorContractEnd ?? null,

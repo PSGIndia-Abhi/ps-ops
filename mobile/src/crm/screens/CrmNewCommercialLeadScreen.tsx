@@ -722,7 +722,8 @@ export function CrmNewCommercialLeadScreen({
     setContactErrors(list => list.map((e, i) => (i === index && e?.[key] ? { ...e, [key]: undefined } : e)));
   };
   // Hot / Warm / Cold: asked first on a new lead, of those who may set it (the server refuses others).
-  const askTemperature = !editLead && TEMPERATURE_ROLES.includes(user?.role ?? '');
+  // (not for an existing customer: it is a customer already)
+  const askTemperature = !editLead && !customer && TEMPERATURE_ROLES.includes(user?.role ?? '');
   // Cold: the basics are enough - segment, contact and (optional) competitor; no lead details or photos.
   const isCold = askTemperature && values.temperature === 'COLD';
   // Industry Type "Residential": the residential details continue on this page (its own save).
@@ -1212,7 +1213,8 @@ export function CrmNewCommercialLeadScreen({
     const found = validateCommercialLead(values, hasPlace && useMine, {
       askTemperature,
       basic: isCold,
-      competitorName: competitor.name,
+      noSource: !!customer,
+      competitorName: customer ? '' : competitor.name,
       competitorEnd: competitor.contractEnd,
       // A lead address typed by hand needs no pincode (one given must still be 6 digits).
       pincodeOptional: !useMine,
@@ -1276,11 +1278,11 @@ export function CrmNewCommercialLeadScreen({
       // Where the executive was (their fetched address), kept beside the lead's own address.
       execLocation: myAddress.trim(),
       // "Existing > Customer": the lead is for this customer (its conversion reuses the company).
-      ...(customer ? { customerCompanyId: customer.companyId } : {}),
+      ...(customer ? { customerCompanyId: customer.companyId, existingCustomer: true } : {}),
       // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
-      source: isCold ? 'other' : (sourceToSave(values.source as string, leadSources.sources) as LeadSource),
+      source: isCold || customer ? 'other' : (sourceToSave(values.source as string, leadSources.sources) as LeadSource),
       // Referred By is asked only for a referral.
-      referenceBy: !isCold && values.source === 'referral' ? values.referenceBy.trim() : '',
+      referenceBy: !isCold && !customer && values.source === 'referral' ? values.referenceBy.trim() : '',
       servicesRequested: isCold ? [] : (values.services as CommercialService[]),
       // The approximate quote is no longer asked (as on the web): a new lead saves 0, an edit keeps its own.
       amount: editing && Number.isFinite(amountNumber) && amountNumber >= 0 ? amountNumber : 0,
@@ -1288,7 +1290,7 @@ export function CrmNewCommercialLeadScreen({
       // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
       notes: composeRemarks(
         isCold ? '' : values.notes,
-        !isCold && values.source === 'other' ? values.sourceOther : '',
+        !isCold && !customer && values.source === 'other' ? values.sourceOther : '',
         contacts.map(c => ({ ...c, phone: normalizePhone(c.phone), alternatePhone: normalizePhone(c.alternatePhone) })),
       ),
       // A commercial lead has no house type / plan and no payment; these stay empty / unused.
@@ -1301,10 +1303,11 @@ export function CrmNewCommercialLeadScreen({
       leadStatus,
       assignTo: assign && !editing && assignTo ? Number(assignTo) : undefined,
       leadDate: askLeadDate && leadDate < today ? leadDate : undefined,
-      competitorName: competitor.name.trim(),
-      competitorAmount: competitor.amount ? Number(competitor.amount) : null,
-      competitorContractEnd: competitor.contractEnd,
-      competitorNotes: competitor.notes.trim(),
+      // an existing customer has no competitor
+      competitorName: customer ? '' : competitor.name.trim(),
+      competitorAmount: customer || !competitor.amount ? null : Number(competitor.amount),
+      competitorContractEnd: customer ? null : competitor.contractEnd,
+      competitorNotes: customer ? '' : competitor.notes.trim(),
     };
 
     setSaving(true);
@@ -1362,6 +1365,15 @@ export function CrmNewCommercialLeadScreen({
       }
       navigation.replace('CrmLeadSaved', { leadId: saved.id });
     } catch (err) {
+      // The customer already has a lead in the app: open that one instead of making a second.
+      const existingId = err instanceof ApiError && err.status === 409 ? err.details?.lead_id : undefined;
+      if (typeof existingId === 'string' && onOpenExisting) {
+        submitted.current = true;
+        clearCommercialDraft(scope);
+        showNotice('This customer already has a lead - opening it', 'success');
+        onOpenExisting(existingId);
+        return;
+      }
       setSaveError(
         err instanceof ApiError
           ? err.message
@@ -1476,6 +1488,8 @@ export function CrmNewCommercialLeadScreen({
             ? 'Check the details, then save'
             : editing
             ? 'Change what you need, then save'
+            : customer
+            ? 'Existing customer - not counted as a new sale'
             : undefined
         }
         icon={reviewing ? 'back' : 'close'}
@@ -1592,17 +1606,20 @@ export function CrmNewCommercialLeadScreen({
             <ReviewSection title="LEAD DETAILS" onEdit={() => editSection('secLeadDetails')}>
               {!isCold && (
                 <>
+                  {!customer && (
+                    <ReviewRow
+                      first
+                      label="Source of Lead"
+                      value={
+                        values.source === 'other'
+                          ? `Other - ${values.sourceOther.trim()}`
+                          : optionLabel(sourceOptions, values.source as LeadSource)
+                      }
+                    />
+                  )}
+                  {!customer && values.source === 'referral' && <ReviewRow label="Referred By" value={values.referenceBy.trim()} />}
                   <ReviewRow
-                    first
-                    label="Source of Lead"
-                    value={
-                      values.source === 'other'
-                        ? `Other - ${values.sourceOther.trim()}`
-                        : optionLabel(sourceOptions, values.source as LeadSource)
-                    }
-                  />
-                  {values.source === 'referral' && <ReviewRow label="Referred By" value={values.referenceBy.trim()} />}
-                  <ReviewRow
+                    first={!!customer}
                     label="Service Requested"
                     value={servicesLabel(values.services as CommercialService[])}
                   />
@@ -1620,6 +1637,7 @@ export function CrmNewCommercialLeadScreen({
             </ReviewSection>
             )}
 
+            {!customer && (
             <ReviewSection title="COMPETITOR" onEdit={() => editSection('secCompetitor')}>
               {hasCompetitor ? (
                 <>
@@ -1632,6 +1650,7 @@ export function CrmNewCommercialLeadScreen({
                 <ReviewRow first label="Competitor" value="" />
               )}
             </ReviewSection>
+            )}
 
             {!isCold && (
             <ReviewSection
@@ -1682,7 +1701,7 @@ export function CrmNewCommercialLeadScreen({
                     Existing customer: {customer.name}
                   </Text>
                   <Text style={styles.customerNoteSub}>
-                    When this lead is converted it stays with this customer - no new company is added.
+                    Saved as a converted customer of this company - no new company, not counted as a new sale. Quotations and agreements can be made on it.
                   </Text>
                 </View>
                 <Pressable
@@ -2113,6 +2132,8 @@ export function CrmNewCommercialLeadScreen({
               )}
               {!isCold && (
               <>
+              {!customer && (
+              <>
               <View ref={anchor('source')} collapsable={false}>
               <SelectField
                 strongLabel
@@ -2158,6 +2179,8 @@ export function CrmNewCommercialLeadScreen({
                   returnKeyType="done"
                   testID="commercial-referred-by"
                 />
+              )}
+              </>
               )}
 
               <View ref={anchor('services')} collapsable={false}>
@@ -2213,6 +2236,7 @@ export function CrmNewCommercialLeadScreen({
             </View>
             )}
 
+            {!customer && (
             <View style={styles.section} ref={anchor('secCompetitor')} collapsable={false}>
               <Pressable
                 onPress={() => setCompetitorOpen(o => !o)}
@@ -2313,6 +2337,7 @@ export function CrmNewCommercialLeadScreen({
                 }}
               />
             </View>
+            )}
 
             {!isCold && (
             <View style={styles.section} ref={anchor('secPhotos')} collapsable={false}>

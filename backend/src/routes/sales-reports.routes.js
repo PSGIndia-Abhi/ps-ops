@@ -33,11 +33,13 @@ const num = (v) => Number(v || 0);
 const round2 = (v) => Math.round(num(v) * 100) / 100;
 
 // Same rules as crm-lead-reports.routes.js (kept in step with it).
+const { notExistingCustomerSql } = require("../utils/crmLeadManagement");
 const LEAD_VALUE_SQL = `COALESCE(NULLIF(l.amount, 0), (SELECT q.total_amount FROM crm_lead_quotations q
   WHERE q.lead_id = l.id AND q.status <> 'CANCELLED' ORDER BY q.sent_at DESC, q.created_at DESC LIMIT 1), 0)`;
 const CONVERTED_LEADS_SQL = `SELECT c.lead_id, COALESCE(l.assigned_sales_employee_id, c.converted_by) AS user_id,
     MAX(c.converted_at) AS converted_at, MAX(${LEAD_VALUE_SQL}) AS value, MAX(c.contract_type) AS contract_type
   FROM crm_lead_conversions c JOIN crm_leads l ON l.id = c.lead_id
+  WHERE c.is_existing_customer = 0
   GROUP BY c.lead_id, COALESCE(l.assigned_sales_employee_id, c.converted_by)`;
 const LEAD_NAME_SQL = "COALESCE(NULLIF(l.company_name, ''), NULLIF(l.customer_name, ''), l.lead_number)";
 
@@ -100,8 +102,9 @@ router.get("/sales", auth, async (req, res) => {
 
     // ---- per executive counts (same rules as the CRM Sales Performance report) ----
     const generated = await countBy(
-      `SELECT created_by_user_id AS user_id, COUNT(*) AS n FROM crm_leads
-        WHERE lead_type = 'commercial' AND created_at >= ? AND created_at < ? AND created_by_user_id IN (?) GROUP BY created_by_user_id`, R);
+      `SELECT l.created_by_user_id AS user_id, COUNT(*) AS n FROM crm_leads l
+        WHERE l.lead_type = 'commercial' AND l.created_at >= ? AND l.created_at < ? AND l.created_by_user_id IN (?) AND ${notExistingCustomerSql("l")}
+        GROUP BY l.created_by_user_id`, R);
     const genuine = await countBy(
       `SELECT changed_by AS user_id, COUNT(DISTINCT lead_id) AS n FROM crm_lead_history
         WHERE action = 'QUALIFY' AND note LIKE 'Marked GENUINE%' AND changed_at >= ? AND changed_at < ? AND changed_by IN (?) GROUP BY changed_by`, R);
@@ -182,12 +185,12 @@ router.get("/sales", auth, async (req, res) => {
               SUM(EXISTS (SELECT 1 FROM crm_lead_quotations q WHERE q.lead_id = l.id AND q.status <> 'CANCELLED')) AS quoted,
               SUM(EXISTS (SELECT 1 FROM crm_lead_conversions c WHERE c.lead_id = l.id)) AS won
          FROM crm_leads l
-        WHERE l.lead_type = 'commercial' AND l.created_at >= ? AND l.created_at < ? AND l.created_by_user_id IN (?)`,
+        WHERE l.lead_type = 'commercial' AND l.created_at >= ? AND l.created_at < ? AND l.created_by_user_id IN (?) AND ${notExistingCustomerSql("l")}`,
       R
     );
     // Quote win rate: of the quotations sent this month, how many are for leads that have been converted.
     const [[quoteWin]] = await pool.query(
-      `SELECT COUNT(*) AS sent, SUM(EXISTS (SELECT 1 FROM crm_lead_conversions c WHERE c.lead_id = q.lead_id)) AS won
+      `SELECT COUNT(*) AS sent, SUM(EXISTS (SELECT 1 FROM crm_lead_conversions c WHERE c.lead_id = q.lead_id AND c.is_existing_customer = 0)) AS won
          FROM crm_lead_quotations q
         WHERE q.status <> 'CANCELLED' AND q.sent_at >= ? AND q.sent_at < ? AND q.created_by IN (?)`,
       R
