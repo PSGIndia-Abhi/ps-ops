@@ -6,6 +6,7 @@ import {
 } from "react-icons/fi";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { BarList, Card, ExportButton, FilterBar, FilterSelect, PeriodPicker, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { kpiLink } from "./kpiLink";
 import { showDate, showDateTime, usePeriod, usePeriodReport } from "./reportUtils";
 import "./ReportsHub.css";
 import BrandLoader from "../../components/BrandLoader";
@@ -123,12 +124,12 @@ export default function AccountsReport({ mine = false }) {
       ) : data ? (
         <>
           <div className="rp-tiles six">
-            <StatTile tone="blue" icon={FiFileText} label="Bills generated" value={s.generated} note={`${money(s.value)} · ${s.customers} customer${s.customers === 1 ? "" : "s"}`} />
-            <StatTile tone="violet" icon={FiMail} label="Mailed" value={s.emailed} share={pct(s.emailed, s.generated)} note={`${s.emailed_auto} sent automatically`} />
-            <StatTile tone="green" icon={FiMessageCircle} label="WhatsApp" value={s.whatsapp} share={pct(s.whatsapp, s.generated)} note="bills sent on WhatsApp" />
-            <StatTile tone="teal" icon={FiPrinter} label="Printed" value={s.printed} share={pct(s.printed, s.generated)} note={`${s.link} link · ${s.other} other`} />
-            <StatTile tone="amber" icon={FiAlertCircle} label="Not sent yet" value={s.not_sent} share={pct(s.not_sent, s.generated)} note={s.not_sent ? money(s.not_sent_value) : "every bill sent"} />
-            <StatTile tone="rose" icon={FiUserCheck} label="Profiles created" value={s.profiles} note={`${s.cancelled} bill${s.cancelled === 1 ? "" : "s"} cancelled`} />
+            <StatTile onClick={() => openTab("bills")} tone="blue" icon={FiFileText} label="Bills generated" value={s.generated} note={`${money(s.value)} · ${s.customers} customer${s.customers === 1 ? "" : "s"}`} />
+            <StatTile onClick={() => openTab("deliveries")} tone="violet" icon={FiMail} label="Mailed" value={s.emailed} share={pct(s.emailed, s.generated)} note={`${s.emailed_auto} sent automatically`} />
+            <StatTile onClick={() => openTab("deliveries")} tone="green" icon={FiMessageCircle} label="WhatsApp" value={s.whatsapp} share={pct(s.whatsapp, s.generated)} note="bills sent on WhatsApp" />
+            <StatTile onClick={() => openTab("deliveries")} tone="teal" icon={FiPrinter} label="Printed" value={s.printed} share={pct(s.printed, s.generated)} note={`${s.link} link · ${s.other} other`} />
+            <StatTile onClick={() => openTab("deliveries")} tone="amber" icon={FiAlertCircle} label="Not sent yet" value={s.not_sent} share={pct(s.not_sent, s.generated)} note={s.not_sent ? money(s.not_sent_value) : "every bill sent"} />
+            <StatTile onClick={() => openTab("profiles")} tone="rose" icon={FiUserCheck} label="Profiles created" value={s.profiles} note={`${s.cancelled} bill${s.cancelled === 1 ? "" : "s"} cancelled`} />
           </div>
 
           {listOf && (
@@ -237,10 +238,10 @@ function AccountsDashboard({ data, single, onOpenTab }) {
           <span className="fd-hero-label">Bills generated in this period</span>
           <b>{s.generated}<small> bill{s.generated === 1 ? "" : "s"} · {money(s.value)}</small></b>
           <div className="sd-kpis">
-            <div className="green"><i aria-hidden="true"><FiCheckCircle /></i><b>{s.delivered}</b><span>sent to the customer</span></div>
-            <div className="amber"><i aria-hidden="true"><FiAlertCircle /></i><b>{s.not_sent}</b><span>not sent yet</span></div>
-            <div className="blue"><i aria-hidden="true"><FiUsers /></i><b>{s.customers}</b><span>customers billed</span></div>
-            <div className="violet"><i aria-hidden="true"><FiUserCheck /></i><b>{s.profiles}</b><span>profiles created</span></div>
+            <div className="green sd-kpi-link" {...kpiLink(() => onOpenTab("deliveries"), "deliveries")}><i aria-hidden="true"><FiCheckCircle /></i><b>{s.delivered}</b><span>sent to the customer</span></div>
+            <div className="amber sd-kpi-link" {...kpiLink(() => onOpenTab("deliveries"), "deliveries")}><i aria-hidden="true"><FiAlertCircle /></i><b>{s.not_sent}</b><span>not sent yet</span></div>
+            <div className="blue sd-kpi-link" {...kpiLink(() => onOpenTab("bills"), "bills")}><i aria-hidden="true"><FiUsers /></i><b>{s.customers}</b><span>customers billed</span></div>
+            <div className="violet sd-kpi-link" {...kpiLink(() => onOpenTab("profiles"), "profiles")}><i aria-hidden="true"><FiUserCheck /></i><b>{s.profiles}</b><span>profiles created</span></div>
           </div>
         </div>
       </section>

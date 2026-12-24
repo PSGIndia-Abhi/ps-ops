@@ -9,7 +9,7 @@ export type ReminderTabParamList = {
   Home: undefined;
   /** `tab` opens the list on that tab (from Home's tiles); `at` makes a repeat tap count as new. */
   Reminders: { tab?: ReminderListTab; at?: number } | undefined;
-  /** Centre "+" slot - never shown; tapping it opens CreateReminder. */
+  /** Centre "+" slot - never shown; tapping it opens ReturnCopy. */
   NewReminderTab: undefined;
   Repeating: undefined;
   /** Never shown either; tapping it opens Profile. */
@@ -19,6 +19,8 @@ export type ReminderTabParamList = {
 export type ReminderStackParamList = {
   ReminderTabs: NavigatorScreenParams<ReminderTabParamList> | undefined;
   CreateReminder: undefined;
+  /** Attach a customer's return copy to one invoice (the centre "+"). */
+  ReturnCopy: undefined;
   ReminderDetail: { reminderId: string };
   /** Opened from the avatar on Home. */
   Profile: undefined;

@@ -9,6 +9,7 @@ const { v4: uuid } = require("uuid");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
+const { clientPhotoFilter } = require("../services/attachmentVisibility.service");
 const upload = multer({
   storage: multer.memoryStorage(),
 });
@@ -18,11 +19,17 @@ router.get("/:id/view", auth, requirePermission(PERMISSIONS.VIEW_JOB), async (re
 
   try {
     // 1. Fetch attachment metadata
+    // A client may open only photos of client-visible entries that are not hidden from them.
+    const clientOnly =
+      req.user.role === "client"
+        ? `AND EXISTS (SELECT 1 FROM job_history h WHERE h.id = a.history_id AND h.visible_to_client = 1)
+           AND ${await clientPhotoFilter("a")}`
+        : "";
     const [[att]] = await connection.query(
       `
-      SELECT object_key, file_type, file_name
-      FROM job_attachments
-      WHERE id = ?
+      SELECT a.object_key, a.file_type, a.file_name
+      FROM job_attachments a
+      WHERE a.id = ? ${clientOnly}
       `,
       [id]
     );

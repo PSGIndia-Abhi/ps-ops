@@ -165,3 +165,8 @@
 .sv-audit-chip.done { background: #ecfdf3; color: #15803d; }
 .sv-audit-chip.wip { background: #fff7ed; color: #c2410c; }
 @media (max-width: 640px) { .sv-audit { flex-wrap: wrap; } }
+
+/* Hero figures open the tab with their details (SupervisorDashboard.jsx). */
+.sv-hero-kpi.sv-hero-link { cursor: pointer; border-radius: 14px; transition: background .15s ease, transform .15s ease; }
+.sv-hero-kpi.sv-hero-link:hover { background: rgba(255, 255, 255, .1); transform: translateY(-2px); }
+.sv-hero-kpi.sv-hero-link:focus-visible { outline: 3px solid rgba(255, 255, 255, .7); outline-offset: 2px; }

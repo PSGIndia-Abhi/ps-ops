@@ -1030,3 +1030,22 @@
     font-size: 28px;
   }
 }
+
+/* The top tiles open the jobs behind their number. */
+.analysis-tile-link {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+.analysis-tile-link:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px -12px rgba(16, 24, 40, 0.45);
+  filter: brightness(1.04);
+}
+.analysis-tile-link:focus-visible {
+  outline: 3px solid rgba(15, 23, 42, 0.35);
+  outline-offset: 2px;
+}

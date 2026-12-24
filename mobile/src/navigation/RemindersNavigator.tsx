@@ -20,6 +20,7 @@ import { ReminderHomeScreen } from '../reminders/screens/ReminderHomeScreen';
 import { ReminderListScreen, RepeatingScreen } from '../reminders/screens/ReminderListScreen';
 import { ReminderNotificationsScreen } from '../reminders/screens/ReminderNotificationsScreen';
 import { ReminderProfileScreen } from '../reminders/screens/ReminderProfileScreen';
+import { ReturnCopyScreen } from '../reminders/screens/ReturnCopyScreen';
 import { RepeatIcon } from '../tasks/ui/taskIcons';
 import { FeedbackTicketsTab, ticketsTabIcon, useTicketsTab } from '../feedback/FeedbackTicketsTab';
 import { radii, shadows } from '../theme';
@@ -40,7 +41,7 @@ const profileIcon = ({ color, size }: TabIconProps) => <PersonIcon size={size} c
 function TabLabel({ focused, color, children }: { focused: boolean; color: string; children: string }) {
   return (
     <View style={styles.labelWrap}>
-      <Text style={[styles.label, { color }]}>{children}</Text>
+      <Text style={[styles.label, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.2}>{children}</Text>
       <View style={[styles.activeDot, focused && { backgroundColor: color }]} />
     </View>
   );
@@ -53,7 +54,7 @@ function NewReminderPlaceholder() {
   return <View collapsable={false} />;
 }
 
-/** Same raised circular "+" as Task Management's New Task button, for Create Reminder. */
+/** Same raised circular "+" as Task Management's New Task button, for Add Return Copy. */
 function RaisedNewReminderButton({ onPress, onLongPress, accessibilityState, testID }: BottomTabBarButtonProps) {
   const theme = useCrmTheme();
   return (
@@ -63,14 +64,14 @@ function RaisedNewReminderButton({ onPress, onLongPress, accessibilityState, tes
         onPress={onPress}
         onLongPress={onLongPress}
         accessibilityRole="button"
-        accessibilityLabel="New Reminder"
+        accessibilityLabel="Add Return Copy"
         accessibilityState={accessibilityState}
         testID={testID}
         style={({ pressed }) => [styles.raisedCircle, { backgroundColor: theme.crestRed, borderColor: theme.surface }, pressed && styles.pressed]}
       >
         <PlusIcon size={26} color={theme.textOnPrimary} />
       </Pressable>
-      <Text style={[styles.raisedLabel, { color: theme.textSecondary }]}>New Reminder</Text>
+      <Text style={[styles.raisedLabel, { color: theme.textSecondary }]}>Return Copy</Text>
     </View>
   );
 }
@@ -110,11 +111,11 @@ function ReminderTabs() {
       <Tab.Screen
         name="NewReminderTab"
         component={NewReminderPlaceholder}
-        options={{ title: 'New Reminder', tabBarLabel: () => null, tabBarButton: RaisedNewReminderButton }}
+        options={{ title: 'Return Copy', tabBarLabel: () => null, tabBarButton: RaisedNewReminderButton }}
         listeners={() => ({
           tabPress: (event) => {
             event.preventDefault();
-            navigation.navigate('CreateReminder');
+            navigation.navigate('ReturnCopy');
           },
         })}
       />
@@ -149,6 +150,7 @@ export function RemindersNavigator() {
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}>
         <Stack.Screen name="ReminderTabs" component={ReminderTabs} />
         <Stack.Screen name="CreateReminder" component={CreateReminderScreen} options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="ReturnCopy" component={ReturnCopyScreen} options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="ReminderDetail" component={ReminderDetailScreen} />
         <Stack.Screen name="Profile" component={ReminderProfileScreen} />
         <Stack.Screen name="Notifications" component={ReminderNotificationsScreen} />

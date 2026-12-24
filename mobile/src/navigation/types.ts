@@ -1,3 +1,5 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
+
 export type RootStackParamList = {
   Login: undefined;
   ForgotPassword: undefined;
@@ -10,7 +12,8 @@ export type RootStackParamList = {
  * role needing its own parallel stack.
  */
 export type AuthenticatedStackParamList = {
-  Tabs: undefined;
+  /** The role's tabs; a screen may be named to open a technician tab, e.g. { screen: 'Performance' }. */
+  Tabs: NavigatorScreenParams<TechnicianTabParamList> | undefined;
   JobDetail: { jobId: string };
   TeamOverview: undefined;
   Companies: undefined;
@@ -31,6 +34,14 @@ export type AuthenticatedStackParamList = {
   HelpdeskDesk: undefined;
   /** Customer Feedback tickets as a page, opened from "More" (supervisor). */
   FeedbackTickets: undefined;
+  /** Technician's level / badges (also the Performance bottom tab). */
+  MyPerformance: undefined;
+  /** Technician's monthly signed service cards, opened from More. `month` = YYYY-MM to open on. */
+  ServiceCards: { month?: string } | undefined;
+  /** Every staff login's More: refer someone for work (app-only form for now - see staffForms/). */
+  StaffEmployeeReference: undefined;
+  /** Every staff login's More: bring a new customer (app-only form for now - see staffForms/). */
+  StaffNewLead: undefined;
 };
 
 /**
@@ -88,7 +99,7 @@ export type TechnicianTabParamList = {
   MyJobs: { filter?: TechnicianWorkQueueFilter } | undefined;
   /** Start / end the working day (GET|POST /api/shifts/*). Replaced the old "Schedule" tab - tomorrow's jobs are still one tap away on the "Tomorrow" tile inside My Jobs. */
   Shift: undefined;
-  /** Was reached only via the More menu and Home's Quick Access tile; now a first-class tab (see TechnicianTabNavigator) - Home's tile still links here directly, More's now-redundant row was removed. */
+  /** Level, badges and progress (Service cards moved to More). */
   Performance: undefined;
   More: undefined;
 };

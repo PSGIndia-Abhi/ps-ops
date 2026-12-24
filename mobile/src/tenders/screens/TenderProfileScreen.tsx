@@ -11,6 +11,7 @@ import { APP_VERSION } from '../../config/appVersion';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CountBadge } from '../../helpdesk/ui';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { spacing, typography } from '../../theme';
@@ -102,6 +103,7 @@ export function TenderProfileScreen() {
   const { access } = useTenderAccess();
   const { canSwitch, openSwitcher } = useAppSwitch();
   const help = useHelpRow('Profile · Tenders');
+  const staffForms = useStaffFormRows();
   const label = useStageLabel();
   const [data, setData] = useState<TenderDashboard | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -156,6 +158,18 @@ export function TenderProfileScreen() {
     rows.push({ key: 'switch', icon: <SwapIcon size={19} color="#2F5BD3" />, tint: STAGE_TINT.WITH_PA.bg, label: 'Switch app', hint: 'Tasks, Leads and more', onPress: () => openSwitcher() });
   }
   rows.push({ key: 'password', icon: <LockIcon size={19} color="#A15C00" />, tint: STAGE_TINT.PREPARING.bg, label: 'Change password', hint: 'Update your sign-in password', onPress: () => rootNav.navigate('ChangePassword') });
+  // Every staff login: refer someone for work, bring a new customer (app-only forms for now).
+  for (const row of staffForms) {
+    const reference = row.key === 'reference';
+    rows.push({
+      key: row.key,
+      icon: <row.Icon size={19} color={reference ? '#16704A' : '#A15C00'} />,
+      tint: reference ? STAGE_TINT.WON.bg : STAGE_TINT.PREPARING.bg,
+      label: row.label,
+      hint: row.hint,
+      onPress: row.open,
+    });
+  }
   rows.push({ key: 'help', icon: <help.Icon size={19} color="#16704A" />, tint: STAGE_TINT.WON.bg, label: help.label, hint: help.hint, badge: help.badge, onPress: help.open });
 
   return (

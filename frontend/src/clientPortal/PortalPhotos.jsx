@@ -47,6 +47,12 @@ export default function PortalPhotos() {
   const [error, setError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [gallery, setGallery] = useState(null); // { job, index }
+  // Approved monthly service cards (signed by the outlet), loaded apart from the visit photos.
+  const [cards, setCards] = useState([]);
+  const [cardTotal, setCardTotal] = useState(0);
+  const [cardPage, setCardPage] = useState(1);
+  const [cardLoading, setCardLoading] = useState(false);
+  const [cardError, setCardError] = useState(null);
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 350);
@@ -59,7 +65,37 @@ export default function PortalPhotos() {
   if (lastKey !== filterKey) {
     setLastKey(filterKey);
     setPage(1);
+    setCardPage(1);
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setCardLoading(true);
+      try {
+        const q = new URLSearchParams({ page: String(cardPage), page_size: "12" });
+        if (site) q.set("site_id", site);
+        if (search) q.set("search", search);
+        if (from) q.set("from", from);
+        if (to) q.set("to", to);
+        const res = await apiFetch(`/api/client-portal/service-cards?${q}`);
+        const body = await safeJson(res);
+        if (!res?.ok) throw new Error(body?.error || "Failed to load service cards");
+        if (cancelled) return;
+        setCards((prev) => (cardPage === 1 ? body.cards || [] : [...prev, ...(body.cards || [])]));
+        setCardTotal(body.total || 0);
+        setCardError(null);
+      } catch (err) {
+        if (!cancelled) setCardError(err.message);
+      } finally {
+        if (!cancelled) setCardLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey, cardPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +134,15 @@ export default function PortalPhotos() {
     id: "shared", code: null, sub_service: "Shared by BestServe", site_name: "", city: "",
     photos: shared.map((p) => ({ ...p, phase: "other" })),
   };
+  // One service card opens in the gallery as its own group of photos.
+  const cardJob = (c) => ({
+    id: `card-${c.id}`, code: null, kind: "card",
+    sub_service: `Service card · ${c.label}`, site_name: c.site_name || "", city: c.city || "",
+    photos: c.photos.map((p, i) => ({
+      ...p, phase: "other", created_at: c.approved_at,
+      file_name: p.file_name || `service-card-${c.month}-${i + 1}.jpg`,
+    })),
+  });
 
   return (
     <div className="cp-page">
@@ -138,6 +183,45 @@ export default function PortalPhotos() {
         <div className="cp-alert">{error}<button className="cp-btn cp-btn-ghost" onClick={() => setReloadKey((n) => n + 1)}><FiRefreshCw /> Retry</button></div>
       )}
 
+      {/* Monthly service cards signed at the outlet, once BestServe has approved them. */}
+      {(cards.length > 0 || cardError) && (
+        <section className="cp-card cp-ph-shared cp-sc">
+          <header className="cp-ph-shared-head">
+            <strong>Service cards</strong>
+            <small>{cardTotal} signed monthly card{cardTotal === 1 ? "" : "s"}</small>
+          </header>
+          {cardError && (
+            <div className="cp-alert">{cardError}<button className="cp-btn cp-btn-ghost" onClick={() => setReloadKey((n) => n + 1)}><FiRefreshCw /> Retry</button></div>
+          )}
+          <div className="cp-ph-shared-grid">
+            {cards.filter((c) => c.photos.length > 0).map((c) => {
+              const job = cardJob(c);
+              return (
+                <figure key={c.id} className="cp-ph-shared-item cp-sc-item">
+                  <div className="cp-sc-thumb">
+                    <PortalPhoto attachment={job.photos[0]} onOpen={() => setGallery({ job, index: 0 })} />
+                    {c.photos.length > 1 && <span className="cp-sc-count">{c.photos.length} photos</span>}
+                  </div>
+                  <figcaption>
+                    <b>{c.label}</b>
+                    <small title={`${c.site_name || ""}${c.city ? `, ${c.city}` : ""}`}>{c.site_name || "—"}{c.city ? `, ${c.city}` : ""}</small>
+                  </figcaption>
+                  <div className="cp-ph-shared-actions">
+                    <button type="button" className="cp-btn cp-btn-ghost" onClick={() => setGallery({ job, index: 0 })}><FiEye /> View</button>
+                  </div>
+                </figure>
+              );
+            })}
+          </div>
+          {cards.length < cardTotal && (
+            <div className="cp-loadmore">
+              <span className="cp-muted">Showing {cards.length} of {cardTotal}</span>
+              <button className="cp-btn cp-btn-ghost" disabled={cardLoading} onClick={() => setCardPage((p) => p + 1)}>{cardLoading ? "Loading…" : "Load more"}</button>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Photos shared by BestServe (uploaded under Documents), above the visit photos. */}
       {shared.length > 0 && (
         <section className="cp-card cp-ph-shared">
@@ -170,7 +254,7 @@ export default function PortalPhotos() {
 
       {loading && page === 1 && jobs.length === 0 ? (
         <div className="cp-card"><PortalLoader compact label="Loading photos…" /></div>
-      ) : !error && jobs.length === 0 && shared.length > 0 ? null : !error && jobs.length === 0 ? (
+      ) : !error && jobs.length === 0 && (shared.length > 0 || cards.length > 0) ? null : !error && jobs.length === 0 ? (
         <div className="cp-card cp-empty-state">
           <FiCamera aria-hidden="true" />
           <strong>No photos found</strong>
@@ -300,10 +384,10 @@ function PhotoGallery({ job, index, onIndex, onClose }) {
   const ready = src.id === photo.id;
 
   return (
-    <div className="cp-gallery" role="dialog" aria-modal="true" aria-label={`Photos for job ${job.code}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="cp-gallery" role="dialog" aria-modal="true" aria-label={job.code ? `Photos for job ${job.code}` : job.sub_service} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <header className="cp-gallery-bar">
         <div>
-          <strong>{job.code ? `${job.sub_service || serviceLabel(job.service_type)} · Job #${job.code}` : (photoCaption(photo) || photoWhen(photo) || job.sub_service)}</strong>
+          <strong>{job.code ? `${job.sub_service || serviceLabel(job.service_type)} · Job #${job.code}` : job.kind === "card" ? job.sub_service : (photoCaption(photo) || photoWhen(photo) || job.sub_service)}</strong>
           <small>{job.site_name ? `${job.site_name}${job.city ? `, ${job.city}` : ""} · ` : ""}{formatDate(photo.created_at)}</small>
         </div>
         <span className={`cp-ph-tag ${photo.phase}`}>{PHASE_LABEL[photo.phase]}</span>

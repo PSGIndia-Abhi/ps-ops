@@ -6,6 +6,7 @@ import {
   FiBriefcase, FiClock, FiDollarSign, FiZap,
 } from "react-icons/fi";
 import { Card } from "./reportParts";
+import { kpiLink } from "./kpiLink";
 
 // Feedback report > Dashboard tab: the month at a glance, built from the report data
 // (calls, tickets, collectors) - no extra request. Each card uses its own kind of chart.
@@ -351,10 +352,10 @@ export default function FeedbackDashboard({ data, from, to, mine, onOpenTab = ()
           <span className="fd-hero-label">Feedback calls completed in this period</span>
           <b>{s.done}<small> of {s.scheduled} scheduled</small></b>
           <div className="sd-kpis">
-            <div className="green"><i aria-hidden="true"><FiSmile /></i><b>{s.satisfaction === null ? "—" : `${s.satisfaction}%`}</b><span>satisfaction</span></div>
-            <div className="blue"><i aria-hidden="true"><FiPhoneCall /></i><b>{s.attempts}</b><span>call attempts</span></div>
-            <div className="amber"><i aria-hidden="true"><FiAlertTriangle /></i><b>{s.complaints}</b><span>tickets raised</span></div>
-            <div className="violet"><i aria-hidden="true"><FiCheckCircle /></i><b>{pct(s.complaints_closed, s.complaints)}%</b><span>tickets closed</span></div>
+            <div className="green sd-kpi-link" {...kpiLink(() => onOpenTab("calls"), "the calls")}><i aria-hidden="true"><FiSmile /></i><b>{s.satisfaction === null ? "—" : `${s.satisfaction}%`}</b><span>satisfaction</span></div>
+            <div className="blue sd-kpi-link" {...kpiLink(() => onOpenTab("calls"), "the calls")}><i aria-hidden="true"><FiPhoneCall /></i><b>{s.attempts}</b><span>call attempts</span></div>
+            <div className="amber sd-kpi-link" {...kpiLink(() => onOpenTab("complaints"), "the tickets")}><i aria-hidden="true"><FiAlertTriangle /></i><b>{s.complaints}</b><span>tickets raised</span></div>
+            <div className="violet sd-kpi-link" {...kpiLink(() => onOpenTab("complaints"), "the tickets")}><i aria-hidden="true"><FiCheckCircle /></i><b>{pct(s.complaints_closed, s.complaints)}%</b><span>tickets closed</span></div>
           </div>
         </div>
       </section>

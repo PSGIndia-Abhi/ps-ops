@@ -7,6 +7,8 @@ import {
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
 import { BarList, Card, DownloadButtons, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import { kpiLink } from "./kpiLink";
+import BackButton from "../../components/BackButton";
 import { downloadFile } from "./reportUtils";
 import "./ReportsHub.css";
 import BrandLoader from "../../components/BrandLoader";
@@ -71,6 +73,18 @@ export default function TechnicianReports({ mine = false }) {
   const [tab, setTab] = useState("dashboard");
   const [search, setSearch] = useState("");
   const NO_F = { branch: "", activity: "", status: "", customer: "", type: "" };
+  // A tile opens the list behind its number: one technician's visits (or changes) with that
+  // status, or, for the whole team, the technicians list filtered the same way.
+  const tileOpen = (detailTab, status, activity) => {
+    setSearch("");
+    if (selected) {
+      setF({ ...NO_F, status });
+      setTab(detailTab);
+    } else {
+      setF({ ...NO_F, activity });
+      setTab("technicians");
+    }
+  };
   const [f, setF] = useState(NO_F);
   const setFilter = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
 
@@ -163,6 +177,7 @@ export default function TechnicianReports({ mine = false }) {
     <div className="rh-page rp-page tk-page">
       <div className="rh-head rp-head">
         <div>
+          {mine && <BackButton fallback="/technician" />}
           {!mine && <button type="button" className="rh-back" onClick={() => (selected ? pick(null) : navigate("/admin/reports"))}>
             <FiArrowLeft aria-hidden="true" /> {selected ? "All technicians" : "All reports"}
           </button>}
@@ -227,12 +242,12 @@ export default function TechnicianReports({ mine = false }) {
       ) : (
         <>
           <div className="rp-tiles six">
-            <StatTile tone="blue" icon={FiCalendar} label="Visits" value={s.visits} note={`${s.jobs} job${s.jobs === 1 ? "" : "s"}`} />
-            <StatTile tone="green" icon={FiCheckCircle} label="Done" value={s.done} share={pct(s.done, s.visits)} note="of the visits" />
-            <StatTile tone="rose" icon={FiXCircle} label="Missed" value={s.missed} share={pct(s.missed, s.visits)} note="date passed, not done" />
-            <StatTile tone="teal" icon={FiClock} label="Pending" value={s.pending} share={pct(s.pending, s.visits)} note="still to be done" />
-            <StatTile tone="amber" icon={FiRepeat} label="Rescheduled" value={s.rescheduled} note="date changed" />
-            <StatTile tone="violet" icon={FiShuffle} label="Reassigned" value={s.reassigned} note="technician changed" />
+            <StatTile onClick={() => tileOpen("visits", "", "visits")} tone="blue" icon={FiCalendar} label="Visits" value={s.visits} note={`${s.jobs} job${s.jobs === 1 ? "" : "s"}`} />
+            <StatTile onClick={() => tileOpen("visits", "COMPLETED", "visits")} tone="green" icon={FiCheckCircle} label="Done" value={s.done} share={pct(s.done, s.visits)} note="of the visits" />
+            <StatTile onClick={() => tileOpen("visits", "MISSED", "missed")} tone="rose" icon={FiXCircle} label="Missed" value={s.missed} share={pct(s.missed, s.visits)} note="date passed, not done" />
+            <StatTile onClick={() => tileOpen("visits", "", "visits")} tone="teal" icon={FiClock} label="Pending" value={s.pending} share={pct(s.pending, s.visits)} note="still to be done" />
+            <StatTile onClick={() => tileOpen("changes", "", "changes")} tone="amber" icon={FiRepeat} label="Rescheduled" value={s.rescheduled} note="date changed" />
+            <StatTile onClick={() => tileOpen("changes", "", "changes")} tone="violet" icon={FiShuffle} label="Reassigned" value={s.reassigned} note="technician changed" />
           </div>
 
           {tab === "technicians" && (
@@ -332,8 +347,9 @@ function Ring({ value, label }) {
   );
 }
 
-/** Headline: done ring + four key figures. */
-function Hero({ s, title, extra }) {
+/** Headline: done ring + four key figures. `tabs`: the tab each figure opens (missed, pending, rescheduled, extra). */
+function Hero({ s, title, extra, tabs, onOpenTab }) {
+  const link = (i, what) => kpiLink(() => onOpenTab(tabs[i]), what);
   return (
     <section className="fd-card sd-hero">
       <Ring value={pct(s.done, s.visits)} label="done" />
@@ -341,10 +357,10 @@ function Hero({ s, title, extra }) {
         <span className="fd-hero-label">{title}</span>
         <b>{s.done}<small> of {s.visits} visit{s.visits === 1 ? "" : "s"} done</small></b>
         <div className="sd-kpis">
-          <div className="rose"><i aria-hidden="true"><FiAlertCircle /></i><b>{s.missed}</b><span>missed</span></div>
-          <div className="blue"><i aria-hidden="true"><FiClock /></i><b>{s.pending}</b><span>pending</span></div>
-          <div className="amber"><i aria-hidden="true"><FiRepeat /></i><b>{s.rescheduled}</b><span>rescheduled</span></div>
-          <div className="violet"><i aria-hidden="true">{extra.icon}</i><b>{extra.value}</b><span>{extra.label}</span></div>
+          <div className="rose sd-kpi-link" {...link(0, "missed visits")}><i aria-hidden="true"><FiAlertCircle /></i><b>{s.missed}</b><span>missed</span></div>
+          <div className="blue sd-kpi-link" {...link(1, "pending visits")}><i aria-hidden="true"><FiClock /></i><b>{s.pending}</b><span>pending</span></div>
+          <div className="amber sd-kpi-link" {...link(2, "rescheduled visits")}><i aria-hidden="true"><FiRepeat /></i><b>{s.rescheduled}</b><span>rescheduled</span></div>
+          <div className="violet sd-kpi-link" {...link(3, extra.label)}><i aria-hidden="true">{extra.icon}</i><b>{extra.value}</b><span>{extra.label}</span></div>
         </div>
       </div>
     </section>
@@ -509,7 +525,8 @@ function TeamDashboard({ techs, totals, onPick, onOpenTab }) {
 
   return (
     <div className="fd-grid sd-dash">
-      <Hero s={totals} title="Visits done in this period" extra={{ icon: <FiUsers />, value: `${active.length}/${techs.length}`, label: "technicians with visits" }} />
+      <Hero s={totals} title="Visits done in this period" extra={{ icon: <FiUsers />, value: `${active.length}/${techs.length}`, label: "technicians with visits" }}
+        tabs={["technicians", "technicians", "technicians", "technicians"]} onOpenTab={onOpenTab} />
 
       <Card title="Visit outcome" sub="All technicians" icon={FiPieChart} tone="blue" className="tk2-card" actions={[openTable]}>
         <OutcomeDonut s={totals} />
@@ -586,7 +603,8 @@ function TechDashboard({ d, onOpenTab, onOpenJob }) {
   const reschedules = d.rescheduled_by_customer.reduce((t, r) => t + r.count, 0);
   return (
     <div className="fd-grid sd-dash">
-      <Hero s={s} title={`${d.technician?.name || "Technician"} · visits done`} extra={{ icon: <FiShuffle />, value: s.reassigned, label: "reassigned" }} />
+      <Hero s={s} title={`${d.technician?.name || "Technician"} · visits done`} extra={{ icon: <FiShuffle />, value: s.reassigned, label: "reassigned" }}
+        tabs={["visits", "visits", "changes", "changes"]} onOpenTab={onOpenTab} />
 
       <Card title="Visit outcome" sub={`${s.jobs} job${s.jobs === 1 ? "" : "s"}`} icon={FiPieChart} tone="blue" actions={[{ label: "View visits", onClick: () => onOpenTab("visits") }]}>
         <OutcomeDonut s={s} />

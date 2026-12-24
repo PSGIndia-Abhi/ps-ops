@@ -5,12 +5,16 @@ import useMe from "../hooks/useMe";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
 import ShiftPage from "../pages/ShiftPage";
+import AreaSwitchNav from "../components/AreaSwitchNav";
+import { useAreaSwitches } from "../components/areaSwitch";
 import { apiFetch } from "../api";
 
 export default function TechnicianLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useMe();
+  // The other areas this login can open (e.g. Customer Feedback), in the menu and sidebar bottom.
+  const switches = useAreaSwitches("technician");
 
   /* ---------------- SHIFT STATE ---------------- */
 
@@ -329,6 +333,7 @@ export default function TechnicianLayout() {
                 label: "Profile",
                 onClick: () => navigate("/technician/profile"),
               },
+              ...switches.map((area) => ({ label: area.label, onClick: () => navigate(area.path) })),
               ...(shift
                 ? [
                   {
@@ -359,6 +364,7 @@ export default function TechnicianLayout() {
                 Jobs
               </button>
             </nav>
+            <AreaSwitchNav current="technician" />
           </aside>
         )}
 

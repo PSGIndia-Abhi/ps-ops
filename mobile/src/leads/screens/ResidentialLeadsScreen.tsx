@@ -49,6 +49,9 @@ interface ResidentialLead {
 }
 
 const STATUS_TONE: Record<string, Tone> = { new: 'info', contacted: 'warning', converted: 'success', lost: 'danger' };
+
+/** Lead cards drawn per page ("Show more" adds another page). */
+const PAGE = 50;
 const PAYMENT_TONE: Record<string, Tone> = { paid: 'success', pending: 'warning', failed: 'danger', na: 'neutral' };
 const STATUS_FILTERS = [
   { key: '', label: 'All' },
@@ -140,6 +143,8 @@ const factory = (t: CrmTheme) => ({
   link: { ...typography.body, color: t.primary },
   notes: { ...typography.body, color: t.textPrimary, paddingVertical: 9 },
   pressed: { opacity: 0.85 },
+  moreBtn: { alignSelf: 'center' as const, paddingHorizontal: 20, paddingVertical: 12, marginTop: 4, marginBottom: 12, borderRadius: 22, backgroundColor: t.surfaceAlt },
+  moreText: { fontSize: 14, fontWeight: '600' as const, color: t.primary },
 });
 
 function Chips({ options, value, onChange }: { options: { key: string; label: string }[]; value: string; onChange: (key: string) => void }) {
@@ -205,6 +210,16 @@ export function ResidentialLeadsBody({ header, embedded = false }: { header?: Re
   }, [data, query, status, payment]);
   const paid = shown.filter(l => l.payment_status === 'paid');
   const collected = paid.reduce((sum, l) => sum + (Number(l.amount) || 0), 0);
+  // Draw the list in pages: hundreds of cards at once make the screen slow to open and scroll on
+  // low-end phones. The totals above still count every lead. A new search / filter starts again.
+  const [limit, setLimit] = useState(PAGE);
+  const filterKey = `${query}|${status}|${payment}`;
+  const [limitKey, setLimitKey] = useState(filterKey);
+  if (limitKey !== filterKey) {
+    setLimitKey(filterKey);
+    setLimit(PAGE);
+  }
+  const visible = shown.length > limit ? shown.slice(0, limit) : shown;
 
   return (
     <CrmScreen refreshing={refreshing} onRefresh={refresh} {...(embedded ? { edges: [], transparent: true } : null)}>
@@ -254,7 +269,7 @@ export function ResidentialLeadsBody({ header, embedded = false }: { header?: Re
               icon={<HomeIcon size={28} color={theme.textMuted} />}
             />
           ) : (
-            shown.map(l => (
+            visible.map(l => (
               <Pressable key={l.id} onPress={() => openLead(l)} style={({ pressed }) => pressed && styles.pressed} accessibilityRole="button" accessibilityLabel={`${l.customer_name}, ${label(l.lead_status)}`}>
                 <Card style={styles.card}>
                   <View style={styles.cardTop}>
@@ -276,6 +291,11 @@ export function ResidentialLeadsBody({ header, embedded = false }: { header?: Re
                 </Card>
               </Pressable>
             ))
+          )}
+          {shown.length > visible.length && (
+            <Pressable onPress={() => setLimit(n => n + PAGE)} style={({ pressed }) => [styles.moreBtn, pressed && styles.pressed]} accessibilityRole="button">
+              <Text style={styles.moreText}>Show more ({shown.length - visible.length} left)</Text>
+            </Pressable>
           )}
         </>
       )}

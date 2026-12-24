@@ -143,6 +143,8 @@ app.use("/api/shifts", shiftRoutes);
 app.use("/api/invoices", invoicesRoutes);
 app.use("/api/payments", paymentsRoutes);
 app.use("/api/audit-logs", auditRoutes);
+app.use("/api/reassign-log", require("./src/routes/reassign-log.routes")); // Admin > Reassign Log
+app.use("/api/feedback-log", require("./src/routes/feedback-log.routes")); // Admin > Logs > Feedback Log
 // Accountant Panel > Reports (Collection Report, monthly collection targets).
 app.use("/api/reports", reportsRoutes);
 app.use("/api/tasks", tasksRoutes);
@@ -184,6 +186,11 @@ app.use("/api/public/feedback", feedbackPublicRoutes); // customer's form (no lo
 app.use("/api/helpdesk", helpdeskRoutes);
 // Client Portal: admin manages company/outlet logins; clients see only their company's data.
 app.use("/api/client-accounts", clientAccountsRoutes);
+// Monthly service cards: technician upload + admin review (staff), approved cards for clients.
+// The client route is mounted before /api/client-portal so it is matched first.
+app.use("/api/service-cards", require("./src/routes/service-cards.routes"));
+app.use("/api/client-portal/service-cards", require("./src/routes/service-cards.client.routes"));
+app.use("/api/return-copies", require("./src/routes/return-copies.routes"));
 app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/complaint-desk", complaintDeskRoutes);
 app.use("/api/service-requests", serviceRequestsRoutes);

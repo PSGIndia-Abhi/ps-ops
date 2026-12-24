@@ -14,8 +14,10 @@ const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
 const { createBooking } = require("../controllers/bookings.controller");
 const { notifyJobAssignmentChange } = require("../services/notifications.service");
+const { writeReassignedHistory } = require("../services/reassignLog.service");
 const buildScopeFilter = require("../utils/buildScopeFilter");
 const { isBrigadeExecutive, getBrigadeGroupId, BRIGADE_GROUP_NAME, brigadeJobOnly, isBrigadeGroupJob } = require("../services/brigade.service");
+const { hasAttachmentVisibility, clientPhotoFilter, photoVisibilityColumn, photoVisibleToClient } = require("../services/attachmentVisibility.service");
 
 // The Admin Assistant's data scope is branch_admin (req.user.role); its real role is in role_name.
 const isAdminAssistant = (user) => user?.role_name === "admin_assistant";
@@ -390,6 +392,7 @@ router.get(
           j.team,
           COALESCE(j.is_archived, 0) AS is_archived,
           v.next_visit_date,
+          COALESCE(v.has_visit_awaiting_approval, 0) AS has_visit_awaiting_approval,
 
           -- Supervisor
           u.name AS supervisor_name,
@@ -406,7 +409,8 @@ router.get(
           co.code AS company_code,
           co.name AS company_name,
           co.type AS company_type,
-          s.name AS company_site
+          s.name AS company_site,
+          g.name AS company_group
 
         FROM jobs j
 
@@ -420,10 +424,13 @@ router.get(
           ON j.company_id = s.id
         LEFT JOIN companies co
           ON s.company_id = co.id
+        LEFT JOIN group_name g
+          ON g.id = co.group_id
         LEFT JOIN (
           SELECT
             job_id,
-            DATE_FORMAT(MIN(scheduled_date), '%Y-%m-%d %H:%i:%s') AS next_visit_date
+            DATE_FORMAT(MIN(scheduled_date), '%Y-%m-%d %H:%i:%s') AS next_visit_date,
+            MAX(status = 'AWAITING_APPROVAL') AS has_visit_awaiting_approval
           FROM job_visits
           WHERE status IN ('SCHEDULED', 'IN_PROGRESS', 'AWAITING_APPROVAL')
             AND scheduled_date IS NOT NULL
@@ -467,12 +474,17 @@ router.get(
           start_date: row.start_date,
           dueDate: row.due_date,
           next_visit_date: row.next_visit_date,
+          // A visit submitted for approval (the job itself stays IN_PROGRESS): the list shows
+          // the job as "Awaiting approval", like the job page.
+          has_visit_awaiting_approval: !!Number(row.has_visit_awaiting_approval),
           notes: row.notes,
           address: row.address,
 
           company_id: row.company_id,
           companyname: row.company_name,
           site: row.company_site,
+          // Brigade Group company: the Jobs page's BestServe / Brigade dropdown splits on this
+          is_brigade: row.company_group === BRIGADE_GROUP_NAME,
 
           supervisor: row.supervisor_id
             ? {
@@ -569,7 +581,45 @@ router.get(
         });
       }
 
-
+      // Staff: each job's latest reassign (old -> new names) so the Jobs list can show
+      // "testcust3 -> Akash". Names come from the REASSIGNED history entry's metadata.
+      if (req.user.role !== "client" && finalJobs.length) {
+        try {
+          const [reassignRows] = await pool.query(
+            `SELECT job_id, metadata, created_at
+             FROM job_history
+             WHERE action = 'REASSIGNED'
+             ORDER BY created_at DESC, id DESC`
+          );
+          const lastReassign = new Map();
+          for (const row of reassignRows) {
+            const key = String(row.job_id);
+            if (lastReassign.has(key)) continue;
+            let meta = row.metadata;
+            if (typeof meta === "string") {
+              try {
+                meta = JSON.parse(meta);
+              } catch {
+                meta = null;
+              }
+            }
+            if (!meta) continue;
+            lastReassign.set(key, {
+              at: row.created_at,
+              old_supervisor_name: meta.old_supervisor_name || null,
+              new_supervisor_name: meta.new_supervisor_name || null,
+              old_technician_names: Array.isArray(meta.old_technician_names) ? meta.old_technician_names : [],
+              new_technician_names: Array.isArray(meta.new_technician_names) ? meta.new_technician_names : [],
+            });
+          }
+          finalJobs = finalJobs.map((job) => {
+            const last = lastReassign.get(String(job.id));
+            return last ? { ...job, last_reassign: last } : job;
+          });
+        } catch (reassignErr) {
+          console.error("Jobs list: last reassign lookup failed:", reassignErr.message);
+        }
+      }
 
       res.json(finalJobs);
     } catch (err) {
@@ -590,8 +640,11 @@ router.get("/:jobId", auth, requirePermission(PERMISSIONS.VIEW_JOB), async (req,
   SELECT
     j.*,
     CASE
-      WHEN j.approval_status = 'PENDING'
-        AND j.status IN ('IN_PROGRESS', 'PAUSED')
+      WHEN j.status IN ('IN_PROGRESS', 'PAUSED')
+        AND (
+          j.approval_status = 'PENDING'
+          OR EXISTS (SELECT 1 FROM job_visits av WHERE av.job_id = j.id AND av.status = 'AWAITING_APPROVAL')
+        )
         THEN 'AWAITING_APPROVAL'
       WHEN j.status = 'NOT_STARTED'
         AND j.start_date IS NOT NULL
@@ -934,8 +987,11 @@ router.get("/:jobId/history", auth, requirePermission(PERMISSIONS.VIEW_JOB), asy
   try {
     if (!(await ensureJobAccess(req, res, pool, jobId))) return;
 
-    const visibilityClause =
-      req.user.role === "client" ? "AND h.visible_to_client = 1" : "";
+    const isClient = req.user.role === "client";
+    const visibilityClause = isClient ? "AND h.visible_to_client = 1" : "";
+    // Clients get only photos not hidden from them; staff get every photo plus its setting.
+    const photoClause = isClient ? `AND ${await clientPhotoFilter("a")}` : "";
+    const photoSetting = await photoVisibilityColumn("a");
 
     const [rows] = await pool.query(
       ` SELECT
@@ -961,12 +1017,13 @@ router.get("/:jobId/history", auth, requirePermission(PERMISSIONS.VIEW_JOB), asy
         a.id                AS attachment_id,
         a.type              AS attachment_type,
         a.file_name,
-        a.file_type
+        a.file_type,
+        ${photoSetting} AS attachment_visible_to_client
       FROM job_history h
       LEFT JOIN users u
         ON h.created_by_user_id = u.id
       LEFT JOIN job_attachments a
-        ON a.history_id = h.id
+        ON a.history_id = h.id ${photoClause}
       WHERE h.job_id = ?
       ${visibilityClause}
       ORDER BY h.created_at DESC, h.id DESC`,
@@ -993,11 +1050,15 @@ router.get("/:jobId/history", auth, requirePermission(PERMISSIONS.VIEW_JOB), asy
 
       // If this row has an attachment, add it
       if (row.attachment_id) {
+        const setting = row.attachment_visible_to_client;
         timelineMap[row.history_id].attachments.push({
           id: row.attachment_id,
           type: row.attachment_type,
           file_name: row.file_name,
           file_type: row.file_type,
+          // own setting (null = follows the entry) and what the client actually sees
+          visible_to_client: setting === null || setting === undefined ? null : !!Number(setting),
+          client_visible: photoVisibleToClient(setting, row),
         });
       }
     }
@@ -1078,6 +1139,86 @@ router.post("/:jobId/comments", auth, requirePermission(PERMISSIONS.ADD_JOB_COMM
   }
 });
 
+
+// Show / hide chosen photos of a job to the client.
+// Body: { attachmentIds: [uuid, ...], visible_to_client: true|false }
+// Showing also makes each photo's timeline entry client-visible (the client sees an entry's
+// photos only through the entry). Before that, the entry's other photos that still follow the
+// entry are pinned to what the client saw until now, so only the chosen photos change.
+router.patch(
+  "/:jobId/attachments/visibility",
+  auth,
+  requirePermission(PERMISSIONS.WHITELIST_CLIENT_COMMENT),
+  async (req, res) => {
+    const { jobId } = req.params;
+    const { attachmentIds, visible_to_client } = req.body || {};
+
+    if (!Array.isArray(attachmentIds) || !attachmentIds.length || typeof visible_to_client !== "boolean") {
+      return res.status(400).json({ error: "attachmentIds (non-empty list) and visible_to_client (true/false) are required" });
+    }
+    const ids = [...new Set(attachmentIds.map(String))];
+    if (ids.length > 500) {
+      return res.status(400).json({ error: "Too many photos at once (max 500)" });
+    }
+    if (!(await hasAttachmentVisibility())) {
+      return res.status(503).json({
+        error: "Photo visibility is not set up yet. Run backend/src/data/migrations/20261223_job_attachment_client_visibility.sql on the database.",
+      });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      if (!(await ensureJobAccess(req, res, connection, jobId))) return;
+
+      const marks = ids.map(() => "?").join(",");
+      const [found] = await connection.query(
+        `SELECT a.id, a.history_id FROM job_attachments a
+         WHERE a.job_id = ? AND a.id IN (${marks})`,
+        [jobId, ...ids]
+      );
+      if (found.length !== ids.length) {
+        return res.status(404).json({ error: "Some photos were not found on this job" });
+      }
+
+      await connection.beginTransaction();
+      const historyIds = [...new Set(found.map((r) => r.history_id).filter(Boolean))];
+
+      if (visible_to_client && historyIds.length) {
+        const hMarks = historyIds.map(() => "?").join(",");
+        const [entries] = await connection.query(
+          `SELECT id, action, visible_to_client FROM job_history WHERE id IN (${hMarks})`,
+          historyIds
+        );
+        for (const entry of entries) {
+          const shownBefore = photoVisibleToClient(null, entry) ? 1 : 0;
+          await connection.query(
+            `UPDATE job_attachments SET visible_to_client = ?
+             WHERE history_id = ? AND visible_to_client IS NULL AND id NOT IN (${marks})`,
+            [shownBefore, entry.id, ...ids]
+          );
+        }
+        await connection.query(
+          `UPDATE job_history SET visible_to_client = 1 WHERE id IN (${hMarks})`,
+          historyIds
+        );
+      }
+
+      await connection.query(
+        `UPDATE job_attachments SET visible_to_client = ? WHERE job_id = ? AND id IN (${marks})`,
+        [visible_to_client ? 1 : 0, jobId, ...ids]
+      );
+      await connection.commit();
+
+      res.json({ success: true, updated: ids.length, visible_to_client });
+    } catch (err) {
+      await connection.rollback().catch(() => {});
+      console.error("Failed to update photo visibility:", err);
+      res.status(500).json({ error: "Failed to update photo visibility" });
+    } finally {
+      connection.release();
+    }
+  }
+);
 
 //client vis toggle
 router.patch(
@@ -1832,25 +1973,15 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigad
       const sameTeam = prevTechs.length === normalizedTechIds.length && prevTechs.every((id) => normalizedTechIds.includes(id));
       const sameSupervisor = Number(job.supervisor_id || 0) === Number(supervisorId || 0);
       if (!sameTeam || !sameSupervisor) {
-        await connection.query(
-          `INSERT INTO job_history
-           (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
-           VALUES (?, ?, 'REASSIGNED', ?, ?, ?, 0, NOW())`,
-          [
-            uuid(),
-            job.id,
-            `Team changed${reason ? `. Reason: ${reason}` : ""}`,
-            JSON.stringify({
-              reason: reason || null,
-              old_supervisor_id: job.supervisor_id ? Number(job.supervisor_id) : null,
-              new_supervisor_id: supervisorId ? Number(supervisorId) : null,
-              old_technician_ids: prevTechs,
-              new_technician_ids: normalizedTechIds,
-              technician_ids: [...new Set([...prevTechs, ...normalizedTechIds])],
-            }),
-            created_by_user_id,
-          ]
-        );
+        await writeReassignedHistory(connection, {
+          jobId: job.id,
+          oldSupervisorId: job.supervisor_id,
+          newSupervisorId: supervisorId,
+          oldTechnicianIds: prevTechs,
+          newTechnicianIds: normalizedTechIds,
+          reason,
+          actorUserId: created_by_user_id,
+        });
       }
 
       await connection.commit();
@@ -2026,6 +2157,25 @@ router.post("/assign", auth, requirePermission(PERMISSIONS.REASSIGN_JOB), brigad
         ]
       );
 
+      // Reassign record (internal, old -> new names), same as the Reassign / Reschedule dialog,
+      // so bulk assigns show in Reassign Log and Reports too. Only when something changed, and not
+      // for a job's first assignment (no supervisor and no technicians before).
+      const prevTechs = previousTechnicianIds.map(Number);
+      const sameTeam = prevTechs.length === normalizedTechIds.length && prevTechs.every((id) => normalizedTechIds.includes(id));
+      const sameSupervisor = Number(oldSupervisorId || 0) === Number(supervisorId || 0);
+      const firstAssignment = !oldSupervisorId && !prevTechs.length;
+      if (!firstAssignment && (!sameTeam || !sameSupervisor)) {
+        await writeReassignedHistory(connection, {
+          jobId,
+          oldSupervisorId,
+          newSupervisorId: supervisorId,
+          oldTechnicianIds: prevTechs,
+          newTechnicianIds: normalizedTechIds,
+          reason,
+          actorUserId: created_by_user_id,
+        });
+      }
+
       notificationPayloads.push({
         jobId,
         previousSupervisorId: oldSupervisorId || null,
@@ -2180,8 +2330,12 @@ router.get("/:jobId/attachments", auth, requirePermission(PERMISSIONS.VIEW_JOB),
         file_type,
         file_url,
         created_at
-      FROM job_attachments
+      FROM job_attachments a
       WHERE job_id = ?
+      ${req.user.role === "client"
+        ? `AND EXISTS (SELECT 1 FROM job_history h WHERE h.id = a.history_id AND h.visible_to_client = 1)
+           AND ${await clientPhotoFilter("a")}`
+        : ""}
       ORDER BY created_at ASC
       `,
       [jobId]

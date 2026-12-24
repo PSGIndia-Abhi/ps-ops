@@ -110,6 +110,55 @@ export async function reopenReminder(id: string): Promise<void> {
   await httpClient.post(`/api/work-tasks/${id}/reopen`, {});
 }
 
+/** A photo picked on the phone, ready to upload. */
+export interface LocalPhoto {
+  uri: string;
+  name: string;
+  type: string;
+}
+
+/** Backend limit for a return copy note (services/returnCopies.service.js). Photos: any number, 10 MB each. */
+export const RETURN_COPY_MAX_NOTE = 300;
+
+/** GET /api/return-copies/status - which of these invoices already have a return copy. */
+export async function returnCopyStatus(invoiceIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(invoiceIds.filter(Boolean))];
+  // Ids go in the URL: 100 per call keeps it ~3.7 KB (500 would be ~18.5 KB, which the server rejects).
+  const parts: string[][] = [];
+  for (let i = 0; i < ids.length; i += 100) parts.push(ids.slice(i, i + 100));
+  const out = new Set<string>();
+  // A few calls at a time, not all at once.
+  for (let i = 0; i < parts.length; i += 4) {
+    const results = await Promise.all(
+      parts.slice(i, i + 4).map((part) =>
+        httpClient.get<{ status: Record<string, { added: boolean }> }>('/api/return-copies/status', {
+          params: { invoice_ids: part.join(',') },
+        }),
+      ),
+    );
+    for (const { data } of results) {
+      const map = data.status || {};
+      for (const id of Object.keys(map)) if (map[id]?.added) out.add(id);
+    }
+  }
+  return out;
+}
+
+/** POST /api/return-copies - the customer's signed / stamped copy of one invoice (1 or more photos). */
+export async function uploadReturnCopy(input: { invoiceId: string; receivedOn: string; note: string; photos: LocalPhoto[] }): Promise<void> {
+  const form = new FormData();
+  form.append('invoice_ids', JSON.stringify([input.invoiceId]));
+  form.append('received_on', input.receivedOn);
+  if (input.note.trim()) form.append('note', input.note.trim());
+  // React Native's FormData streams this {uri,name,type} shape from the uri (same as api/jobs.ts).
+  for (const p of input.photos) form.append('photos', { uri: p.uri, name: p.name, type: p.type } as unknown as Blob);
+  await httpClient.post('/api/return-copies', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    // Two minutes, plus 20 s for each photo past the fourth.
+    timeout: 120000 + Math.max(0, input.photos.length - 4) * 20000,
+  });
+}
+
 /** The accountant's own phone list for a customer (kept apart from the admin's Contacts). */
 export async function getCustomerContacts(customerId: string): Promise<CustomerContactList> {
   const { data } = await httpClient.get<CustomerContactList>(`/api/invoices/customers/${encodeURIComponent(customerId)}/contact`);

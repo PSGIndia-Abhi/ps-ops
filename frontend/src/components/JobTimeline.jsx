@@ -17,21 +17,38 @@ const STATUS_WORDS = {
 };
 const readableMessage = (text) =>
   String(text ?? "").replace(/\b(CREATED|NOT_STARTED|IN_PROGRESS|PAUSED|COMPLETED|CANCELL?ED|SCHEDULED|AWAITING_APPROVAL|MISSED)\b/g, (w) => STATUS_WORDS[w] || w);
-import { API_BASE, apiFetch } from "../api";
-import { formatDateTime } from "../utils/date";
-import JobWorkHistory from "./JobWorkHistory";
+import { FiDownload, FiImage, FiEye, FiMaximize2 } from "react-icons/fi";
 
-// `visits` given (job page): two tabs - Work history (visit times + activity) and Booking edits.
-// Not given (client updates page): the plain timeline, as before.
-export default function JobTimeline({ history = [], visits = null }) {
-  const tabbed = Array.isArray(visits);
-  const [tab, setTab] = useState("work");
+// The per-entry "Internal / Client visible" switch is hidden; photos are shared with the
+// client through the photo checkboxes + "Show to client". Set true to bring the switch back.
+const SHOW_ENTRY_VISIBILITY_SWITCH = false;
+import { API_BASE, apiFetch } from "../api";
+import ConfirmDialog from "./ConfirmDialog";
+import { formatDateTime } from "../utils/date";
+
+// Entries the client portal shows even when switched to Internal (backend CLIENT_SAFE_ACTIONS).
+const CLIENT_SAFE_ACTIONS = ["CREATED", "STATUS_CHANGED", "BEFORE_PHOTOS", "AFTER_PHOTOS"];
+const entryShownToClient = (item) => !!item.visible_to_client || CLIENT_SAFE_ACTIONS.includes(item.action);
+// What the client sees for a photo: its own setting, else its entry's.
+const photoShownToClient = (att, item) =>
+  att.visible_to_client === true || att.visible_to_client === false ? att.visible_to_client : entryShownToClient(item);
+const isImage = (att) => att.type === "IMAGE";
+
+export default function JobTimeline({ history = [], jobId }) {
+  // Photo open in the full-size viewer: { id, name } (the file comes from attachmentMap).
   const [activeImage, setActiveImage] = useState(null);
   const [attachmentMap, setAttachmentMap] = useState({});
   const attachmentUrlRef = useRef({});
   const token = localStorage.getItem("token");
   const role = localStorage.getItem("role");
   const [timeline, setTimeline] = useState([]);
+  const [failedMap, setFailedMap] = useState({}); // attachment id -> true when the file could not be loaded
+  const [selected, setSelected] = useState({}); // photo id -> true (admin / supervisor)
+  const [savingEntry, setSavingEntry] = useState(null);
+  const [photoConfirm, setPhotoConfirm] = useState(null); // { item, photos, show, ids } while asking
+  const [photoError, setPhotoError] = useState(null); // { entryId, text }
+  // Photo ticks need the job id (JobPage passes it); without it the photos are view-only.
+  const canManage = (role === "admin" || role === "supervisor") && !!jobId;
 
   useEffect(() => {
     setTimeline(history);
@@ -83,12 +100,19 @@ export default function JobTimeline({ history = [], visits = null }) {
     });
 
     if (!res.ok) {
+      setFailedMap((prev) => ({ ...prev, [att.id]: true }));
       throw new Error("Failed to fetch attachment");
     }
 
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     attachmentUrlRef.current[att.id] = url;
+    setFailedMap((prev) => {
+      if (!prev[att.id]) return prev;
+      const next = { ...prev };
+      delete next[att.id];
+      return next;
+    });
 
     setAttachmentMap((prev) => ({
       ...prev,
@@ -152,16 +176,19 @@ export default function JobTimeline({ history = [], visits = null }) {
         }
       });
 
-      for (const att of toLoad) {
-        if (attachmentUrlRef.current[att.id]) continue;
-        try {
-          await fetchAttachment(att);
-        } catch (err) {
-          if (!cancelled) {
-            console.error("Failed to load attachment", err);
+      // Load every photo up front, a few at a time.
+      const queue = toLoad.filter((att) => !attachmentUrlRef.current[att.id]);
+      const worker = async () => {
+        while (queue.length && !cancelled) {
+          const att = queue.shift();
+          try {
+            await fetchAttachment(att);
+          } catch (err) {
+            if (!cancelled) console.warn("Photo not available:", att.file_name || att.id, err.message);
           }
         }
-      }
+      };
+      await Promise.all(Array.from({ length: 4 }, worker));
     }
 
     if (history.length) {
@@ -197,7 +224,7 @@ async function changeVisibility(itemId, newValue) {
 
   const previousValue = current.visible_to_client;
 
-  // optimistic update
+  // optimistic update (photos without their own setting follow the entry)
   setTimeline((prev) =>
     prev.map((h) =>
       h.id === itemId ? { ...h, visible_to_client: newValue } : h
@@ -227,6 +254,75 @@ async function changeVisibility(itemId, newValue) {
     );
   }
 }
+
+  // Open the full-size viewer. A photo that has not loaded is tried again while the viewer is open.
+  const openPreview = (att) => {
+    setActiveImage({ id: att.id, name: att.file_name || "Photo" });
+    if (!attachmentUrlRef.current[att.id]) fetchAttachment(att).catch(() => {});
+  };
+
+  const toggleSelected = (id) =>
+    setSelected((prev) => {
+      const next = { ...prev };
+      if (next[id]) delete next[id];
+      else next[id] = true;
+      return next;
+    });
+
+  const setEntrySelection = (photos, on) =>
+    setSelected((prev) => {
+      const next = { ...prev };
+      photos.forEach((p) => {
+        if (on) next[p.id] = true;
+        else delete next[p.id];
+      });
+      return next;
+    });
+
+  // Show / hide the ticked photos of one entry to the client.
+  async function changePhotoVisibility(item, photos, show) {
+    const ids = photos.filter((p) => selected[p.id]).map((p) => p.id);
+    if (!ids.length) return;
+    setPhotoError(null);
+    setPhotoConfirm({ item, photos, show, ids });
+  }
+
+  // After "Show" / "Hide" is confirmed in the dialog.
+  async function applyPhotoVisibility({ item, photos, show, ids }) {
+    setSavingEntry(item.id);
+    try {
+      const res = await apiFetch(`/api/jobs/${jobId}/attachments/visibility`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attachmentIds: ids, visible_to_client: show }),
+      });
+      if (!res?.ok) {
+        const body = await res?.json().catch(() => null);
+        throw new Error(body?.error || "Could not update the photos. Please try again.");
+      }
+      const chosen = new Set(ids);
+      setTimeline((prev) =>
+        prev.map((h) => {
+          if (h.id !== item.id) return h;
+          // Showing pins the other photos to what the client saw until now, then opens the entry.
+          const attachments = h.attachments.map((a) => {
+            if (chosen.has(a.id)) return { ...a, visible_to_client: show, client_visible: show };
+            if (show && isImage(a) && a.visible_to_client !== true && a.visible_to_client !== false) {
+              const was = photoShownToClient(a, h);
+              return { ...a, visible_to_client: was, client_visible: was };
+            }
+            return a;
+          });
+          return { ...h, attachments, visible_to_client: show ? true : h.visible_to_client };
+        })
+      );
+      setEntrySelection(photos, false);
+    } catch (err) {
+      setPhotoError({ entryId: item.id, text: err.message });
+    } finally {
+      setSavingEntry(null);
+    }
+  }
 
   return (
     <>
@@ -300,22 +396,9 @@ async function changeVisibility(itemId, newValue) {
                 </span>
               </div>
 
-              {item.action === "BOOKING_EDITED" ? (
-                // "Booking edited: BHK 3 BHK -> 2 BHK · price Rs. X -> Rs. Y" shown as one line per change.
-                <ul className="timeline-message timeline-changes">
-                  {String(item.message || "")
-                    .replace(/^Booking edited:\s*/, "")
-                    .split(" \u00B7 ")
-                    .filter(Boolean)
-                    .map((part, i) => (
-                      <li key={i}>{part.replace(/\s->\s/g, " \u2192 ")}</li>
-                    ))}
-                </ul>
-              ) : (
-                <div className="timeline-message">
-                  {readableMessage(item.message)}
-                </div>
-              )}
+              <div className="timeline-message">
+                {readableMessage(item.message)}
+              </div>
               {(role === "admin" || role === "supervisor") && (
                 // Who sees this entry - same as the old Internal / Client Visible radios.
                 <div className="timeline-visibility" role="radiogroup" aria-label="Who can see this">
@@ -340,42 +423,130 @@ async function changeVisibility(itemId, newValue) {
                 </div>
               )}
 
-              {item.attachments?.length > 0 && (
-                <div className="timeline-attachments">
-                  {item.attachments.map((att) => {
-                    const isAudio = (att.file_type || "").startsWith("audio/");
-                    const fileInfo = attachmentMap[att.id];
-
-                    if (att.type === "IMAGE") {
-                      // Photo + its own Download button (the download fetches the file if not loaded yet).
-                      return (
-                        <div key={att.id} className="attachment-photo">
-                          {fileInfo?.url ? (
-                            <img
-                              src={fileInfo.url}
-                              alt={att.file_name}
-                              className="attachment-thumb"
-                              onClick={() => setActiveImage(fileInfo.url)}
-                            />
-                          ) : (
+              {item.attachments?.some(isImage) && (() => {
+                const photos = item.attachments.filter(isImage);
+                const chosen = photos.filter((p) => selected[p.id]);
+                const allChosen = chosen.length === photos.length;
+                const busy = savingEntry === item.id;
+                const anyChosenShown = chosen.some((p) => photoShownToClient(p, item));
+                const anyChosenHidden = chosen.some((p) => !photoShownToClient(p, item));
+                return (
+                  <div className="tl-photos">
+                    {canManage && (
+                      <div className="tl-photo-bar">
+                        <label className="tl-photo-selectall">
+                          <input
+                            type="checkbox"
+                            checked={allChosen}
+                            ref={(el) => { if (el) el.indeterminate = chosen.length > 0 && !allChosen; }}
+                            onChange={() => setEntrySelection(photos, !allChosen)}
+                          />
+                          Select all
+                          <span className="tl-photo-count">
+                            {chosen.length ? `${chosen.length} of ${photos.length} selected` : `${photos.length} photo${photos.length === 1 ? "" : "s"}`}
+                          </span>
+                        </label>
+                        <div className="tl-photo-actions">
+                          {anyChosenShown && (
                             <button
                               type="button"
-                              className="attachment-load-btn"
-                              onClick={() => fetchAttachment(att)}
+                              className="tl-photo-btn"
+                              disabled={busy}
+                              onClick={() => changePhotoVisibility(item, photos, false)}
                             >
-                              Load image
+                              Hide from client
                             </button>
                           )}
                           <button
                             type="button"
-                            className="attachment-download-btn"
-                            onClick={() => handleDownload(att)}
+                            className="tl-photo-btn tl-photo-btn-primary"
+                            disabled={busy || !chosen.length || !anyChosenHidden}
+                            title={!chosen.length ? "Select photos first" : !anyChosenHidden ? "Selected photos are already shown to the client" : ""}
+                            onClick={() => changePhotoVisibility(item, photos, true)}
                           >
-                            Download
+                            <FiEye /> {busy ? "Saving..." : `Show to client${chosen.length ? ` (${chosen.length})` : ""}`}
                           </button>
                         </div>
-                      );
-                    }
+                      </div>
+                    )}
+                    {photoError?.entryId === item.id && (
+                      <div className="tl-photo-error" role="alert">{photoError.text}</div>
+                    )}
+                    <div className="tl-photo-grid">
+                      {photos.map((att) => {
+                        const fileInfo = attachmentMap[att.id];
+                        const failed = failedMap[att.id];
+                        const isChosen = !!selected[att.id];
+                        return (
+                          <div key={att.id} className={`tl-photo${isChosen ? " is-selected" : ""}`}>
+                            {fileInfo?.url ? (
+                              <img
+                                src={fileInfo.url}
+                                alt={att.file_name || "Photo"}
+                                className={canManage ? "is-pickable" : ""}
+                                // Staff: clicking a photo ticks it; the expand button opens it.
+                                onClick={() => (canManage ? toggleSelected(att.id) : openPreview(att))}
+                              />
+                            ) : failed ? (
+                              <button
+                                type="button"
+                                className="tl-photo-missing"
+                                title="Try again"
+                                onClick={() => fetchAttachment(att).catch(() => {})}
+                              >
+                                <FiImage />
+                                <span>Image not available</span>
+                              </button>
+                            ) : (
+                              <div className="tl-photo-loading" aria-label="Loading photo" />
+                            )}
+                            {canManage && (
+                              <input
+                                type="checkbox"
+                                className="tl-photo-check"
+                                aria-label={`Select ${att.file_name || "photo"}`}
+                                checked={isChosen}
+                                onChange={() => toggleSelected(att.id)}
+                              />
+                            )}
+                            {/* Preview always works; download is greyed out when the file is missing. */}
+                            <div className="tl-photo-tools">
+                              <button
+                                type="button"
+                                className="tl-photo-tool"
+                                title="Preview"
+                                aria-label="Preview"
+                                onClick={() => openPreview(att)}
+                              >
+                                <FiMaximize2 />
+                              </button>
+                              <button
+                                type="button"
+                                className="tl-photo-tool"
+                                title={failed ? "Image not available" : "Download"}
+                                aria-label="Download"
+                                disabled={failed}
+                                onClick={() => handleDownload(att)}
+                              >
+                                <FiDownload />
+                              </button>
+                            </div>
+                            {canManage && photoShownToClient(att, item) && (
+                              <span className="tl-photo-client">Client</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {item.attachments?.some((att) => !isImage(att)) && (
+                <div className="timeline-attachments">
+                  {item.attachments.filter((att) => !isImage(att)).map((att) => {
+                    const isAudio = (att.file_type || "").startsWith("audio/");
+                    const fileInfo = attachmentMap[att.id];
 
                     if (isAudio) {
                       return (
@@ -433,18 +604,48 @@ async function changeVisibility(itemId, newValue) {
         ))}
       </div>
 
-      {activeImage && (
-        <div
-          className="image-modal"
-          onClick={() => setActiveImage(null)}
-        >
-          <img
-            src={activeImage}
-            className="image-modal-content"
-            alt="Preview"
+      {photoConfirm && (() => {
+        const n = photoConfirm.ids.length;
+        const label = `${n} photo${n === 1 ? "" : "s"}`;
+        return (
+          <ConfirmDialog
+            title={photoConfirm.show ? `Show ${label} to the client?` : `Hide ${label} from the client?`}
+            message={
+              photoConfirm.show
+                ? entryShownToClient(photoConfirm.item)
+                  ? "The client will see the selected photos on this job."
+                  : "The client will see the selected photos, and this update's text will also become visible to them."
+                : `The client may have already seen ${n === 1 ? "it" : "them"}.`
+            }
+            confirmText={photoConfirm.show ? "Show to client" : "Hide from client"}
+            cancelText="Cancel"
+            onAnswer={(yes) => {
+              const ask = photoConfirm;
+              setPhotoConfirm(null);
+              if (yes) applyPhotoVisibility(ask);
+            }}
           />
-        </div>
-      )}
+        );
+      })()}
+
+      {activeImage && (() => {
+        const url = attachmentMap[activeImage.id]?.url;
+        const missing = failedMap[activeImage.id];
+        return (
+          <div className="image-modal" onClick={() => setActiveImage(null)}>
+            {url ? (
+              <img src={url} className="image-modal-content" alt={activeImage.name} />
+            ) : (
+              <div className="tl-preview-empty" onClick={(e) => e.stopPropagation()}>
+                <FiImage />
+                <strong>{missing ? "Image not available" : "Loading photo..."}</strong>
+                <span>{missing ? "The file for this photo could not be found in storage." : activeImage.name}</span>
+                <button type="button" onClick={() => setActiveImage(null)}>Close</button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </>
   );
 }

@@ -1,0 +1,39 @@
+/* Summary cards on this page only: solid, deeper colours with white text. */
+.rl-stats .ac-stat { border-color: transparent; }
+.rl-stats .ac-stat .ac-stat-label { color: rgba(255, 255, 255, 0.85); font-weight: 600; }
+.rl-stats .ac-stat .ac-stat-value { color: #fff; }
+.rl-stats .ac-stat.blue { background: #1d4ed8; }
+.rl-stats .ac-stat.orange { background: #b45309; }
+.rl-stats .ac-stat.green { background: #15803d; }
+.rl-stats .ac-stat.red { background: #b91c1c; }
+
+/* Page numbers centred, without the "Showing 1 to N of N" text (this page only; the shared
+   Pager in accountant/ui.jsx is unchanged). */
+.rl-card .ac-pager { justify-content: center; }
+.rl-card .ac-pager > span { display: none; }
+
+/* Reassign Log page (AdminReassignLog.jsx). Shares the Audit Log styles (accountant.css);
+   only the wide-screen filter row is changed here: the "From" and "To" columns take the date
+   box's natural width, so the full date (dd-mm-yyyy) always shows and is never cut off. */
+@media (min-width: 1401px) {
+  .rl-filters.ac-audit-filters {
+    /* From, To, 3 drop-downs (190px each), search (takes the rest), Apply + Reset */
+    grid-template-columns: auto auto repeat(3, 190px) minmax(0, 1fr) auto auto;
+  }
+  /* Same fixed width for "From" and "To", just enough for the full date and the calendar icon. */
+  .rl-filters.ac-audit-filters .ac-date-field .ac-input {
+    flex: none;
+    width: 140px;
+  }
+}
+
+/* Feedback Log page (AdminFeedbackLog.jsx): same layout, 2 drop-downs instead of 3. */
+@media (min-width: 1401px) {
+  .fl-filters.rl-filters.ac-audit-filters {
+    grid-template-columns: auto auto repeat(2, 190px) minmax(0, 1fr) auto auto;
+  }
+}
+.fl-answers { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.fl-answers li { line-height: 1.35; }
+.fl-good { color: #15803d; font-weight: 600; }
+.fl-bad { color: #b91c1c; font-weight: 600; }

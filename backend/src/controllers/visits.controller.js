@@ -4,6 +4,7 @@ const { redis } = require("../utils/redis");
 const { createVisit } = require("../services/Visit.service");
 const { isBrigadeJob, getVisitPhotoCounts, MIN_VISIT_PHOTOS, canOverrideVisit } = require("../services/brigade.service");
 const PERMISSIONS = require("../access/permissions");
+const { userNameMap } = require("../services/reassignLog.service");
 const {
   notifyVisitCreated,
   notifyVisitTechniciansUpdated,
@@ -507,26 +508,42 @@ async function rescheduleVisit(req, res) {
     }
 
     // History (internal): old -> new date, reason, who, and the visit's technicians at that time.
+    // Names are kept too, for Admin > Reassign Log.
     const [techRows] = await pool.query("SELECT technician_id FROM visit_technicians WHERE visit_id = ?", [visitId]);
+    const [[jobRow]] = await pool.query("SELECT supervisor_id FROM jobs WHERE id = ?", [visit.job_id]);
+    const techIds = techRows.map((r) => Number(r.technician_id)).filter(Boolean);
+    const supervisorId = jobRow?.supervisor_id ? Number(jobRow.supervisor_id) : null;
+    const names = await userNameMap(pool, [supervisorId, ...techIds]);
+    const supervisorName = supervisorId ? names.get(supervisorId) || "Unknown user" : null;
+    const technicianNames = techIds.map((id) => names.get(id) || "Unknown user");
     const fmt = (d) => {
       if (!d) return "";
       const x = new Date(d);
-      return Number.isNaN(x.getTime()) ? String(d) : x.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
+      return Number.isNaN(x.getTime())
+        ? String(d)
+        : x.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true });
     };
+    const who = [
+      supervisorName && `Supervisor: ${supervisorName}`,
+      `Technicians: ${technicianNames.length ? technicianNames.join(", ") : "None"}`,
+    ].filter(Boolean).join(" · ");
     await pool.query(
       `INSERT INTO job_history (id, job_id, action, message, metadata, created_by_user_id, visible_to_client, created_at)
        VALUES (?, ?, 'RESCHEDULED', ?, ?, ?, 0, NOW())`,
       [
         uuid(),
         visit.job_id,
-        `Visit #${visit.visit_number || 1} rescheduled from ${fmt(visit.scheduled_date)} to ${fmt(scheduledDateTime)}${reason ? `. Reason: ${reason}` : ""}`,
+        `Visit #${visit.visit_number || 1} rescheduled from ${fmt(visit.scheduled_date)} to ${fmt(scheduledDateTime)} · ${who}${reason ? ` · Reason: ${reason}` : ""}`,
         JSON.stringify({
           visit_id: visitId,
           visit_number: visit.visit_number,
           old_date: visit.scheduled_date,
           new_date: scheduledDateTime,
           reason: reason || null,
-          technician_ids: techRows.map((r) => Number(r.technician_id)),
+          supervisor_id: supervisorId,
+          supervisor_name: supervisorName,
+          technician_ids: techIds,
+          technician_names: technicianNames,
         }),
         actorUserId || null,
       ]

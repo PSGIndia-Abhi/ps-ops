@@ -9,6 +9,8 @@ import useDebounced from "./useDebounced";
 import { BILLING_HOME } from "./access";
 import { SOS_STATUS } from "./sosStatus";
 import CustomerFilter from "./CustomerFilter";
+import { ServiceCardButton } from "./ServiceCardDialog";
+import useServiceCardCounts from "./useServiceCardCounts";
 
 // Monthly SOS: every customer with services to report for the month, and where its SOS stands.
 // The Service Coordinator fills and submits them; Accounts reads them (and can send one back).
@@ -100,6 +102,8 @@ export default function SosList() {
   // Missed bill dates first (the longest overdue on top), then still to do; submitted ones at the bottom.
   const rows = inScope.filter((r) => !status || r.status === status)
     .sort((a, b) => (b.missed_days || 0) - (a.missed_days || 0) || (a.status === "SUBMITTED") - (b.status === "SUBMITTED"));
+  // Service cards: approved / outlets per row (the "Service card" button).
+  const { counts: cardCounts } = useServiceCardCounts(rows);
   const missedCount = inScope.filter((r) => r.missed_days > 0).length;
   const oldestMissed = inScope.reduce((t, r) => Math.max(t, r.missed_days || 0), 0);
   const s = useMemo(() => {
@@ -282,7 +286,11 @@ export default function SosList() {
                       {r.billing_group ? (
                         <>
                           <b>{r.billing_group.group}</b>
-                          <div className="bl-sub">{r.billing_group.companies.join(", ")}</div>
+                          {/* the group's customers on one line, cut with "…" when long; the full list on hover */}
+                          <div className="bl-sub" title={r.billing_group.companies.join(", ")}
+                            style={{ maxWidth: 560, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {r.billing_group.companies.join(", ")}
+                          </div>
                         </>
                       ) : <b>{r.customer}</b>}
                       {/* date view: rows can be SOS of different months */}
@@ -307,10 +315,13 @@ export default function SosList() {
                       <span className={`bl-tag ${cls}`}>{label}</span>
                       {r.status === "SUBMITTED" && <div className="bl-sub">{r.submitted_by} · {when(r.submitted_at)}</div>}
                     </td>
-                    <td>
-                      {canFill && r.status !== "SUBMITTED"
-                        ? <button type="button" className="ac-btn sm ac-btn-primary" onClick={(e) => { e.stopPropagation(); open(r); }}>Fill SOS</button>
-                        : <FiChevronRight style={{ color: "#94a3b8" }} />}
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div className="scard-row-actions">
+                        {canFill && r.status !== "SUBMITTED"
+                          ? <button type="button" className="ac-btn sm ac-btn-primary" onClick={() => open(r)}>Fill SOS</button>
+                          : <button type="button" className="scard-open" onClick={() => open(r)} aria-label="Open SOS"><FiChevronRight /></button>}
+                        <ServiceCardButton companyId={r.company_id} month={r.sos_month} count={cardCounts[r.key]} />
+                      </div>
                     </td>
                   </tr>
                 );

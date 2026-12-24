@@ -8,7 +8,6 @@ import {
   FiChevronDown,
   FiCheckSquare,
   FiChevronUp,
-  FiClipboard,
   FiClock,
   FiCreditCard,
   FiEdit2,
@@ -29,6 +28,7 @@ import useStackedTables from "../hooks/useStackedTables";
 import NotificationsMenu from "../components/NotificationsMenu";
 import ReminderAlerts from "../components/accountant/ReminderAlerts";
 import UserMenu from "../components/UserMenu";
+import { useAreaSwitches } from "../components/areaSwitch";
 import { useNotificationsFor } from "../pages/taskpro/tasksApi";
 import { BUSINESSES, useBusiness } from "../pages/accountant/business";
 import "./AccountantLayout.css";
@@ -93,6 +93,8 @@ export default function AccountantLayout() {
   const location = useLocation();
   const { user } = useMe();
   const { unread: taskUnread } = useNotificationsFor(user?.id ?? null);
+  // The other areas this user can open, at the bottom of the menu.
+  const switches = useAreaSwitches("accountant");
   const [business, setBusiness] = useBusiness();
 
   const mainRef = useRef(null);
@@ -198,12 +200,19 @@ export default function AccountantLayout() {
       <div className="acc-foot">
         {/* The shared Task Management area (same login); it has an "Accountant Panel" link back here.
             The red number is its unread notifications, the same count as the bell inside it. */}
-        <button type="button" className="acc-item" onClick={() => go("/taskpro")}
-          aria-label={taskUnread ? `Task Management, ${taskUnread} unread` : "Task Management"}>
-          <FiClipboard className="acc-icon" />
-          <span className="acc-label">Task Management</span>
-          {taskUnread > 0 && <span className="acc-badge">{taskUnread > 9 ? "9+" : taskUnread}</span>}
-        </button>
+        {/* Every other area this user can open (components/areaSwitch.js). */}
+        {switches.map((area) => {
+          const Icon = area.Icon;
+          const badge = area.key === "taskpro" ? taskUnread : 0;
+          return (
+            <button key={area.key} type="button" className="acc-item" onClick={() => go(area.path)}
+              aria-label={badge ? `${area.label}, ${badge} unread` : area.label}>
+              <Icon className="acc-icon" />
+              <span className="acc-label">{area.label}</span>
+              {badge > 0 && <span className="acc-badge">{badge > 9 ? "9+" : badge}</span>}
+            </button>
+          );
+        })}
         <button type="button" className="acc-item" onClick={logout}>
           <FiLogOut className="acc-icon" />
           <span className="acc-label">Logout</span>

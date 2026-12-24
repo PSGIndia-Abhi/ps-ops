@@ -212,17 +212,11 @@ export function ClientDashboardScreen() {
 
   const outletTitle = multi ? (outletId ? outletName(outletId) : `All ${outlets.length} outlets`) : [single?.name, single?.city].filter(Boolean).join(', ') || 'Your outlet';
   const openOutlet = () => (multi ? setOutletSheet(true) : single ? navigation.navigate('ClientOutletDetail', { siteId: single.id }) : navigation.navigate('ClientOutlets'));
-  // Overview "View all": the full page for what is in view - that outlet's detail, or every outlet.
-  const viewAll = () => {
-    const siteId = multi ? outletId : single?.id;
-    if (siteId) navigation.navigate('ClientOutletDetail', { siteId });
-    else navigation.navigate('ClientOutlets');
-  };
 
   // Order the client asked for: Jobs, Photos, Audit reports, Complaints, Book a service, Documents, Invoices, Support.
   const actions: { key: string; label: string; Icon: Art; onPress: () => void; badge?: number }[] = [
     { key: 'jobs', label: 'Jobs', Icon: JobsArt, onPress: () => navigation.navigate('Jobs') },
-    { key: 'photos', label: 'Service\nphotos', Icon: PhotosArt, onPress: () => navigation.navigate('ClientPhotos'), badge: fresh?.photos },
+    { key: 'photos', label: 'Service\ncards', Icon: PhotosArt, onPress: () => navigation.navigate('ClientPhotos'), badge: fresh?.photos },
     { key: 'audits', label: 'Audit\nreports', Icon: AuditArt, onPress: () => navigation.navigate('ClientAudits'), badge: fresh?.audits },
     { key: 'complaint', label: 'Complaints', Icon: ComplaintArt, onPress: () => navigation.navigate('Complaints'), badge: fresh?.complaints },
     { key: 'request', label: 'Book a\nservice', Icon: BookServiceArt, onPress: () => navigation.navigate('ClientRequestService') },
@@ -362,7 +356,9 @@ export function ClientDashboardScreen() {
                   </View>
                 )}
               </View>
-              <Text style={styles.actionLabel} numberOfLines={2}>
+              {/* One word ("Documents") shrinks to fit instead of breaking mid-word on small phones;
+                  longer labels wrap onto two lines. */}
+              <Text style={styles.actionLabel} numberOfLines={a.label.includes(' ') || a.label.includes('\n') ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.75}>
                 {a.label}
               </Text>
             </Pressable>
@@ -390,7 +386,6 @@ export function ClientDashboardScreen() {
               missedVisits={k.visits_missed}
               onMissed={() => navigation.navigate('Jobs')}
               nextVisit={nextVisit}
-              onViewAll={viewAll}
               onComplaints={() => navigation.navigate('Complaints')}
               onAudits={() => navigation.navigate('ClientAudits')}
               onInvoices={() => navigation.navigate('ClientDocuments', { kind: 'invoice' })}

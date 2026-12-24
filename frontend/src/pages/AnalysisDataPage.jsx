@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { apiFetch, safeJson } from "../api";
 import { formatDate } from "../utils/date";
 import { DATASETS } from "./analysisDatasets";
 import "./AnalysisDataPage.css";
 import BrandLoader from "../components/BrandLoader";
+import BackButton from "../components/BackButton";
 
 const PAGE_SIZE = 25;
 
@@ -77,7 +78,9 @@ export default function AnalysisDataPage() {
       try {
         setLoading(true);
         setError(null);
-        const res = await apiFetch(`${config.endpoint}?${queryString}`);
+        // An endpoint may carry its own query (the tile lists: ?kind=...).
+        const sep = config.endpoint.includes("?") ? "&" : "?";
+        const res = await apiFetch(`${config.endpoint}${sep}${queryString}`);
         if (!res?.ok) throw new Error("Failed to load data");
         const data = await safeJson(res);
         if (!mounted) return;
@@ -149,7 +152,7 @@ export default function AnalysisDataPage() {
   if (!config) {
     return (
       <div className="adp-page">
-        <Link to="/admin/analysis" className="adp-back-link">← Back to Analysis</Link>
+        <BackButton fallback="/admin/analysis" label="Back to Analysis" />
         <p className="adp-state">Unknown report: "{dataset}"</p>
       </div>
     );
@@ -159,7 +162,7 @@ export default function AnalysisDataPage() {
 
   return (
     <div className="adp-page">
-      <Link to="/admin/analysis" className="adp-back-link">← Back to Analysis</Link>
+      <BackButton fallback="/admin/analysis" label="Back to Analysis" />
 
       <div className="adp-header">
         <h1>{config.title}</h1>

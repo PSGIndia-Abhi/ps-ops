@@ -16,6 +16,7 @@ import { dateTime, money } from "./format";
 import { useToast } from "./hooks";
 import { Avatar, Badge, Button, Card, Empty, Field, Kpi, Modal, Note, SkeletonRows } from "./ui";
 import { useViewer } from "./viewer";
+import BackButton from "../../components/BackButton";
 import { PAYMENT_TONE, RESIDENTIAL_HOME, STATUS_TONE, label, paymentLabel, useResidentialAccess, useResidentialLeads } from "./residentialData";
 
 // Same lists as the app's residential form (mobile/src/crm/types.ts).
@@ -451,7 +452,7 @@ export function ResidentialLeadPage() {
     <>
       <div className="lm-head">
         <div>
-          <Link className="lm-link" to={`${RESIDENTIAL_HOME}/all`}>← Residential leads</Link>
+          <BackButton fallback={`${RESIDENTIAL_HOME}/all`} label="Back to residential leads" />
           <h1>{l.customer_name || "Residential lead"}</h1>
           <p>{[l.service_name, l.house_type, l.location].filter(Boolean).join(" · ") || "Residential lead"}</p>
         </div>

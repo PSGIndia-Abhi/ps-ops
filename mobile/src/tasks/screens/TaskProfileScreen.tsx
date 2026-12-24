@@ -13,6 +13,7 @@ import { PrimaryButton } from '../../crm/ui/PrimaryButton';
 import { StatusBadge } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 import { CountBadge } from '../../helpdesk/ui';
 import { FEEDBACK_ROLE } from '../feedbackApi';
 import { isActive } from '../format';
@@ -66,6 +67,7 @@ const factory = (t: CrmTheme) => ({
 /** Profile (opened from the avatar on Home) - photo, reminders, password and sign out. */
 export function TaskProfileScreen() {
   const navigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
+  const staffForms = useStaffFormRows();
   const help = useHelpRow('Profile · Task Management');
   const taskNavigation = useNavigation<NavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
@@ -138,6 +140,16 @@ export function TaskProfileScreen() {
           <Text style={styles.rowLabel}>Change password</Text>
           <ChevronRightIcon size={16} color={theme.textMuted} />
         </Pressable>
+        {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
+        {staffForms.map((row) => (
+          <Pressable key={row.key} onPress={row.open} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button">
+            <View style={styles.rowIcon}>
+              <row.Icon size={18} color={theme.primary} />
+            </View>
+            <Text style={styles.rowLabel}>{row.label}</Text>
+            <ChevronRightIcon size={16} color={theme.textMuted} />
+          </Pressable>
+        ))}
         <Pressable onPress={help.open} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={help.badge ? `${help.label}, ${help.hint}` : help.label}>
           <View style={styles.rowIcon}>
             <help.Icon size={18} color={theme.primary} />

@@ -4732,7 +4732,7 @@
 .bgl-chev { flex: none; font-size: 15px; color: #94a3b8; transition: transform .2s; }
 .bgl-group.open .bgl-chev { transform: rotate(180deg); }
 .bgl-subs { display: flex; flex-direction: column; gap: 2px; margin: 3px 0 6px 25px; padding-left: 10px; border-left: 2px solid #e2e8f0; }
-.bgl .nav-btn.bgl-item.bgl-sub { padding: 6px 8px; font-size: 13.5px; }
+.bgl .nav-btn.bgl-item.bgl-sub { padding: 6px 8px; font-size: 14px; }
 .bgl .nav-btn.bgl-sub .bgl-ico { width: 26px; height: 26px; border-radius: 7px; font-size: 15px; background: #ecebfc; color: #4f46e5; }
 .bgl .nav-btn.bgl-sub.active { background: #e8effd; color: #0f2a55; box-shadow: none; }
 .bgl .nav-btn.bgl-sub.active .bgl-ico { background: linear-gradient(135deg, #1d4ed8, #4f46e5); color: #fff; }
@@ -5254,7 +5254,7 @@
 /* Tablets: a slimmer sidebar leaves more room for the page. */
 @media (min-width: 769px) and (max-width: 1100px) {
   .bgl .bgl-sidebar { width: 216px; padding: 12px 8px; }
-  .bgl .nav-btn.bgl-item { gap: 10px; font-size: 13.5px; }
+  .bgl .nav-btn.bgl-item { gap: 10px; font-size: 14px; }
   .bgl-subs { margin-left: 18px; }
 }
 
@@ -5575,6 +5575,7 @@
 .binv-cancelled td { color: #94a3b8; }
 .binv-cancelled .binv-no { color: #94a3b8; text-decoration: line-through; }
 
+<<<<<<< HEAD
 /* ---- Dashboard card lists (/brigade/dashboard/flats) ---- */
 .bdf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bdf-btn { height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background .15s; }
@@ -5692,3 +5693,56 @@
 .bge-price-input { width: 130px; height: 34px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 8px; font: inherit; font-weight: 600; text-align: right; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .bge-price-input.invalid { border-color: #f87171; box-shadow: 0 0 0 3px rgba(239, 68, 68, .12); }
 .bge-sub.bge-bad { color: #b91c1c; font-weight: 600; }
+=======
+/* Hero numbers open what they count (BrigadeDashboard.jsx). */
+.bdz-hstat.bdz-hstat-link { display: block; width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: transform .15s ease, background .15s ease, border-color .15s ease; }
+.bdz-hstat.bdz-hstat-link:hover { transform: translateY(-2px); background: rgba(255, 255, 255, .11); border-color: rgba(255, 255, 255, .24); }
+.bdz-hstat.bdz-hstat-link:focus-visible { outline: 3px solid rgba(255, 255, 255, .6); outline-offset: 2px; }
+.bdz-tile.bdz-tile-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.bdz-tile.bdz-tile-link:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -18px rgba(15, 23, 42, .45); }
+.bdz-tile.bdz-tile-link:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+
+/* Assign team dialog: grey note in place of the visit date (AssignWorkOrderModal) */
+.awo-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f4f6fa;
+  font-size: 13.5px;
+  color: #5e6470;
+}
+
+/* "+N more" / "Clear all" after the selected-technician chips (Assign team, Reassign / Reschedule) */
+.awo-selected {
+  align-items: center;
+}
+.awo-selected-more {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+.awo-selected-clear {
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: #0284c7;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.awo-selected-clear:hover {
+  text-decoration: underline;
+}
+
+/* Reassign / Reschedule (and Jobs-page Assign): "Select all" + 3 technicians, then scroll */
+.awo-tech-list.rr-tech-list .awo-tech-row {
+  height: 44px;
+  box-sizing: border-box;
+}
+.awo-tech-list.rr-tech-list {
+  max-height: calc(44px * 4 + 2px);
+}
+>>>>>>> 4f346d48bcb48a38e0157a61c853442de4b51597

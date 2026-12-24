@@ -66,6 +66,8 @@ export default function SalesReport({ mine = false }) {
     ["conversions", "Conversions", count(won.length, allWon.length)],
     ["lost", "Lost", count(lost.length, allLost.length)],
   ];
+  // A tile opens the list behind its number.
+  const openList = (t) => { setSearch(""); setF(NO_F); setTab(t); };
   const listOf = { meetings: [meetings, allMeetings, "follow-ups"], quotations: [quotes, allQuotes, "quotations"], conversions: [won, allWon, "conversions"], lost: [lost, allLost, "leads"] }[tab];
   const execOptions = uniqSorted((listOf ? listOf[1] : []).map((r) => r.executive)).map((n) => [n, n]);
 
@@ -126,13 +128,13 @@ export default function SalesReport({ mine = false }) {
       ) : data ? (
         <>
           <div className="rp-tiles six">
-            <StatTile tone="blue" icon={FiUsers} label="Leads generated" value={s.leads_generated} note={`${s.genuine} genuine`} />
-            <StatTile tone="violet" icon={FiMapPin} label="Follow-ups" value={s.meetings_scheduled} note={`${s.visits_completed} visits completed`} />
-            <StatTile tone="amber" icon={FiFileText} label="Quotations" value={s.quotations} note={money(s.quotation_value)} />
-            <StatTile tone="green" icon={FiAward} label="Converted" value={s.converted} note={`${money(s.converted_value)} won · ${s.win_rate === null ? "no quotes" : `${s.win_rate}% of quotes won`}`} />
-            <StatTile tone="teal" icon={FiCheckCircle} label="Target achieved" value={s.achievement === null ? "—" : `${s.achievement}%`}
+            <StatTile onClick={single ? null : () => openList("executives")} tone="blue" icon={FiUsers} label="Leads generated" value={s.leads_generated} note={`${s.genuine} genuine`} />
+            <StatTile onClick={() => openList("meetings")} tone="violet" icon={FiMapPin} label="Follow-ups" value={s.meetings_scheduled} note={`${s.visits_completed} visits completed`} />
+            <StatTile onClick={() => openList("quotations")} tone="amber" icon={FiFileText} label="Quotations" value={s.quotations} note={money(s.quotation_value)} />
+            <StatTile onClick={() => openList("conversions")} tone="green" icon={FiAward} label="Converted" value={s.converted} note={`${money(s.converted_value)} won · ${s.win_rate === null ? "no quotes" : `${s.win_rate}% of quotes won`}`} />
+            <StatTile onClick={single ? null : () => openList("executives")} tone="teal" icon={FiCheckCircle} label="Target achieved" value={s.achievement === null ? "—" : `${s.achievement}%`}
               share={s.achievement} note={s.target ? `of ${money(s.target)}` : "no target set"} />
-            <StatTile tone="rose" icon={FiTrendingUp} label="Open leads" value={s.open_leads} note={`${s.lost} lost in this period`} />
+            <StatTile onClick={single ? null : () => openList("executives")} tone="rose" icon={FiTrendingUp} label="Open leads" value={s.open_leads} note={`${s.lost} lost in this period`} />
           </div>
 
           {listOf && (

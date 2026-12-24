@@ -197,28 +197,16 @@ export default function BrigadeHome() {
 
       {!data ? <Skeleton /> : (
         <div className={`bdz-grid ${loading ? "busy" : ""}`} aria-busy={loading}>
-          {/* project cards (one Excel row / booking = one project; a flat can have several). Each opens the list of exactly those projects. */}
-          <div className="span-12 bdz-tiles even">
-          <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)} onOpen={() => openFlats("all")}
-            sub={`Each Excel row or booking is one project · ${num(t.flats)} flats`} />
-          <Tile tone="aqua" icon="check" label="Completed" value={num(t.completed_flats)} onOpen={() => openFlats("completed")}
-            sub={`All work finished · ${pct(t.completed_flats, t.projects)}% of projects`} />
-          <Tile tone="slate" icon="clock" label="Not started" value={num(t.not_started_flats)} onOpen={() => openFlats("not_started")}
-            sub="No work done yet" />
-          <Tile tone="orange" icon="alert" label="Waiting for a PO" value={num(t.no_po_flats)} onOpen={() => openFlats("no_po")}
-            sub={`Projects with no PO from Brigade yet · ${num(t.no_po_completed_flats)} of them finished${t.no_po_completed_value ? ` (${money(t.no_po_completed_value)})` : ""}`}
+          {/* action tiles (one flat = one project; a PO can cover several flats) */}
+          <div className="span-12 bdz-tiles">
+          <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)} open={() => navigate("/brigade?view=flats")}
+            sub={`1 flat = 1 project · ${num(t.completed_flats)} completed · ${num(Math.max(0, t.flats - t.completed_flats))} in work${t.pending_flats ? ` · ${num(t.pending_flats)} pending` : ""}`} />
+          <Tile tone="orange" icon="clock" label="Waiting for a PO" value={num(t.no_po_flats)} open={() => navigate("/brigade/no-po")}
+            sub={`flat${t.no_po_flats === 1 ? "" : "s"} · ${num(t.no_po_completed_flats)} completed${t.no_po_completed_value ? ` (${money(t.no_po_completed_value)})` : ""}`}
             action={t.no_po_flats ? ["Add to a PO", () => navigate("/brigade/no-po")] : null} />
-          <Tile tone="green" icon="rupee" label="Ready to invoice" value={money(readyIncl)} title={formatInr(readyIncl)} onOpen={() => openFlats("ready")}
-            sub={`Work finished and PO received, invoice not made yet · ${num(t.ready_flats)} project${t.ready_flats === 1 ? "" : "s"} · with GST · POs needing revision not included`} />
-          <Tile tone="fuchsia" icon="alert" label="PO revision" value={num(ps.revision || 0)} onOpen={() => navigate("/brigade/pos?view=work")}
-            sub={`PO${ps.revision === 1 ? "" : "s"} where the work is more than the PO amount · ${num(t.revision_flats)} finished project${t.revision_flats === 1 ? "" : "s"} wait for it${t.revision_value ? ` (${money(gstOn(t.revision_value).total)} with GST)` : ""}`} />
-          <Tile tone="rose" icon="clock" label="Work to do" value={num(t.todo_services)} onOpen={() => openFlats("todo")}
-            sub={`Services booked, not done yet · in ${num(t.todo_flats)} project${t.todo_flats === 1 ? "" : "s"}${t.todo_value ? ` · worth ${money(gstOn(t.todo_value).total)} with GST` : ""}`} />
-          {/* purchase order cards (same POs as the hero's PO figures). Each opens the PO page on that tab. */}
-          <Tile tone="violet" icon="file" label="Total POs" value={num(ps.count)} onOpen={() => navigate("/brigade/pos")}
-            sub={`Worth ${money(ps.po_amount)}${ps.no_amount ? ` · ${num(ps.no_amount)} with no amount` : ""}`} />
-          <Tile tone="blue" icon="check" label="POs fully invoiced" value={num(poCards.full.length)} onOpen={() => navigate("/brigade/pos?view=used")}
-            sub={`Whole PO amount invoiced${poCards.over ? ` · ${num(poCards.over)} invoiced more than the PO` : ""}`} />
+          <Tile tone="blue" icon="file" label="Purchase orders" value={num(ps.count)} sub={`${money(ps.invoiced)} invoiced · ${pct(ps.invoiced, ps.po_amount)}% used`}
+            action={["Open POs", () => navigate("/brigade/pos")]} />
+          <Tile tone="violet" icon="building" label="Properties" value={num(data.properties.length)} sub={`${num(t.projects)} project${t.projects === 1 ? "" : "s"} across them`} />
           </div>
 
           {/* trend */}
@@ -354,14 +342,9 @@ function HeroStat({ label, value, sub, title, accent = "" }) {
   );
 }
 
-/** A dashboard card. onOpen makes the whole card open its list (click or Enter); action is an extra button. */
-function Tile({ tone, icon, label, value, sub, title, action = null, onOpen = null }) {
-  const open = onOpen ? {
-    role: "link", tabIndex: 0, onClick: onOpen, title: `Open the list: ${label}`,
-    onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } },
-  } : {};
+function Tile({ tone, icon, label, value, sub, action = null }) {
   return (
-    <div className={`bdz-tile ${tone} ${onOpen ? "open" : ""}`} {...open}>
+    <div className={`bdz-tile ${tone}`}>
       <div className="bdz-tile-top">
         <span className="bdz-tile-icon"><Icon name={icon} /></span>
         <span className="bdz-tile-label">{label}</span>

@@ -25,7 +25,10 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
+    // null, not savedInstanceState: react-native-screens can't restore its fragments, so passing
+    // the saved state crashes the app when Android rebuilds it (app reclaimed in the background,
+    // display or font size changed). The app's own state lives in JS and reloads anyway.
+    super.onCreate(null)
     forwardReminder(intent)
   }
 

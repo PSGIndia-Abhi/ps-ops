@@ -119,6 +119,8 @@
     position: relative; display: flex; align-items: center; gap: 12px;
     padding: 11px 12px; border-radius: 12px; width: 100%;
     color: #b6c5dc; font-weight: 500; white-space: nowrap;
+    /* The one sidebar font used in every staff area (see styles/admin.css): links and buttons alike. */
+    font-family: inherit; font-size: 14px; line-height: 1.45; letter-spacing: normal; text-align: left;
     transition: background .2s, color .2s, transform .2s var(--lm-ease);
     animation: lm-slide-left .5s var(--lm-ease) both;
     animation-delay: calc(var(--i, 0) * 40ms + 80ms);

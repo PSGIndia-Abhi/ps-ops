@@ -30,6 +30,9 @@ export const shiftTabIcon = ({ color, size }: TabIconProps) => <ClockIcon size={
 export const performanceTabIcon = ({ color, size }: TabIconProps) => (
   <ChartIcon size={size} color={color} />
 );
+export const serviceCardsTabIcon = ({ color, size }: TabIconProps) => (
+  <DocumentIcon size={size} color={color} />
+);
 export const teamTabIcon = ({ color, size }: TabIconProps) => <UsersIcon size={size} color={color} />;
 export const auditsTabIcon = ({ color, size }: TabIconProps) => (
   <DocumentIcon size={size} color={color} />
