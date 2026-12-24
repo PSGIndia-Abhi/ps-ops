@@ -1,22 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRefreshOnForeground } from '../../hooks/useRefreshOnForeground';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Circle, Line } from 'react-native-svg';
 import { Banner } from '../../components/Banner';
 import { ConfirmSheet } from '../../components/ConfirmSheet';
 import { GradientCard } from '../../components/GradientCard';
-import { AlertTriangleIcon, BriefcaseIcon, ChevronRightIcon, ClockIcon } from '../../components/icons';
+import { AlertTriangleIcon, BriefcaseIcon, ChevronRightIcon, ClockIcon, HomeIcon } from '../../components/icons';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { Skeleton } from '../../components/Skeleton';
 import { ApiError, shiftsApi } from '../../api';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList, TechnicianTabParamList } from '../../navigation/types';
-import type { CurrentShift, TechnicianShift } from '../../types/shift';
+import type { CurrentShift, HomeLocation, TechnicianShift } from '../../types/shift';
 import { formatDate, formatTime, isToday } from '../../utils/date';
 import { getCurrentLocation, LocationError, LocationServicesDisabledError } from '../../utils/location';
 import { formatShiftClock, formatWorked } from './shiftTime';
+import {
+  backgroundAllowed,
+  openBatterySettings,
+  startShiftTracking,
+  stopShiftTracking,
+  syncShiftTracking,
+} from './shiftTracking';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList & TechnicianTabParamList>;
 
@@ -77,9 +84,16 @@ function ClockFace({ litSeconds, running }: { litSeconds: number; running: boole
   );
 }
 
+/** The battery prompt is shown at most once per app run while a shift is open. */
+let askedBatteryThisRun = false;
+
 /**
- * "My Shift": start and end the working day. The backend records the technician's location once at each
- * end (start and end), exactly like the web app's shift page - the app does not track anyone in the background.
+ * "My Shift": start and end the working day.
+ * - Start shift: the start point sent to the server is the technician's saved home location (set in
+ *   Profile -> Home location); with none saved, the current GPS point (and a nudge to set it).
+ * - While on duty the phone records the location in the background, like the leads app
+ *   (./shiftTracking.ts -> POST /api/shifts/points), for the admin's live map, route and petrol report.
+ * - End shift: the current GPS point; the rest of the queued points are uploaded and tracking stops.
  */
 export function ShiftScreen() {
   const navigation = useNavigation<Nav>();
@@ -92,12 +106,23 @@ export function ShiftScreen() {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [ended, setEnded] = useState<TechnicianShift | null>(null);
   const [now, setNow] = useState(Date.now());
+  // undefined = not loaded yet (or could not be read), null = not set.
+  const [home, setHome] = useState<HomeLocation | null | undefined>(undefined);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [askBattery, setAskBattery] = useState(false);
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
-      setCurrent(await shiftsApi.getCurrentShift());
+      const [shiftResult, homeResult] = await Promise.all([
+        shiftsApi.getCurrentShift(),
+        shiftsApi.getHomeLocation().catch(() => undefined),
+      ]);
+      setCurrent(shiftResult);
+      setHome(homeResult);
+      // Resume background tracking for an open shift, stop it when the shift was closed elsewhere.
+      syncShiftTracking(shiftResult.active && shiftResult.shift ? shiftResult.shift.id : null);
     } catch (err) {
       setError(problemMessage(err, 'start'));
     } finally {
@@ -143,14 +168,56 @@ export function ShiftScreen() {
     return () => loop.stop();
   }, [active, isFocused, pulse]);
 
+  // Already on duty (app reopened mid-shift) with battery limits still on: ask once per app run.
+  useEffect(() => {
+    if (!active || askedBatteryThisRun) return;
+    askedBatteryThisRun = true;
+    backgroundAllowed().then((ok) => !ok && setAskBattery(true));
+  }, [active]);
+  // Back from Android's battery screen: close the prompt once it was allowed.
+  useEffect(() => {
+    if (!askBattery) return;
+    const sub = AppState.addEventListener('change', async (state) => {
+      if (state === 'active' && (await backgroundAllowed())) setAskBattery(false);
+    });
+    return () => sub.remove();
+  }, [askBattery]);
+
   async function startShift() {
     setBusy('start');
     setError(null);
+    setNotice(null);
     try {
+      // The phone's location is still needed: it is checked here (permission, GPS on) because the
+      // background tracking cannot run without it.
       const location = await getCurrentLocation();
-      const result = await shiftsApi.startShift(location.latitude, location.longitude);
+      // The latest saved home (it may have been changed on the web or in Profile since this loaded).
+      let saved = home;
+      try {
+        saved = await shiftsApi.getHomeLocation();
+        setHome(saved);
+      } catch {
+        // keep the one already loaded
+      }
+      const start = saved ?? location;
+      const result = await shiftsApi.startShift(start.latitude, start.longitude);
       setCurrent({ active: true, shift: result.shift, activeVisit: null });
       setEnded(null);
+      if (!saved) setNotice('Your shift started from where you are now. Set your home location in Profile so future shifts start from home.');
+      const shiftId = result.shift?.id;
+      if (shiftId) {
+        setBusy(null); // the shift is on - free the button now; tracking starts behind it
+        (async () => {
+          try {
+            await startShiftTracking(shiftId);
+            // The phone may stop background tracking to save battery: ask once to allow it.
+            askedBatteryThisRun = true;
+            if (!(await backgroundAllowed())) setAskBattery(true);
+          } catch {
+            setError('Shift started, but location tracking could not start. Keep location on and reopen the app.');
+          }
+        })();
+      }
     } catch (err) {
       setError(problemMessage(err, 'start'));
     } finally {
@@ -167,6 +234,9 @@ export function ShiftScreen() {
       setEnded(result.shift);
       setCurrent({ active: false, shift: null, activeVisit: null });
       setConfirmEnd(false);
+      setNotice(null);
+      // Stop recording and send what is still on the phone - behind the scenes, nobody waits for it.
+      stopShiftTracking().catch(() => {});
     } catch (err) {
       setConfirmEnd(false);
       setError(problemMessage(err, 'end'));
@@ -237,6 +307,41 @@ export function ShiftScreen() {
         </GradientCard>
       )}
 
+      {!loading && home === null && (
+        <Pressable
+          onPress={() => navigation.navigate('More')}
+          accessibilityRole="button"
+          accessibilityLabel="Set your home location in Profile"
+          style={({ pressed }) => [styles.homeCard, styles.homeCardMissing, pressed && styles.pressed]}
+          testID="shift-set-home"
+        >
+          <View style={[styles.homeIcon, styles.homeIconMissing]}>
+            <HomeIcon size={20} color={colors.warningText} />
+          </View>
+          <View style={styles.visitText}>
+            <Text style={[styles.homeTitle, { color: colors.warningText }]}>Set your home location in Profile</Text>
+            <Text style={[styles.homeSub, { color: colors.warningText }]}>
+              {notice ?? 'Your shift starts from your home. Until it is set, it starts from where you are.'}
+            </Text>
+          </View>
+          <ChevronRightIcon size={18} color={colors.warningText} />
+        </Pressable>
+      )}
+
+      {!loading && !active && !!home && (
+        <View style={styles.homeCard}>
+          <View style={styles.homeIcon}>
+            <HomeIcon size={20} color={colors.primary} />
+          </View>
+          <View style={styles.visitText}>
+            <Text style={styles.overline}>SHIFT STARTS FROM HOME</Text>
+            <Text style={styles.homeSub} numberOfLines={2}>
+              {home.address || `${home.latitude.toFixed(5)}, ${home.longitude.toFixed(5)}`}
+            </Text>
+          </View>
+        </View>
+      )}
+
       {stale && (
         <View style={styles.staleCard} accessibilityLiveRegion="polite">
           <AlertTriangleIcon size={20} color={colors.warningText} />
@@ -290,6 +395,15 @@ export function ShiftScreen() {
         loading={busy === 'end'}
         onConfirm={endShift}
         onCancel={() => setConfirmEnd(false)}
+      />
+
+      <ConfirmSheet
+        visible={askBattery && active}
+        title="Allow location in the background"
+        description="Your phone may stop recording your route to save battery. Allow BestServe to run without battery limits so your whole shift is recorded."
+        confirmLabel="Allow"
+        onConfirm={() => openBatterySettings()}
+        onCancel={() => setAskBattery(false)}
       />
     </ScreenContainer>
   );
@@ -408,6 +522,28 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   visitText: { flex: 1 },
+  homeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    ...shadows.card,
+  },
+  homeCardMissing: { backgroundColor: colors.warningBg },
+  homeIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: colors.primarySoftBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeIconMissing: { backgroundColor: 'rgba(255,255,255,0.6)' },
+  homeTitle: { ...typography.bodyMedium, color: colors.textPrimary },
+  homeSub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
   overline: { ...typography.overline, color: colors.textMuted },
   visitTitle: { ...typography.bodyMedium, color: colors.textPrimary },
   visitSub: { ...typography.caption, color: colors.textMuted },

@@ -17,12 +17,17 @@ import java.net.URL
  * The server address and the signed-in user's token are handed over by the app (setAuth) while a
  * shift runs, kept in the app's private storage and cleared at End Shift and at logout. A 401 / 403
  * pauses uploading until the app hands over a fresh token - the points stay on the phone.
+ *
+ * The upload path is the sales one by default; the technician app hands over its own
+ * (POST /api/shifts/points, same request shape) with setPath.
  */
 object FieldTrackingUploader {
   private const val TAG = "FieldTrackingUpload"
   private const val PREFS = "field_tracking_upload"
   private const val KEY_BASE = "base_url"
   private const val KEY_TOKEN = "token"
+  private const val KEY_PATH = "upload_path"
+  private const val DEFAULT_PATH = "/api/field-tracking/points"
   private const val BATCH = 500
   private const val TIMEOUT_MS = 20_000
 
@@ -31,6 +36,14 @@ object FieldTrackingUploader {
       .putString(KEY_BASE, baseUrl.trimEnd('/'))
       .putString(KEY_TOKEN, token)
       .apply()
+  }
+
+  /** Where the points go: an /api/... path on the same server. Anything else means the default. */
+  fun setPath(context: Context, path: String) {
+    val clean = path.trim()
+    val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+    if (clean.startsWith("/api/")) editor.putString(KEY_PATH, clean) else editor.remove(KEY_PATH)
+    editor.apply()
   }
 
   fun clearAuth(context: Context) {
@@ -43,6 +56,7 @@ object FieldTrackingUploader {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     val base = prefs.getString(KEY_BASE, null) ?: return
     val token = prefs.getString(KEY_TOKEN, null) ?: return
+    val path = prefs.getString(KEY_PATH, null) ?: DEFAULT_PATH
     val store = FieldTrackingStore.get(context)
     try {
       while (true) {
@@ -51,7 +65,7 @@ object FieldTrackingUploader {
         // The queue can hold more than one shift (ended and started again); the oldest one's first.
         val shiftId = queued[0].shiftId
         val batch = queued.filter { it.shiftId == shiftId }
-        when (val status = post(base, token, shiftId, batch)) {
+        when (val status = post(base, path, token, shiftId, batch)) {
           in 200..299, 400, 404 -> store.delete(batch.map { it.id })
           401, 403 -> {
             // Signed out or the token expired: stop until the app hands over a fresh one.
@@ -68,7 +82,7 @@ object FieldTrackingUploader {
   }
 
   /** The HTTP status, or -1 when the request could not be made (no network). */
-  private fun post(base: String, token: String, shiftId: String, batch: List<FieldTrackingStore.Point>): Int {
+  private fun post(base: String, path: String, token: String, shiftId: String, batch: List<FieldTrackingStore.Point>): Int {
     val points = JSONArray()
     for (p in batch) {
       points.put(
@@ -86,7 +100,7 @@ object FieldTrackingUploader {
     val body = JSONObject().put("shiftId", shiftId).put("points", points).toString().toByteArray(Charsets.UTF_8)
     var conn: HttpURLConnection? = null
     return try {
-      conn = (URL("$base/api/field-tracking/points").openConnection() as HttpURLConnection).apply {
+      conn = (URL("$base$path").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = TIMEOUT_MS
         readTimeout = TIMEOUT_MS

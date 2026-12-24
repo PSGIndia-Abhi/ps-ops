@@ -23,3 +23,12 @@ export interface CurrentShift {
   shift: TechnicianShift | null;
   activeVisit?: ShiftActiveVisit | null;
 }
+
+/** The technician's saved home location - the start point of every shift (GET/PUT /api/shifts/home-location). */
+export interface HomeLocation {
+  latitude: number;
+  longitude: number;
+  address: string | null;
+  /** Server time, "YYYY-MM-DD HH:mm:ss". */
+  updatedAt: string;
+}

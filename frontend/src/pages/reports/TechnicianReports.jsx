@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  FiAlertCircle, FiAlertTriangle, FiArrowLeft, FiAward, FiStar, FiThumbsUp, FiCalendar, FiCheckCircle, FiClock, FiPieChart, FiRepeat, FiSearch,
+  FiAlertCircle, FiAlertTriangle, FiArrowLeft, FiAward, FiStar, FiThumbsUp, FiCalendar, FiCheckCircle, FiClock, FiDroplet, FiPieChart, FiRepeat, FiSearch,
   FiShuffle, FiTool, FiUsers, FiX, FiXCircle,
 } from "react-icons/fi";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { apiFetch, safeJson } from "../../api";
 import { BarList, Card, DownloadButtons, FilterBar, FilterSelect, PersonPicker, Pill, StatTile, Table } from "./reportParts";
+import TechnicianPetrol, { TechnicianPetrolDownload, TechnicianPetrolRate } from "./TechnicianPetrol";
+import { useTechnicianPetrol } from "./useTechnicianPetrol";
 import { kpiLink } from "./kpiLink";
 import BackButton from "../../components/BackButton";
 import { downloadFile } from "./reportUtils";
@@ -170,6 +172,11 @@ export default function TechnicianReports({ mine = false }) {
     return downloadFile(`${base}?${qs}&format=${format}`, `Technician report.${format}`);
   };
 
+  // Petrol expenses: apart from the tabs, worked out from the saved shift route (admin / admin
+  // assistant only). One technician when picked, else all. Only fetched while the Petrol view is open.
+  const petrolTechId = selected && selected !== "me" ? selected : null;
+  const petrol = useTechnicianPetrol({ period, technicianId: petrolTechId, personName: name || "", enabled: tab === "petrol" && !mine });
+
   const loading = selected ? !detail : list === null;
   const periodLabel = `${showDate(period.from)} – ${showDate(period.to)}`;
 
@@ -186,7 +193,9 @@ export default function TechnicianReports({ mine = false }) {
             {periodLabel} · {name ? `${name}'s visits, reschedules and reassignments${detail?.technician?.branch ? ` · ${detail.technician.branch}` : ""}` : "All technicians: visits done, missed and pending, reschedules and reassignments"}
           </p>
         </div>
-        <DownloadButtons label={name && !mine ? `${name}'s report` : "Full report"} onDownload={download} />
+        {tab === "petrol" && !mine
+          ? <TechnicianPetrolDownload petrol={petrol} />
+          : <DownloadButtons label={name && !mine ? `${name}'s report` : "Full report"} onDownload={download} />}
       </div>
 
       <div className="rp-toolbar">
@@ -217,7 +226,14 @@ export default function TechnicianReports({ mine = false }) {
             </button>
           ))}
         </div>
-        {tab !== "dashboard" && (
+        {/* Petrol expenses: apart from the tabs, from the saved shift route (admin / admin assistant only). */}
+        {!mine && (
+          <button type="button" className={`rp-petrol-btn${tab === "petrol" ? " on" : ""}`} aria-pressed={tab === "petrol"} onClick={() => setTab("petrol")}>
+            <FiDroplet aria-hidden="true" /> Petrol expenses
+          </button>
+        )}
+        {tab === "petrol" && !mine && <TechnicianPetrolRate petrol={petrol} />}
+        {tab !== "dashboard" && tab !== "petrol" && (
           <label className="rp-search">
             <FiSearch aria-hidden="true" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={selected ? "Search job, customer, reason…" : "Search technician or branch…"} aria-label="Search" />
@@ -233,7 +249,9 @@ export default function TechnicianReports({ mine = false }) {
         </div>
       )}
 
-      {loading ? (
+      {tab === "petrol" && !mine ? (
+        <TechnicianPetrol petrol={petrol} />
+      ) : loading ? (
         <BrandLoader label="Loading report" />
       ) : tab === "dashboard" ? (
         selected

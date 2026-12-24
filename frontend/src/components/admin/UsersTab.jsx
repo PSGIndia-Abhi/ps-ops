@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, safeJson } from "../../api";
+import TechnicianHomeLocationCard from "./TechnicianHomeLocationCard";
 
 export default function UsersTab({
   supervisors,
@@ -625,9 +626,11 @@ const selectedAssignTechnicians = allTechnicians.filter((tech) =>
           </div>
         </div>
       )}
-        
+
+      {role === "admin" && <TechnicianHomeLocationCard technicians={allTechnicians} />}
+
       </div>
 
-    
+
   );
 }

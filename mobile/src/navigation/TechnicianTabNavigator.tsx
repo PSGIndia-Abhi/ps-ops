@@ -5,6 +5,7 @@ import { TechnicianDashboardScreen } from '../screens/technician/TechnicianDashb
 import { MyJobsScreen } from '../screens/technician/MyJobsScreen';
 import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
 import { ShiftScreen } from '../screens/technician/ShiftScreen';
+import { useShiftTrackingSync } from '../screens/technician/shiftTracking';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { BriefcaseIcon } from '../components/icons';
 import { homeTabIcon, moreTabIcon, performanceTabIcon, shiftTabIcon } from './tabIcons';
@@ -70,6 +71,9 @@ function RaisedMyJobsButton({ onPress, onLongPress, accessibilityState, testID }
  */
 export function TechnicianTabNavigator() {
   const screenOptions = useSharedTabScreenOptions();
+  // Background shift tracking resumes on app start / return to foreground, even if the Shift tab
+  // is never opened (see screens/technician/shiftTracking.ts).
+  useShiftTrackingSync();
   return (
     <Tab.Navigator screenOptions={screenOptions}>
       <Tab.Screen

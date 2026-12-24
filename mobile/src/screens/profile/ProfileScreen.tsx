@@ -9,6 +9,7 @@ import {
   AvatarIcon,
   DocumentIcon,
   EmailIcon,
+  HomeIcon,
   LockIcon,
   LogoutIcon,
   PersonIcon,
@@ -25,6 +26,7 @@ import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
 import { useTicketsTab } from '../../feedback/ticketsTabContext';
 import { ClipboardListIcon } from '../../crm/ui/crmIcons';
+import { HomeLocationCard } from './HomeLocationCard';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList>;
 
@@ -111,6 +113,17 @@ export function ProfileScreen() {
             style={styles.accountTile}
             onPress={() => navigation.navigate('FeedbackTickets')}
           />
+        </>
+      )}
+
+      {/* Technicians: the saved home location - the start point of every shift. */}
+      {role === 'technician' && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <HomeIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>HOME LOCATION</Text>
+          </View>
+          <HomeLocationCard />
         </>
       )}
 

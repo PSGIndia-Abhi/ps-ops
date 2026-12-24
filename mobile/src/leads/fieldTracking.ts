@@ -39,6 +39,7 @@ const { FieldTracking } = NativeModules as {
     pendingCount(): Promise<number>;
     batteryUnrestricted?(): Promise<boolean>;
     setUploadAuth?(baseUrl: string, token: string): Promise<boolean>;
+    setUploadPath?(path: string): Promise<boolean>;
     clearUploadAuth?(): Promise<boolean>;
     openBatterySettings?(): Promise<boolean>;
   };
@@ -50,6 +51,23 @@ const INTERVAL_MS = 60_000;
 const UPLOAD_EVERY_MS = 3 * 60_000;
 /** The server's per-request limit (MAX_BATCH in sales-field-tracking.routes.js). */
 const BATCH = 500;
+
+/**
+ * Where the points are uploaded. Sales executives: POST /api/field-tracking/points (the default).
+ * Technicians: POST /api/shifts/points (same request and answer; shifts.routes.js). The technician's
+ * Shift screen calls setUploadTarget('technician') before starting / resuming tracking; logout
+ * (forgetUploadAuth) puts it back to the default.
+ */
+const UPLOAD_PATHS = {
+  sales: '/api/field-tracking/points',
+  technician: '/api/shifts/points',
+} as const;
+export type UploadTarget = keyof typeof UPLOAD_PATHS;
+let uploadPath: string = UPLOAD_PATHS.sales;
+
+export function setUploadTarget(target: UploadTarget): void {
+  uploadPath = UPLOAD_PATHS[target];
+}
 
 const available = () => Platform.OS === 'android' && !!FieldTracking;
 
@@ -89,7 +107,7 @@ export function flushPoints(): Promise<void> {
         const shiftId = queued[0].shiftId;
         const batch = queued.filter((p) => p.shiftId === shiftId);
         try {
-          await httpClient.post('/api/field-tracking/points', {
+          await httpClient.post(uploadPath, {
             shiftId,
             points: batch.map(({ id: _id, shiftId: _s, ...p }) => p),
           });
@@ -121,6 +139,7 @@ async function handOverAuth(): Promise<void> {
   try {
     const token = await getToken();
     if (token) await FieldTracking!.setUploadAuth(API_BASE_URL, token);
+    if (FieldTracking!.setUploadPath) await FieldTracking!.setUploadPath(uploadPath);
   } catch {
     // the app still uploads while it is open
   }
@@ -128,6 +147,7 @@ async function handOverAuth(): Promise<void> {
 
 /** The service stops uploading (End Shift, logout). */
 export async function forgetUploadAuth(): Promise<void> {
+  uploadPath = UPLOAD_PATHS.sales;
   if (!available() || !FieldTracking!.clearUploadAuth) return;
   try {
     await FieldTracking!.clearUploadAuth();

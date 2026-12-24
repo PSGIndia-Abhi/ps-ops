@@ -57,6 +57,16 @@ class FieldTrackingModule(private val reactContext: ReactApplicationContext) :
     promise.resolve(true)
   }
 
+  /**
+   * Where the service uploads the points: "/api/field-tracking/points" (sales, the default) or
+   * "/api/shifts/points" (technicians). Kept until clearUploadAuth.
+   */
+  @ReactMethod
+  fun setUploadPath(path: String, promise: Promise) {
+    FieldTrackingUploader.setPath(reactContext, path)
+    promise.resolve(true)
+  }
+
   /** Forget them (End Shift, logout): the service stops uploading. */
   @ReactMethod
   fun clearUploadAuth(promise: Promise) {
