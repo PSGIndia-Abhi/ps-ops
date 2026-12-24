@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiCheckCircle, FiClock, FiFileText, FiHelpCircle, FiSun, FiX } from "react-icons/fi";
 import { dayLabel } from "./format";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, setLeadTemperature } from "./leadsApi";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsAgreement, needsQuotation, setLeadTemperature } from "./leadsApi";
 import { useToast } from "./hooks";
 
 const Flame = () => (
@@ -112,6 +112,7 @@ export function TemperatureBadge({ lead, history = [] }) {
         <FiHelpCircle />
       </button>
       <NeedsQuotationChip lead={lead} />
+      <SendAgreementChip lead={lead} />
       {open && <TemperatureStory lead={lead} history={history} onClose={() => setOpen(false)} />}
       {help && <TemperatureHelp onClose={() => setHelp(false)} />}
     </span>
@@ -203,6 +204,17 @@ export function NeedsQuotationChip({ lead }) {
     <span className="lm-temp-chip hot" title="Hot lead with no quotation yet - send the quotation">
       <FiFileText />
       Send quotation
+    </span>
+  );
+}
+
+/** Blinking "Send agreement" tag once the customer has accepted a quotation. Nothing otherwise. */
+export function SendAgreementChip({ lead }) {
+  if (!needsAgreement(lead)) return null;
+  return (
+    <span className="lm-temp-chip agree" title="The customer accepted the quotation - send the agreement">
+      <FiFileText />
+      Send agreement
     </span>
   );
 }
@@ -336,6 +348,7 @@ export function TemperaturePicker({ lead, canSet }) {
         </small>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
           <NeedsQuotationChip lead={lead} />
+          <SendAgreementChip lead={lead} />
           <span className={`lm-temp-saved${saved ? " show" : ""}`} aria-live="polite">
             <FiCheckCircle /> Saved
           </span>

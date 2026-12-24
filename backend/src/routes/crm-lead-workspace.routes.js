@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   hasPerm, resolveVisibleUserIds, salesOwnLeadFilter, LEAD_ASSIGNEE_ROLES, loadQuoteServices, quoteServiceNames,
-  leadTemperatures, temperatureFields, leadPincodes, leadExecLocations,
+  leadTemperatures, temperatureFields, leadPincodes, leadExecLocations, leadsAwaitingAgreement,
 } = require("../utils/crmLeadManagement");
 
 function sendError(res, err, fallback) {
@@ -82,10 +82,11 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       params
     );
     const leadIds = leadRows.map((l) => l.id);
-    const [temps, pincodes, execLocations] = await Promise.all([
+    const [temps, pincodes, execLocations, awaitingAgreement] = await Promise.all([
       leadTemperatures(pool, leadIds), // Hot / Warm / Cold
       leadPincodes(pool, leadIds),
       leadExecLocations(pool, leadIds), // where the sales executive was when they added it
+      leadsAwaitingAgreement(pool, leadIds), // quotation accepted, no agreement yet
     ]);
 
     let meetings = [];
@@ -158,6 +159,7 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       services_requested_names: l.services_requested ? quoteServiceNames(String(l.services_requested).split(",")) : [],
       contract_type: l.contract_type || null,
       converted_on: l.converted_on || null,
+      agreement_pending: awaitingAgreement.has(l.id),
       ...temperatureFields(temps, l.id),
       created_at: l.created_at,
       updated_at: l.updated_at,

@@ -31,8 +31,8 @@ import { StatusBadge, toneColors, type Tone } from '../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime, initials, todayStr } from '../tasks/format';
 import { radii, spacing, typography } from '../theme';
 import { formatDate } from '../utils/date';
-import { isConvertedStage, leadPersonaForRole, STAGE_META } from './stage';
-import { FlameIcon, NeedsQuotationChip, SnowIcon, TemperatureChip } from './Temperature';
+import { isConvertedStage, isTerminal, leadPersonaForRole, STAGE_META } from './stage';
+import { FlameIcon, NeedsQuotationChip, needsAgreement, SendAgreementChip, SnowIcon, TemperatureChip } from './Temperature';
 import type { LeadPersona, Meeting, PipelineLead, PipelineStage } from './types';
 
 /** Shared building blocks for the lead screens - same look as the CRM and Task apps (CRM theme). */
@@ -237,7 +237,9 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function StageBadge({ stage }: { stage: PipelineStage }) {
+/** `accepted`: the customer accepted a quotation online - shown in place of an open stage (the stage itself is not changed). */
+export function StageBadge({ stage, accepted }: { stage: PipelineStage; accepted?: boolean }) {
+  if (accepted && !isTerminal(stage)) return <StatusBadge label="Quotation accepted" tone="success" />;
   const meta = STAGE_META[stage] ?? { label: stage, tone: 'neutral' as Tone };
   return <StatusBadge label={meta.label} tone={meta.tone} />;
 }
@@ -484,14 +486,14 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
           <Text style={styles.company} numberOfLines={1}>
             {company}
           </Text>
-          {/* The date, with the blinking "send quotation" beside it (Hot lead, no quotation yet) */}
+          {/* The date, with the blinking "send quotation" (Hot lead, no quotation yet) or "send agreement" (quotation accepted) beside it */}
           <View style={styles.subRow}>
             {!!sub && (
               <Text style={styles.sub} numberOfLines={1}>
                 {sub}
               </Text>
             )}
-            <NeedsQuotationChip lead={lead} />
+            {needsAgreement(lead) ? <SendAgreementChip lead={lead} /> : <NeedsQuotationChip lead={lead} />}
           </View>
         </View>
         {/* A converted lead shows what the deal closed at; an open one its latest quotation's total. */}
@@ -518,7 +520,7 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
         )}
         <View style={styles.badges}>
           <TemperatureChip value={lead.temperature} />
-          <StageBadge stage={lead.stage} />
+          <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} />
         </View>
       </View>
     </Pressable>

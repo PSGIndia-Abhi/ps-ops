@@ -3,8 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FiCheckSquare, FiChevronRight, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
 import { AddLeadModal, CallVerifyModal, ScheduleMeetingModal } from "./dialogs";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, providerName, providerSources, useLeadData, userName } from "./leadsApi";
-import { NeedsQuotationChip, TemperatureChip } from "./temperature";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsAgreement, needsQuotation, providerName, providerSources, useLeadData, userName } from "./leadsApi";
+import { NeedsQuotationChip, SendAgreementChip, TemperatureChip } from "./temperature";
 
 /** The list's order: Hot leads first, then Warm, then Cold, then leads without one (as the chip shows). */
 const TEMP_RANK = { HOT: 0, WARM: 1, COLD: 2 };
@@ -79,9 +79,10 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               {!provider && (
                 <td>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <StageBadge stage={lead.stage} />
+                    <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} />
                     <TemperatureChip value={lead.temperature} />
                     <NeedsQuotationChip lead={lead} />
+                    <SendAgreementChip lead={lead} />
                   </span>
                 </td>
               )}

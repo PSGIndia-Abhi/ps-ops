@@ -52,6 +52,8 @@ export interface PipelineLead {
   contractType?: 'ONE_TIME' | 'AMC' | null;
   /** The latest quotation's total that still stands (lead list only; null when none). */
   quotedAmount?: number | null;
+  /** The customer accepted a quotation and no agreement is made yet (lead list only). */
+  agreementPending?: boolean;
   /** The customer's 6-digit pincode ('' when not given). */
   pincode?: string;
   /** Hot / Warm / Cold - how interested the customer is (null = not marked), and who set it last. */

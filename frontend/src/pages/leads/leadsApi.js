@@ -119,6 +119,7 @@ function toLead(row, closingNote) {
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
     convertedOn: row.converted_on || null, // "YYYY-MM-DD" - the day it became a customer
+    agreementPending: row.agreement_pending === true, // quotation accepted, no agreement yet
     // Hot / Warm / Cold today (null = not set): what was picked, cooled by the days since.
     temperature: TEMPERATURE_KEYS.includes(row.lead_temperature) ? row.lead_temperature : null,
     temperaturePicked: row.temperature_picked || null, // what was picked (may since have cooled)
@@ -484,7 +485,9 @@ export async function setLeadTemperature(leadId, temperature) {
 }
 
 /** A Hot lead that has no quotation yet: the salesperson should send one. */
-export const needsQuotation = (lead) => lead?.temperature === "HOT" && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
+export const needsQuotation = (lead) => lead?.temperature === "HOT" && !lead.agreementPending && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
+/** The customer accepted a quotation and no agreement is made yet - the blinking "Send agreement" tag. */
+export const needsAgreement = (lead) => !!lead?.agreementPending && !["LOST", "NOT_GENUINE", "CANCELLED"].includes(lead.stage);
 
 /** "Sales Executive" / "Telecaller" / "Sales Manager" for an assignee's role. */
 export const assigneeRole = (role) => (role === "telecaller" ? "Telecaller" : role === "sales_manager" ? "Sales Manager" : role || "");

@@ -21,9 +21,14 @@ const HEAD_ROLES = ['sales_manager', 'Managing Director', 'Personal Assistant', 
 const CLOSED = ['CONVERTED', 'WON', 'NOT_GENUINE', 'LOST', 'CANCELLED'];
 
 /** A Hot lead with no quotation yet - it shows the "Send quotation" tag (as on the web). */
-export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked'>>): boolean {
+export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked' | 'agreementPending'>>): boolean {
   // never on a lead marked Cold (see markedCold in ./stage)
-  return lead.temperature === 'HOT' && lead.temperaturePicked !== 'COLD' && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
+  return lead.temperature === 'HOT' && lead.temperaturePicked !== 'COLD' && !lead.agreementPending && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
+}
+
+/** The customer accepted a quotation and no agreement is made yet - the "Send agreement" tag. */
+export function needsAgreement(lead: Pick<PipelineLead, 'stage'> & Partial<Pick<PipelineLead, 'agreementPending'>>): boolean {
+  return !!lead.agreementPending && !['LOST', 'NOT_GENUINE', 'CANCELLED'].includes(lead.stage);
 }
 
 /** "12 Dec" from 'YYYY-MM-DD'. */
@@ -199,7 +204,7 @@ export function TemperatureChip({ value }: { value?: LeadTemperature | null }) {
 }
 
 /** "Send quotation" tag for a Hot lead with no quotation yet. Nothing otherwise. */
-export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked'>> }) {
+export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked' | 'agreementPending'>> }) {
   const { styles, theme } = useCrmStyles(factory);
   const show = needsQuotation(lead);
   // A slow blink (no box), so it catches the eye on the list without shouting.
@@ -221,6 +226,31 @@ export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'tempera
     <Animated.View style={[styles.sendQuote, { opacity: blink }]} accessibilityLabel="Hot lead with no quotation yet - send the quotation">
       <View style={[styles.sendQuoteDot, { backgroundColor: c.fg }]} />
       <Text style={[styles.chipText, styles.sendQuoteText, { color: c.fg }]}>SEND QUOTATION</Text>
+    </Animated.View>
+  );
+}
+
+/** Blinking "Send agreement" tag once the customer has accepted a quotation. Nothing otherwise. */
+export function SendAgreementChip({ lead }: { lead: Pick<PipelineLead, 'stage'> & Partial<Pick<PipelineLead, 'agreementPending'>> }) {
+  const { styles, theme } = useCrmStyles(factory);
+  const show = needsAgreement(lead);
+  const blink = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!show) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(blink, { toValue: 0.25, duration: 650, useNativeDriver: true }),
+        Animated.timing(blink, { toValue: 1, duration: 650, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [show, blink]);
+  if (!show) return null;
+  return (
+    <Animated.View style={[styles.sendQuote, { opacity: blink }]} accessibilityLabel="Quotation accepted - send the agreement">
+      <View style={[styles.sendQuoteDot, { backgroundColor: theme.success }]} />
+      <Text style={[styles.chipText, styles.sendQuoteText, { color: theme.success }]}>SEND AGREEMENT</Text>
     </Animated.View>
   );
 }

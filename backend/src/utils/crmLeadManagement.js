@@ -502,6 +502,26 @@ async function saveLeadPincode(executor, leadId, pincode) {
   }
 }
 /** lead id -> pincode, for the leads that have one (empty before the migration). */
+/**
+ * Leads whose customer has accepted a quotation (one that still stands) and that have no
+ * agreement yet - the lead list's blinking "Send agreement" tag. A Set of lead ids. Read-only;
+ * before the acceptance / agreement tables exist it is simply empty.
+ */
+async function leadsAwaitingAgreement(executor, leadIds) {
+  if (!leadIds.length) return new Set();
+  try {
+    const [rows] = await executor.query(
+      `SELECT DISTINCT q.lead_id FROM crm_lead_quotations q
+        WHERE q.lead_id IN (?) AND q.status <> 'CANCELLED' AND q.accepted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM crm_lead_agreements a WHERE a.lead_id = q.lead_id AND a.status <> 'CANCELLED')`,
+      [leadIds]
+    );
+    return new Set(rows.map((r) => r.lead_id));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || err?.code === "ER_NO_SUCH_TABLE") return new Set();
+    throw err;
+  }
+}
 async function leadPincodes(executor, leadIds) {
   if (!leadIds.length) return new Map();
   try {
@@ -585,7 +605,7 @@ const notExistingCustomerSql = (alias = "l") =>
 
 module.exports = {
   notExistingCustomerSql,
-  readPincode, saveLeadPincode, leadPincodes, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
+  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,

@@ -8,6 +8,7 @@
 /* ---------- keyframes (must sit outside the nested block) ---------- */
 @keyframes lm-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @keyframes lm-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lm-blink { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 @keyframes lm-fade-out { to { opacity: 0; } }
 @keyframes lm-pop { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes lm-pop-out { to { opacity: 0; transform: translateY(10px) scale(.97); } }
@@ -1040,6 +1041,9 @@
   .lm-temp-chip.hot { --c: var(--lm-danger); --soft: var(--lm-danger-soft); }
   .lm-temp-chip.warm { --c: var(--lm-warn); --soft: var(--lm-warn-soft); }
   .lm-temp-chip.cold { --c: var(--lm-primary); --soft: var(--lm-primary-soft); }
+  /* Quotation accepted, no agreement yet: a slow blink, so it catches the eye on the list */
+  .lm-temp-chip.agree { --c: var(--lm-success); --soft: var(--lm-success-soft); animation: lm-blink 1.3s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .lm-temp-chip.agree { animation: none; } }
   .lm-hero.tagged .lm-hero-quote { margin-top: 26px; }
   .lm-hero-quote { text-align: right; small { color: #cfe0ff; font-size: 12px; } strong { display: block; font-size: 28px; letter-spacing: -.6px; font-variant-numeric: tabular-nums; } }
   .lm-hero-actions { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }

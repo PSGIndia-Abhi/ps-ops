@@ -16,7 +16,7 @@ const {
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
   leadTemperatures, temperatureFields, readPincode, saveLeadPincode, saveLeadExecLocation,
-  canPickCustomer, activeCompanyId, saveLeadCustomerCompany,
+  canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const { notifyUsers } = require("../services/notifications.service");
@@ -272,7 +272,8 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
       const kinds = await contractTypesFor(rows.map((r) => r.id));
       const quoted = await latestQuotedFor(rows.map((r) => r.id));
       const temps = await leadTemperatures(pool, rows.map((r) => r.id)); // Hot / Warm / Cold
-      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, ...temperatureFields(temps, r.id) })));
+      const awaiting = await leadsAwaitingAgreement(pool, rows.map((r) => r.id)); // quotation accepted, no agreement yet
+      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, agreement_pending: awaiting.has(r.id), ...temperatureFields(temps, r.id) })));
     }
 
     const where = [];

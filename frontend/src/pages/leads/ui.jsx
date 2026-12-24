@@ -51,9 +51,11 @@ const PROVIDER_LABEL = {
   LOST: "Lost",
 };
 
-export function StageBadge({ stage }) {
+/** `accepted`: the customer accepted a quotation online - shown in place of an open stage (the stage itself is not changed). */
+export function StageBadge({ stage, accepted }) {
   const s = stageOf(stage);
   const provider = useContext(ViewerContext)?.persona === "lead_provider";
+  if (accepted && !provider && !["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"].includes(stage)) return <Badge tone="success">Quotation accepted</Badge>;
   return <Badge tone={s.tone}>{(provider && PROVIDER_LABEL[stage]) || s.label}</Badge>;
 }
 
