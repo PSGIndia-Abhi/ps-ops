@@ -20,6 +20,7 @@ const REASONS = ["Client asked", "Technician unavailable", "Weather", "Material 
 
 const PICK_ROLES = ["admin", "branch_admin", "admin_assistant", "brigade_executive", "Operations Manager", "Service Coordinator", "feedback_collector"];
 
+const Required = () => <span className="rr-required" aria-label="required"> *</span>;
 
 // visit: the job page passes its open visit. Left out (Jobs page "Reassign / Reschedule" with one job),
 // the dialog loads the job's open visit itself - the earliest one not done or cancelled.
@@ -40,8 +41,16 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
   const startSupervisor = job?.supervisor?.id ? String(job.supervisor.id) : "";
   const startTechs = useMemo(() => (job?.team || []).map((m) => Number(m.id)).filter(Boolean), [job]);
 
-  const [date, setDate] = useState(initialDate || "");
-  const [time, setTime] = useState(initialTime || "");
+  // The minute the dialog was opened: the earliest date & time accepted.
+  const [openedAt] = useState(() => {
+    const now = new Date();
+    now.setSeconds(0, 0);
+    return now;
+  });
+  // Reschedule starts on the present date and time. With the team also in the dialog ("both") it
+  // starts on the visit's own, so changing only the team never moves the visit.
+  const [date, setDate] = useState(showTeam ? initialDate || "" : toDateInputValue(openedAt));
+  const [time, setTime] = useState(showTeam ? initialTime || "" : openedAt.toTimeString().slice(0, 5));
   const [supervisorId, setSupervisorId] = useState(startSupervisor);
   // Starts empty: the technicians ticked here REPLACE the current ones (shown first, tagged "Current").
   // Nobody ticked = the current technicians stay.
@@ -74,18 +83,26 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
         setVisit(open);
         setInitialDate(d);
         setInitialTime(t);
-        setDate(d);
-        setTime(t);
+        if (showTeam) {
+          setDate(d);
+          setTime(t);
+        }
       })
       .catch(() => live && setVisit(null))
       .finally(() => live && setLoadingVisit(false));
     return () => {
       live = false;
     };
-  }, [loadsVisit, job?.id]);
+  }, [loadsVisit, job?.id, showTeam]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [fieldError, setFieldError] = useState(null); // { field, message }
+  // Bring the message into view when it is below the visible part of the dialog.
+  useEffect(() => {
+    if (fieldError) document.querySelector(".rr-modal .rr-field-error")?.scrollIntoView({ block: "nearest" });
+  }, [fieldError]);
   const [reasonPick, setReasonPick] = useState("");
+  const [otherReason, setOtherReason] = useState(""); // written reason, when "Other" is picked
   const [reasonNote, setReasonNote] = useState("");
 
   // People lists - same sources as the Supervisor (assign) dialog.
@@ -169,15 +186,30 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
   const sameTechs = newTechIds.length === startTechs.length && newTechIds.every((id) => startTechs.includes(id));
   const teamChanged = showTeam && ((!isSupervisor && supervisorId !== startSupervisor) || !sameTechs);
 
+  // A message under the field it is about ("date", "reason" or "note"), which is also marked red.
+  const failField = (field, message) => {
+    setError("");
+    setFieldError({ field, message });
+  };
+  const clearField = (...fields) => setFieldError((prev) => (prev && fields.includes(prev.field) ? null : prev));
+  const fieldMessage = (...fields) =>
+    fieldError && fields.includes(fieldError.field) ? (
+      <p className="rr-field-error" role="alert">{fieldError.message}</p>
+    ) : null;
+
   async function save(e) {
     e.preventDefault();
-    if (!dateChanged && !teamChanged) return onClose();
-    if (dateChanged && (!date || !time)) return setError("Please pick the new date and time.");
+    setFieldError(null);
+    if (!dateChanged && !teamChanged) {
+      return mode === "reschedule" ? failField("date", "Pick a new date or time.") : onClose();
+    }
+    if (dateChanged && (!date || !time)) return failField("date", "Please pick the new date and time.");
+    if (dateChanged && !(new Date(`${date}T${time}`) >= openedAt)) return failField("date", "The date and time can't be in the past.");
     if (teamChanged && !isSupervisor && !supervisorId) return setError("Please choose a supervisor.");
-    if (!reasonPick) return setError("Please choose the reason for this change.");
-    if (reasonPick === "Other" && !reasonNote.trim()) return setError("Please write the reason.");
+    if (!reasonPick) return failField("reason", "Please choose the reason for this change.");
+    if (reasonPick === "Other" && !otherReason.trim()) return failField("other", "Please write the reason.");
     // e.g. "Client asked - shop closed on Sunday"; shown in the Timeline and Reports > Technicians.
-    const reason = [reasonPick === "Other" ? "" : reasonPick, reasonNote.trim()].filter(Boolean).join(" - ");
+    const reason = [reasonPick === "Other" ? otherReason.trim() : reasonPick, reasonNote.trim()].filter(Boolean).join(" - ");
 
     setSaving(true);
     setError("");
@@ -219,7 +251,8 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
 
   return (
     <div className="bgm-overlay" style={{ zIndex: 1300 }} onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}>
-      <form className="awo-modal rr-modal" onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="rr-title">
+      {/* noValidate: save() checks the fields and shows its own messages */}
+      <form className={`awo-modal rr-modal ${showTeam ? "" : "rr-short"}`} onSubmit={save} noValidate role="dialog" aria-modal="true" aria-labelledby="rr-title">
         <div className="bgm-header">
           <div>
             <h3 id="rr-title">{dialogTitle}</h3>
@@ -231,17 +264,55 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
         </div>
 
         <div className="awo-body">
+          {/* The visit as it is now (read only); people only in Reschedule, where they can't be changed */}
+          {showDate && canReschedule && (
+            <dl className="rr-now">
+              <div>
+                <dt>Current visit</dt>
+                <dd>{[initialDate && initialDate.split("-").reverse().join("/"), initialTime].filter(Boolean).join(" ") || "Not set"}</dd>
+              </div>
+              {!showTeam && (
+                <>
+                  <div>
+                    <dt>Supervisor</dt>
+                    <dd>{job?.supervisor?.name || "None"}</dd>
+                  </div>
+                  <div>
+                    <dt>Technician</dt>
+                    <dd>{(job?.team || []).map((m) => m?.name).filter(Boolean).join(", ") || "None"}</dd>
+                  </div>
+                </>
+              )}
+            </dl>
+          )}
+
           {/* Date & time */}
           {!showDate ? null : canReschedule ? (
-            <div className="bg-grid-2">
-              <div className="bg-field">
-                <label htmlFor="rr-date">Visit date</label>
-                <input id="rr-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <div>
+              <div className="bg-grid-2">
+                <div className="bg-field">
+                  <label htmlFor="rr-date">New visit date{!showTeam && <Required />}</label>
+                  <input
+                    id="rr-date"
+                    type="date"
+                    className={fieldError?.field === "date" ? "invalid" : ""}
+                    min={toDateInputValue(new Date())}
+                    value={date}
+                    onChange={(e) => { setDate(e.target.value); clearField("date"); }}
+                  />
+                </div>
+                <div className="bg-field">
+                  <label htmlFor="rr-time">New visit time{!showTeam && <Required />}</label>
+                  <input
+                    id="rr-time"
+                    type="time"
+                    className={fieldError?.field === "date" ? "invalid" : ""}
+                    value={time}
+                    onChange={(e) => { setTime(e.target.value); clearField("date"); }}
+                  />
+                </div>
               </div>
-              <div className="bg-field">
-                <label htmlFor="rr-time">Visit time</label>
-                <input id="rr-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
-              </div>
+              {fieldMessage("date")}
             </div>
           ) : (
             <div className="bg-field">
@@ -459,8 +530,13 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
 
           {/* Reason (required) - kept with the change for the Timeline and Reports > Technicians */}
           <div className="bg-field">
-            <span className="bg-label">Reason for the change</span>
-            <div className="bg-filter-chips" role="radiogroup" aria-label="Reason">
+            <span className="bg-label">Reason for the change<Required /></span>
+            <div
+              className={`bg-filter-chips ${fieldError?.field === "reason" ? "rr-invalid" : ""}`}
+              role="radiogroup"
+              aria-label="Reason"
+              aria-required="true"
+            >
               {REASONS.map((r) => (
                 <button
                   key={r}
@@ -468,18 +544,35 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
                   role="radio"
                   aria-checked={reasonPick === r}
                   className={`bg-filter-chip ${reasonPick === r ? "active" : ""}`}
-                  onClick={() => setReasonPick(r)}
+                  onClick={() => { setReasonPick(r); clearField("reason", "other"); }}
                 >
                   {r}
                 </button>
               ))}
             </div>
+            {fieldMessage("reason")}
+            {/* "Other" opens its own box for the reason; the optional note stays below it.
+                Lengths: the server keeps 500 characters of "reason - note". */}
+            {reasonPick === "Other" && (
+              <>
+                <input
+                  value={otherReason}
+                  onChange={(e) => { setOtherReason(e.target.value); clearField("other"); }}
+                  maxLength={190}
+                  className={fieldError?.field === "other" ? "invalid" : ""}
+                  placeholder="Write the reason *"
+                  aria-label="Reason (required)"
+                  autoFocus
+                />
+                {fieldMessage("other")}
+              </>
+            )}
             <input
               value={reasonNote}
               onChange={(e) => setReasonNote(e.target.value)}
               maxLength={300}
-              placeholder={reasonPick === "Other" ? "Write the reason" : "Add a note (optional)"}
-              aria-label="Note"
+              placeholder="Add a note (optional)"
+              aria-label="Note (optional)"
             />
           </div>
 
@@ -490,7 +583,7 @@ export default function ReassignRescheduleDialog({ job, visit: visitProp, initia
           <button type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={saving || loadingVisit}>
+          <button type="submit" className="primary" disabled={saving || loadingVisit || (!showTeam && !canReschedule)}>
             {saving ? "Saving…" : "Save changes"}
           </button>
         </div>
