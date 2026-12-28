@@ -19,6 +19,9 @@ const {
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
+const {
+  readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readDistanceBand, readManpower, readInfestation, saveLeadDistanceManpower,
+} = require("../utils/crmPricing");
 const { notifyUsers } = require("../services/notifications.service");
 
 // Lead responses name the services a lead asks for (toLead -> services_requested_names): keep the
@@ -613,9 +616,25 @@ async function readCommercialFields(body, lead) {
     return { error: "A valid approximate quote is required" };
   }
   if (!LEAD_STATUSES.includes(lead.leadStatus)) return { error: "Invalid lead status" };
+  // Site type (Pricing Master: Floor / Building / With garden): optional; undefined = not sent.
+  const siteType = await readSiteType(pool, body.site_type);
+  if (siteType === false) return { error: "Choose a site type from the list" };
+  // Sq ft per requested service: optional; undefined = not sent.
+  const serviceAreas = readServiceAreas(body.service_areas, picked.ids);
+  if (serviceAreas === false) return { error: "Enter a valid sq ft for each service" };
+  // Distance from the office and dedicated manpower: optional; undefined = not sent.
+  const distance = await readDistanceBand(pool, body.distance_band);
+  if (distance === false) return { error: "Choose the distance from the list" };
+  const manpower = readManpower(body.manpower);
+  if (manpower === false) return { error: "Enter a valid number of manpower" };
+  const infestation = await readInfestation(pool, body.infestation);
+  if (infestation === false) return { error: "Choose the infestation level from the list" };
 
   return {
-    values: { companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode, execLocation },
+    values: {
+      companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode, execLocation, siteType, serviceAreas,
+      distance, manpower, infestation,
+    },
   };
 }
 
@@ -654,7 +673,7 @@ async function createCommercialLead(req, res, lead) {
     return res.status(500).json({ error: "Failed to save lead" });
   }
   if (read.error) return res.status(400).json({ error: read.error });
-  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation } =
+  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation, siteType, serviceAreas, distance, manpower, infestation } =
     read.values;
   const competitor = readCompetitor(req.body || {});
   if (competitor.error) return res.status(400).json({ error: competitor.error });
@@ -776,6 +795,9 @@ async function createCommercialLead(req, res, lead) {
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, id]);
       }
       if (pincode) await saveLeadPincode(conn, id, pincode);
+      if (siteType) await saveLeadSiteType(conn, id, siteType);
+      if (serviceAreas) await saveLeadServiceAreas(conn, id, serviceAreas);
+      if (distance || manpower || infestation) await saveLeadDistanceManpower(conn, id, distance || undefined, manpower || undefined, infestation || undefined);
       if (execLocation) await saveLeadExecLocation(conn, id, execLocation);
       if (customerCompanyId) {
         await saveLeadCustomerCompany(conn, id, customerCompanyId);
@@ -926,6 +948,10 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
       }
       // Only when sent: an app build without the pincode field never clears it.
       if (body.pincode !== undefined) await saveLeadPincode(pool, existing.id, v.pincode);
+      // Site type: only when sent, so app builds without it never clear it.
+      if (v.siteType !== undefined) await saveLeadSiteType(pool, existing.id, v.siteType);
+      if (v.serviceAreas !== undefined) await saveLeadServiceAreas(pool, existing.id, v.serviceAreas);
+      await saveLeadDistanceManpower(pool, existing.id, v.distance, v.manpower, v.infestation);
       // Likewise the executive's location: only app builds that send it can change it.
       if (body.exec_location !== undefined) await saveLeadExecLocation(pool, existing.id, v.execLocation);
     } else {

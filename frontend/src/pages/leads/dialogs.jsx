@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiCrosshair, FiInfo, FiPlus, FiSave, FiSend, FiThumbsDown, FiThumbsUp, FiTrash2, FiUser, FiX, FiXCircle,
+  FiBriefcase, FiCalendar, FiCheck, FiChevronDown, FiCrosshair, FiInfo, FiPlus, FiSave, FiSend, FiSliders, FiThumbsDown, FiThumbsUp, FiTrash2, FiUser, FiX, FiXCircle,
 } from "react-icons/fi";
 import {
   addFollowUp,
@@ -34,7 +34,7 @@ import { dateTime, toLocalInput, tomorrowInput } from "./format";
 import { clashesAt, kindLabel, myReminders, openFollowUpsFor, showReminderCard } from "./remindersApi";
 import { useToast } from "./hooks";
 import { Button, Field, Modal, Note, StageBadge } from "./ui";
-import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
+import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, getPricingMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
 import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
 import BrandLoader from "../../components/BrandLoader";
@@ -199,7 +199,7 @@ function readDraft(key, fixedSource) {
 
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
-  industry: "", services: [],
+  industry: "", services: [], siteType: "", serviceAreas: {}, manpower: "", infestation: "",
   designation: "", designationOther: "", sourceOther: "", referenceBy: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
@@ -216,9 +216,46 @@ const BLANK_LEAD = {
 /** The Segment choice that opens the residential lead form instead (not a master industry). */
 const RESIDENTIAL = "__residential__";
 
+// The Pricing Master (segment -> default services, site types), read fresh each time a form opens
+// (so a change in the master shows at once); the halves of one form share the same read.
+// Not readable (older server) = no auto-pick and no site type.
+let pricingRead = null;
+let pricingReadAt = 0;
+const loadPricing = () => {
+  if (!pricingRead || Date.now() - pricingReadAt > 5000) {
+    pricingReadAt = Date.now();
+    pricingRead = getPricingMaster().catch(() => ((pricingRead = null), null));
+  }
+  return pricingRead;
+};
+function usePricing() {
+  const [pricing, setPricing] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    loadPricing().then((p) => alive && setPricing(p));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return pricing;
+}
+
+/** A lead's infestation level as its Pricing Master name (the code until the master is read). */
+export function InfestationName({ code }) {
+  const pricing = usePricing();
+  return pricing?.settings?.infestation_levels?.find((x) => x.code === code)?.name || code;
+}
+
+/** A lead's site type as its Pricing Master name (the code itself until the master is read). */
+export function SiteTypeName({ code }) {
+  const pricing = usePricing();
+  return pricing?.settings?.site_types?.find((t) => t.code === code)?.name || code;
+}
+
 function IndustryServiceFields({ values, setValues, errors = {}, required = false, residential = false, hideServices = false, servicesOnly = false, onTouched, wide = false }) {
   const [services, setServices] = useState(null); // null while loading
   const [loadError, setLoadError] = useState("");
+  const pricing = usePricing();
   useEffect(() => {
     let alive = true;
     getActiveQuoteMaster()
@@ -228,6 +265,12 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
       alive = false;
     };
   }, []);
+  // The ticked services that have a Price Table row: they get a sq ft box.
+  const pricedIds = new Set((pricing?.services || []).filter((s) => s.rate).map((s) => s.id));
+  const priced = (services || []).filter((s) => values.services.includes(s.id) && pricedIds.has(s.id));
+  // Manpower: one monthly price for every service, so the site type and sq ft are not needed (greyed out).
+  const manpowerOn = Number(values.manpower) > 0;
+  const off = manpowerOn ? { opacity: 0.45, pointerEvents: "none" } : undefined;
   const toggle = (id) => {
     setValues((v) => ({ ...v, services: v.services.includes(id) ? v.services.filter((s) => s !== id) : [...v.services, id] }));
     onTouched?.("services");
@@ -249,8 +292,20 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
           className={`lm-select${errors.industry ? " bad" : ""}`}
           value={values.industry}
           onChange={(e) => {
-            setValues((v) => ({ ...v, industry: e.target.value }));
+            const code = e.target.value;
+            // The segment's default services (Pricing Master) are ticked for them; they can still change them.
+            const pick = (p) => {
+              const segment = p?.segments?.find((s) => s.code === code);
+              const active = new Set((p?.services || []).filter((s) => s.is_active).map((s) => s.id));
+              const defaults = (segment?.services || []).map((s) => s.service_id).filter((id) => active.has(id));
+              setValues((v) => ({ ...v, industry: code, ...(defaults.length ? { services: defaults } : {}) }));
+              if (defaults.length) onTouched?.("services");
+            };
+            setValues((v) => ({ ...v, industry: code }));
             onTouched?.("industry");
+            // Not read yet (slow network): read it now, then tick.
+            if (pricing) pick(pricing);
+            else loadPricing().then(pick);
           }}
         >
           <option value="">Select segment</option>
@@ -261,22 +316,90 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
           ))}
         </select>
       </Field>}
-      {!hideServices && <Field label="Services Requested" required={required} error={errors.services} wide>
-        {loadError ? (
-          <Note tone="warn">{loadError}</Note>
-        ) : !services ? (
-          <span className="lm-hint"><BrandLoader variant="inline" label="Loading services" /></span>
-        ) : (
-          <div className="lm-svc-grid">
-            {services.map((s) => (
-              <label key={s.id} className={`lm-svc${values.services.includes(s.id) ? " on" : ""}`}>
-                <input type="checkbox" checked={values.services.includes(s.id)} onChange={() => toggle(s.id)} />
-                {s.name}
-              </label>
-            ))}
-          </div>
-        )}
-      </Field>}
+      {!hideServices && (
+        <>
+          {/* Site & Pricing: everything the quotation's price is worked out from, in the Pricing Master's order. */}
+          <h3 className="lm-form-title" style={{ gridColumn: "1 / -1", margin: "10px 0 -4px" }}><FiSliders /> Site &amp; Pricing</h3>
+          <Field label="Services Requested" required={required} error={errors.services} wide>
+            {loadError ? (
+              <Note tone="warn">{loadError}</Note>
+            ) : !services ? (
+              <span className="lm-hint"><BrandLoader variant="inline" label="Loading services" /></span>
+            ) : (
+              <div className="lm-svc-grid">
+                {services.map((s) => (
+                  <label key={s.id} className={`lm-svc${values.services.includes(s.id) ? " on" : ""}`}>
+                    <input type="checkbox" checked={values.services.includes(s.id)} onChange={() => toggle(s.id)} />
+                    {s.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </Field>
+          {/* Site type, with dedicated manpower to its right (manpower = one monthly price for every service). */}
+          {values.industry !== RESIDENTIAL && pricing?.settings && (
+            <>
+              {pricing.settings.site_types?.length > 0 && (
+                <Field label="Site Type">
+                  <span style={{ display: "flex", flexWrap: "wrap", gap: 8, ...off }} aria-disabled={manpowerOn || undefined}>
+                    {pricing.settings.site_types.map((x) => (
+                      <label key={x.code} className={`lm-radio tone-info${values.siteType === x.code ? " on" : ""}`} style={{ cursor: "pointer" }}>
+                        <input
+                          type="radio"
+                          name="lead-site-type"
+                          checked={values.siteType === x.code}
+                          disabled={manpowerOn}
+                          onChange={() => setValues((v) => ({ ...v, siteType: x.code }))}
+                          onClick={() => values.siteType === x.code && setValues((v) => ({ ...v, siteType: "" }))}
+                        />
+                        {x.name}
+                      </label>
+                    ))}
+                  </span>
+                </Field>
+              )}
+              <Field label="Manpower">
+                <span className="lm-qs-unit" style={{ maxWidth: 220 }}>
+                  <input
+                    inputMode="numeric"
+                    value={values.manpower ?? ""}
+                    onChange={(e) => setValues((v) => ({ ...v, manpower: e.target.value.replace(/\D/g, "").slice(0, 3) }))}
+                    placeholder="0"
+                    aria-label="Manpower"
+                  />
+                  <em>manpower</em>
+                </span>
+              </Field>
+            </>
+          )}
+          {/* Sq ft for each ticked Price Table service, in the order of the services: the quotation's price comes from it. */}
+          {priced.length > 0 && (
+            <Field label="Area (sq ft)" wide>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 12, ...off }} aria-disabled={manpowerOn || undefined}>
+                {priced.map((s) => (
+                  <div key={s.id} style={{ display: "grid", gap: 6, minWidth: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--lm-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={s.name}>{s.name}</span>
+                    <span className="lm-qs-unit">
+                      <input
+                        inputMode="numeric"
+                        value={values.serviceAreas?.[s.id] ?? ""}
+                        disabled={manpowerOn}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/\D/g, "").slice(0, 9);
+                          setValues((all) => ({ ...all, serviceAreas: { ...(all.serviceAreas || {}), [s.id]: v } }));
+                        }}
+                        placeholder="e.g. 5000"
+                        aria-label={`${s.name} area in sq ft`}
+                      />
+                      <em>sq ft</em>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Field>
+          )}
+        </>
+      )}
     </>
   );
 }
@@ -995,7 +1118,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
               )}
             </>
           ))}
-        {!provider && !isCold && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required onTouched={clear} servicesOnly />}
         {canAssign && (
           <Field label="Assign To" required>
             <select className="lm-select" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
@@ -1020,6 +1142,9 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
           </Field>
         )}
+        {/* Site & Pricing: services, site type, manpower and the sq ft of each service. Infestation is picked on the quotation. */}
+        {!provider && !isCold && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required onTouched={clear} servicesOnly />}
+        {/* Competitor last: optional, so it sits at the bottom. */}
         {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
@@ -1521,6 +1646,10 @@ export function EditLeadModal({ lead, onClose }) {
     competitorNotes: lead.competitorNotes || "",
     industry: lead.industry || "",
     services: lead.services || [],
+    siteType: lead.siteType || "",
+    serviceAreas: lead.serviceAreas || {},
+    manpower: lead.manpower || "",
+    infestation: lead.infestation || "",
   });
   const [contacts, setContacts] = useState(initial.contacts);
   const [contactErrors, setContactErrors] = useState([]);
@@ -1676,10 +1805,12 @@ export function EditLeadModal({ lead, onClose }) {
               <input className={cls("sourceOther")} value={values.sourceOther} onChange={set("sourceOther")} placeholder="Where did this lead come from?" maxLength={100} />
             </Field>
           )}
-          <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
           <Field label="Remarks" wide>
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Enter text" />
           </Field>
+          {/* Site & Pricing: services, site type, manpower and the sq ft of each service. Infestation is picked on the quotation. */}
+          <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
+          {/* Competitor last: optional, so it sits at the bottom. */}
           <CompetitorFields values={values} set={set} errors={errors} />
         </div>
       </div>

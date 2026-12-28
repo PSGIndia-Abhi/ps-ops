@@ -7,17 +7,25 @@
 // from them; "edit" saves a new one that replaces it (the old one is kept, marked Cancelled).
 //
 // The server draws the PDF and checks everything again (utils/crmQuotationDocument.js).
+//
+// Pricing Master: a service with a price there is priced by the server's calculator from its area
+// (sq ft) and its plan (set per service in the Price Table: Weekly Once = 4 visits...), plus the
+// infestation level and any dedicated manpower (manpower x the master's price, whatever the
+// services). The plan starts from the Price Table and can be changed for this customer; the
+// visits follow the plan; rate and price are filled in and locked; the approval level
+// (Sales / Sales manager / MD) is shown, not enforced. The calculator inputs go with the quotation
+// (`calculator`) and are worked out again on the server; nothing of it is printed.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiTrash2, FiX } from "react-icons/fi";
 import { money } from "./format";
-import { generateQuotation, getActiveQuoteMaster, getQuotationContent, previewQuotation, proposalFileName } from "./leadsApi";
+import { calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName } from "./leadsApi";
 import { useToast } from "./hooks";
 import { PriceTableEditor } from "./PriceTable";
 import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
 import { frequencyNames, frequencyOptions, isDailyPlan, planVisits, planVisitsOn, servicePrice, sortPlans, startPlanFor, unitPriceOf } from "./quoteOptions";
-import { Alert, Button, Empty, Field, Modal, Note, SkeletonRows } from "./ui";
+import { Alert, Badge, Button, Empty, Field, Modal, Note, SkeletonRows } from "./ui";
 
 /** Today as 'YYYY-MM-DD' in the browser's local time (the default quotation date). */
 const todayYmd = () => {
@@ -116,7 +124,8 @@ export function PreviewOverlay({ url, fileName, onClose, title = "Preview - draf
  * changed for this quotation), worked out again whenever the plan, frequency or rate changes; the
  * price itself can still be typed over.
  */
-function ServicePick({ service, pick, plans, frequencies, quotationDate, onChange, onRemove, tried = false }) {
+function ServicePick({ service, pick, plans, frequencies, quotationDate, onChange, onRemove, tried = false, calcRow = null }) {
+  const locked = !!calcRow?.locked; // priced by the Pricing Master: rate and price come from the calculator
   const setRow = (i, key, value) => onChange({ rows: pick.rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)) });
   const hasRate = pick.rate !== "" && Number(pick.rate) >= 0;
   const priceText = (p, visits, rate = pick.rate) => pickPriceText(service, p, visits, rate);
@@ -127,8 +136,10 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
   function choosePlan(planId) {
     const next = plans.find((p) => p.id === planId);
     if (!next) return onChange({ planId });
-    const filled = planVisitsOn(next, quotationDate);
-    const visits = filled === null ? pick.visits : String(filled);
+    // Priced by the Pricing Master: the plan's own number (Weekly Once = 4); a plan with none keeps
+    // the Frequency as typed (at least 1).
+    const filled = locked ? Number(next.visits_per_month) || null : planVisitsOn(next, quotationDate);
+    const visits = filled === null ? (locked && !(Number(pick.visits) >= 1) ? "1" : pick.visits) : String(filled);
     onChange({
       planId,
       visits,
@@ -148,6 +159,9 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
   }
 
   const plan = plans.find((p) => p.id === pick.planId);
+  // Priced: the Frequency is the plan's own number when it has one (termite: always 1); else typed.
+  const fixedVisits = locked && (calcRow.termite || Number(plan?.visits_per_month) > 0);
+  const inManpower = !!calcRow?.manpower; // with manpower: no price of its own
   const per = plan ? { MONTHLY: "/ month", YEARLY: "/ year", ONE_TIME: "one-time" }[plan.billing] : "";
   const periodWord = plan?.billing === "YEARLY" ? "a year" : plan?.billing === "ONE_TIME" ? "in all" : "a month";
   return (
@@ -170,19 +184,31 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
       <div className="lm-qs-price">
         <label className="lm-field lm-qs-plan">
           <span className="lm-label">Plan <i>*</i></span>
-          <select className={`lm-select${tried && !pick.planId ? " bad" : ""}`} value={pick.planId} onChange={(e) => choosePlan(e.target.value)}>
+          <select
+            className={`lm-select${tried && !pick.planId ? " bad" : ""}`}
+            value={pick.planId}
+            onChange={(e) => choosePlan(e.target.value)}
+            disabled={locked && calcRow.termite}
+            style={locked && calcRow.termite ? { background: "#f1f5f9", color: "inherit", opacity: 1 } : undefined}
+          >
             <option value="">Select plan</option>
             {sortPlans(plans).map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
         </label>
+        {inManpower ? (
+          <div className="lm-in-manpower">In the manpower price</div>
+        ) : (
+          <>
         <label className="lm-field">
           <span className="lm-label">Frequency <i>*</i></span>
-          <span className={`lm-qs-unit${tried && !(Number(pick.visits) >= 1) ? " bad" : ""}`}>
+          <span className={`lm-qs-unit${tried && !(Number(pick.visits) >= 1) ? " bad" : ""}`} style={fixedVisits ? { background: "#f1f5f9" } : undefined}>
             <input
               inputMode="numeric"
               value={pick.visits}
+              readOnly={fixedVisits}
+              title={fixedVisits ? "From the plan" : undefined}
               onChange={(e) => setVisits(e.target.value)}
               placeholder="0"
               aria-label={`${service.name} frequency - services ${periodWord}`}
@@ -194,9 +220,12 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
         <label className="lm-field">
           <span className="lm-label">Rate / service (Rs.) <i>*</i></span>
           <input
-            className={`lm-input${(pick.planId && !hasRate) || (tried && !(Number(pick.rate) > 0)) ? " bad" : ""}`}
+            className={`lm-input${(pick.planId && !hasRate && !calcRow) || (tried && !(Number(pick.rate) > 0)) ? " bad" : ""}`}
             inputMode="decimal"
             value={pick.rate}
+            readOnly={locked}
+            style={locked ? { background: "#f1f5f9" } : undefined}
+            title={locked ? "From the Pricing Master" : undefined}
             onChange={(e) => setRate(e.target.value)}
             placeholder="0"
             aria-label={`${service.name} rate per service`}
@@ -209,13 +238,38 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
             className={`lm-input lm-qs-total${tried && !(Number(pick.price) > 0) ? " bad" : ""}`}
             inputMode="decimal"
             value={pick.price}
+            readOnly={locked}
+            style={locked ? { background: "#f1f5f9" } : undefined}
+            title={locked ? "From the Pricing Master" : undefined}
             onChange={(e) => onChange({ price: e.target.value.replace(/[^\d.]/g, "") })}
             placeholder="0"
           />
         </label>
+          </>
+        )}
       </div>
+      {/* Pricing Master: the area that the calculator prices this service from (none with manpower). */}
+      {calcRow && !inManpower && (
+        <div style={{ display: "flex", gap: 16, alignItems: "end", flexWrap: "wrap", marginTop: 12 }}>
+          <label className="lm-field" style={{ minWidth: 180 }}>
+            <span className="lm-label">Area (sq ft) <i>*</i></span>
+            <span className={`lm-qs-unit${tried && !(Number(calcRow.area) > 0) ? " bad" : ""}`}>
+              <input
+                inputMode="numeric"
+                value={calcRow.area}
+                onChange={(e) => calcRow.onChange({ area: e.target.value.replace(/\D/g, "").slice(0, 9) })}
+                placeholder="e.g. 5000"
+                aria-label={`${service.name} area in sq ft`}
+              />
+              <em>sq ft</em>
+            </span>
+          </label>
+          {!calcRow.termite && calcRow.line && <PriceLine line={calcRow.line} />}
+          {!calcRow.termite && !calcRow.line && Number(calcRow.area) > 0 && <span className="lm-hint" style={{ paddingBottom: 14 }}>Calculating...</span>}
+        </div>
+      )}
       {/* Shown under the whole row so the fields above stay aligned. */}
-      {plan && !hasRate && (
+      {plan && !hasRate && !calcRow && (
         <div style={{ marginTop: 10 }}>
           <Note tone="warn">
             No price per service in the master for <b>{service.name}</b>. Enter the rate here, or set it once in Quotation Master &rarr; Price per Service.
@@ -417,11 +471,111 @@ function stateFromContent(content, master) {
   };
 }
 
+const APPROVAL = {
+  SALES: { tone: "success", label: "Sales can send directly" },
+  SALES_MANAGER: { tone: "warn", label: "Needs sales manager approval" },
+  MD: { tone: "danger", label: "Needs MD approval" },
+};
+
+/** The Pricing Master's answer: the monthly bill, any termite job, and the approval level. */
+const inr = (n) => `Rs. ${Number(n || 0).toLocaleString("en-IN")}`;
+/** How a service's price is made up: the sq ft column's price (+ infestation %) a visit, x the plan's visits. */
+function PriceLine({ line: l }) {
+  const tags = [];
+  if (l.price_column) tags.push(l.price_column);
+  if (l.infestation_pct) tags.push(`+${l.infestation_pct}% infestation`);
+  tags.push(`${inr(l.price_per_visit)} x ${l.visits} visit${l.visits === 1 ? "" : "s"}`);
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", paddingBottom: 10 }}>
+      {tags.map((t) => (
+        <span key={t} style={{ fontSize: 12.5, padding: "4px 10px", borderRadius: 999, background: "#f1f5f9", color: "#475569" }}>{t}</span>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The site's details that price every service (from the lead form, can be changed here): the
+ * infestation level and dedicated manpower. Shown at the top of the services.
+ */
+function SiteDetailsBar({ levels, infestation, onInfestation, manpower, onManpower, manpowerMonth }) {
+  const n = Number(manpower) || 0;
+  return (
+    <div style={{ border: "1px solid var(--lm-border)", borderRadius: 12, padding: "12px 14px", marginBottom: 14, background: "#fbfdff" }}>
+      <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>Site details</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, alignItems: "end" }}>
+        {levels.length > 0 && (
+          <label className="lm-field">
+            <span className="lm-label">Infestation</span>
+            <select className="lm-select" value={infestation} onChange={(e) => onInfestation(e.target.value)}>
+              {levels.map((x) => <option key={x.code} value={x.code}>{x.name}{Number(x.extra_pct) ? ` (+${x.extra_pct}%)` : ""}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="lm-field">
+          <span className="lm-label">Manpower</span>
+          <span className="lm-qs-unit">
+            <input inputMode="numeric" value={manpower} placeholder="0" onChange={(e) => onManpower(e.target.value.replace(/\D/g, "").slice(0, 3))} aria-label="Manpower" />
+          </span>
+        </label>
+        {/* With manpower the bill is manpower x the master's price, whatever the services. */}
+        {n > 0 && manpowerMonth > 0 && (
+          <div className="lm-manpower-bill">
+            <span>{n} &times; {money(manpowerMonth)}</span>
+            <strong>{money(n * manpowerMonth)} <small>/ month</small></strong>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Only what needs doing: a calculator error, a missing area, an approval, services with no price. */
+function CalculatorNotes({ calc, error, missing, manual }) {
+  const ap = calc ? APPROVAL[calc.approval] : null;
+  const notes = [];
+  if (error) notes.push(<Note key="e" tone="warn">{error}</Note>);
+  else if (missing) notes.push(<span key="m" className="lm-hint">Enter the area (sq ft) for <b>{missing}</b> above to see the price.</span>);
+  // Only when the discount is above the person's limit (Sales Team Discounts).
+  if (calc && calc.approval !== "SALES") {
+    notes.push(
+      <div key="a" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <Badge tone={ap.tone}>{ap.label}</Badge>
+        {!!calc.reasons.length && <span className="lm-hint">{calc.reasons.join(" ")}</span>}
+      </div>,
+    );
+  }
+  if (manual > 0) notes.push(<span key="n" className="lm-hint">{manual} service{manual > 1 ? "s have" : " has"} no price in the Pricing Master: type {manual > 1 ? "their" : "its"} price as before.</span>);
+  return notes.length ? <div style={{ display: "grid", gap: 10, marginBottom: 16 }}>{notes}</div> : null;
+}
+
+/**
+ * A picked service set up for the Pricing Master: termite on a one-time plan; any other priced
+ * service on its plan from the Price Table (Weekly Once...), its Frequency that plan's visits.
+ */
+function fitPricedPick(pick, rate, plans) {
+  if (!rate) return pick;
+  const want = rate.is_termite ? "ONE_TIME" : "MONTHLY";
+  const own = !rate.is_termite ? plans.find((p) => p.id === rate.plan_id) : null;
+  // No plan in the Price Table (older data): the first monthly plan with a visit count (Monthly Once).
+  const fits = sortPlans(plans.filter((p) => p.billing === want));
+  const plan = own || fits.find((p) => rate.is_termite || Number(p.visits_per_month) > 0) || fits[0];
+  if (!plan) return pick;
+  // A plan with no number of services (Two Services, One Time...) starts at 1, to be typed.
+  const visits = rate.is_termite ? "1" : String(Number(plan.visits_per_month) || 1);
+  // No rate or price until the calculator has worked them out (not the old Quotation Master price).
+  return { ...pick, planId: plan.id, visits, visitsAuto: false, rate: "", price: "", rows: pick.rows.map((r) => ({ ...r, frequency: plan.name })) };
+}
+
 export default function QuotationBuilder({ lead, from = null, mode: openMode = "", onClose }) {
   const editing = !!from && openMode === "edit";
   const fromName = from?.clientName || lead.company || lead.contact || "";
   // The services the customer asked for on the lead (Quotation Master ids) - ticked to start with.
   const [leadServices] = useState(() => lead.services || []);
+  // The lead form's sq ft per service, manpower and infestation - a new quotation starts from them.
+  const [leadAreas] = useState(() => lead.serviceAreas || {});
+  const [leadManpower] = useState(() => lead.manpower || "");
+  const [leadInfestation] = useState(() => lead.infestation || "");
   const toast = useToast();
   const [master, setMaster] = useState(null);
   const [loadError, setLoadError] = useState("");
@@ -464,13 +618,39 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const [previewUrl, setPreviewUrl] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [missing, setMissing] = useState([]); // services on the old quotation no longer in the master
+  // Pricing Master (null = not set up / not readable: every price is typed, as before).
+  const [pricing, setPricing] = useState(null);
+  const [calcIn, setCalcIn] = useState({ technicians: "", infestation: "", lines: {} }); // lines: serviceId -> { area }
+  const [calc, setCalc] = useState(null); // the server's result for calcKey
+  const [calcKey, setCalcKey] = useState(""); // the inputs that result is for
+  const [calcError, setCalcError] = useState("");
 
   useEffect(() => {
     let alive = true;
-    Promise.all([getActiveQuoteMaster(), from ? getQuotationContent(lead.id, from.id) : null])
-      .then(([m, content]) => {
+    Promise.all([getActiveQuoteMaster(), from ? getQuotationContent(lead.id, from.id) : null, getPricingMaster().catch(() => null)])
+      .then(([m, content, pm]) => {
         if (!alive) return;
+        setPricing(pm);
+        const rateOf = (id) => pm?.services?.find((x) => x.id === id)?.rate || null;
+        // A new quotation starts from the lead form's sq ft, manpower and infestation.
+        if (!content) {
+          setCalcIn({
+            technicians: Number(leadManpower) > 0 ? String(leadManpower) : "",
+            infestation: leadInfestation,
+            lines: Object.fromEntries(Object.entries(leadAreas).map(([id, a]) => [id, { area: String(a) }])),
+          });
+        }
         if (content) {
+          // The calculator inputs it was priced from (matched by id, else by service name).
+          const saved = content.calculator;
+          if (saved?.lines?.length) {
+            const lines = {};
+            for (const l of saved.lines) {
+              const id = m.services.find((x) => x.id === l.service_id || sameText(x.name, l.name))?.id;
+              if (id) lines[id] = { area: String(l.area || "") };
+            }
+            setCalcIn({ technicians: saved.technicians ? String(saved.technicians) : "", infestation: saved.infestation || "", lines });
+          }
           const st = stateFromContent(content, m);
           setCustomer(st.customer);
           setPicks(st.picks);
@@ -502,7 +682,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         } else {
           const asked = leadServices.map((id) => m.services.find((s) => s.id === id)).filter(Boolean);
           if (asked.length) {
-            setPicks(Object.fromEntries(asked.map((s) => [s.id, startPick(s, m.plans, todayYmd())])));
+            // Each priced service starts on its plan from the Price Table.
+            setPicks(Object.fromEntries(asked.map((s) => [s.id, fitPricedPick(startPick(s, m.plans, todayYmd()), rateOf(s.id), m.plans)])));
             setOrder(asked.map((s) => s.id));
           }
         }
@@ -512,21 +693,51 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     return () => {
       alive = false;
     };
-  }, [leadServices, from, lead.id, editing]);
+  }, [leadServices, leadAreas, leadManpower, leadInfestation, from, lead.id, lead.industry, editing]);
   useEffect(() => () => previewUrl && URL.revokeObjectURL(previewUrl), [previewUrl]);
 
   const serviceById = useMemo(() => new Map((master?.services || []).map((s) => [s.id, s])), [master]);
+
+  // ---- Pricing Master calculator -------------------------------------------------------------
+  const rateFor = (id) => pricing?.services?.find((x) => x.id === id)?.rate || null;
+  const pricedIds = order.filter((id) => rateFor(id));
+  const calcLines = pricedIds.map((id) => ({
+    service_id: id,
+    area: Number(calcIn.lines[id]?.area) || 0,
+    visits: Number(picks[id]?.visits) || 0,
+    billing: master?.plans.find((p) => p.id === picks[id]?.planId)?.billing || "MONTHLY",
+  }));
+  // The first priced service still missing its area (or visits): no price until it is filled in.
+  // With manpower every service is in its price: no area needed.
+  const manpowerOn = Number(calcIn.technicians) > 0;
+  const calcMissing = manpowerOn ? null : calcLines.find((l) => !(l.area > 0) || (!rateFor(l.service_id).is_termite && !(l.visits >= 1)));
+  const technicians = Number(calcIn.technicians) || 0;
+  // The infestation level: the lead's, else the first (Low / Normal).
+  const infestLevels = pricing?.settings?.infestation_levels || [];
+  const infestation = infestLevels.some((x) => x.code === calcIn.infestation) ? calcIn.infestation : infestLevels[0]?.code || "";
+  const setCalcLine = (id, patch) => {
+    setCalcIn((c) => ({ ...c, lines: { ...c.lines, [id]: { area: "", ...c.lines[id], ...patch } } }));
+    // Area cleared: no price for it until a new area is typed.
+    if (patch.area === "") setPicks((all) => (all[id] ? { ...all, [id]: { ...all[id], rate: "", price: "" } } : all));
+  };
   const pickedNames = order.map((id) => serviceById.get(id)?.name).filter(Boolean);
   const shownSubject = subjectEdited ? subject : defaultSubject(pickedNames, customer.name.trim());
 
   // The picked services' prices added up (each on its plan from the master), and how they are
   // billed (the one billing they share, else monthly) - the package price until it is typed in.
-  const servicesTotal = order.reduce((sum, id) => sum + (Number(picks[id]?.price) || 0), 0);
+  // Dedicated manpower changes the monthly bill from the services' sum to manpower x its price.
+  const calcAdjust = calc && pricedIds.length ? calc.monthly.billing - calc.monthly.services_total : 0;
+  const calcActive = !!calc && pricedIds.length > 0;
+  // With manpower every service is in its price: the total is exactly manpower x the master's price, monthly.
+  const manpowerOnly = calcActive && calc.technicians > 0;
+  const servicesTotal = manpowerOnly ? calc.monthly.billing : order.reduce((sum, id) => sum + (Number(picks[id]?.price) || 0), 0) + calcAdjust;
   const servicesBilling = useMemo(() => {
+    if (manpowerOnly) return "MONTHLY";
     const kinds = new Set(order.map((id) => master?.plans.find((x) => x.id === picks[id]?.planId)?.billing || "MONTHLY"));
     return kinds.size === 1 ? [...kinds][0] : "MONTHLY";
-  }, [order, picks, master]);
-  const pkgAmountText = pkgEdited ? pkg.amount : servicesTotal > 0 ? String(Math.round(servicesTotal * 100) / 100) : "";
+  }, [order, picks, master, manpowerOnly]);
+  // Priced from the Pricing Master: the package amount is the calculated total (locked).
+  const pkgAmountText = pkgEdited && !calcActive ? pkg.amount : servicesTotal > 0 ? String(Math.round(servicesTotal * 100) / 100) : "";
   const pkgBilling = billingEdited ? pkg.billing : servicesBilling;
 
   // With a price table the quotation is one package price - the table's total.
@@ -566,6 +777,50 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const termsTicked = (master?.clauses || []).filter((c) => !c.is_default && checked.has(c.id)).length + extraValue.length + extraTerms.length;
   const maxDiscount = isSalesExecutive ? master?.settings?.max_discount ?? null : null;
   const overLimit = maxDiscount !== null && discountValue > maxDiscount;
+  // The discount as a % of the main total, for the Pricing Master approval check.
+  const discountPct = mainTotal > 0 ? Math.round((discountValue / mainTotal) * 10000) / 100 : 0;
+  const wantKey = pricedIds.length && !calcMissing ? JSON.stringify({ t: technicians, f: infestation, d: discountPct, l: calcLines }) : "";
+  const calcPending = !!wantKey && wantKey !== calcKey;
+  useEffect(() => {
+    if (!wantKey) {
+      setCalc(null);
+      setCalcKey("");
+      setCalcError("");
+      return undefined;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      const body = JSON.parse(wantKey);
+      calculatePricing({ technicians: body.t, infestation: body.f || undefined, discount_pct: body.d, lines: body.l })
+        .then((result) => {
+          if (!alive) return;
+          setCalc(result);
+          setCalcKey(wantKey);
+          setCalcError("");
+          // Rate = the price of one visit (termite: its one-time price); Price = the calculated price.
+          setPicks((all) => {
+            const next = { ...all };
+            for (const l of result.lines) {
+              if (!next[l.service_id]) continue;
+              next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
+            }
+            return next;
+          });
+        })
+        .catch((err) => {
+          if (!alive) return;
+          setCalc(null);
+          setCalcKey("");
+          setCalcError(err.message || "Could not work out the price.");
+        });
+    }, 400);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [wantKey]);
+  const myLimitPct = pricing?.my_discount_limit_pct;
+
   const PER_TEXT = { MONTHLY: "/ month", YEARLY: "/ year (AMC)", ONE_TIME: "one-time" };
   const perText = (b) => `${PER_TEXT[b]}${perOutlet ? " + per outlet" : ""}`;
 
@@ -574,7 +829,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       removeService(service.id);
       return;
     }
-    setPicks((all) => ({ ...all, [service.id]: startPick(service, master.plans, quotationDate) }));
+    setPicks((all) => ({ ...all, [service.id]: fitPricedPick(startPick(service, master.plans, quotationDate), rateFor(service.id), master.plans) }));
     setOrder((o) => [...o, service.id]);
   }
   function removeService(id) {
@@ -628,11 +883,15 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Open "Edit rows" and fill every column or remove the row.` };
       const plan = master.plans.find((x) => x.id === p.planId);
       if (!plan) return { problem: `${s.name}: select a plan.` };
+      const rate = rateFor(id);
+      if (rate && rate.is_termite && plan.billing !== "ONE_TIME") return { problem: `${s.name} is priced as a one-time termite job: pick a one-time plan.` };
       const visits = Number(p.visits);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
-      if (!(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
-      if (!(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
-      const unit = p.rate !== "" && Number(p.rate) >= 0 ? Number(p.rate) : null;
+      // With manpower a priced service has no price of its own (it is in the manpower price).
+      const inManpower = manpowerOn && !!rate;
+      if (!inManpower && !(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
+      if (!inManpower && !(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
+      const unit = !inManpower && p.rate !== "" && Number(p.rate) >= 0 ? Number(p.rate) : null;
       services.push({
         name: s.name,
         plan: plan.name,
@@ -642,6 +901,18 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         ...(unit !== null ? { unitPrice: unit } : {}),
         rows: rows.map((r) => Object.fromEntries(ROW_KEYS.map((k) => [k, r[k].trim()]))),
       });
+    }
+    if (pricedIds.length) {
+      if (calcMissing) return { problem: `${serviceById.get(calcMissing.service_id)?.name}: enter the area (sq ft)${rateFor(calcMissing.service_id).is_termite ? "" : " and the visits a month"}.` };
+      if (calcError) return { problem: `Price calculator: ${calcError}` };
+      if (calcPending || !calc) return { problem: "The price is still being worked out - try again in a moment." };
+      const termite = calc.lines.some((l) => l.is_termite);
+      const recurring = calc.lines.some((l) => !l.is_termite);
+      if (calcAdjust !== 0 && termite && recurring) {
+        return { problem: "The monthly bill is capped or set by the manpower price, and there is a one-time termite job too. Make the termite job a separate quotation." };
+      }
+      if (calcAdjust !== 0 && priceMode !== "PACKAGE") return { problem: `The monthly bill is ${money(calc.monthly.billing)} (${calcAdjust < 0 ? "limit" : "dedicated manpower price"}), not the sum of the services: choose "One package price".` };
+      if (termite && recurring && priceMode === "PACKAGE") return { problem: 'Termite is a one-time price and the other services are monthly: choose "Price per service".' };
     }
     if (table) {
       if (!table.rows[0].some((c) => c.trim())) return { problem: "Price table: fill in the headings (first row)." };
@@ -672,6 +943,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         perOutlet,
         valueAdded: [...pickedClauses("VALUE_ADDED"), ...extraValue],
         terms: [...pickedClauses("TERMS"), ...extraTerms],
+        // Pricing Master inputs: worked out again and kept by the server, never printed.
+        ...(pricedIds.length ? { calculator: { technicians, infestation: infestation || undefined, lines: calcLines } } : {}),
       },
     };
   }
@@ -802,6 +1075,16 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           </Step>
 
           <Step no="2" title="Services">
+            {pricedIds.length > 0 && (
+              <SiteDetailsBar
+                levels={infestLevels}
+                infestation={infestation}
+                onInfestation={(v) => setCalcIn((c) => ({ ...c, infestation: v }))}
+                manpower={calcIn.technicians}
+                onManpower={(v) => setCalcIn((c) => ({ ...c, technicians: v }))}
+                manpowerMonth={Number(pricing?.settings?.manpower_month) || 0}
+              />
+            )}
             {master.services.length === 0 ? (
               <Note tone="warn">No active services in the Quotation Master yet. Ask the sales manager to add them.</Note>
             ) : (
@@ -834,6 +1117,18 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                     onChange={(patch) => updatePick(id, patch)}
                     onRemove={() => removeService(id)}
                     tried={tried}
+                    calcRow={
+                      rateFor(id)
+                        ? {
+                            area: calcIn.lines[id]?.area || "",
+                            termite: rateFor(id).is_termite,
+                            locked: true,
+                            manpower: manpowerOn,
+                            line: calcPending ? null : calc?.lines.find((l) => l.service_id === id) || null,
+                            onChange: (patch) => setCalcLine(id, patch),
+                          }
+                        : null
+                    }
                   />
                 ))}
               </>
@@ -853,6 +1148,14 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           </Step>
 
           <Step no="4" title="Price">
+            {pricedIds.length > 0 && (
+              <CalculatorNotes
+                calc={calcPending ? null : calc}
+                error={calcError}
+                missing={calcMissing ? serviceById.get(calcMissing.service_id)?.name : ""}
+                manual={order.length - pricedIds.length}
+              />
+            )}
             {table ? (
               // Only an older quotation still has a price table: it can be changed or removed here.
               <div style={{ marginBottom: 14 }}>
@@ -903,6 +1206,9 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                       className="lm-input"
                       inputMode="decimal"
                       value={pkgAmountText}
+                      readOnly={calcActive}
+                      style={calcActive ? { background: "#f1f5f9" } : undefined}
+                      title={calcActive ? "From the Pricing Master" : undefined}
                       onChange={(e) => {
                         setPkgEdited(true);
                         setPkg({ ...pkg, amount: e.target.value.replace(/[^\d.]/g, "") });
@@ -942,7 +1248,12 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
               <Field
                 label={`Special discount (Rs.)${mainTotal > 0 ? ` - off the ${{ MONTHLY: "monthly", YEARLY: "yearly (AMC)", ONE_TIME: "one-time" }[mainBilling]} total` : ""}`}
                 error={overLimit ? `You can give at most ${money(maxDiscount)} (set by the sales manager).` : ""}
-                hint={maxDiscount !== null ? `Max ${money(maxDiscount)} - set by the sales manager.` : ""}
+                hint={[
+                  maxDiscount !== null ? `Max ${money(maxDiscount)} - set by the sales manager.` : "",
+                  pricedIds.length && discountValue > 0 && mainTotal > 0
+                    ? `${discountPct}% of the total${myLimitPct !== undefined && myLimitPct !== null ? ` - you can give up to ${myLimitPct}% without approval` : ""}.`
+                    : "",
+                ].filter(Boolean).join(" ")}
               >
                 <input
                   className={`lm-input${overLimit ? " bad" : ""}`}
