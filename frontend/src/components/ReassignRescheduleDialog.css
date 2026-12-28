@@ -348,9 +348,50 @@
   text-decoration: underline;
 }
 
+/* The visit as it is now, above the new date */
+.rr-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.rr-now dt {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+.rr-now dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+/* Required fields */
+.rr-required {
+  color: #dc2626;
+}
+.rr-field-error {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #b91c1c;
+}
+.rr-invalid .bg-filter-chip {
+  border-color: #dc2626;
+}
+
 /* Fixed dialog size: opening a dropdown scrolls inside instead of growing the dialog */
 .awo-modal.rr-modal {
   height: min(700px, 92vh);
+}
+/* Reschedule has no dropdowns: as tall as its content */
+.awo-modal.rr-modal.rr-short {
+  height: auto;
 }
 .awo-modal.rr-modal .awo-body {
   flex: 1;
