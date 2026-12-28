@@ -44,6 +44,9 @@ import {
 /* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Reports, Service Cards and
    Reassign Log (no Master: Companies, Contacts and Group Management are hidden and blocked). Its data is limited to its own branch by the backend (Branch Admin rules). These are
    the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
+// Feedback Log menu item (Audits group) is hidden for now; set true to show it again for admin.
+const SHOW_FEEDBACK_LOG = false;
+
 const ASSISTANT_PATHS = [
   /^\/admin\/?$/,
   /^\/admin\/jobs\//,
@@ -341,7 +344,7 @@ export default function AdminLayout() {
                       <span className="nav-ico"><HiOutlineBanknotes aria-hidden="true" /></span>Collection Log
                     </button>
                   )}
-                  {isAdmin && (
+                  {isAdmin && SHOW_FEEDBACK_LOG && (
                     <button
                       className={`nav-btn nav-sub-btn ${isActive("/admin/feedback-log") ? "active" : ""}`}
                       onClick={() => navigate("/admin/feedback-log")}
@@ -608,7 +611,7 @@ export default function AdminLayout() {
               Collection Log
             </button>
           )}
-          {isAdmin && (
+          {isAdmin && SHOW_FEEDBACK_LOG && (
             <button
               onClick={() => {
                 setMobilePanel(null);
