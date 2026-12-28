@@ -1246,7 +1246,7 @@ async function sharedDocuments(req, siteFilter) {
     `SELECT d.id, d.title, d.doc_type, d.file_name, d.file_type, d.size_bytes, d.valid_until, d.notes, d.created_at,
             d.visibility,
             (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ')
-             FROM client_document_sites ds JOIN sites s ON s.id = ds.site_id
+             FROM client_document_sites ds JOIN sites s ON s.is_active = 1 AND s.id = ds.site_id
              WHERE ds.document_id = d.id AND ds.site_id IN (${placeholders(nameSites)})) AS site_names
      FROM client_documents d
      WHERE ${vis.sql} AND COALESCE(d.file_type, '') NOT LIKE 'image/%'
@@ -1512,7 +1512,7 @@ router.get("/photos", async (req, res) => {
       const [rows] = await pool.query(
         `SELECT d.id, d.title, d.notes, d.file_name, d.file_type, d.created_at, d.visibility,
                 (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ')
-                 FROM client_document_sites ds JOIN sites s ON s.id = ds.site_id
+                 FROM client_document_sites ds JOIN sites s ON s.is_active = 1 AND s.id = ds.site_id
                  WHERE ds.document_id = d.id AND ds.site_id IN (${placeholders(nameSites)})) AS site_names
          FROM client_documents d
          WHERE ${sw.join(" AND ")}

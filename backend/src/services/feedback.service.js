@@ -864,8 +864,8 @@ const SERVICE_VISIT = `COALESCE(v.status, '') <> 'CANCELED'
 const SERVICE_VISITS_IN_PERIOD = `
   FROM job_visits v
   JOIN jobs j ON j.id = v.job_id
-  JOIN sites s ON s.id = j.company_id
-  JOIN companies co ON co.id = s.company_id
+  JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+  JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
   WHERE ${SERVICE_VISIT}
     AND COALESCE(v.completed_at, v.scheduled_date) >= ?
     AND COALESCE(v.completed_at, v.scheduled_date) < ?`;
@@ -999,8 +999,8 @@ async function callList(req) {
            ${LIST_STATUS_SQL} AS status, r.result,
            r.collector_user_id, cu.name AS collector_name, r.next_call_at, r.updated_at AS last_activity_at
     FROM feedback_requests r
-    JOIN sites s ON s.id = r.site_id
-    JOIN companies co ON co.id = r.company_id
+    JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+    JOIN companies co ON co.is_active = 1 AND co.id = r.company_id
     LEFT JOIN users cu ON cu.id = r.collector_user_id
     WHERE ${period.sql}`;
   const innerParams = period.params;
@@ -1061,8 +1061,8 @@ function completedInner(period) {
            r.collector_user_id, cu.name AS collector_name,
            ${LIST_STATUS_SQL} AS status
     FROM feedback_requests r
-    JOIN sites s ON s.id = r.site_id
-    JOIN companies co ON co.id = r.company_id
+    JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+    JOIN companies co ON co.is_active = 1 AND co.id = r.company_id
     LEFT JOIN users cu ON cu.id = r.collector_user_id
     WHERE ${period.sql}`;
 }
@@ -1259,8 +1259,8 @@ async function getCall(req, id) {
             co.name AS company_name, s.name AS site_name, s.city AS site_city, s.address AS site_address,
             cu.name AS collector_name, db.name AS done_by_name
      FROM feedback_requests r
-     JOIN companies co ON co.id = r.company_id
-     JOIN sites s ON s.id = r.site_id
+     JOIN companies co ON co.is_active = 1 AND co.id = r.company_id
+     JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
      LEFT JOIN users cu ON cu.id = r.collector_user_id
      LEFT JOIN users db ON db.id = r.done_by
      WHERE r.id = ?`,
@@ -1927,8 +1927,8 @@ const TICKET_SELECT = `
          t.raised_by, rb.name AS raised_by_name, t.closed_by, xb.name AS closed_by_name,
          ${REVISIT_FIELDS}
   FROM feedback_tickets t
-  JOIN companies co ON co.id = t.company_id
-  JOIN sites s ON s.id = t.site_id
+  JOIN companies co ON co.is_active = 1 AND co.id = t.company_id
+  JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
   LEFT JOIN users tu ON tu.id = t.technician_user_id
   LEFT JOIN users ou ON ou.id = t.action_owner_user_id
   LEFT JOIN users db ON db.id = t.action_done_by
@@ -2079,7 +2079,7 @@ async function listTickets(req) {
   const q = typeof query.q === "string" ? query.q.trim() : "";
   if (q) { where.push("(t.ticket_number LIKE ? OR co.name LIKE ? OR s.name LIKE ?)"); params.push(likeOf(q), likeOf(q), likeOf(q)); }
 
-  const fromJoins = "FROM feedback_tickets t JOIN companies co ON co.id = t.company_id JOIN sites s ON s.id = t.site_id";
+  const fromJoins = "FROM feedback_tickets t JOIN companies co ON co.is_active = 1 AND co.id = t.company_id JOIN sites s ON s.is_active = 1 AND s.id = t.site_id";
   const baseWhere = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const [countRows] = await pool.query(`SELECT t.status, COUNT(*) AS n ${fromJoins} ${baseWhere} GROUP BY t.status`, params);
   const statusCounts = Object.fromEntries(TICKET_STATUSES.map((s) => [s, 0]));
@@ -2210,7 +2210,7 @@ async function activeTemplate(conn, code) {
 async function templateValues(conn, r, ticketId, userId) {
   const [[names]] = await conn.query(
     `SELECT co.name AS customer, s.name AS site, (SELECT name FROM users WHERE id = ?) AS collector
-     FROM companies co JOIN sites s ON s.id = ? WHERE co.id = ?`,
+     FROM companies co JOIN sites s ON s.is_active = 1 AND s.id = ? WHERE co.id = ?`,
     [userId, r.site_id, r.company_id]
   );
   const values = { customer: names?.customer, site: names?.site, collector: names?.collector, date: monthLabel(r.month), link: "" };
@@ -2408,7 +2408,7 @@ async function getPublicForm(token) {
   const link = await formLinkByToken(pool, token);
   if (!link.opened_at) await pool.query("UPDATE feedback_form_links SET opened_at = NOW() WHERE id = ? AND opened_at IS NULL", [link.id]);
   const [[names]] = await pool.query(
-    "SELECT co.name AS customer, s.name AS site FROM companies co JOIN sites s ON s.id = ? WHERE co.id = ?",
+    "SELECT co.name AS customer, s.name AS site FROM companies co JOIN sites s ON s.is_active = 1 AND s.id = ? WHERE co.id = ?",
     [link.site_id, link.company_id]
   );
   const questions = questionsFor((await listQuestions()).filter((q) => q.show_on_form), "BOTH", await servicesOfCall(pool, link.site_id, link.window_start, link.window_end));
@@ -2477,7 +2477,7 @@ async function userWithPermission(conn, userId, permission) {
 // Locks a ticket for a desk change and checks the row_version the screen was showing.
 async function lockTicket(conn, id, rowVersion) {
   const [[t]] = await conn.query(
-    `SELECT t.*, s.name AS site_name FROM feedback_tickets t JOIN sites s ON s.id = t.site_id
+    `SELECT t.*, s.name AS site_name FROM feedback_tickets t JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
      WHERE t.id = ? OR t.ticket_number = ? FOR UPDATE`,
     [id, id]
   );
@@ -2996,7 +2996,7 @@ async function reassignCall(req, requestId, body) {
   const out = await inTransaction(async (conn) => {
     const [[r]] = await conn.query(
       `SELECT r.*, DATE_FORMAT(r.period_month, '%Y-%m') AS month, s.name AS site_name
-       FROM feedback_requests r JOIN sites s ON s.id = r.site_id WHERE r.id = ? FOR UPDATE`,
+       FROM feedback_requests r JOIN sites s ON s.is_active = 1 AND s.id = r.site_id WHERE r.id = ? FOR UPDATE`,
       [requestId]
     );
     if (!r) throw new HttpError(404, "Feedback call not found");
@@ -3095,8 +3095,8 @@ async function feedbackCustomers() {
     `SELECT co.id AS company_id, co.name AS company_name, s.id AS site_id, s.name AS site_name, s.city AS site_city
      FROM job_visits v
      JOIN jobs j ON j.id = v.job_id
-     JOIN sites s ON s.id = j.company_id
-     JOIN companies co ON co.id = s.company_id
+     JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+     JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
      WHERE ${SERVICE_VISIT}
      GROUP BY co.id, s.id
      ORDER BY co.name, s.name`
@@ -3122,7 +3122,7 @@ async function siteDetails(siteId, monthValue, requestId = null) {
   }
   const [[site]] = await pool.query(
     `SELECT s.id, s.name, s.city, s.address, co.id AS company_id, co.name AS company_name
-     FROM sites s JOIN companies co ON co.id = s.company_id WHERE s.id = ?`,
+     FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id WHERE s.id = ?`,
     [String(siteId)]
   );
   if (!site) throw new HttpError(404, "Site not found");

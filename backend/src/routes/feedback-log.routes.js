@@ -12,6 +12,7 @@
 const express = require("express");
 const ExcelJS = require("exceljs");
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 
 const router = express.Router();
@@ -63,7 +64,7 @@ async function loadEntries({ from, to }) {
   );
   const [tickets] = await pool.query(
     `SELECT submission_id, COALESCE(ticket_number, CONCAT('#', seq)) AS ticket, status
-       FROM feedback_tickets WHERE submission_id IN (?) ORDER BY created_at`,
+       FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (submission_id IN (?)) ORDER BY created_at`,
     [ids]
   );
   const group = (list) => {

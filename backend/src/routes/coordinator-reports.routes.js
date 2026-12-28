@@ -214,7 +214,7 @@ async function contractRows(where, params, scope) {
             bc.billing_type, bc.frequency_months, bc.site_id, bc.status, bc.status_reason,
             DATE_FORMAT(bc.updated_at, '%Y-%m-%d') AS updated_on
        FROM billing_contracts bc
-       JOIN companies c ON c.id = bc.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
       WHERE (${where})${scope.person ? " AND (bc.created_by = ? OR bc.updated_by = ?)" : ""}
       ORDER BY bc.start_date, customer`,
     scope.person ? [...params, scope.person, scope.person] : params
@@ -239,7 +239,7 @@ async function contractRows(where, params, scope) {
     [companyIds]
   );
   const [sites] = await pool.query(
-    "SELECT id, company_id, name, city, address FROM sites WHERE company_id IN (?) AND is_active = 1",
+    "SELECT id, company_id, name, city, address FROM sites WHERE is_active = 1 AND company_id IN (?) AND is_active = 1",
     [companyIds]
   );
   const earliest = list.reduce((m, c) => (c.start_date < m ? c.start_date : m), list[0].start_date);

@@ -13,6 +13,7 @@
 // sees the customers of their branch plus customers with an imported invoice without a site.
 
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const { logAudit } = require("../services/Audit.service");
 
 const COLLECTION_ROLE = "Collection Executive";
@@ -33,7 +34,7 @@ async function customerScope(connection, user, customerCol) {
   const branchId = await getUserBranchId(connection, user.id);
   if (!branchId) return null;
   return {
-    sql: `(EXISTS (SELECT 1 FROM sites s WHERE s.company_id = ${customerCol} AND s.branch_id = ?)
+    sql: `(EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = ${customerCol} AND s.branch_id = ?)
            OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.customer_id = ${customerCol} AND ni.site_id IS NULL))`,
     params: [branchId],
   };
@@ -87,7 +88,7 @@ async function getCollectionDetails(req, res) {
               (SELECT r.import_id FROM invoice_import_rows r WHERE r.created_invoice_id = i.id LIMIT 1) AS import_id
        FROM invoices i
        LEFT JOIN users u ON u.id = i.created_by
-       WHERE i.created_at >= ? AND i.created_at < DATE_ADD(?, INTERVAL 1 DAY) AND ${invScope.sql}`,
+       WHERE ${liveCustomer("i.customer_id")} AND ${liveSite("i.site_id")} AND (i.created_at >= ? AND i.created_at < DATE_ADD(?, INTERVAL 1 DAY) AND ${invScope.sql})`,
       [from, to, ...invScope.params]
     );
 

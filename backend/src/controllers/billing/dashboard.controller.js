@@ -57,7 +57,7 @@ const dashboard = C.handle("Failed to load the dashboard", async (req, res) => {
   const qSql = q ? "AND (c.name LIKE CONCAT('%', ?, '%') OR bi.invoice_number LIKE CONCAT('%', ?, '%'))" : "";
   const extra = [...scope, ...(q ? [q, q] : [])];
   const [[drafts]] = await pool.query(
-    `SELECT COUNT(*) AS n, COALESCE(SUM(bi.total), 0) AS value FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id
+    `SELECT COUNT(*) AS n, COALESCE(SUM(bi.total), 0) AS value FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
       WHERE bi.status = 'DRAFT' ${groupSql} ${qSql}`,
     extra
   );
@@ -66,13 +66,15 @@ const dashboard = C.handle("Failed to load the dashboard", async (req, res) => {
             COALESCE(SUM(LEAST(${PAY.PAID_SQL}, bi.total)), 0) AS collected,
             COALESCE(SUM(GREATEST(bi.total - ${PAY.PAID_SQL}, 0)), 0) AS pending,
             0 AS overdue,
-            SUM(${PAY.STATUS_SQL} = 'PAID') AS paid_count
-       FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id
+            SUM(${PAY.STATUS_SQL} = 'PAID') AS paid_count,
+            -- issued invoices whose email went out (the dashboard's billing pipeline)
+            SUM(EXISTS (SELECT 1 FROM billing_invoice_shares s WHERE s.billing_invoice_id = bi.id AND s.channel = 'EMAIL' AND s.status = 'SENT')) AS emailed
+       FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
       WHERE bi.status = 'ISSUED' AND bi.invoice_date >= ? AND bi.invoice_date < ? ${groupSql} ${qSql}`,
     [range.start, range.next, ...extra]
   );
   const [[cancelled]] = await pool.query(
-    `SELECT COUNT(*) AS n FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id
+    `SELECT COUNT(*) AS n FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
       WHERE bi.status = 'CANCELLED' AND bi.invoice_date >= ? AND bi.invoice_date < ? ${groupSql} ${qSql}`,
     [range.start, range.next, ...extra]
   );
@@ -80,7 +82,7 @@ const dashboard = C.handle("Failed to load the dashboard", async (req, res) => {
     `SELECT bi.id, bi.invoice_number, DATE_FORMAT(bi.invoice_date, '%Y-%m-%d') AS invoice_date, bi.total, c.name AS customer,
             ${PAY.STATUS_SQL} AS receivable_status,
             (SELECT s.status FROM billing_invoice_shares s WHERE s.billing_invoice_id = bi.id AND s.channel = 'EMAIL' ORDER BY s.created_at DESC LIMIT 1) AS email_status
-       FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id
+       FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
       WHERE bi.status = 'ISSUED' AND bi.invoice_date >= ? AND bi.invoice_date < ? ${groupSql} ${qSql}
       ORDER BY bi.issued_at DESC LIMIT 8`,
     [range.start, range.next, ...extra]
@@ -90,7 +92,7 @@ const dashboard = C.handle("Failed to load the dashboard", async (req, res) => {
   const startTrend = C.addMonths(range.start, -5);
   const [trendRows] = await pool.query(
     `SELECT DATE_FORMAT(bi.invoice_date, '%Y-%m') AS m, COUNT(*) AS n, COALESCE(SUM(bi.total), 0) AS value
-       FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id
+       FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
       WHERE bi.status = 'ISSUED' AND bi.invoice_date >= ? AND bi.invoice_date < ? ${groupSql}
       GROUP BY m`,
     [startTrend, range.next, ...scope]
@@ -102,15 +104,15 @@ const dashboard = C.handle("Failed to load the dashboard", async (req, res) => {
   });
 
   const [groups] = await pool.query(
-    `SELECT DISTINCT g.id, g.name FROM group_name g JOIN companies c ON c.group_id = g.id
+    `SELECT DISTINCT g.id, g.name FROM group_name g JOIN companies c ON c.is_active = 1 AND c.group_id = g.id
        JOIN billing_contracts bc ON bc.company_id = c.id ORDER BY g.name`
   );
   // Options for the customer filter: every customer with a contract, its group and outlets.
   const [customerOptions] = await pool.query(
     `SELECT c.id AS company_id, c.name, g.name AS group_name,
-            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.company_id = c.id) AS outlets
+            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS outlets
        FROM companies c LEFT JOIN group_name g ON g.id = c.group_id
-      WHERE EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id)
+      WHERE c.is_active = 1 AND EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id)
       ORDER BY (g.name IS NULL), g.name, c.name`
   );
 
@@ -136,6 +138,7 @@ const dashboard = C.handle("Failed to load the dashboard", async (req, res) => {
       pending: round2(issued.pending),
       overdue: round2(issued.overdue),
       paid_count: Number(issued.paid_count || 0),
+      emailed: Number(issued.emailed || 0),
       cancelled: Number(cancelled.n),
     },
     ready: ready.map(rowOut),

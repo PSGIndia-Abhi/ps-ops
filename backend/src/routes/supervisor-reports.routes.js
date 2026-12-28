@@ -20,6 +20,7 @@
 
 const express = require("express");
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExcel");
 
@@ -229,7 +230,7 @@ async function loadReport(req, branchId = null) {
        FROM audits a
        LEFT JOIN sites s ON s.id = a.site_id
        LEFT JOIN companies c ON c.id = a.company_id
-      WHERE a.auditor_user_id IN (?) AND a.audit_date BETWEEN ? AND ?
+      WHERE ${liveCustomer("a.company_id")} AND ${liveSite("a.site_id")} AND (a.auditor_user_id IN (?) AND a.audit_date BETWEEN ? AND ?)
       ORDER BY a.audit_date ASC`,
     [supIds, from, to]
   );
@@ -254,7 +255,7 @@ async function loadReport(req, branchId = null) {
        FROM job_tickets t
        LEFT JOIN sites s ON s.id = t.site_id
        LEFT JOIN companies c ON c.id = s.company_id
-      WHERE t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)`,
+      WHERE ${liveSite("t.site_id")} AND (t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY))`,
     [from, to]
   );
   const siteSups = new Map(); // site id -> supervisors with jobs there
@@ -299,8 +300,8 @@ async function loadReport(req, branchId = null) {
          FROM feedback_tickets f
          LEFT JOIN sites s ON s.id = f.site_id
          LEFT JOIN companies c ON c.id = f.company_id
-        WHERE f.action IN ('SITE_AUDIT', 'SUPERVISOR_VISIT') AND f.action_owner_user_id IN (?)
-          AND f.created_at >= ? AND f.created_at < DATE_ADD(?, INTERVAL 1 DAY)
+        WHERE ${liveCustomer("f.company_id")} AND ${liveSite("f.site_id")} AND (f.action IN ('SITE_AUDIT', 'SUPERVISOR_VISIT') AND f.action_owner_user_id IN (?)
+          AND f.created_at >= ? AND f.created_at < DATE_ADD(?, INTERVAL 1 DAY))
         ORDER BY f.created_at ASC`,
       [supIds, from, to]
     );

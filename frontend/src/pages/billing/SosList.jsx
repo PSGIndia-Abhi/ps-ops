@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { FiActivity, FiAlertTriangle, FiCheckCircle, FiChevronLeft, FiChevronRight, FiClock, FiEdit3, FiLayers, FiSearch, FiSend, FiUsers } from "react-icons/fi";
+import { FiActivity, FiAlertTriangle, FiCheck, FiCheckCircle, FiChevronDown, FiChevronLeft, FiClipboard, FiChevronRight, FiClock, FiEdit3, FiLayers, FiSearch, FiSend, FiUsers } from "react-icons/fi";
 import { EmptyRow } from "../accountant/ui";
 import { billingPost, qs, useBilling } from "./billingApi";
 import { monthLabel, thisMonth, today } from "./format";
@@ -52,6 +52,7 @@ export default function SosList() {
   const maxDate = `${nextMonth}-${String(daysIn(nextMonth)).padStart(2, "0")}`;
   const [status, setStatus] = useState(params.get("status") || "");
   const [search, setSearch] = useState("");
+  const [cardFilter, setCardFilter] = useState(""); // "" | UPLOADED | NOT_UPLOADED
   const [picked, setPicked] = useState([]); // customer filter: [] = all
   const q = useDebounced(search);
   // Date view: an SOS is due on its Bill date after its month ends, so the SOS due (or missed) on a
@@ -100,10 +101,23 @@ export default function SosList() {
     return all.filter((r) => set.has(r.company_id));
   }, [all, picked]);
   // Missed bill dates first (the longest overdue on top), then still to do; submitted ones at the bottom.
-  const rows = inScope.filter((r) => !status || r.status === status)
+  // Service cards: approved / outlets per row (the "Service card" button), for every customer in scope
+  // so the service card filter can count them.
+  const { counts: cardCounts } = useServiceCardCounts(inScope);
+  // Service card filter (approved cards / the customer's outlets that month, groups included):
+  // UPLOADED = every outlet (the green button), PARTLY = some outlets, NOT_UPLOADED = none.
+  // A row whose counts are still loading is in none of them.
+  const cardState = (r) => {
+    const c = cardCounts[r.key];
+    if (!c) return null;
+    if (c.outlets > 0 && c.approved >= c.outlets) return "UPLOADED";
+    return c.approved > 0 ? "PARTLY" : "NOT_UPLOADED";
+  };
+  const byStatus = inScope.filter((r) => !status || r.status === status);
+  const cardTotals = { UPLOADED: 0, PARTLY: 0, NOT_UPLOADED: 0 };
+  for (const r of byStatus) { const st = cardState(r); if (st) cardTotals[st] += 1; }
+  const rows = byStatus.filter((r) => !cardFilter || cardState(r) === cardFilter)
     .sort((a, b) => (b.missed_days || 0) - (a.missed_days || 0) || (a.status === "SUBMITTED") - (b.status === "SUBMITTED"));
-  // Service cards: approved / outlets per row (the "Service card" button).
-  const { counts: cardCounts } = useServiceCardCounts(rows);
   const missedCount = inScope.filter((r) => r.missed_days > 0).length;
   const oldestMissed = inScope.reduce((t, r) => Math.max(t, r.missed_days || 0), 0);
   const s = useMemo(() => {
@@ -210,6 +224,7 @@ export default function SosList() {
             <input className="ac-input" placeholder="Search customer or group…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
           </div>
           <CustomerFilter options={options} value={picked} onChange={setPicked} />
+          <CardFilter value={cardFilter} onChange={setCardFilter} totals={cardTotals} all={byStatus.length} />
           <div className="bl-seg2" role="group" aria-label="Status">
             {FILTERS.map(([v, l]) => {
               const n = !s ? null : v === "" ? s.customers : v === "NOT_STARTED" ? s.not_started : v === "DRAFT" ? s.draft : s.submitted;
@@ -268,7 +283,9 @@ export default function SosList() {
             </thead>
             <tbody>
               {loading || !rows.length ? (
-                <EmptyRow cols={canFill ? 10 : 9} loading={loading} text={wholeMonth
+                <EmptyRow cols={canFill ? 10 : 9} loading={loading} text={cardFilter && byStatus.length
+                  ? `No SOS here with service cards ${CARD_FILTERS.find(([v]) => v === cardFilter)?.[1].toLowerCase()}.`
+                  : wholeMonth
                   ? "No customer has services to report for this month (services are set in each customer's billing profile)."
                   : `No SOS due on ${viewLabel} and none missed. Pick another date or see the whole month (customers without a Bill date show there).`} />
               ) : rows.map((r) => {
@@ -347,6 +364,60 @@ export default function SosList() {
             <button type="button" className="ac-btn ac-btn-primary" disabled={busy} onClick={submitChosen}>{busy ? "Submitting…" : `Submit ${chosen.length}`}</button>
           </div></div>
         </Modal>
+      )}
+    </div>
+  );
+}
+
+// Service card filter: a drop-down styled like the customer filter (one choice).
+const CARD_FILTERS = [
+  ["", "All service cards", "All customers"],
+  ["UPLOADED", "Fully uploaded", "Every outlet has an approved card"],
+  ["PARTLY", "Partly uploaded", "Some outlets have a card (groups, several outlets)"],
+  ["NOT_UPLOADED", "Not uploaded", "No outlet has an approved card yet"],
+];
+
+function CardFilter({ value, onChange, totals, all }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const current = CARD_FILTERS.find(([v]) => v === value) || CARD_FILTERS[0];
+  const countOf = (v) => (v ? totals[v] : all);
+  return (
+    <div className="cf" ref={ref}>
+      <button type="button" className={`cf-trigger scf-trigger ${value ? "on" : ""}`} onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}>
+        <FiClipboard className="cf-ic" />
+        <span className="cf-text">{value ? `Cards: ${current[1].toLowerCase()}` : current[1]}</span>
+        {value && <span className="cf-badge">{countOf(value)}</span>}
+        <FiChevronDown className={`cf-chev ${open ? "up" : ""}`} />
+      </button>
+      {open && (
+        <div className="cf-pop scf-pop" role="listbox">
+          <div className="cf-list">
+            {CARD_FILTERS.map(([v, label, hint]) => (
+              <button
+                key={v || "all"} type="button" role="option" aria-selected={value === v}
+                className={`cf-row scf-row ${value === v ? "on" : ""}`}
+                onClick={() => { onChange(v); setOpen(false); }}
+              >
+                <span className={`scf-dot scf-dot-${(v || "all").toLowerCase()}`} />
+                <span className="cf-main"><b>{label}</b><span>{hint}</span></span>
+                <span className="scf-n">{countOf(v)}</span>
+                <span className="scf-tick">{value === v && <FiCheck />}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );

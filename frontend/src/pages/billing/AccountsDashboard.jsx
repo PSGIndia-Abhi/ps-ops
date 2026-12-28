@@ -11,6 +11,7 @@ import useDebounced from "./useDebounced";
 import { BILLING_HOME } from "./access";
 import { RowsSkeleton } from "./Skeletons";
 import TileDetails from "../../components/TileDetails";
+import { BillingPipeline, InvoicedTrend, ProgressRings } from "./DashboardCharts";
 
 // Accounts dashboard: the month at a glance and the three one-click actions.
 //   Generate all ready  -> drafts for every contract whose SOS is in and nothing blocks it
@@ -18,6 +19,41 @@ import TileDetails from "../../components/TileDetails";
 //   Download all issued -> every issued invoice of the month in one PDF (or with print copies)
 
 const EMAIL_LABEL = { SENT: ["Email sent", "ok"], FAILED: ["Email failed", "err"] };
+
+// Billing to-do (one table): the stage a contract is in now, and the filter chips over it.
+const STAGES = {
+  READY: { label: "Ready to bill", tone: "blue", order: 0 },
+  DRAFT: { label: "Draft - to issue", tone: "violet", order: 1 },
+  BLOCKED: { label: "Blocked", tone: "grey", order: 2 },
+  SOS: { label: "Waiting for SOS", tone: "amber", order: 3 },
+};
+const TODO_CHIPS = [
+  { key: "all", label: "All", tone: "dark" },
+  { key: "late", label: "Missed bill date", tone: "red" },
+  { key: "SOS", label: "Waiting for SOS", tone: "amber" },
+  { key: "READY", label: "Ready to bill", tone: "blue" },
+  { key: "BLOCKED", label: "Blocked", tone: "grey" },
+];
+
+// Every contract of the dashboard's lists once (they overlap: a late one is also waiting or ready).
+function todoList(data) {
+  if (!data) return [];
+  const lateKeys = new Set((data.late || []).map((r) => `${r.contract_id}|${r.period_start}`));
+  const byKey = new Map();
+  for (const r of [...(data.waiting_sos || []), ...(data.ready || []), ...(data.blocked || []), ...(data.late || [])]) {
+    const key = `${r.contract_id}|${r.period_start}`;
+    if (byKey.has(key)) continue;
+    const stage = r.sos === "PENDING" ? "SOS" : r.already_drafted ? "DRAFT" : r.blocking ? "BLOCKED" : "READY";
+    byKey.set(key, { ...r, key, stage, late: lateKeys.has(key) });
+  }
+  return [...byKey.values()].sort(
+    (a, b) =>
+      Number(b.late) - Number(a.late) ||
+      (b.missed_days || 0) - (a.missed_days || 0) ||
+      STAGES[a.stage].order - STAGES[b.stage].order ||
+      String(a.customer).localeCompare(String(b.customer))
+  );
+}
 
 export default function AccountsDashboard() {
   const { me } = useOutletContext();
@@ -42,6 +78,18 @@ export default function AccountsDashboard() {
   const [msg, setMsg] = useState({});
   const [issuing, setIssuing] = useState(null);
   const [lateOpen, setLateOpen] = useState(false); // the "Late" tile's details
+  const [todoFilter, setTodoFilter] = useState("all"); // Billing to-do chip
+  const todoRows = todoList(data);
+  const todoCounts = todoRows.reduce(
+    (c, r) => {
+      c.all += 1;
+      if (r.late) c.late += 1;
+      c[r.stage] = (c[r.stage] || 0) + 1;
+      return c;
+    },
+    { all: 0, late: 0 }
+  );
+  const todoShown = todoRows.filter((r) => todoFilter === "all" || (todoFilter === "late" ? r.late : r.stage === todoFilter));
   const k = data?.kpis;
   const canGenerate = me.can("GENERATE_INVOICE");
   const canIssue = me.can("ISSUE_INVOICE");
@@ -89,8 +137,19 @@ export default function AccountsDashboard() {
   }
 
   const goRun = () => navigate(`${BILLING_HOME}/run`);
+  // Pipeline steps and progress rings open the list behind them, for the month shown.
+  const openStep = (key) => {
+    const go = {
+      due: `${BILLING_HOME}/run?view=month&month=${month}`,
+      sos: `${BILLING_HOME}/sos?view=month&month=${month}&status=SUBMITTED`,
+      waiting: `${BILLING_HOME}/sos?view=month&month=${month}&status=NOT_STARTED`,
+      billed: `${BILLING_HOME}/invoices?month=${month}&status=ISSUED`,
+      emailed: `${BILLING_HOME}/invoices?month=${month}&status=ISSUED&show=EMAILED`,
+      paid: `${BILLING_HOME}/invoices?month=${month}&status=ISSUED&show=PAID`,
+    }[key];
+    if (go) navigate(go);
+  };
   const goSos = (r) => navigate(`${BILLING_HOME}/sos/${encodeURIComponent(r.company_id)}?month=${String(r.period_start).slice(0, 7)}`);
-  const maxTrend = Math.max(1, ...(data?.trend || []).map((t) => t.value));
 
   return (
     <div className="ac-page">
@@ -205,63 +264,80 @@ export default function AccountsDashboard() {
 
         <section className="ac-card ad-panel">
           <div className="bl-panel-title"><h3 className="ac-card-title" style={{ margin: 0 }}>Invoiced - last 6 months</h3></div>
-          <div className="ad-chart" role="img" aria-label="Invoiced value per month, last 6 months">
-            {(data?.trend || []).map((t) => (
-              <div key={t.month} className={`ad-bar-col ${t.month === month ? "current" : ""}`} tabIndex={0}>
-                <div className="ad-tip"><b>{monthLabel(t.month)}</b><span>{rupees(t.value)}</span><span>{t.invoices} invoice{t.invoices === 1 ? "" : "s"}</span></div>
-                <div className="ad-bar-track"><div className="ad-bar" style={{ height: `${t.value ? Math.max(4, (t.value * 100) / maxTrend) : 0}%` }} /></div>
-                <span className="ad-bar-label">{monthLabel(t.month).slice(0, 3)}</span>
-              </div>
-            ))}
-          </div>
+          <InvoicedTrend trend={data?.trend || []} month={month} />
+          {/* The same numbers as a table, for screen readers. */}
           <table className="ad-sr-only">
             <caption>Invoiced per month</caption>
             <tbody>{(data?.trend || []).map((t) => <tr key={t.month}><th>{monthLabel(t.month)}</th><td>{amount(t.value)}</td><td>{t.invoices}</td></tr>)}</tbody>
           </table>
         </section>
 
-        <section className="ac-card ad-panel ad-late">
-          <div className="bl-panel-title"><h3 className="ac-card-title" style={{ margin: 0 }}><FiAlertTriangle /> Missed bill date</h3><span className="bl-tag err">{data?.late.length ?? 0}</span></div>
-          {loading && !data ? <RowsSkeleton rows={3} avatar /> : !data?.late.length ? <div className="ad-empty ok"><FiCheckCircle /> Nobody is late.</div> : (
-            <div className="cd-list">
-              {data.late.slice(0, 8).map((r) => (
-                <button key={r.contract_id} type="button" className="cd-item" onClick={() => (r.sos === "PENDING" ? goSos(r) : goRun())}>
-                  <span className="cd-item-main"><b>{r.customer}</b><span className="ac-sub">{r.contract_code} · {periodLabel(r.period_start, r.period_end)}{r.missed_days > 0 ? ` · ${r.missed_days} day${r.missed_days === 1 ? "" : "s"} late` : ""}</span></span>
-                  <span className={`bl-tag ${r.sos === "PENDING" ? "warn" : r.already_drafted ? "info" : "err"}`}>{r.sos === "PENDING" ? "Waiting for SOS" : r.already_drafted ? "Draft - issue it" : "Not billed"}</span>
-                </button>
-              ))}
-            </div>
-          )}
+        {/* Billing pipeline (funnel) and the month's progress rings. */}
+        <section className="ac-card ad-panel ad-span2">
+          <div className="bl-panel-title"><h3 className="ac-card-title" style={{ margin: 0 }}>Billing pipeline - {monthLabel(month)}</h3><span className="ac-sub">How far this month's {k?.due ?? 0} contracts have moved</span></div>
+          {loading && !data ? <RowsSkeleton rows={4} /> : <BillingPipeline k={k} onOpen={openStep} />}
+        </section>
+        <section className="ac-card ad-panel">
+          <div className="bl-panel-title"><h3 className="ac-card-title" style={{ margin: 0 }}>Month progress</h3><span className="ac-sub">{monthLabel(month)}</span></div>
+          <ProgressRings k={k} onOpen={openStep} />
         </section>
 
-        <section className="ac-card ad-panel">
-          <div className="bl-panel-title"><h3 className="ac-card-title" style={{ margin: 0 }}><FiPlayCircle /> Ready to bill</h3><button type="button" className="bl-link" onClick={goRun}>Bill Run →</button></div>
-          {!data?.ready.length ? <div className="ad-empty">Nothing ready. Contracts appear here once their SOS is in.</div> : (
-            <div className="cd-list">
-              {data.ready.slice(0, 8).map((r) => (
-                <div key={r.contract_id} className="cd-item static">
-                  <span className="cd-item-main"><b>{r.customer}</b><span className="ac-sub">{r.contract_code} · {periodLabel(r.period_start, r.period_end)} · {{ FIXED: "Fixed amount", PER_SQFT: "Per sq. ft", PER_SQM: "Per sq. m" }[r.structure] || "Service based"}</span></span>
-                  <b className="bl-num">{r.estimated_total === null ? "—" : rupees(r.estimated_total)}</b>
-                </div>
-              ))}
-              {data.ready.length > 8 && <span className="ac-sub">+ {data.ready.length - 8} more</span>}
+        {/* Billing to-do: every contract of the month once, in the stage it is in now (waiting for SOS,
+            blocked, ready to bill, draft), late ones first. The chips filter it. */}
+        <section className="ac-card ad-panel ad-span3 adt">
+          <div className="bl-panel-title">
+            <h3 className="ac-card-title" style={{ margin: 0 }}>Billing to-do - {monthLabel(month)}</h3>
+            <button type="button" className="bl-link" onClick={() => navigate(`${BILLING_HOME}/drafts`)}>Drafts to issue ({k?.drafts ?? 0}) →</button>
+          </div>
+          <div className="adt-chips" role="tablist" aria-label="Filter the to-do list">
+            {TODO_CHIPS.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                role="tab"
+                aria-selected={todoFilter === c.key}
+                className={`adt-chip ${c.tone} ${todoFilter === c.key ? "on" : ""}`}
+                onClick={() => setTodoFilter(c.key)}
+              >
+                {c.label} <span>{todoCounts[c.key] || 0}</span>
+              </button>
+            ))}
+          </div>
+          {loading && !data ? <RowsSkeleton rows={4} /> : !todoShown.length ? (
+            <div className="ad-empty ok"><FiCheckCircle /> {todoFilter === "all" ? "Nothing to do for this month." : "Nothing here."}</div>
+          ) : (
+            <div className="adt-wrap">
+              <table className="adt-table">
+                <thead>
+                  <tr><th>Customer</th><th>Contract</th><th>Period</th><th>Stage</th><th>Late by</th><th className="r">Amount</th><th aria-label="Action" /></tr>
+                </thead>
+                <tbody>
+                  {todoShown.map((r) => {
+                    const st = STAGES[r.stage];
+                    return (
+                      <tr key={r.key} className={r.late ? "late" : ""}>
+                        <td><b>{r.customer}</b>{r.group && <span className="ac-sub adt-group">{r.group}</span>}</td>
+                        <td>{r.contract_code}</td>
+                        <td>{periodLabel(r.period_start, r.period_end)}</td>
+                        <td><span className={`adt-stage ${st.tone}`} title={r.stage === "BLOCKED" ? (r.warnings || []).join(" · ") : undefined}>{st.label}</span></td>
+                        <td className={r.late ? "adt-late" : "adt-muted"}>{!r.late ? "—" : r.missed_days > 0 ? `${r.missed_days} day${r.missed_days === 1 ? "" : "s"}` : "Late"}</td>
+                        <td className="r">{r.estimated_total == null ? <span className="adt-muted">—</span> : <b className="bl-num">{rupees(r.estimated_total)}</b>}</td>
+                        <td className="r">
+                          {r.stage === "SOS" ? <button type="button" className="adt-btn" onClick={() => goSos(r)}>Open SOS →</button>
+                            : r.stage === "DRAFT" ? <button type="button" className="adt-btn" onClick={() => navigate(`${BILLING_HOME}/drafts`)}>Issue →</button>
+                            : <button type="button" className={`adt-btn ${r.stage === "READY" ? "primary" : ""}`} onClick={goRun}>Bill Run →</button>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
-        </section>
-
-        <section className="ac-card ad-panel">
-          <div className="bl-panel-title"><h3 className="ac-card-title" style={{ margin: 0 }}><FiClock /> Waiting for SOS</h3><span className="bl-tag warn">{data?.waiting_sos.length ?? 0}</span></div>
-          {!data?.waiting_sos.length ? <div className="ad-empty ok"><FiCheckCircle /> Every SOS is in.</div> : (
-            <div className="cd-list">
-              {data.waiting_sos.slice(0, 8).map((r) => (
-                <button key={r.contract_id} type="button" className="cd-item" onClick={() => goSos(r)}>
-                  <span className="cd-item-main"><b>{r.customer}</b><span className="ac-sub">{r.contract_code} · {periodLabel(r.period_start, r.period_end)}</span></span>
-                  <span className="ac-sub">Open SOS →</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {data?.blocked.length > 0 && <div className="ac-sub" style={{ marginTop: 10 }}><FiAlertTriangle /> {data.blocked.length} more blocked (profile, PO or prices) - see the Bill Run.</div>}
+          <div className="adt-foot ac-sub">
+            <span>Late ones first</span>
+            <span>{todoShown.length} of {todoRows.length} shown</span>
+          </div>
         </section>
 
         <section className="ac-card ad-panel ad-span3">

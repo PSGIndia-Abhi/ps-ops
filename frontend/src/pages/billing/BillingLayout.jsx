@@ -73,8 +73,8 @@ function navFor(can, drafts, role = "") {
           // Generate Invoice: a manual (extra) invoice, made and issued in one go - needs both permissions
           ...(can("GENERATE_INVOICE") && can("ISSUE_INVOICE") ? [{ key: "generate", label: "Generate Invoice", icon: FiZap }] : []),
           { key: "run", label: "Bill Run", icon: FiPlayCircle },
-          { key: "drafts", label: "Draft Invoices", icon: FiEdit3, badge: drafts },
-          { key: "invoices", label: "Issued Invoices", icon: FiFileText },
+          { key: "drafts", label: "Draft", icon: FiEdit3, badge: drafts },
+          { key: "invoices", label: "Invoices", icon: FiFileText },
           // Brigade invoices (Brigade POs -> completed services -> BSBR invoices), the same screens as the Brigade panel
           { key: "brigade", label: "Brigade", icon: FiHome },
           { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
@@ -127,7 +127,7 @@ export default function BillingLayout() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Number of drafts waiting to be issued (the badge on "Draft Invoices"), refreshed per page.
+  // Number of drafts waiting to be issued (the count on "Draft", shown even at 0), refreshed per page.
   const accounts = me.can("VIEW_BILLING");
   useEffect(() => {
     if (!accounts) return undefined;
@@ -192,7 +192,7 @@ export default function BillingLayout() {
               <button key={item.key} type="button" className={`bl-nav-item ${active ? "active" : ""}`} onClick={() => go(`${BILLING_HOME}/${item.key}`)} aria-current={active ? "page" : undefined}>
                 <Icon className="acc-icon" />
                 <span className="acc-label">{item.label}</span>
-                {item.badge > 0 && <span className="bl-nav-badge">{item.badge}</span>}
+                {typeof item.badge === "number" && <span className={`bl-nav-badge${item.badge ? "" : " is-zero"}`}>{item.badge}</span>}
               </button>
             );
           })}

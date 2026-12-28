@@ -259,6 +259,13 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
   trimmedState || null,
       ]
     );
+    // Service cards uploaded while the customer had no outlet move to this new outlet. Best effort:
+    // the outlet is created either way (services/serviceCards.service.js moveOutletlessCards).
+    try {
+      await require("../services/serviceCards.service").moveOutletlessCards(id, company_id, req.user?.id || null);
+    } catch (moveErr) {
+      console.error("Could not move the customer's service cards to the new outlet:", moveErr.message);
+    }
     const groupTable = await resolveGroupTable(pool);
     const groupRef = "`group_name`";
     const [[created]] = await pool.query(

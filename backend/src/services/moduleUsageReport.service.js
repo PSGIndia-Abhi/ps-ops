@@ -1,6 +1,7 @@
 const ExcelJS = require("exceljs");
 const PDFDocument = require("pdfkit");
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const { localDate } = require("../utils/userActivity");
 
 // ---------------------------------------------------------------------------
@@ -56,9 +57,9 @@ const MODULES = [
       const c = within("created_at", range);
       const done = within("completed_at", range);
       return [
-        { scope: "period", label: "Jobs assigned", value: await count(`SELECT COUNT(*) n FROM jobs WHERE status <> 'CANCELED'${c.sql}`, c.params) },
+        { scope: "period", label: "Jobs assigned", value: await count(`SELECT COUNT(*) n FROM jobs WHERE ${liveSite("company_id")} AND (status <> 'CANCELED'${c.sql})`, c.params) },
         { scope: "now", label: "Open now", value: await count("SELECT COUNT(*) n FROM jobs WHERE status IN ('CREATED','NOT_STARTED','IN_PROGRESS','PAUSED')"), tone: "warn" },
-        { scope: "period", label: "Completed", value: await count(`SELECT COUNT(*) n FROM jobs WHERE status = 'COMPLETED'${done.sql}`, done.params), tone: "ok" },
+        { scope: "period", label: "Completed", value: await count(`SELECT COUNT(*) n FROM jobs WHERE ${liveSite("company_id")} AND (status = 'COMPLETED'${done.sql})`, done.params), tone: "ok" },
         { scope: "period", label: "Visits scheduled", value: await count(`SELECT COUNT(*) n FROM job_visits WHERE status <> 'CANCELED'${c.sql}`, c.params) },
       ];
     },
@@ -122,9 +123,9 @@ const MODULES = [
     async work(range) {
       const c = within("created_at", range);
       return [
-        { scope: "period", label: "Invoices added", value: await count(`SELECT COUNT(*) n FROM invoices WHERE status <> 'CANCELLED'${c.sql}`, c.params) },
+        { scope: "period", label: "Invoices added", value: await count(`SELECT COUNT(*) n FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED'${c.sql})`, c.params) },
         { scope: "now", label: "Unpaid now", value: await count("SELECT COUNT(*) n FROM invoices WHERE status IN ('PENDING','PARTIAL','OVERDUE')"), tone: "warn" },
-        { scope: "period", label: "Payments recorded", value: await count(`SELECT COUNT(*) n FROM payments WHERE status = 'POSTED'${c.sql}`, c.params), tone: "ok" },
+        { scope: "period", label: "Payments recorded", value: await count(`SELECT COUNT(*) n FROM payments WHERE ${liveCustomer("customer_id")} AND (status = 'POSTED'${c.sql})`, c.params), tone: "ok" },
         { scope: "now", label: "Follow-ups open", value: await count("SELECT COUNT(*) n FROM tasks WHERE status = 'OPEN'") },
       ];
     },
@@ -138,12 +139,12 @@ const MODULES = [
       const b = within("bd.created_at", range);
       const done = within("j.completed_at", range);
       const inv = within("created_at", range);
-      const jobs = (status) => `SELECT COUNT(*) n FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id WHERE ${status}`;
+      const jobs = (status) => `SELECT COUNT(*) n FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id WHERE ${liveSite("j.company_id")} AND (${status})`;
       return [
         { scope: "period", label: "Services booked", value: await count(`${jobs("j.status <> 'CANCELED'")}${b.sql}`, b.params) },
         { scope: "now", label: "Open now", value: await count(jobs("j.status IN ('CREATED','NOT_STARTED','IN_PROGRESS','PAUSED')")), tone: "warn" },
         { scope: "period", label: "Completed", value: await count(`${jobs("j.status = 'COMPLETED'")}${done.sql}`, done.params), tone: "ok" },
-        { scope: "period", label: "Invoices issued", value: await count(`SELECT COUNT(*) n FROM billing_invoices WHERE source = 'BRIGADE' AND status = 'ISSUED'${inv.sql}`, inv.params) },
+        { scope: "period", label: "Invoices issued", value: await count(`SELECT COUNT(*) n FROM billing_invoices WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (source = 'BRIGADE' AND status = 'ISSUED'${inv.sql})`, inv.params) },
       ];
     },
   },
@@ -161,10 +162,10 @@ const MODULES = [
         ? { sql: ` AND ((created_at >= ? AND created_at < DATE_ADD(?, INTERVAL 1 DAY)) OR (submitted_at >= ? AND submitted_at < DATE_ADD(?, INTERVAL 1 DAY)))`, params: [range.from, range.to, range.from, range.to] }
         : { sql: "", params: [] };
       return [
-        { scope: "period", label: "Auditors working", value: await count(`SELECT COUNT(DISTINCT COALESCE(auditor_user_id, created_by)) n FROM audits WHERE status <> 'CANCELLED'${worked.sql}`, worked.params) },
-        { scope: "period", label: "Audits started", value: await count(`SELECT COUNT(*) n FROM audits WHERE status <> 'CANCELLED'${c.sql}`, c.params) },
+        { scope: "period", label: "Auditors working", value: await count(`SELECT COUNT(DISTINCT COALESCE(auditor_user_id, created_by)) n FROM audits WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED'${worked.sql})`, worked.params) },
+        { scope: "period", label: "Audits started", value: await count(`SELECT COUNT(*) n FROM audits WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED'${c.sql})`, c.params) },
         { scope: "now", label: "In progress now", value: await count("SELECT COUNT(*) n FROM audits WHERE status IN ('IN_PROGRESS','AMENDING')"), tone: "warn" },
-        { scope: "period", label: "Submitted", value: await count(`SELECT COUNT(*) n FROM audits WHERE status = 'SUBMITTED'${sub.sql}`, sub.params), tone: "ok" },
+        { scope: "period", label: "Submitted", value: await count(`SELECT COUNT(*) n FROM audits WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status = 'SUBMITTED'${sub.sql})`, sub.params), tone: "ok" },
       ];
     },
   },
@@ -179,9 +180,9 @@ const MODULES = [
       const c = within("created_at", range);
       return [
         { scope: "period", label: "People who called", value: await count(`SELECT COUNT(DISTINCT called_by_user_id) n FROM feedback_call_attempts WHERE called_by_user_id IS NOT NULL${called.sql}`, called.params) },
-        { scope: "period", label: "Ticket raisers", value: await count(`SELECT COUNT(DISTINCT raised_by) n FROM feedback_tickets WHERE raised_by IS NOT NULL${c.sql}`, c.params) },
+        { scope: "period", label: "Ticket raisers", value: await count(`SELECT COUNT(DISTINCT raised_by) n FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (raised_by IS NOT NULL${c.sql})`, c.params) },
         { scope: "period", label: "Calls made", value: await count(`SELECT COUNT(*) n FROM feedback_call_attempts WHERE 1=1${called.sql}`, called.params) },
-        { scope: "period", label: "Tickets raised", value: await count(`SELECT COUNT(*) n FROM feedback_tickets WHERE 1=1${c.sql}`, c.params) },
+        { scope: "period", label: "Tickets raised", value: await count(`SELECT COUNT(*) n FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (1=1${c.sql})`, c.params) },
         { scope: "now", label: "To call", value: await count("SELECT COUNT(*) n FROM feedback_requests WHERE status IN ('TO_CALL','NOT_ANSWERED','FORM_SENT')"), tone: "warn" },
         { scope: "now", label: "Open issues", value: await count("SELECT COUNT(*) n FROM feedback_tickets WHERE status = 'ACTION_PENDING'"), tone: "bad" },
       ];

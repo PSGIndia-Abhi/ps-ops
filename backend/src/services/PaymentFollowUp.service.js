@@ -165,7 +165,7 @@ async function sendDueReminderAlerts() {
     if (task.source_module === FOLLOWUP_MODULES.INVOICE) {
       const [[inv]] = await pool.query(
         `SELECT i.invoice_number, i.pending_amount, COALESCE(co.display_name, co.name) AS customer_name
-           FROM invoices i JOIN companies co ON co.id = i.customer_id WHERE i.id = ?`,
+           FROM invoices i JOIN companies co ON co.is_active = 1 AND co.id = i.customer_id WHERE i.id = ?`,
         [task.source_id]
       );
       if (inv) {

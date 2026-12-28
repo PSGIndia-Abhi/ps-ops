@@ -38,14 +38,14 @@ async function companyOrThrow(db, companyId) {
 }
 
 async function siteIdsOf(db, companyId) {
-  const [rows] = await db.query("SELECT id FROM sites WHERE company_id = ?", [companyId]);
+  const [rows] = await db.query("SELECT id FROM sites WHERE is_active = 1 AND company_id = ?", [companyId]);
   return new Set(rows.map((r) => r.id));
 }
 
 /** The outlets a contract's lines may use: its company's, plus (group based) the ticked companies'. */
 async function contractSiteIdsOf(db, contractId, companyId) {
   const [rows] = await db.query(
-    `SELECT id FROM sites WHERE company_id = ?
+    `SELECT id FROM sites WHERE is_active = 1 AND company_id = ?
         OR company_id IN (SELECT company_id FROM billing_contract_companies WHERE contract_id = ?)`,
     [companyId, contractId]
   );
@@ -70,7 +70,7 @@ const listCustomers = C.handle("Failed to load billing customers", async (req, r
             (bp.company_id IS NOT NULL AND bp.is_active = 1) AS profile_complete,
             EXISTS (SELECT 1 FROM billing_service_plans sp WHERE sp.company_id = c.id AND sp.status = 'ACTIVE') AS has_service_plan,
             (SELECT COUNT(*) FROM billing_contracts bc WHERE bc.company_id = c.id AND bc.status = 'ACTIVE') AS active_contracts,
-            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.company_id = c.id) AS site_names
+            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS site_names
        FROM companies c
        LEFT JOIN billing_profiles bp ON bp.company_id = c.id
       WHERE (c.is_active IS NULL OR c.is_active = 1)
@@ -115,7 +115,7 @@ function profileOut(p) {
 }
 
 // The profile with the customer's GSTIN (kept on companies.gst_number, shared with the Companies screen).
-const PROFILE_SQL = `SELECT bp.*, c.gst_number FROM billing_profiles bp JOIN companies c ON c.id = bp.company_id WHERE bp.company_id = ?`;
+const PROFILE_SQL = `SELECT bp.*, c.gst_number FROM billing_profiles bp JOIN companies c ON c.is_active = 1 AND c.id = bp.company_id WHERE bp.company_id = ?`;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/;
 
 // GET /profiles/:companyId
@@ -170,10 +170,10 @@ const saveProfile = C.handle("Failed to save the billing profile", async (req, r
 const serviceOptions = C.handle("Failed to load the service options", async (req, res) => {
   const companyId = C.str(req.query.company_id, "company_id", { required: true, max: 20 });
   await companyOrThrow(pool, companyId);
-  const [sites] = await pool.query("SELECT id AS site_id, name FROM sites WHERE company_id = ? ORDER BY name", [companyId]);
+  const [sites] = await pool.query("SELECT id AS site_id, name FROM sites WHERE is_active = 1 AND company_id = ? ORDER BY name", [companyId]);
   const [services] = await pool.query(
     `SELECT DISTINCT j.service_type, j.sub_service
-       FROM jobs j JOIN sites s ON s.id = j.company_id
+       FROM jobs j JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
       WHERE s.company_id = ? AND j.is_archived = 0 AND j.sub_service IS NOT NULL AND j.sub_service <> ''
       ORDER BY j.service_type, j.sub_service`,
     [companyId]
@@ -379,7 +379,7 @@ async function assertNoOtherContract(conn, companyIds) {
   const [[other]] = await conn.query(
     `SELECT bc.contract_code, TRIM(co.name) AS customer
        FROM billing_contracts bc
-       JOIN companies co ON co.id IN (?)
+       JOIN companies co ON co.is_active = 1 AND co.id IN (?)
       WHERE bc.status <> 'ENDED'
         AND (bc.company_id = co.id OR EXISTS (SELECT 1 FROM billing_contract_companies cc WHERE cc.contract_id = bc.id AND cc.company_id = co.id))
       ORDER BY bc.created_at LIMIT 1`,
@@ -441,7 +441,7 @@ const listContracts = C.handle("Failed to load contracts", async (req, res) => {
             IF(bc.contract_kind = 'GROUP', (SELECT COUNT(*) FROM billing_group_profiles gp
               WHERE gp.group_id = bc.group_id AND gp.is_active = 1 AND TRIM(gp.billing_name) <> ''
                 AND TRIM(gp.billing_address) <> '' AND gp.state_code IS NOT NULL AND gp.state_code <> ''), NULL) AS group_bill_to_ok
-       FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+       FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
        LEFT JOIN group_name gn ON gn.id = bc.group_id
       WHERE (? IS NULL OR bc.company_id = ?) AND (? IS NULL OR bc.billing_type = ?) AND (? IS NULL OR bc.status = ?)
         AND (? IS NULL OR bc.next_period_start <= ?)
@@ -462,7 +462,7 @@ async function contractDetail(db, id) {
             IF(bc.contract_kind = 'GROUP', (SELECT COUNT(*) FROM billing_group_profiles gp
               WHERE gp.group_id = bc.group_id AND gp.is_active = 1 AND TRIM(gp.billing_name) <> ''
                 AND TRIM(gp.billing_address) <> '' AND gp.state_code IS NOT NULL AND gp.state_code <> ''), NULL) AS group_bill_to_ok
-       FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+       FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
        LEFT JOIN group_name gn ON gn.id = bc.group_id WHERE bc.id = ?`,
     [id]
   );
@@ -483,7 +483,7 @@ async function contractDetail(db, id) {
   const [companies] = c.contract_kind === "GROUP"
     ? await db.query(
       `SELECT cc.company_id, TRIM(co.name) AS name, TRIM(g.name) AS group_name
-         FROM billing_contract_companies cc JOIN companies co ON co.id = cc.company_id
+         FROM billing_contract_companies cc JOIN companies co ON co.is_active = 1 AND co.id = cc.company_id
          LEFT JOIN group_name g ON g.id = co.group_id
         WHERE cc.contract_id = ? ORDER BY co.name`,
       [id]
@@ -521,7 +521,7 @@ const createContract = C.handle("Failed to create the contract", async (req, res
     const sites = await siteIdsOf(conn, companyId);
     const siteCompany = new Map();
     if (kind === "GROUP") {
-      const [rows] = await conn.query("SELECT id, company_id FROM sites WHERE company_id IN (?)", [groupCompanies]);
+      const [rows] = await conn.query("SELECT id, company_id FROM sites WHERE is_active = 1 AND company_id IN (?)", [groupCompanies]);
       for (const r of rows) {
         sites.add(r.id);
         siteCompany.set(r.id, r.company_id);

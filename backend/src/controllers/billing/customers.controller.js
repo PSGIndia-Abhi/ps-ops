@@ -89,8 +89,8 @@ const listProfiles = C.handle("Failed to load the customers", async (req, res) =
   const status = C.oneOf(req.query.status, "status", ["ready", "incomplete"], { required: false });
   const [rows] = await pool.query(
     `SELECT c.id AS company_id, c.name, c.type AS customer_type, c.gst_number, c.group_id, g.name AS group_name,
-            (SELECT COUNT(*) FROM sites s WHERE s.company_id = c.id) AS outlets,
-            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.company_id = c.id) AS outlet_names,
+            (SELECT COUNT(*) FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS outlets,
+            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS outlet_names,
             (bp.company_id IS NOT NULL AND bp.is_active = 1) AS has_profile, bp.bill_by_day,
             (SELECT COUNT(*) FROM billing_contracts bc WHERE bc.company_id = c.id AND bc.status = 'ACTIVE') AS contracts,
             (SELECT COUNT(*) FROM billing_contract_lines l JOIN billing_contracts bc ON bc.id = l.contract_id
@@ -136,7 +136,7 @@ const listProfiles = C.handle("Failed to load the customers", async (req, res) =
     };
   });
   const [groups] = await pool.query(
-    `SELECT g.id, g.name, COUNT(c.id) AS customers FROM group_name g JOIN companies c ON c.group_id = g.id
+    `SELECT g.id, g.name, COUNT(c.id) AS customers FROM group_name g JOIN companies c ON c.is_active = 1 AND c.group_id = g.id
       WHERE (c.is_active IS NULL OR c.is_active = 1) GROUP BY g.id, g.name ORDER BY g.name`
   );
   const shown = status ? out.filter((r) => (status === "ready" ? r.ready : !r.ready)) : out;
@@ -285,7 +285,7 @@ const saveCustomerSettings = C.handle("Failed to save the invoice settings", asy
   const billBy = C.num(b.bill_by_day, "bill_by_day", { min: 1, max: 30, integer: true });
   const autoEmail = C.bool(b.auto_email);
   const outlets = Array.isArray(b.outlets) ? b.outlets : [];
-  const [siteRows] = await pool.query("SELECT id FROM sites WHERE company_id = ?", [companyId]);
+  const [siteRows] = await pool.query("SELECT id FROM sites WHERE is_active = 1 AND company_id = ?", [companyId]);
   const known = new Set(siteRows.map((s) => s.id));
   const outletRows = outlets.map((o, i) => {
     const siteId = C.str(o?.site_id, `Outlet ${i + 1}`, { required: true, max: 20 });
@@ -345,9 +345,9 @@ const saveCustomerSettings = C.handle("Failed to save the invoice settings", asy
 const listOptions = C.handle("Failed to load the customers", async (req, res) => {
   const [rows] = await pool.query(
     `SELECT c.id AS company_id, c.name, g.name AS group_name,
-            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.company_id = c.id) AS outlets
+            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS outlets
        FROM companies c LEFT JOIN group_name g ON g.id = c.group_id
-      WHERE EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id)
+      WHERE c.is_active = 1 AND EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id)
       ORDER BY (g.name IS NULL), g.name, c.name`
   );
   res.json(rows.map((r) => ({ id: r.company_id, name: r.name, group: r.group_name || null, outlets: r.outlets || "" })));

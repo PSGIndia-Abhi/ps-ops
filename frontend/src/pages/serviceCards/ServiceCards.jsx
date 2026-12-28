@@ -20,11 +20,16 @@ const TABS = [
   { key: "REJECTED", label: "Rejected", icon: HiOutlineXCircle },
   { key: "MISSING", label: "Missing", icon: HiOutlineExclamationTriangle },
 ];
+// Tabs that always show one month (no "All months").
+const MONTH_TABS = ["MISSING"];
 const STATUS_LABEL = { PENDING: "Waiting for approval", APPROVED: "Approved", REJECTED: "Rejected" };
 const HISTORY_LABEL = {
   UPLOADED: "Uploaded", REPLACED: "Photos replaced", APPROVED: "Approved",
-  REJECTED: "Rejected", WITHDRAWN: "Approval withdrawn", DELETED: "Deleted",
+  REJECTED: "Rejected", WITHDRAWN: "Approval withdrawn", DELETED: "Deleted", MOVED: "Moved to outlet",
 };
+// A card uploaded while its customer had no outlet has no site (it moves to the first outlet added).
+const NO_OUTLET = "No outlet added";
+const outletText = (x) => (x?.site_name ? `${x.site_name}${x.city ? `, ${x.city}` : ""}` : NO_OUTLET);
 const PAGE_SIZE = 15;
 const MAX_REASON = 300;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -227,7 +232,7 @@ async function downloadCardPhotos(id) {
   const { card } = (await safeJson(res)) || {};
   const photos = card?.photos || [];
   if (!photos.length) throw new Error("This card has no photos to download.");
-  const base = [fileSlug(card.company_name), fileSlug(card.site_name), shortMonth(card.month)].filter(Boolean).join("-") || "service-card";
+  const base = [fileSlug(card.company_name), fileSlug(card.site_name || "no-outlet"), shortMonth(card.month)].filter(Boolean).join("-") || "service-card";
   for (let i = 0; i < photos.length; i += 1) {
     const p = photos[i];
     const r = await apiFetch(p.path);
@@ -380,7 +385,7 @@ export default function ServiceCards() {
     if (failed.length) {
       setStatus({
         type: "error",
-        message: `${ids.length - failed.length} of ${ids.length} cards downloaded. Could not download: ${failed.map((c) => `${c?.company_name} · ${c?.site_name}`).join(", ")}.`,
+        message: `${ids.length - failed.length} of ${ids.length} cards downloaded. Could not download: ${failed.map((c) => `${c?.company_name} · ${outletText(c)}`).join(", ")}.`,
       });
     } else {
       setSelected(new Set());
@@ -434,7 +439,7 @@ export default function ServiceCards() {
         {TABS.map((t) => (
           <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "active" : ""} onClick={() => setTab(t.key)}>
             <t.icon aria-hidden="true" /> {t.label}
-            {t.key !== "MISSING" && <span className="scd-tab-count">{counts[t.key] ?? 0}</span>}
+            {!MONTH_TABS.includes(t.key) && <span className="scd-tab-count">{counts[t.key] ?? 0}</span>}
             {t.key === "MISSING" && tab === "MISSING" && <span className="scd-tab-count">{missing.total}</span>}
           </button>
         ))}
@@ -448,9 +453,9 @@ export default function ServiceCards() {
         {/* The Missing tab always needs one month (last month by default), so no "All months" there. */}
         <FilterSelect
           label="Month"
-          value={tab === "MISSING" ? missingMonth : month}
+          value={MONTH_TABS.includes(tab) ? missingMonth : month}
           options={[
-            ...(tab === "MISSING" ? [] : [{ value: "", label: "All months" }]),
+            ...(MONTH_TABS.includes(tab) ? [] : [{ value: "", label: "All months" }]),
             ...recentMonths().map((m) => ({ value: m, label: monthLabel(m) })),
           ]}
           onChange={setMonth}
@@ -508,6 +513,8 @@ export default function ServiceCards() {
         {tab === "MISSING" ? (
           <MissingTable
             rows={missing.rows}
+            counts={missing.counts}
+            technicians={technicians}
             loading={loading}
             month={missingMonth}
             onUploaded={(message) => {
@@ -551,7 +558,7 @@ export default function ServiceCards() {
                       <td className="scd-nowrap">{monthLabel(c.month)}</td>
                       <td>
                         <strong className="scd-cell-title">{c.company_name}</strong>
-                        <small className="scd-cell-sub">{c.site_name}{c.city ? `, ${c.city}` : ""}</small>
+                        <small className={`scd-cell-sub${c.site_name ? "" : " scd-mi-flag"}`}>{outletText(c)}</small>
                       </td>
                       <td>{c.technician?.name || "—"}</td>
                       <td className="scd-nowrap">{formatWhen(c.uploaded_at)}</td>
@@ -629,14 +636,35 @@ export default function ServiceCards() {
   );
 }
 
-function MissingTable({ rows, loading, month, onUploaded }) {
+// Missing tab rows (kind): SERVED - a technician completed visits but has no card; NO_COMPLETED_VISIT -
+// a billing customer's outlet nobody completed a visit at (Upload asks for the technician);
+// NO_OUTLET - a billing customer with no outlet set up (a card needs an outlet: add it first).
+const MISSING_KIND = {
+  SERVED: { label: "Not uploaded", cls: "" },
+  NO_COMPLETED_VISIT: { label: "No completed visit", cls: "scd-ac-chip-not-done" },
+  NO_OUTLET: { label: "No outlet added", cls: "scd-ac-chip-no-visit" },
+};
+
+function MissingTable({ rows: allRows, counts = {}, technicians = [], loading, month, onUploaded }) {
   const [uploadRow, setUploadRow] = useState(null);
+  const [show, setShow] = useState("");
+  const rows = show ? allRows.filter((r) => r.kind === show) : allRows;
   return (
     <>
       <p className="scd-missing-note">
-        Technicians with completed visits in <b>{monthLabel(month)}</b> who have not uploaded the outlet's card, or whose card was rejected.
+        Every service card still to come for <b>{monthLabel(month)}</b>: technicians with completed visits who have not uploaded the outlet's card (or whose card was rejected)
+        {counts.NO_COMPLETED_VISIT ? <>, <span className="scd-mi-key amber">{counts.NO_COMPLETED_VISIT} outlets with no completed visit</span></> : null}
+        {counts.NO_OUTLET ? <> and <span className="scd-mi-key red">{counts.NO_OUTLET} customers with no outlet added</span></> : null}.
         {" "}Use <b>Upload</b> to add the card yourself; it is approved straight away.
       </p>
+      <div className="scd-ac-chips" role="group" aria-label="Show">
+        <button type="button" className={!show ? "on" : ""} onClick={() => setShow("")}>All <b>{allRows.length}</b></button>
+        {Object.entries(MISSING_KIND).map(([k, v]) => (counts[k] ? (
+          <button key={k} type="button" className={`${v.cls} ${show === k ? "on" : ""}`} onClick={() => setShow(show === k ? "" : k)}>
+            {v.label} <b>{counts[k]}</b>
+          </button>
+        ) : null))}
+      </div>
       <div className="scd-table-wrap">
         <table className="scd-table">
           <thead>
@@ -644,22 +672,36 @@ function MissingTable({ rows, loading, month, onUploaded }) {
           </thead>
           <tbody>
             {loading && rows.length === 0 && Array.from({ length: 5 }).map((_, i) => <tr key={`s${i}`}><td colSpan={5}><div className="scd-skel" /></td></tr>)}
-            {!loading && rows.length === 0 && <tr><td colSpan={5} className="scd-empty">Every card for {monthLabel(month)} is in.</td></tr>}
+            {!loading && rows.length === 0 && <tr><td colSpan={5} className="scd-empty">{show ? "No rows match this filter." : `Every card for ${monthLabel(month)} is in.`}</td></tr>}
             {rows.map((r) => (
-              <tr key={`${r.technician.id}-${r.site_id}`} className="scd-static">
-                <td>{r.technician.name}</td>
+              <tr
+                key={r.kind === "SERVED" ? `${r.technician.id}-${r.site_id}` : `${r.kind}-${r.site_id || r.company_id}`}
+                className={`scd-static ${r.kind === "NO_COMPLETED_VISIT" ? "scd-mi-novisit" : r.kind === "NO_OUTLET" ? "scd-mi-nooutlet" : ""}`}
+              >
+                <td>{r.technician ? r.technician.name : <span className="scd-mi-muted">Choose at upload</span>}</td>
                 <td>
                   <strong className="scd-cell-title">{r.company_name}</strong>
-                  <small className="scd-cell-sub">{r.site_name}{r.city ? `, ${r.city}` : ""}</small>
+                  {r.kind === "NO_OUTLET"
+                    ? <small className="scd-cell-sub"><span className="scd-mi-flag">No outlet added</span>{r.contract_code ? ` · ${r.contract_code}` : ""}</small>
+                    : <small className="scd-cell-sub">{r.site_name}{r.city ? `, ${r.city}` : ""}</small>}
                 </td>
-                <td>{r.visits}</td>
                 <td>
-                  {r.card_status === "REJECTED"
-                    ? <span className="scd-pill scd-pill-rejected">Rejected</span>
+                  {r.kind === "SERVED" ? r.visits : (
+                    <span className="scd-mi-visits">0 completed{r.booked ? <small>{r.booked} booked</small> : null}</span>
+                  )}
+                </td>
+                <td>
+                  {r.kind === "NO_OUTLET" ? <span className="scd-pill scd-pill-rejected">{r.card_status === "REJECTED" ? "Rejected · no outlet" : "No outlet added"}</span>
+                    : r.kind === "NO_COMPLETED_VISIT" ? <span className="scd-pill scd-pill-pending">No completed visit</span>
+                    : r.card_status === "REJECTED" ? <span className="scd-pill scd-pill-rejected">Rejected</span>
                     : <span className="scd-pill scd-pill-missing">Not uploaded</span>}
                 </td>
                 <td className="scd-upload-col">
-                  <button type="button" className="scd-btn scd-btn-upload" onClick={() => setUploadRow(r)}>
+                  <button
+                    type="button" className="scd-btn scd-btn-upload"
+                    title={r.kind === "NO_OUTLET" ? "The card is kept under the customer and moves to its outlet when the outlet is added" : undefined}
+                    onClick={() => setUploadRow(r)}
+                  >
                     <HiOutlineArrowUpTray /> Upload
                   </button>
                 </td>
@@ -671,12 +713,17 @@ function MissingTable({ rows, loading, month, onUploaded }) {
       {uploadRow && (
         <UploadDialog
           row={uploadRow}
+          technicians={technicians}
           month={month}
           onClose={() => setUploadRow(null)}
-          onDone={() => {
+          onDone={(count, names) => {
             const r = uploadRow;
             setUploadRow(null);
-            onUploaded(`Service card uploaded and approved for ${r.company_name} · ${r.site_name} (${r.technician.name}).`);
+            const who = names.length ? ` (${names.join(", ")})` : "";
+            const what = `${count} service card${count === 1 ? "" : "s"} uploaded and approved for ${r.company_name}`;
+            onUploaded(r.site_id
+              ? `${what} · ${r.site_name}${who}.`
+              : `${what}${who}. They are kept under the customer and move to its outlet when the outlet is added.`);
           }}
         />
       )}
@@ -689,133 +736,279 @@ const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 // Upload dialog (Missing tab): an admin adds the card for one technician x outlet x month.
 // Any number of photos; the card is approved at once (POST /api/service-cards/admin/upload).
-function UploadDialog({ row, month, onClose, onDone }) {
-  const [files, setFiles] = useState([]); // [{ file, url }]
-  const [note, setNote] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+// Upload dialog (Missing tab): an admin adds cards for one outlet - one entry per technician, each
+// with its own technician, month, visits, photos and note. Each entry is saved as its own card
+// (technician + outlet + month) and approved at once; entries that fail stay open with the reason.
+let entryKey = 0;
+const newEntry = (row, month, first = false) => ({
+  key: (entryKey += 1),
+  techId: first && row.technician ? String(row.technician.id) : "",
+  locked: first && Boolean(row.technician), // the row's own technician stays on its entry
+  month,
+  // Filled from the technician's assigned visits at the outlet that month (0 when none) until the
+  // user types their own number (visitsEdited).
+  visits: first && row.kind === "SERVED" ? String(row.visits ?? "") : "",
+  visitsEdited: false,
+  files: [], // [{ file, url }]
+  note: "",
+  error: "",
+  done: false,
+});
+
+function EntryPhotos({ entry, disabled, onAdd, onRemove }) {
   const [dragging, setDragging] = useState(false);
   const input = useRef(null);
-  const filesRef = useRef(files);
-  filesRef.current = files;
+  return (
+    <div
+      className={`scd-drop${dragging ? " over" : ""}`}
+      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => { e.preventDefault(); setDragging(false); if (!disabled) onAdd(e.dataTransfer.files); }}
+    >
+      <div className="scd-upload-grid">
+        {entry.files.map((f, i) => (
+          <div key={f.url} className="scd-upload-thumb">
+            <img src={f.url} alt={f.file.name} />
+            <span className="scd-upload-no">{i + 1}</span>
+            {!disabled && <button type="button" className="scd-upload-remove" onClick={() => onRemove(i)} aria-label={`Remove ${f.file.name}`}><HiOutlineXMark /></button>}
+          </div>
+        ))}
+        {!disabled && (
+          <button type="button" className="scd-upload-add" onClick={() => input.current?.click()}>
+            <HiOutlinePhoto />
+            <span>{entry.files.length ? "Add more" : "Add photos"}</span>
+          </button>
+        )}
+      </div>
+      <small className="scd-muted">
+        {entry.files.length ? `${entry.files.length} photo${entry.files.length === 1 ? "" : "s"} · ` : ""}
+        JPEG, PNG or WebP up to 10 MB each · or drop them here
+      </small>
+      <input
+        ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden
+        onChange={(e) => { onAdd(e.target.files); e.target.value = ""; }}
+      />
+    </div>
+  );
+}
+
+function UploadDialog({ row, technicians = [], month, onClose, onDone }) {
+  const [entries, setEntries] = useState(() => [newEntry(row, month, true)]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const months = useMemo(() => {
+    const list = recentMonths();
+    return list.includes(month) ? list : [month, ...list];
+  }, [month]);
+
+  // Assigned visits per technician at this outlet, per month: { [month]: { [techId]: n } }.
+  // No outlet yet (or the request fails): every technician counts as 0.
+  const [assigned, setAssigned] = useState({});
+  const monthsWanted = [...new Set(entries.map((en) => en.month))].join(",");
+  useEffect(() => {
+    let alive = true;
+    for (const m of monthsWanted.split(",")) {
+      if (!m || assigned[m]) continue;
+      if (!row.site_id) { setAssigned((a) => ({ ...a, [m]: {} })); continue; }
+      apiFetch(`/api/service-cards/admin/assigned-visits?site_id=${encodeURIComponent(row.site_id)}&month=${m}`)
+        .then(async (res) => (res?.ok ? (await safeJson(res))?.counts || {} : {}))
+        .catch(() => ({}))
+        .then((counts) => alive && setAssigned((a) => ({ ...a, [m]: counts })));
+    }
+    return () => { alive = false; };
+  }, [monthsWanted, row.site_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Visits not typed by the user follow the chosen technician and month.
+  useEffect(() => {
+    setEntries((list) => {
+      let changed = false;
+      const next = list.map((en) => {
+        if (en.done || en.visitsEdited || !en.techId || !assigned[en.month]) return en;
+        const v = String(assigned[en.month][en.techId] ?? 0);
+        if (v === en.visits) return en;
+        changed = true;
+        return { ...en, visits: v };
+      });
+      return changed ? next : list;
+    });
+  }, [assigned, entries]);
 
   // Previews are freed when the dialog closes.
-  useEffect(() => () => filesRef.current.forEach((f) => URL.revokeObjectURL(f.url)), []);
+  useEffect(() => () => entriesRef.current.forEach((en) => en.files.forEach((f) => URL.revokeObjectURL(f.url))), []);
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && !saving && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [saving, onClose]);
 
-  function add(list) {
-    setError("");
+  const update = (key, patch) => setEntries((list) => list.map((en) => (en.key === key ? { ...en, ...patch, error: "" } : en)));
+  function addFiles(key, list) {
     const chosen = [...(list || [])];
-    if (input.current) input.current.value = "";
     if (!chosen.length) return;
     const bad = chosen.find((f) => !PHOTO_TYPES.test(f.type));
-    if (bad) return setError(`${bad.name}: only JPEG, PNG or WebP photos can be uploaded.`);
     const big = chosen.find((f) => f.size > MAX_PHOTO_BYTES);
-    if (big) return setError(`${big.name} is larger than 10 MB.`);
-    setFiles((prev) => [...prev, ...chosen.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+    if (bad || big) {
+      setEntries((l) => l.map((en) => (en.key === key ? { ...en, error: bad ? `${bad.name}: only JPEG, PNG or WebP photos can be uploaded.` : `${big.name} is larger than 10 MB.` } : en)));
+      return;
+    }
+    setEntries((l) => l.map((en) => (en.key === key ? { ...en, error: "", files: [...en.files, ...chosen.map((file) => ({ file, url: URL.createObjectURL(file) }))] } : en)));
   }
-
-  function removeAt(i) {
-    setFiles((prev) => {
-      URL.revokeObjectURL(prev[i].url);
-      return prev.filter((_, j) => j !== i);
+  function removeFile(key, i) {
+    setEntries((l) => l.map((en) => {
+      if (en.key !== key) return en;
+      URL.revokeObjectURL(en.files[i].url);
+      return { ...en, files: en.files.filter((_, j) => j !== i) };
+    }));
+  }
+  function removeEntry(key) {
+    setEntries((l) => {
+      l.find((en) => en.key === key)?.files.forEach((f) => URL.revokeObjectURL(f.url));
+      return l.filter((en) => en.key !== key);
     });
   }
 
+  const open = entries.filter((en) => !en.done);
+  const photoCount = open.reduce((n, en) => n + en.files.length, 0);
+
   async function save() {
-    if (!files.length) return setError("Add at least one photo of the service card.");
     setError("");
+    // Each entry needs a technician and photos; the same technician + month only once.
+    const seen = new Set();
+    let bad = false;
+    const checked = entries.map((en) => {
+      if (en.done) return en;
+      let err = "";
+      if (!en.techId) err = "Choose the technician.";
+      else if (!en.files.length) err = "Add at least one photo of this technician's card.";
+      else if (en.visits !== "" && !/^\d{1,3}$/.test(en.visits)) err = "Visits must be a whole number from 0 to 999.";
+      else if (seen.has(`${en.techId}|${en.month}`)) err = "This technician and month is already in another entry.";
+      seen.add(`${en.techId}|${en.month}`);
+      if (err) bad = true;
+      return { ...en, error: err };
+    });
+    setEntries(checked);
+    if (bad) return;
+
     setSaving(true);
-    try {
-      const form = new FormData();
-      form.append("month", month);
-      form.append("technician_id", String(row.technician.id));
-      form.append("site_id", row.site_id);
-      if (note.trim()) form.append("note", note.trim());
-      files.forEach((f) => form.append("photos", f.file));
-      const res = await apiFetch("/api/service-cards/admin/upload", { method: "POST", body: form });
-      if (!res?.ok) throw new Error(await errorText(res, "Could not upload the card"));
-      onDone();
-    } catch (err) {
-      setError(err.message);
-      setSaving(false);
+    const saved = [];
+    for (const en of checked) {
+      if (en.done) continue;
+      try {
+        const form = new FormData();
+        form.append("month", en.month);
+        form.append("technician_id", en.techId);
+        if (row.site_id) form.append("site_id", row.site_id);
+        else form.append("company_id", row.company_id); // no outlet yet: kept under the customer
+        if (en.visits !== "") form.append("visits", en.visits);
+        if (en.note.trim()) form.append("note", en.note.trim());
+        en.files.forEach((f) => form.append("photos", f.file));
+        const res = await apiFetch("/api/service-cards/admin/upload", { method: "POST", body: form });
+        if (!res?.ok) throw new Error(await errorText(res, "Could not upload the card"));
+        saved.push(en);
+        setEntries((l) => l.map((x) => (x.key === en.key ? { ...x, done: true, error: "" } : x)));
+      } catch (err) {
+        setEntries((l) => l.map((x) => (x.key === en.key ? { ...x, error: err.message } : x)));
+      }
+    }
+    setSaving(false);
+    const failed = checked.filter((en) => !en.done).length - saved.length;
+    if (!failed) {
+      const names = saved.map((en) => technicians.find((t) => String(t.id) === en.techId)?.name || row.technician?.name).filter(Boolean);
+      onDone(saved.length, names);
+    } else {
+      setError(`${saved.length} card${saved.length === 1 ? "" : "s"} saved, ${failed} not saved - see the entries below.`);
     }
   }
 
+  const techName = (id) => technicians.find((t) => String(t.id) === String(id))?.name || row.technician?.name || "";
+
   return (
     <div className="scd-overlay" onClick={() => !saving && onClose()}>
-      <div className="scd-dialog scd-upload-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Upload service card">
+      <div className="scd-dialog scd-upload-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Upload service cards">
         <header className="scd-panel-head">
           <div>
-            <h3>Upload service card</h3>
-            <small>{row.company_name} · {row.site_name}{row.city ? `, ${row.city}` : ""}</small>
+            <h3>Upload service cards</h3>
+            <small>{row.company_name} · {outletText(row)}</small>
           </div>
           <button type="button" className="scd-icon-btn" onClick={onClose} disabled={saving} aria-label="Close"><HiOutlineXMark /></button>
         </header>
 
         <div className="scd-panel-body">
-          <div className="scd-upload-facts">
-            <div><small>Technician</small><b>{row.technician.name}</b></div>
-            <div><small>Month</small><b>{monthLabel(month)}</b></div>
-            <div><small>Visits</small><b>{row.visits}</b></div>
-            <div>
-              <small>Card now</small>
-              {row.card_status === "REJECTED"
-                ? <span className="scd-pill scd-pill-rejected">Rejected</span>
-                : <span className="scd-pill scd-pill-missing">Not uploaded</span>}
-            </div>
-          </div>
-
-          <div
-            className={`scd-drop${dragging ? " over" : ""}`}
-            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => { e.preventDefault(); setDragging(false); if (!saving) add(e.dataTransfer.files); }}
-          >
-            <div className="scd-upload-grid">
-              {files.map((f, i) => (
-                <div key={f.url} className="scd-upload-thumb">
-                  <img src={f.url} alt={f.file.name} />
-                  <span className="scd-upload-no">{i + 1}</span>
-                  {!saving && (
-                    <button type="button" className="scd-upload-remove" onClick={() => removeAt(i)} aria-label={`Remove ${f.file.name}`}><HiOutlineXMark /></button>
-                  )}
-                </div>
-              ))}
-              {!saving && (
-                <button type="button" className="scd-upload-add" onClick={() => input.current?.click()}>
-                  <HiOutlinePhoto />
-                  <span>{files.length ? "Add more" : "Add photos"}</span>
-                </button>
-              )}
-            </div>
-            <small className="scd-muted">
-              {files.length ? `${files.length} photo${files.length === 1 ? "" : "s"} · ` : ""}
-              Any number of photos · JPEG, PNG or WebP up to 10 MB each · or drop them here
-            </small>
-            <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => add(e.target.files)} />
-          </div>
-
-          <div className="scd-reason-form">
-            <label htmlFor="scd-upload-note">Note <span className="scd-muted">(optional)</span></label>
-            <textarea id="scd-upload-note" rows={2} maxLength={MAX_REASON} value={note} disabled={saving}
-              placeholder="e.g. Card received from the outlet by email" onChange={(e) => setNote(e.target.value)} />
-          </div>
+          {row.kind === "NO_OUTLET" && (
+            <p className="scd-mi-nooutlet-note">This customer has no outlet yet. The cards are saved under the customer and move to its outlet automatically when the outlet is added in Master. Until then they are not shown in the client portal or the SOS.</p>
+          )}
           {row.card_status === "REJECTED" && (
-            <div className="scd-upload-info">The rejected card's photos are replaced by these (the old ones stay in its history).</div>
+            <div className="scd-upload-info">The rejected card's photos are replaced by the new ones (the old ones stay in its history).</div>
+          )}
+
+          {entries.map((en, i) => (
+            <section key={en.key} className={`scd-entry${en.done ? " is-done" : ""}${en.error ? " has-error" : ""}`}>
+              <div className="scd-entry-head">
+                <b>Technician {i + 1}{en.done ? ` · ${techName(en.techId)}` : ""}</b>
+                {en.done
+                  ? <span className="scd-pill scd-pill-approved">Saved &amp; approved</span>
+                  : entries.length > 1 && !saving && (
+                    <button type="button" className="scd-entry-remove" onClick={() => removeEntry(en.key)}><HiOutlineXMark /> Remove</button>
+                  )}
+              </div>
+              {!en.done && (
+                <>
+                  <div className="scd-entry-fields">
+                    <label>
+                      <small>Technician</small>
+                      {en.locked ? <b className="scd-entry-fixed">{row.technician.name}</b> : (
+                        <select className="scd-mi-select" value={en.techId} disabled={saving} onChange={(e) => update(en.key, { techId: e.target.value })}>
+                          <option value="">Choose technician…</option>
+                          {technicians.map((t) => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+                        </select>
+                      )}
+                    </label>
+                    <label>
+                      <small>Month</small>
+                      <select className="scd-mi-select" value={en.month} disabled={saving} onChange={(e) => update(en.key, { month: e.target.value })}>
+                        {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+                      </select>
+                    </label>
+                    <label>
+                      <small>Visits</small>
+                      <input
+                        className="scd-mi-select" inputMode="numeric" placeholder={en.techId ? "0" : "Choose technician"} maxLength={3} value={en.visits} disabled={saving}
+                        title="Visits assigned to this technician at this outlet in the month; you can change it"
+                        onChange={(e) => update(en.key, { visits: e.target.value.replace(/\D/g, ""), visitsEdited: true })}
+                      />
+                    </label>
+                    <label>
+                      <small>Card now</small>
+                      {row.card_status === "REJECTED" && en.locked
+                        ? <span className="scd-pill scd-pill-rejected">Rejected</span>
+                        : <span className="scd-pill scd-pill-missing">Not uploaded</span>}
+                    </label>
+                  </div>
+                  <EntryPhotos entry={en} disabled={saving} onAdd={(list) => addFiles(en.key, list)} onRemove={(j) => removeFile(en.key, j)} />
+                  <textarea
+                    className="scd-entry-note" rows={1} maxLength={MAX_REASON} value={en.note} disabled={saving}
+                    placeholder="Note (optional), e.g. Card received from the outlet by email" onChange={(e) => update(en.key, { note: e.target.value })}
+                  />
+                  {en.error && <div className="scd-error">{en.error}</div>}
+                </>
+              )}
+            </section>
+          ))}
+
+          {!saving && (
+            <button type="button" className="scd-entry-add" onClick={() => setEntries((l) => [...l, newEntry(row, month)])}>
+              + Add another technician
+            </button>
           )}
           {error && <div className="scd-error">{error}</div>}
         </div>
 
         <footer className="scd-panel-foot">
-          <button type="button" className="scd-btn scd-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-          <button type="button" className="scd-btn scd-btn-approve" onClick={save} disabled={saving || !files.length}>
+          <button type="button" className="scd-btn scd-btn-ghost" onClick={onClose} disabled={saving}>{entries.some((en) => en.done) ? "Close" : "Cancel"}</button>
+          <button type="button" className="scd-btn scd-btn-approve" onClick={save} disabled={saving || !open.length || !photoCount}>
             {saving ? <span className="scd-spin scd-spin-light" /> : <HiOutlineCheckCircle />}
-            {saving ? `Uploading ${files.length} photo${files.length === 1 ? "" : "s"}…` : "Upload & approve"}
+            {saving ? "Uploading…" : open.length > 1 ? `Upload & approve ${open.length} cards` : "Upload & approve"}
           </button>
         </footer>
       </div>
@@ -914,7 +1107,7 @@ function CardPanel({ id, onClose, onChanged, onError }) {
       <div className="scd-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Service card">
         <header className="scd-panel-head">
           <div>
-            <h3>{card ? `${card.company_name} · ${card.site_name}` : "Service card"}</h3>
+            <h3>{card ? `${card.company_name} · ${outletText(card)}` : "Service card"}</h3>
             {card && <small>{card.label} · {card.technician?.name}{card.city ? ` · ${card.city}` : ""}</small>}
           </div>
           <div className="scd-head-actions">
@@ -977,6 +1170,7 @@ function CardPanel({ id, onClose, onChanged, onError }) {
             <section className="scd-section">
               <h4>Technician's note</h4>
               <p>{card.note || <span className="scd-muted">No note</span>}</p>
+              {card.visits_entered !== null && card.visits_entered !== undefined && <p><b>Visits entered on upload:</b> {card.visits_entered}</p>}
             </section>
 
             <section className="scd-section">

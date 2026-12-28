@@ -29,6 +29,7 @@ const express = require("express");
 const crypto = require("crypto");
 const multer = require("multer");
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 const PERMISSIONS = require("../access/permissions");
 const sc = require("../services/serviceCards.service");
@@ -117,7 +118,7 @@ router.get("/months", sc.needTechnician, async (req, res) => {
       `SELECT served.m, served.site_id, c.status
        FROM (SELECT DISTINCT j.company_id AS site_id, DATE_FORMAT(${sc.VISIT_DATE}, '%Y-%m') AS m
              ${sc.SERVED_FROM}
-             JOIN sites s ON s.id = j.company_id
+             JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
              WHERE vt.technician_id = ? AND ${sc.SERVED_WHERE}) served
        LEFT JOIN service_cards c
          ON c.technician_id = ? AND c.site_id = served.site_id AND c.period_month = CONCAT(served.m, '-01')`,
@@ -150,19 +151,19 @@ router.get("/customers", sc.needTechnician, async (req, res) => {
     const month = sc.parseMonth(req.query.month);
     const [rows] = await pool.query(
       `SELECT s.id AS site_id, s.name AS site_name, s.city,
-              co.id AS company_id, COALESCE(co.display_name, co.name) AS company_name,
+              co.id AS company_id, co.name AS company_name,
               COUNT(DISTINCT v.id) AS visits,
               DATE_FORMAT(MAX(${sc.VISIT_DATE}), '%Y-%m-%d') AS last_visit_date,
               c.id AS card_id, c.status, c.reject_reason, c.note, ${sc.isoSql("c.uploaded_at")} AS uploaded_at,
               ${sc.isoSql("c.reviewed_at")} AS reviewed_at,
               (SELECT COUNT(*) FROM service_card_photos p WHERE p.card_id = c.id AND p.is_active = 1) AS photo_count
        ${sc.SERVED_FROM}
-       JOIN sites s ON s.id = j.company_id
-       JOIN companies co ON co.id = s.company_id
+       JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+       JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
        LEFT JOIN service_cards c
          ON c.technician_id = vt.technician_id AND c.site_id = s.id AND c.period_month = ?
        WHERE vt.technician_id = ? AND ${sc.SERVED_WHERE}
-       GROUP BY s.id, s.name, s.city, co.id, co.display_name, co.name, c.id, c.status, c.reject_reason, c.note,
+       GROUP BY s.id, s.name, s.city, co.id, co.name, c.id, c.status, c.reject_reason, c.note,
                 c.uploaded_at, c.reviewed_at
        ORDER BY company_name, s.name`,
       [sc.monthStart(month), req.user.id, ...sc.servedParams(sc.monthStart(month), sc.nextMonthStart(month))]
@@ -313,7 +314,7 @@ router.get("/reminder", sc.needTechnician, async (req, res) => {
               SUM(c.status = 'REJECTED') AS rejected
        FROM (SELECT DISTINCT j.company_id AS site_id, DATE_FORMAT(${sc.VISIT_DATE}, '%Y-%m') AS m
              ${sc.SERVED_FROM}
-             JOIN sites s ON s.id = j.company_id
+             JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
              WHERE vt.technician_id = ? AND ${sc.SERVED_WHERE}) served
        LEFT JOIN service_cards c
          ON c.technician_id = ? AND c.site_id = served.site_id AND c.period_month = CONCAT(served.m, '-01')
@@ -346,7 +347,8 @@ function adminFilters(query, branchId = null) {
   const where = [];
   const params = [];
   if (branchId) {
-    where.push("s.branch_id = ?");
+    // A card of a customer with no outlet yet (site_id NULL) has no branch: every reviewer sees it.
+    where.push("(s.branch_id = ? OR c.site_id IS NULL)");
     params.push(branchId);
   }
   if (query.month) {
@@ -371,8 +373,8 @@ function adminFilters(query, branchId = null) {
 
 const ADMIN_FROM = `
   FROM service_cards c
-  JOIN sites s ON s.id = c.site_id
-  JOIN companies co ON co.id = c.company_id
+  LEFT JOIN sites s ON s.id = c.site_id
+  JOIN companies co ON co.is_active = 1 AND co.id = c.company_id
   JOIN users u ON u.id = c.technician_id`;
 
 // GET /admin/count -> cards waiting for approval (the admin sidebar badge).
@@ -380,8 +382,8 @@ router.get("/admin/count", sc.need(VIEW), async (req, res) => {
   try {
     const branchId = await sc.branchScope(req);
     const [[{ pending }]] = await pool.query(
-      `SELECT COUNT(*) AS pending FROM service_cards c JOIN sites s ON s.id = c.site_id
-       WHERE c.status = 'PENDING' AND (? IS NULL OR s.branch_id = ?)`,
+      `SELECT COUNT(*) AS pending FROM service_cards c LEFT JOIN sites s ON s.id = c.site_id
+       WHERE ${liveCustomer("c.company_id")} AND ${liveSite("c.site_id")} AND (c.status = 'PENDING' AND (? IS NULL OR s.branch_id = ? OR c.site_id IS NULL))`,
       [branchId, branchId]
     );
     res.json({ pending: Number(pending) });
@@ -415,8 +417,8 @@ router.get("/admin", sc.need(VIEW), async (req, res) => {
     const order = status === "PENDING" ? "c.uploaded_at ASC" : "c.uploaded_at DESC";
     const [rows] = await pool.query(
       `SELECT c.id, ${sc.ymSql("c.period_month")} AS month, c.status, c.company_id,
-              COALESCE(co.display_name, co.name) AS company_name, c.site_id, s.name AS site_name, s.city,
-              u.id AS technician_id, u.name AS technician_name, c.reject_reason,
+              co.name AS company_name, c.site_id, s.name AS site_name, s.city,
+              u.id AS technician_id, u.name AS technician_name, c.reject_reason, c.visits AS visits_entered,
               rv.name AS reviewed_by, ${sc.isoSql("c.reviewed_at")} AS reviewed_at,
               ${sc.isoSql("c.uploaded_at")} AS uploaded_at,
               (SELECT COUNT(*) FROM service_card_photos p WHERE p.card_id = c.id AND p.is_active = 1) AS photo_count,
@@ -444,6 +446,7 @@ router.get("/admin", sc.need(VIEW), async (req, res) => {
         city: r.city,
         technician: { id: r.technician_id, name: r.technician_name },
         photo_count: Number(r.photo_count),
+        visits_entered: r.visits_entered === null || r.visits_entered === undefined ? null : Number(r.visits_entered),
         thumb_path: r.thumb_id ? cardPhotoPath(r.thumb_id) : null,
         reject_reason: r.reject_reason,
         reviewed_by: r.reviewed_by,
@@ -487,53 +490,296 @@ router.get("/admin/missing", sc.need(VIEW), async (req, res) => {
     }
     const [rows] = await pool.query(
       `SELECT served.technician_id, u.name AS technician_name, co.id AS company_id,
-              COALESCE(co.display_name, co.name) AS company_name,
+              co.name AS company_name,
               served.site_id, s.name AS site_name, s.city, served.visits, c.id AS card_id, c.status AS card_status
        FROM (SELECT vt.technician_id, j.company_id AS site_id, COUNT(DISTINCT v.id) AS visits
              ${sc.SERVED_FROM}
              WHERE ${sc.SERVED_WHERE}
              GROUP BY vt.technician_id, j.company_id) served
        JOIN users u ON u.id = served.technician_id
-       JOIN sites s ON s.id = served.site_id
-       JOIN companies co ON co.id = s.company_id
+       JOIN sites s ON s.is_active = 1 AND s.id = served.site_id
+       JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
        LEFT JOIN service_cards c
          ON c.technician_id = served.technician_id AND c.site_id = served.site_id AND c.period_month = ?
        WHERE ${where.join(" AND ")}
        ORDER BY u.name, company_name, s.name`,
       [...sc.servedParams(sc.monthStart(month), sc.nextMonthStart(month)), sc.monthStart(month), ...params]
     );
+    const out = rows.map((r) => ({
+      kind: "SERVED",
+      technician: { id: r.technician_id, name: r.technician_name },
+      company_id: r.company_id,
+      company_name: r.company_name,
+      site_id: r.site_id,
+      site_name: r.site_name,
+      city: r.city,
+      visits: Number(r.visits),
+      card_id: r.card_id,
+      card_status: r.card_status,
+    }));
+
+    // Every other billing customer too, so the list is complete (not when filtering by technician):
+    //   NO_COMPLETED_VISIT  an outlet nobody completed a visit at this month, with no card yet -
+    //                       Upload asks which technician the card is for
+    //   NO_OUTLET           a customer with no outlet set up - a card needs an outlet, so add it first
+    if (!technicianId) {
+      const from = sc.monthStart(month);
+      const { contracts, links } = await billingCustomerOutlets();
+      const siteIds = [...new Set(links.map((l) => l.site_id))];
+      const served = new Set(), carded = new Set(), booked = new Map();
+      if (siteIds.length) {
+        const [sv] = await pool.query(
+          `SELECT DISTINCT j.company_id AS site_id ${sc.SERVED_FROM} WHERE j.company_id IN (?) AND ${sc.SERVED_WHERE}`,
+          [siteIds, ...sc.servedParams(from, sc.nextMonthStart(month))]
+        );
+        sv.forEach((r) => served.add(r.site_id));
+        const [cd] = await pool.query("SELECT DISTINCT site_id FROM service_cards WHERE site_id IN (?) AND period_month = ? AND status <> 'REJECTED'", [siteIds, from]);
+        cd.forEach((r) => carded.add(r.site_id));
+        const [bk] = await pool.query(
+          `SELECT j.company_id AS site_id, COUNT(DISTINCT v.id) AS n FROM job_visits v JOIN jobs j ON j.id = v.job_id
+           WHERE j.company_id IN (?) AND COALESCE(v.status, '') NOT IN ('CANCELED', 'MISSED') AND COALESCE(j.is_archived, 0) = 0
+             AND ${sc.VISIT_DATE} >= ? AND ${sc.VISIT_DATE} < ?
+           GROUP BY j.company_id`,
+          [siteIds, from, sc.nextMonthStart(month)]
+        );
+        bk.forEach((r) => booked.set(r.site_id, Number(r.n)));
+      }
+      const seen = new Set();
+      const hit = (...texts) => !search || texts.join(" ").toLowerCase().includes(search.toLowerCase());
+      const hasOutlets = new Set(links.map((l) => l.contract_id));
+      const customerOf = new Map(contracts.map((c) => [c.id, c]));
+      for (const l of links) {
+        const c = customerOf.get(l.contract_id);
+        if (!c || seen.has(l.site_id) || served.has(l.site_id) || carded.has(l.site_id)) continue;
+        if (branchId && String(l.branch_id) !== String(branchId)) continue;
+        if (companyId && c.company_id !== companyId) continue;
+        if (!hit(c.customer, l.site_name, l.city || "")) continue;
+        seen.add(l.site_id);
+        out.push({
+          kind: "NO_COMPLETED_VISIT", technician: null, company_id: c.company_id, company_name: c.customer,
+          site_id: l.site_id, site_name: l.site_name, city: l.city, visits: 0, booked: booked.get(l.site_id) || 0,
+          card_id: null, card_status: null,
+        });
+      }
+      const [loose] = await pool.query(
+        "SELECT company_id, status FROM service_cards WHERE site_id IS NULL AND period_month = ?",
+        [from]
+      );
+      const looseStatus = new Map();
+      for (const l of loose) if (looseStatus.get(l.company_id) !== "IN") looseStatus.set(l.company_id, l.status === "REJECTED" ? "REJECTED" : "IN");
+      for (const c of contracts) {
+        if (hasOutlets.has(c.id) || looseStatus.get(c.company_id) === "IN") continue;
+        if (companyId && c.company_id !== companyId) continue;
+        if (!hit(c.customer, c.contract_code)) continue;
+        out.push({
+          kind: "NO_OUTLET", technician: null, company_id: c.company_id, company_name: c.customer, contract_code: c.contract_code,
+          site_id: null, site_name: null, city: null, visits: 0, booked: 0, card_id: null, card_status: looseStatus.get(c.company_id) || null,
+        });
+      }
+    }
+    const kindOrder = { SERVED: 0, NO_COMPLETED_VISIT: 1, NO_OUTLET: 2 };
+    out.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || (a.kind === "SERVED" ? 0 : a.company_name.localeCompare(b.company_name)));
     res.json({
       month,
-      total: rows.length,
-      rows: rows.map((r) => ({
-        technician: { id: r.technician_id, name: r.technician_name },
-        company_id: r.company_id,
-        company_name: r.company_name,
-        site_id: r.site_id,
-        site_name: r.site_name,
-        city: r.city,
-        visits: Number(r.visits),
-        card_id: r.card_id,
-        card_status: r.card_status,
-      })),
+      total: out.length,
+      counts: { SERVED: out.filter((r) => r.kind === "SERVED").length, NO_COMPLETED_VISIT: out.filter((r) => r.kind === "NO_COMPLETED_VISIT").length, NO_OUTLET: out.filter((r) => r.kind === "NO_OUTLET").length },
+      rows: out,
     });
   } catch (err) {
     sc.sendError(res, err, "load the missing cards");
   }
 });
 
+// GET /admin/customers?month=YYYY-MM -> every billing customer (active billing contract) with each of
+// its outlets: the month's visits (booked, completed, pending, missed), the technicians and the
+// service cards (approved, waiting, rejected, missing). Customers with no visit are listed too.
+// Optional company_id, search. Read only.
+const DONE_VISIT = ["COMPLETED", "AWAITING_APPROVAL"];
+const OUTLET_STATE_ORDER = ["NO_VISIT", "NOT_DONE", "PARTLY_DONE", "CARD_MISSING", "CARD_WAITING", "DONE"];
+function outletState(o) {
+  if (!o.booked) return "NO_VISIT";
+  if (!o.completed) return "NOT_DONE";
+  if (o.pending) return "PARTLY_DONE";
+  if (o.cards.missing || o.cards.rejected) return "CARD_MISSING";
+  if (o.cards.waiting) return "CARD_WAITING";
+  return "DONE";
+}
+// The billing customers (one per active contract, by the customer name in Admin > Companies) and each
+// contract's outlets: the sites on its price lines, its customer's sites and, for a group, the sites
+// of the group's companies. Shared by the Missing and All customers tabs.
+async function billingCustomerOutlets() {
+  const [contracts] = await pool.query(
+    `SELECT bc.id, bc.company_id, bc.contract_code, co.name AS customer
+     FROM billing_contracts bc
+     JOIN companies co ON co.is_active = 1 AND co.id = bc.company_id
+     WHERE bc.status = 'ACTIVE'`
+  );
+  if (!contracts.length) return { contracts, links: [] };
+  const ids = contracts.map((c) => c.id);
+  const [links] = await pool.query(
+    `SELECT x.contract_id, s.id AS site_id, s.name AS site_name, s.city, s.branch_id
+     FROM (SELECT l.contract_id, l.site_id FROM billing_contract_lines l WHERE l.contract_id IN (?) AND l.site_id IS NOT NULL AND l.is_active = 1
+           UNION SELECT bc.id, s2.id FROM billing_contracts bc JOIN sites s2 ON s2.is_active = 1 AND s2.company_id = bc.company_id WHERE bc.id IN (?)
+           UNION SELECT m.contract_id, s3.id FROM billing_contract_companies m JOIN sites s3 ON s3.is_active = 1 AND s3.company_id = m.company_id WHERE m.contract_id IN (?)) x
+     JOIN sites s ON s.is_active = 1 AND s.id = x.site_id`,
+    [ids, ids, ids]
+  );
+  return { contracts, links };
+}
+
+router.get("/admin/customers", sc.need(VIEW), async (req, res) => {
+  try {
+    if (!req.query.month) throw new CardError(400, "INVALID_MONTH", "Choose a month");
+    const month = sc.parseAnyMonth(req.query.month);
+    const from = sc.monthStart(month);
+    const to = sc.nextMonthStart(month);
+    const branchId = await sc.branchScope(req);
+
+    const { contracts, links } = await billingCustomerOutlets();
+    if (!contracts.length) return res.json({ month, total: 0, counts: {}, customers: [] });
+    const siteIds = [...new Set(links.map((l) => l.site_id))];
+
+    // The month's visits per outlet (cancelled ones left out), and who did them.
+    const visitsBySite = new Map();
+    const cardsBySite = new Map();
+    if (siteIds.length) {
+      const [visits] = await pool.query(
+        `SELECT j.company_id AS site_id,
+                COUNT(DISTINCT v.id) AS booked,
+                COUNT(DISTINCT CASE WHEN v.status IN (?) THEN v.id END) AS completed,
+                COUNT(DISTINCT CASE WHEN v.status = 'MISSED' THEN v.id END) AS missed,
+                GROUP_CONCAT(DISTINCT u.name ORDER BY u.name SEPARATOR ', ') AS technicians
+         FROM job_visits v
+         JOIN jobs j ON j.id = v.job_id
+         LEFT JOIN visit_technicians vt ON vt.visit_id = v.id
+         LEFT JOIN users u ON u.id = vt.technician_id
+         WHERE j.company_id IN (?) AND COALESCE(v.status, '') <> 'CANCELED' AND COALESCE(j.is_archived, 0) = 0
+           AND ${sc.VISIT_DATE} >= ? AND ${sc.VISIT_DATE} < ?
+         GROUP BY j.company_id`,
+        [DONE_VISIT, siteIds, from, to]
+      );
+      for (const v of visits) visitsBySite.set(v.site_id, v);
+
+      // Cards: each technician who completed a visit at the outlet owes one; its status, or missing.
+      const [cards] = await pool.query(
+        `SELECT served.site_id, c.status
+         FROM (SELECT DISTINCT vt.technician_id, j.company_id AS site_id
+               ${sc.SERVED_FROM}
+               WHERE j.company_id IN (?) AND ${sc.SERVED_WHERE}) served
+         LEFT JOIN service_cards c ON c.technician_id = served.technician_id AND c.site_id = served.site_id AND c.period_month = ?`,
+        [siteIds, ...sc.servedParams(from, to), from]
+      );
+      for (const c of cards) {
+        const t = cardsBySite.get(c.site_id) || { approved: 0, waiting: 0, rejected: 0, missing: 0 };
+        if (c.status === "APPROVED") t.approved += 1;
+        else if (c.status === "PENDING") t.waiting += 1;
+        else if (c.status === "REJECTED") t.rejected += 1;
+        else t.missing += 1;
+        cardsBySite.set(c.site_id, t);
+      }
+    }
+
+    // Cards saved under a customer with no outlet yet (site_id NULL), per customer.
+    const [looseCards] = await pool.query("SELECT company_id, status FROM service_cards WHERE site_id IS NULL AND period_month = ?", [from]);
+    const looseOf = new Map();
+    for (const l of looseCards) {
+      const t = looseOf.get(l.company_id) || { approved: 0, waiting: 0, rejected: 0, missing: 0 };
+      if (l.status === "APPROVED") t.approved += 1;
+      else if (l.status === "PENDING") t.waiting += 1;
+      else t.rejected += 1;
+      looseOf.set(l.company_id, t);
+    }
+    const search = typeof req.query.search === "string" ? req.query.search.trim().toLowerCase() : "";
+    const companyId = typeof req.query.company_id === "string" ? req.query.company_id.trim() : "";
+    const outletsOf = new Map();
+    const hasOutlets = new Set(links.map((l) => l.contract_id));
+    for (const l of links) {
+      if (branchId && String(l.branch_id) !== String(branchId)) continue;
+      const list = outletsOf.get(l.contract_id) || [];
+      if (!list.some((o) => o.site_id === l.site_id)) list.push(l);
+      outletsOf.set(l.contract_id, list);
+    }
+    const customers = [];
+    for (const c of contracts) {
+      if (companyId && c.company_id !== companyId) continue;
+      const outlets = (outletsOf.get(c.id) || []).map((l) => {
+        const v = visitsBySite.get(l.site_id) || {};
+        const booked = Number(v.booked || 0), completed = Number(v.completed || 0), missed = Number(v.missed || 0);
+        const o = {
+          site_id: l.site_id, site_name: l.site_name, city: l.city,
+          booked, completed, missed, pending: Math.max(0, booked - completed - missed),
+          technicians: v.technicians || "",
+          cards: cardsBySite.get(l.site_id) || { approved: 0, waiting: 0, rejected: 0, missing: 0 },
+        };
+        return { ...o, state: outletState(o) };
+      }).sort((a, b) => OUTLET_STATE_ORDER.indexOf(a.state) - OUTLET_STATE_ORDER.indexOf(b.state) || a.site_name.localeCompare(b.site_name));
+      // A branch-limited user skips customers whose outlets are all in other branches. Customers with
+      // no outlet set up at all are shown to everyone (marked "no outlets"), so none goes unseen.
+      if (branchId && !outlets.length && hasOutlets.has(c.id)) continue;
+      const hay = `${c.customer} ${c.contract_code} ${outlets.map((o) => `${o.site_name} ${o.city || ""} ${o.technicians}`).join(" ")}`.toLowerCase();
+      if (search && !hay.includes(search)) continue;
+      const sum = (k) => outlets.reduce((n, o) => n + o[k], 0);
+      const cardSum = (k) => outlets.reduce((n, o) => n + o.cards[k], 0);
+      const loose = !outlets.length ? looseOf.get(c.company_id) : null;
+      const total = {
+        booked: sum("booked"), completed: sum("completed"), pending: sum("pending"), missed: sum("missed"),
+        cards: loose || { approved: cardSum("approved"), waiting: cardSum("waiting"), rejected: cardSum("rejected"), missing: cardSum("missing") },
+      };
+      customers.push({
+        contract_id: c.id, contract_code: c.contract_code, company_id: c.company_id, customer: c.customer,
+        // The customer's state from its totals; outlets with no visit this month are counted apart.
+        state: outletState(total),
+        outlets_count: outlets.length,
+        outlets_no_visit: outlets.filter((o) => !o.booked).length,
+        ...total,
+        outlets,
+      });
+    }
+    customers.sort((a, b) => OUTLET_STATE_ORDER.indexOf(a.state) - OUTLET_STATE_ORDER.indexOf(b.state) || a.customer.localeCompare(b.customer));
+    const counts = Object.fromEntries(OUTLET_STATE_ORDER.map((k) => [k, customers.filter((x) => x.state === k).length]));
+    res.json({ month, total: customers.length, counts, customers });
+  } catch (err) {
+    sc.sendError(res, err, "load the customers");
+  }
+});
+
 // GET /admin/:id -> one card with its photos, the outlet's visits that month and the history.
+// GET /admin/assigned-visits?site_id=&month=YYYY-MM -> { counts: { [technician_id]: visits } }
+// The visits each technician is assigned to at the outlet that month (any status but cancelled or
+// missed, job not archived): the Upload dialog's default for Visits. Read only.
+router.get("/admin/assigned-visits", sc.need(VIEW), async (req, res) => {
+  try {
+    const month = sc.parseAnyMonth(req.query.month);
+    const siteId = typeof req.query.site_id === "string" ? req.query.site_id.trim() : "";
+    if (!siteId || siteId.length > 20) throw new CardError(400, "BAD_REQUEST", "Unknown outlet");
+    const branchId = await sc.branchScope(req);
+    const [[site]] = await pool.query("SELECT id, branch_id FROM sites WHERE id = ?", [siteId]);
+    if (!site || (branchId && String(site.branch_id) !== String(branchId))) throw new CardError(404, "NOT_FOUND", "Outlet not found");
+    const [rows] = await pool.query(
+      `SELECT vt.technician_id, COUNT(DISTINCT v.id) AS n
+       ${sc.SERVED_FROM}
+       WHERE j.company_id = ? AND COALESCE(v.status, '') NOT IN ('CANCELED', 'MISSED') AND COALESCE(j.is_archived, 0) = 0
+         AND ${sc.VISIT_DATE} >= ? AND ${sc.VISIT_DATE} < ?
+       GROUP BY vt.technician_id`,
+      [siteId, sc.monthStart(month), sc.nextMonthStart(month)]
+    );
+    res.json({ month, site_id: siteId, counts: Object.fromEntries(rows.map((r) => [String(r.technician_id), Number(r.n)])) });
+  } catch (err) {
+    sc.sendError(res, err, "load the assigned visits");
+  }
+});
+
 router.get("/admin/:id", sc.need(VIEW), async (req, res) => {
   try {
     const branchId = await sc.branchScope(req);
     const [[c]] = await pool.query(
-      `SELECT c.id, ${sc.ymSql("c.period_month")} AS month, c.status, c.note, c.reject_reason,
-              c.company_id, COALESCE(co.display_name, co.name) AS company_name, c.site_id, s.name AS site_name, s.city,
+      `SELECT c.id, ${sc.ymSql("c.period_month")} AS month, c.status, c.note, c.reject_reason, c.visits AS visits_entered,
+              c.company_id, co.name AS company_name, c.site_id, s.name AS site_name, s.city,
               u.id AS technician_id, u.name AS technician_name,
               ${sc.isoSql("c.uploaded_at")} AS uploaded_at, rv.name AS reviewed_by, ${sc.isoSql("c.reviewed_at")} AS reviewed_at
        ${ADMIN_FROM}
        LEFT JOIN users rv ON rv.id = c.reviewed_by
-       WHERE c.id = ? AND (? IS NULL OR s.branch_id = ?)`,
+       WHERE c.id = ? AND (? IS NULL OR s.branch_id = ? OR c.site_id IS NULL)`,
       [req.params.id, branchId, branchId]
     );
     if (!c) throw new CardError(404, "NOT_FOUND", "Service card not found");
@@ -564,6 +810,8 @@ router.get("/admin/:id", sc.need(VIEW), async (req, res) => {
         label: sc.monthLabel(c.month),
         status: c.status,
         note: c.note,
+        // Visits entered by the admin when uploading (null when not entered); "visits" below is the app's list
+        visits_entered: c.visits_entered === null || c.visits_entered === undefined ? null : Number(c.visits_entered),
         reject_reason: c.reject_reason,
         company_id: c.company_id,
         company_name: c.company_name,
@@ -597,11 +845,11 @@ router.get("/admin/:id", sc.need(VIEW), async (req, res) => {
 async function review(id, from, to, action, reviewerId, reason = null, branchId = null) {
   return sc.inTransaction(async (conn) => {
     const [[card]] = await conn.query(
-      `SELECT c.id, c.status, s.branch_id FROM service_cards c JOIN sites s ON s.id = c.site_id
+      `SELECT c.id, c.status, c.site_id, s.branch_id FROM service_cards c LEFT JOIN sites s ON s.id = c.site_id
        WHERE c.id = ? FOR UPDATE`,
       [id]
     );
-    if (!card || (branchId && String(card.branch_id) !== String(branchId))) {
+    if (!card || (branchId && card.site_id && String(card.branch_id) !== String(branchId))) {
       throw new CardError(404, "NOT_FOUND", "Service card not found");
     }
     if (card.status !== from) throw new CardError(409, "WRONG_STATUS", wrongStatusMessage(card.status, action));
@@ -631,7 +879,8 @@ async function reviewedCard(id) {
 // Missing list (multipart: month, technician_id, site_id, note, photos); it is APPROVED at once.
 // No card yet -> a new card under that technician. A REJECTED card -> its photos are replaced
 // (the old ones kept, is_active = 0) and it becomes APPROVED. A PENDING or APPROVED card -> 409.
-// The technician must have served the outlet that month (the Missing list's rule).
+// The technician is the one who served the outlet that month; for an outlet nobody completed a visit
+// at (the Missing list's "No completed visit" rows), any active technician the admin picks.
 router.post("/admin/upload", sc.need(APPROVE), acceptPhotos, async (req, res) => {
   let stored = [];
   try {
@@ -639,33 +888,54 @@ router.post("/admin/upload", sc.need(APPROVE), acceptPhotos, async (req, res) =>
     const month = sc.parseAnyMonth(req.body.month);
     const technicianId = typeof req.body.technician_id === "string" ? req.body.technician_id.trim() : "";
     const siteId = typeof req.body.site_id === "string" ? req.body.site_id.trim() : "";
+    const customerId = typeof req.body.company_id === "string" ? req.body.company_id.trim() : "";
+    // Visits the technician made that month, as entered by the admin (optional, 0-999).
+    const visitsRaw = typeof req.body.visits === "string" ? req.body.visits.trim() : "";
+    const visits = visitsRaw === "" ? null : Number(visitsRaw);
+    if (visits !== null && (!Number.isInteger(visits) || visits < 0 || visits > 999)) throw new CardError(400, "BAD_VISITS", "Visits must be a whole number from 0 to 999");
     const photos = await sc.checkPhotos(req.files);
     const note = sc.parseNote(req.body.note);
-    if (!technicianId || !siteId || !(await sc.wasServed(technicianId, siteId, month))) {
-      throw new CardError(400, "NOT_SERVED", "This technician has no completed visit at this outlet in that month");
+    if (!technicianId) throw new CardError(400, "NO_TECHNICIAN", "Choose the technician");
+    // No outlet: only for a billing customer that has no outlet set up at all. The card waits under
+    // the customer (site_id NULL) and moves to the first outlet added (POST /api/sites).
+    if (!siteId) {
+      if (!customerId) throw new CardError(400, "NO_OUTLET", "Choose the outlet");
+      const [[ok]] = await pool.query(
+        `SELECT 1 AS ok FROM billing_contracts bc WHERE bc.company_id = ? AND bc.status = 'ACTIVE'
+           AND NOT EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = bc.company_id) LIMIT 1`,
+        [customerId]
+      );
+      if (!ok) throw new CardError(400, "HAS_OUTLET", "This customer has outlets - choose the outlet the card is for");
+    }
+    if (!siteId || !(await sc.wasServed(technicianId, siteId, month))) {
+      const [[tech]] = await pool.query(
+        "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ? AND r.name = 'technician' AND COALESCE(u.is_active, 1) = 1",
+        [technicianId]
+      );
+      if (!tech) throw new CardError(400, "NOT_TECHNICIAN", "Choose an active technician");
     }
     const branchId = await sc.branchScope(req);
-    const [[site]] = await pool.query("SELECT company_id, branch_id FROM sites WHERE id = ?", [siteId]);
-    if (!site || (branchId && String(site.branch_id) !== String(branchId))) {
+    const [[site]] = siteId
+      ? await pool.query("SELECT company_id, branch_id FROM sites WHERE id = ?", [siteId])
+      : [[{ company_id: customerId, branch_id: null }]];
+    if (!site || (siteId && branchId && String(site.branch_id) !== String(branchId))) {
       throw new CardError(404, "NOT_FOUND", "Outlet not found");
     }
+    // The card's key: technician + outlet + month, or + customer + month when there is no outlet.
+    const cardWhere = siteId
+      ? ["technician_id = ? AND site_id = ? AND period_month = ?", [technicianId, siteId, sc.monthStart(month)]]
+      : ["technician_id = ? AND site_id IS NULL AND company_id = ? AND period_month = ?", [technicianId, customerId, sc.monthStart(month)]];
     const busyError = (status) =>
       new CardError(409, "WRONG_STATUS", status === "APPROVED" ? "This card is already approved" : "A card is already waiting for approval; review it in Waiting for approval");
-    const [[existing]] = await pool.query(
-      "SELECT id, status FROM service_cards WHERE technician_id = ? AND site_id = ? AND period_month = ?",
-      [technicianId, siteId, sc.monthStart(month)]
-    );
+    const [[existing]] = await pool.query(`SELECT id, status FROM service_cards WHERE ${cardWhere[0]}`, cardWhere[1]);
     if (existing && existing.status !== "REJECTED") throw busyError(existing.status);
 
-    stored = await sc.storePhotos(photos, month, siteId);
+    stored = await sc.storePhotos(photos, month, siteId || `customer-${customerId}`);
     const now = sc.istNow();
     let id = null; // set in the transaction: the rejected card's id, or a new one
     try {
       await sc.inTransaction(async (conn) => {
-        const [[card]] = await conn.query(
-          "SELECT id, status FROM service_cards WHERE technician_id = ? AND site_id = ? AND period_month = ? FOR UPDATE",
-          [technicianId, siteId, sc.monthStart(month)]
-        );
+        const [[card]] = await conn.query(`SELECT id, status FROM service_cards WHERE ${cardWhere[0]} FOR UPDATE`, cardWhere[1]);
         if (card && card.status !== "REJECTED") throw busyError(card.status);
         if (card) {
           id = card.id;
@@ -673,20 +943,20 @@ router.post("/admin/upload", sc.need(APPROVE), acceptPhotos, async (req, res) =>
           await sc.insertPhotos(conn, id, stored, req.user.id);
           await conn.query(
             `UPDATE service_cards
-             SET status = 'APPROVED', note = ?, reject_reason = NULL, uploaded_at = ?, reviewed_by = ?, reviewed_at = ?
+             SET status = 'APPROVED', note = ?, visits = ?, reject_reason = NULL, uploaded_at = ?, reviewed_by = ?, reviewed_at = ?
              WHERE id = ?`,
-            [note, now, req.user.id, now, id]
+            [note, visits, now, req.user.id, now, id]
           );
           await sc.addHistory(conn, id, "REPLACED", req.user.id, "Uploaded by an admin");
         } else {
           id = crypto.randomUUID();
           await conn.query(
-            `INSERT INTO service_cards (id, technician_id, company_id, site_id, period_month, status, note, uploaded_at, reviewed_by, reviewed_at)
-             VALUES (?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?)`,
-            [id, technicianId, site.company_id, siteId, sc.monthStart(month), note, now, req.user.id, now]
+            `INSERT INTO service_cards (id, technician_id, company_id, site_id, period_month, status, note, visits, uploaded_at, reviewed_by, reviewed_at)
+             VALUES (?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?)`,
+            [id, technicianId, site.company_id, siteId || null, sc.monthStart(month), note, visits, now, req.user.id, now]
           );
           await sc.insertPhotos(conn, id, stored, req.user.id);
-          await sc.addHistory(conn, id, "UPLOADED", req.user.id, "Uploaded by an admin");
+          await sc.addHistory(conn, id, "UPLOADED", req.user.id, siteId ? "Uploaded by an admin" : "Uploaded by an admin - the customer has no outlet yet; it moves to the first outlet added");
         }
         await sc.addHistory(conn, id, "APPROVED", req.user.id);
       });
@@ -794,9 +1064,9 @@ async function sosOutlets(companyIds, month) {
     const [sites] = await pool.query(
       `SELECT k.id AS company_id, s.id AS site_id
        FROM companies k JOIN sites s
-         ON s.company_id = k.id
+         ON s.is_active = 1 AND (s.company_id = k.id
          OR s.company_id IN (SELECT cc.company_id FROM billing_contract_companies cc JOIN billing_contracts bc ON bc.id = cc.contract_id
-                              WHERE bc.company_id = k.id AND bc.status = 'ACTIVE')
+                              WHERE bc.company_id = k.id AND bc.status = 'ACTIVE'))
        WHERE k.id IN (?)`,
       [[...whole]]
     );
@@ -881,7 +1151,7 @@ router.get("/sos/:companyId", sc.need(...SOS_VIEW), async (req, res) => {
          FROM service_cards c
          LEFT JOIN users u ON u.id = c.technician_id
          LEFT JOIN users rv ON rv.id = c.reviewed_by
-         WHERE c.period_month = ? AND c.site_id IN (?)
+         WHERE ${liveCustomer("c.company_id")} AND ${liveSite("c.site_id")} AND (c.period_month = ? AND c.site_id IN (?))
          ORDER BY FIELD(c.status, 'APPROVED', 'PENDING', 'REJECTED'), c.uploaded_at DESC`,
         [sc.monthStart(month), siteIds]
       );
@@ -924,8 +1194,8 @@ router.get("/sos/:companyId", sc.need(...SOS_VIEW), async (req, res) => {
 router.get("/photos/:photoId/file", async (req, res) => {
   try {
     const [[photo]] = await pool.query(
-      `SELECT p.object_key, p.file_name, p.file_type, c.technician_id, s.branch_id
-       FROM service_card_photos p JOIN service_cards c ON c.id = p.card_id JOIN sites s ON s.id = c.site_id
+      `SELECT p.object_key, p.file_name, p.file_type, c.technician_id, c.site_id, s.branch_id
+       FROM service_card_photos p JOIN service_cards c ON c.id = p.card_id LEFT JOIN sites s ON s.id = c.site_id
        WHERE p.id = ?`,
       [req.params.photoId]
     );
@@ -937,7 +1207,7 @@ router.get("/photos/:photoId/file", async (req, res) => {
     // branch's customers, so their viewers see every photo, as before.
     const sosViewer = sc.can(req, PERMISSIONS.VIEW_SERVICE_TRACKER) || sc.can(req, PERMISSIONS.VIEW_BILLING);
     const branchId = own || sosViewer ? null : await sc.branchScope(req);
-    if (branchId && String(photo.branch_id) !== String(branchId)) throw new CardError(404, "NOT_FOUND", "Photo not found");
+    if (branchId && photo.site_id && String(photo.branch_id) !== String(branchId)) throw new CardError(404, "NOT_FOUND", "Photo not found");
     await sc.streamPhoto(res, photo);
   } catch (err) {
     sc.sendError(res, err, "load the photo");

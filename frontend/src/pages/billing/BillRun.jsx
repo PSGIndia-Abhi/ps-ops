@@ -178,7 +178,7 @@ export default function BillRun() {
         <Kpi color="green" label="Ready to generate" icon={FiPlayCircle} value={s?.ready ?? "—"} note="no warnings" />
         <Kpi color="red" label="Missed bill date" icon={FiAlertTriangle} value={s?.missed ?? "—"}
           note={s?.missed ? `oldest ${lateText(oldestMissed)}` : "all on time"} onClick={s?.missed ? () => { setOnlyMissed((v) => !v); setPicked(null); } : undefined} active={showOnlyMissed} />
-        <Kpi color="purple" label="Already drafted" icon={FiEdit3} value={s?.already_drafted ?? "—"} note="in Draft Invoices" onClick={() => navigate("/billing/drafts")} />
+        <Kpi color="purple" label="Already drafted" icon={FiEdit3} value={s?.already_drafted ?? "—"} note="in Draft" onClick={() => navigate("/billing/drafts")} />
         <Kpi color="teal" label="Estimated value" icon={FiTrendingUp} value={s ? rupeesShort(s.estimated_total) : "—"} note="incl. GST" />
       </div>
 
@@ -231,7 +231,7 @@ export default function BillRun() {
             <tbody>
               {loading || !rows.length ? (
                 <EmptyRow cols={allMonths ? 11 : 10} loading={loading} text={
-                  s?.already_drafted ? `Nothing left to generate ${dateView ? "for this date" : "this month"}. ${s.already_drafted} draft${s.already_drafted === 1 ? " is" : "s are"} waiting in Draft Invoices.`
+                  s?.already_drafted ? `Nothing left to generate ${dateView ? "for this date" : "this month"}. ${s.already_drafted} draft${s.already_drafted === 1 ? " is" : "s are"} waiting in Draft.`
                     : dateView ? `Nothing to bill on ${dateLabel(date)} and no missed bills. Pick another date or see the whole month (contracts without a Bill date show there).`
                       : "Nothing is due for billing in this month. A contract billed in arrears appears in the month its period ends (each contract page shows which month)."} />
               ) : (
@@ -371,7 +371,7 @@ export default function BillRun() {
               {result.drafts.length === 1 ? (
                 <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate(`/billing/drafts/${result.drafts[0].id}`)}>Open draft</button>
               ) : result.drafts.length > 1 ? (
-                <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate("/billing/drafts")}>Open Draft Invoices</button>
+                <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate("/billing/drafts")}>Open Draft</button>
               ) : null}
             </div>
           </div>

@@ -107,9 +107,18 @@ function previewLines(f) {
   return f.modes.map((mode) => previewText(f, mode));
 }
 
+// A Sunday call is made on the Monday (the dates after it keep counting from the Sunday).
+const isSunday = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDay() === 0;
+const callDayText = (iso) => (isSunday(iso) ? `${formatDay(addDaysIso(iso, 1))} (Sun → Mon)` : formatDay(iso));
+
 function previewText(f, mode) {
   const only = f.service_types.length ? `, only for ${f.service_types.join(", ")}` : "";
-  if (mode === "EVERY_N_DAYS") return `A call every ${f.every_days || "?"} days, the first on the start date${f.start_date ? ` (${formatDay(f.start_date)})` : ""}${only}.`;
+  if (mode === "EVERY_N_DAYS") {
+    const n = Number(f.every_days);
+    if (!f.start_date || !Number.isInteger(n) || n < 1) return `A call every ${f.every_days || "?"} days, the first on the start date${only}.`;
+    const dates = [0, 1, 2].map((k) => callDayText(addDaysIso(f.start_date, k * n)));
+    return `A call every ${n} days: ${dates.join(", ")}…${only}. A Sunday call is made on the Monday.`;
+  }
   if (mode === "MONTH_DAYS") return `A call on the ${listText([...f.month_days].sort((a, b) => a - b).map(ordinal))} of every month${only}.`;
   if (!f.limit_first) return `A call the day after each service${only}.`;
   const then = f.then === "every" ? `, then a call every ${f.then_every_days || "?"} days` : ", then no more calls";
@@ -497,17 +506,17 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
             <span>
               Start date <span className="fb-req">*</span>
             </span>
-            <input id="fb-sc-start" type="date" className="fb-input" value={f.start_date} onChange={set("start_date")} disabled={Boolean(schedule?.started_call)} />
-            {/* The start date moves the call on the Home page - only while nobody has started on it. */}
-            {schedule?.started_call ? (
+            <input id="fb-sc-start" type="date" className="fb-input" value={f.start_date} onChange={set("start_date")} disabled={Boolean(schedule?.locked_call) && !renew} />
+            {/* The start date can be changed only until the first call is acted on; the calls after it follow it. */}
+            {schedule?.locked_call && !renew ? (
               <small className="fb-sched-date-note is-lock">
-                Locked: the call due {formatDay(schedule.started_call.due_date)} is {schedule.started_call.by ? `taken by ${schedule.started_call.by}` : "already started"}. Finish it to change the start date.
+                Locked: the first call (due {formatDay(schedule.locked_call.due_date)}) is already {schedule.locked_call.done ? "done" : schedule.locked_call.by ? `taken by ${schedule.locked_call.by}` : "started"}.
               </small>
             ) : schedule?.waiting_calls > 0 ? (
               <small className="fb-sched-date-note">
                 {schedule.mode === "AFTER_EACH_SERVICE"
                   ? `The call due ${formatDay(schedule.waiting_due_date)} keeps its date (it comes from the service).`
-                  : `${schedule.waiting_calls > 1 ? `${schedule.waiting_calls} calls (first due ${formatDay(schedule.waiting_due_date)}) aren't` : `The call due ${formatDay(schedule.waiting_due_date)} isn't`} taken yet: a later start date moves ${schedule.waiting_calls > 1 ? "them" : "it"} to the new date.`}
+                  : `The first call (due ${formatDay(schedule.waiting_due_date)}) isn't taken yet: a new start date moves it, and the next calls follow the new date.`}
               </small>
             ) : null}
           </label>

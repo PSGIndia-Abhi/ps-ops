@@ -97,7 +97,7 @@ router.get("/:id", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req
     }
 
     const [[{ company_count }]] = await pool.query(
-      "SELECT COUNT(*) AS company_count FROM companies WHERE group_id = ?",
+      "SELECT COUNT(*) AS company_count FROM companies WHERE group_id = ? AND is_active = 1",
       [id]
     );
 

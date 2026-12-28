@@ -1082,8 +1082,8 @@ async function bookingBodyFromRequest(requestId, body) {
 // Shared filter: bookings whose site belongs to Brigade Group.
 const BRIGADE_BOOKING_FROM = `
   FROM bookings b
-  JOIN sites s ON s.id = b.company_id
-  JOIN companies co ON co.id = s.company_id
+  JOIN sites s ON s.is_active = 1 AND s.id = b.company_id
+  JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
   JOIN group_name g ON g.id = co.group_id AND g.name = ?
   LEFT JOIN contacts c ON c.id = b.contact_id
   LEFT JOIN brigade_booking_details bd ON bd.booking_id = b.id

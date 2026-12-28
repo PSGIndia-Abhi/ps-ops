@@ -14,6 +14,7 @@
 
 const express = require("express");
 const { pool } = require("../../db");
+const { liveCustomerSite, liveCustomer } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 const { sendReportWorkbook, fmtDate, fmtDateTime } = require("../utils/reportExcel");
 const { reportPeriod } = require("../utils/reportPeriod");
@@ -91,6 +92,7 @@ router.get("/accounts-executive", auth, async (req, res) => {
          LEFT JOIN sites s ON s.id = bi.site_id
          LEFT JOIN users iu ON iu.id = bi.issued_by
         WHERE bi.status IN ('ISSUED', 'CANCELLED') AND bi.issued_at >= ? AND bi.issued_at < ?${whoSql("bi.issued_by")}
+          AND ${liveCustomerSite("bi.company_id", "bi.site_id")}
         ORDER BY bi.issued_at DESC`,
       [start, next, ...whoArgs]
     );
@@ -146,6 +148,7 @@ router.get("/accounts-executive", auth, async (req, res) => {
          LEFT JOIN companies c ON c.id = bi.company_id
          LEFT JOIN users u ON u.id = sh.created_by
         WHERE sh.created_at >= ? AND sh.created_at < ?${whoSql("sh.created_by")}
+          AND ${liveCustomerSite("bi.company_id", "bi.site_id")}
         ORDER BY sh.created_at DESC LIMIT 2000`,
       [start, next, ...whoArgs]
     );
@@ -177,6 +180,7 @@ router.get("/accounts-executive", auth, async (req, res) => {
          LEFT JOIN companies c ON c.id = bp.company_id
          LEFT JOIN users u ON u.id = bp.created_by
         WHERE bp.created_at >= ? AND bp.created_at < ?${whoSql("bp.created_by")}
+          AND ${liveCustomer("bp.company_id")}
         ORDER BY bp.created_at DESC`,
       [start, next, ...whoArgs]
     );

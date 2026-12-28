@@ -10,6 +10,7 @@ const multer = require("multer");
 const { v4: uuid } = require("uuid");
 const router = express.Router();
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 const minioClient = require("../lib/minio");
 const { notifyComplaintReply, notifyComplaintResolved, notifyComplaintVisit } = require("../services/clientNotify.service");
@@ -53,7 +54,7 @@ async function loadComplaint(id) {
      FROM job_tickets t
      JOIN users u ON u.id = t.created_by_user_id
      ${SITE_JOIN}
-     WHERE t.id = ? AND ${CLIENT_USER_SQL}`,
+     WHERE ${liveSite("t.site_id")} AND (t.id = ? AND ${CLIENT_USER_SQL})`,
     [id]
   );
   if (!row) throw Object.assign(new Error("Complaint not found"), { status: 404 });
@@ -67,7 +68,7 @@ router.get("/me", async (req, res) => {
       `SELECT SUM(${OPEN_SQL}) AS open_count,
               SUM(${OPEN_SQL} AND COALESCE(${LAST_FROM_CLIENT}, 1) = 1) AS needs_reply
        FROM job_tickets t JOIN users u ON u.id = t.created_by_user_id
-       WHERE ${CLIENT_USER_SQL}`
+       WHERE ${liveSite("t.site_id")} AND (${CLIENT_USER_SQL})`
     );
     res.json({ allowed: true, open: Number(n.open_count || 0), needs_reply: Number(n.needs_reply || 0) });
   } catch (err) {
@@ -231,7 +232,7 @@ router.get("/complaints/:id", async (req, res) => {
       `SELECT r.id, r.status, r.sub_services, r.preferred_date, r.preferred_slot, r.notes, r.staff_note, r.created_at, r.handled_at,
               h.name AS handled_by_name
        FROM client_service_requests r LEFT JOIN users h ON h.id = r.handled_by
-       WHERE r.complaint_id = ? ORDER BY r.created_at DESC LIMIT 1`,
+       WHERE ${liveCustomer("r.company_id")} AND ${liveSite("r.site_id")} AND (r.complaint_id = ?) ORDER BY r.created_at DESC LIMIT 1`,
       [t.id]
     ).catch(() => [[null]]); // before migration 08 the column does not exist
     if (revisit) {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { FiAlertCircle, FiDownload, FiExternalLink, FiFileText, FiLink, FiMail, FiMessageCircle, FiPrinter, FiSearch, FiShare2, FiXCircle } from "react-icons/fi";
 import { EmptyRow, Pager } from "../accountant/ui";
 import { exportCsv } from "../accountant/exportCsv";
@@ -17,6 +17,8 @@ const SHARED_AS = { EMAIL: ["Email sent", FiMail], WHATSAPP: ["WhatsApp", FiMess
 // Accountant Panel), PDF, Print / Share and Cancel.
 
 const PAGE_SIZE = 25;
+// Email / payment filter (GET /invoices?show=).
+const SHOW_OPTIONS = [["", "Emailed & paid: all"], ["EMAILED", "Emailed"], ["NOT_EMAILED", "Not emailed"], ["PAID", "Paid"], ["UNPAID", "Not paid"]];
 
 export default function IssuedInvoices() {
   const { me } = useOutletContext();
@@ -24,19 +26,22 @@ export default function IssuedInvoices() {
   const customerOptions = useCustomerOptions();
   const [picked, setPicked] = useState([]); // customer filter: [] = all
   const [search, setSearch] = useState("");
-  const [month, setMonth] = useState(thisMonth());
+  // Opened from the dashboard: ?month=2026-12&status=ISSUED&show=EMAILED|PAID ... sets the filters.
+  const [params] = useSearchParams();
+  const [month, setMonth] = useState(() => (/^\d{4}-\d{2}$/.test(params.get("month") || "") ? params.get("month") : thisMonth()));
   const [type, setType] = useState("");
-  const [status, setStatus] = useState("ISSUED,CANCELLED");
+  const [status, setStatus] = useState(() => (["ISSUED", "CANCELLED"].includes(params.get("status")) ? params.get("status") : "ISSUED,CANCELLED"));
+  const [show, setShow] = useState(() => (SHOW_OPTIONS.some(([v]) => v && v === params.get("show")) ? params.get("show") : ""));
   const [page, setPage] = useState(0);
   const q = useDebounced(search);
-  const { data, error, loading, reload } = useBilling(`/invoices${qs({ status, month, type, q, company_ids: picked.join(","), page: page + 1, page_size: PAGE_SIZE })}`);
+  const { data, error, loading, reload } = useBilling(`/invoices${qs({ status, month, type, q, show, company_ids: picked.join(","), page: page + 1, page_size: PAGE_SIZE })}`);
   const [emailing, setEmailing] = useState(null); // the invoice being emailed
   const [cancelling, setCancelling] = useState(null);
   const [msg, setMsg] = useState({});
   const rows = data?.rows || [];
   // Ticked invoices (kept across pages, cleared when the filters change). Cancelled ones are not printed.
   const [sel, setSel] = useState(() => new Set());
-  const filterKey = `${status}|${month}|${type}|${q}|${picked.join(",")}`;
+  const filterKey = `${status}|${month}|${type}|${q}|${show}|${picked.join(",")}`;
   const [selKey, setSelKey] = useState(filterKey);
   if (selKey !== filterKey) {
     setSelKey(filterKey);
@@ -101,7 +106,7 @@ export default function IssuedInvoices() {
     <div className="ac-page">
       <div className="ac-head">
         <div>
-          <h1 className="ac-title">Issued Invoices</h1>
+          <h1 className="ac-title">Invoices</h1>
         </div>
         <div className="ac-actions">
           <button type="button" className="ac-btn bl-ibtn csv" disabled={!rows.length} onClick={exportRows} title="Export this list to Excel (CSV)"><FiFileText /> Export CSV</button>
@@ -135,6 +140,9 @@ export default function IssuedInvoices() {
             <option value="ISSUED,CANCELLED">All statuses</option>
             <option value="ISSUED">Issued</option>
             <option value="CANCELLED">Cancelled</option>
+          </select>
+          <select className="ac-select" value={show} onChange={(e) => { setShow(e.target.value); setPage(0); }} aria-label="Email and payment">
+            {SHOW_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>
         </div>
         <Msg error={error} />

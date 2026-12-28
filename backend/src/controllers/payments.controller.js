@@ -11,7 +11,7 @@ async function getClientCompanyId(connection, userId) {
     `SELECT s.company_id AS company_id
      FROM users u
      JOIN contacts c ON c.id = u.contact_id
-     JOIN sites s ON s.id = c.company_id
+     JOIN sites s ON s.is_active = 1 AND s.id = c.company_id
      WHERE u.id = ?`,
     [userId]
   );
@@ -34,7 +34,7 @@ async function listPayments(req, res) {
       const branchId = await getUserBranchId(connection, userId);
       if (!branchId) return res.status(403).json({ error: "Branch not assigned" });
       // Customers of the branch (a site there), plus customers with an imported invoice that has no site.
-      where = `WHERE (EXISTS (SELECT 1 FROM sites s WHERE s.company_id = p.customer_id AND s.branch_id = ?)
+      where = `WHERE (EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = p.customer_id AND s.branch_id = ?)
                   OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.customer_id = p.customer_id AND ni.site_id IS NULL))`;
       params = [branchId];
     }
@@ -43,7 +43,7 @@ async function listPayments(req, res) {
       `SELECT p.*, COALESCE(co.display_name, co.name) AS customer_name, co.code AS customer_code, u.name AS created_by_name,
               (SELECT COALESCE(SUM(pa.allocated_amount), 0) FROM payment_allocations pa WHERE pa.payment_id = p.id) AS allocated_amount
        FROM payments p
-       JOIN companies co ON co.id = p.customer_id
+       JOIN companies co ON co.is_active = 1 AND co.id = p.customer_id
        LEFT JOIN users u ON u.id = p.created_by
        ${where}
        ORDER BY p.payment_date DESC, p.created_at DESC`,
@@ -67,7 +67,7 @@ async function getPayment(req, res) {
     const [[payment]] = await connection.query(
       `SELECT p.*, COALESCE(co.display_name, co.name) AS customer_name, co.code AS customer_code
        FROM payments p
-       JOIN companies co ON co.id = p.customer_id
+       JOIN companies co ON co.is_active = 1 AND co.id = p.customer_id
        WHERE p.id = ?`,
       [id]
     );
@@ -81,7 +81,7 @@ async function getPayment(req, res) {
     } else if (role !== "admin") {
       const branchId = await getUserBranchId(connection, userId);
       const [[hasSite]] = await connection.query(
-        `SELECT 1 AS ok FROM DUAL WHERE EXISTS (SELECT 1 FROM sites WHERE company_id = ? AND branch_id = ?)
+        `SELECT 1 AS ok FROM DUAL WHERE EXISTS (SELECT 1 FROM sites WHERE is_active = 1 AND company_id = ? AND branch_id = ?)
            OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ? AND site_id IS NULL)`,
         [payment.customer_id, branchId, payment.customer_id]
       );
@@ -122,7 +122,7 @@ async function createPayment(req, res) {
     try {
       const branchId = await getUserBranchId(connection, userId);
       const [[hasSite]] = await connection.query(
-        `SELECT 1 AS ok FROM DUAL WHERE EXISTS (SELECT 1 FROM sites WHERE company_id = ? AND branch_id = ?)
+        `SELECT 1 AS ok FROM DUAL WHERE EXISTS (SELECT 1 FROM sites WHERE is_active = 1 AND company_id = ? AND branch_id = ?)
            OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ? AND site_id IS NULL)`,
         [customer_id, branchId, customer_id]
       );

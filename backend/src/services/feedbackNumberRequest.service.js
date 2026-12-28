@@ -31,8 +31,8 @@ const SELECT = `
          rb.name AS requested_by_name, xb.name AS resolved_by_name
   FROM feedback_number_requests q
   JOIN feedback_requests r ON r.id = q.request_id
-  JOIN companies co ON co.id = q.company_id
-  JOIN sites s ON s.id = q.site_id
+  JOIN companies co ON co.is_active = 1 AND co.id = q.company_id
+  JOIN sites s ON s.is_active = 1 AND s.id = q.site_id
   JOIN users rb ON rb.id = q.requested_by
   LEFT JOIN users xb ON xb.id = q.resolved_by`;
 

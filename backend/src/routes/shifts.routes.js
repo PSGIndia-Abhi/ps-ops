@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { pool } = require("../../db");
+const { liveSite } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
@@ -622,6 +623,7 @@ router.get(
         LEFT JOIN sites s
           ON s.id = j.company_id
         WHERE vt.technician_id = ?
+          AND ${liveSite("j.company_id")}
           AND (
             v.scheduled_date BETWEEN ? AND ?
             OR v.started_at BETWEEN ? AND ?

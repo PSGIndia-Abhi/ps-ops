@@ -64,7 +64,15 @@ const run = C.handle("Failed to generate the drafts", async (req, res) => {
   res.status(201).json(await D.generateDrafts(pool, month, ids, req.user.id, extras));
 });
 
-// GET /invoices?status=DRAFT|ISSUED|CANCELLED (comma list)&month&company_id&type&q&page&page_size
+// GET /invoices?status=DRAFT|ISSUED|CANCELLED (comma list)&month&company_id&type&q&show&page&page_size
+// show (optional, issued invoices): EMAILED / NOT_EMAILED (an email went out or not), PAID / UNPAID.
+const EMAIL_SENT_SQL = "EXISTS (SELECT 1 FROM billing_invoice_shares s WHERE s.billing_invoice_id = bi.id AND s.channel = 'EMAIL' AND s.status = 'SENT')";
+const SHOW_SQL = {
+  EMAILED: `AND ${EMAIL_SENT_SQL}`,
+  NOT_EMAILED: `AND NOT ${EMAIL_SENT_SQL}`,
+  PAID: `AND bi.status = 'ISSUED' AND ${PAY.STATUS_SQL} = 'PAID'`,
+  UNPAID: `AND bi.status = 'ISSUED' AND ${PAY.STATUS_SQL} <> 'PAID'`,
+};
 const list = C.handle("Failed to load invoices", async (req, res) => {
   const statuses = String(req.query.status || "DRAFT")
     .split(",")
@@ -77,15 +85,17 @@ const list = C.handle("Failed to load invoices", async (req, res) => {
   const { page, pageSize, offset } = C.paging(req.query);
   // Customer filter (checkboxes): company_ids=a,b - none = every customer.
   const companyIds = String(req.query.company_ids || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 500);
+  const show = C.oneOf(req.query.show, "show", Object.keys(SHOW_SQL), { required: false });
   // Billing invoices only (Brigade invoices, source BRIGADE, have their own screens).
   const where = `bi.source = 'BILLING' AND bi.status IN (?)
       AND (? IS NULL OR (bi.invoice_date >= ? AND bi.invoice_date < ?))
       AND (? IS NULL OR bi.company_id = ?) AND (? IS NULL OR bi.billing_type = ?)
       ${companyIds.length ? "AND bi.company_id IN (?)" : ""}
+      ${show ? SHOW_SQL[show] : ""}
       AND (? IS NULL OR c.name LIKE CONCAT('%', ?, '%') OR g.name LIKE CONCAT('%', ?, '%') OR bi.invoice_number LIKE CONCAT('%', ?, '%'))`;
   const params = [statuses, month, range?.start || null, range?.next || null, companyId, companyId, type, type, ...(companyIds.length ? [companyIds] : []), q, q, q, q];
   // Group based contracts are billed in the group's name: shown as the customer.
-  const joins = `JOIN companies c ON c.id = bi.company_id
+  const joins = `JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
        JOIN billing_contracts bc ON bc.id = bi.contract_id
        LEFT JOIN group_name g ON g.id = bc.group_id AND bc.contract_kind = 'GROUP'`;
   const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM billing_invoices bi ${joins} WHERE ${where}`, params);
