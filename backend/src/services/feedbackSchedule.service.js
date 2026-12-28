@@ -28,6 +28,15 @@ const DAY = 86400000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 const maxDate = (...dates) => dates.filter(Boolean).sort().at(-1);
+// SQL: where a call's services stop (the next call asks about the services after it).
+//  - not done: its period end;
+//  - done early (before its period ended): the day after it was done - services after that
+//    weren't asked about (e.g. an old monthly call done on the 3rd);
+//  - done late (after its period ended): the day it was done - the schedule dates that passed
+//    while it waited are skipped, so the customer isn't called again the next day for a missed
+//    date (already overdue); the next call is the next schedule date after it.
+const coveredSql = (a) => `DATE_FORMAT(IF(${a}.done_at IS NULL, ${a}.period_end,
+    IF(DATE(${a}.done_at) > ${a}.period_end, DATE(${a}.done_at), LEAST(${a}.period_end, DATE(${a}.done_at) + INTERVAL 1 DAY))), '%Y-%m-%d')`;
 // No calls on Sundays: a call that falls on a Sunday is made on the Monday. Its period still ends
 // on the Sunday, so the dates after it keep counting from the schedule (they don't move a day).
 const isSunday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
@@ -424,11 +433,10 @@ function monthDaysCall(days, until, covered, ruleStart) {
 // The call a site should have now under its rule, or null.
 async function dueCallFor(siteId, rule, today) {
   const [[last]] = await pool.query(
-    // covered: where the last call's services stop - its period, but no later than the day it was
-    // done (services after that weren't asked about; e.g. an old monthly call done on the 3rd).
-    `SELECT status,
-            DATE_FORMAT(IF(done_at IS NULL, period_end, LEAST(period_end, DATE(done_at) + INTERVAL 1 DAY)), '%Y-%m-%d') AS covered
-     FROM feedback_requests WHERE site_id = ? ORDER BY due_date DESC LIMIT 1`,
+    // covered: where the last call's services stop (see coveredSql - a call done late skips the
+    // schedule dates that passed while it waited).
+    `SELECT r.status, ${coveredSql("r")} AS covered
+     FROM feedback_requests r WHERE r.site_id = ? ORDER BY r.due_date DESC LIMIT 1`,
     [siteId]
   );
   if (last && last.status !== "DONE") return null; // the last call isn't done yet
@@ -602,7 +610,7 @@ async function forecastCalls(day, onlySite = null) {
   const ids = due.map((d) => d.siteId);
   const [last] = await pool.query(
     `SELECT r.site_id, r.status, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date,
-            DATE_FORMAT(IF(r.done_at IS NULL, r.period_end, LEAST(r.period_end, DATE(r.done_at) + INTERVAL 1 DAY)), '%Y-%m-%d') AS covered
+            ${coveredSql("r")} AS covered
      FROM feedback_requests r
      JOIN (SELECT site_id, MAX(due_date) AS d FROM feedback_requests WHERE site_id IN (?) GROUP BY site_id) m
        ON m.site_id = r.site_id AND m.d = r.due_date`,
