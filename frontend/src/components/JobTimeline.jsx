@@ -25,6 +25,7 @@ const SHOW_ENTRY_VISIBILITY_SWITCH = false;
 import { API_BASE, apiFetch } from "../api";
 import ConfirmDialog from "./ConfirmDialog";
 import { formatDateTime } from "../utils/date";
+import JobWorkHistory from "./JobWorkHistory";
 
 // Entries the client portal shows even when switched to Internal (backend CLIENT_SAFE_ACTIONS).
 const CLIENT_SAFE_ACTIONS = ["CREATED", "STATUS_CHANGED", "BEFORE_PHOTOS", "AFTER_PHOTOS"];
@@ -34,7 +35,11 @@ const photoShownToClient = (att, item) =>
   att.visible_to_client === true || att.visible_to_client === false ? att.visible_to_client : entryShownToClient(item);
 const isImage = (att) => att.type === "IMAGE";
 
-export default function JobTimeline({ history = [], jobId }) {
+// `visits` given (job page): two tabs - Work history (visit times + activity) and Booking edits.
+// Not given (client updates page): the plain timeline, as before.
+export default function JobTimeline({ history = [], jobId, visits = null }) {
+  const tabbed = Array.isArray(visits);
+  const [tab, setTab] = useState("work");
   // Photo open in the full-size viewer: { id, name } (the file comes from attachmentMap).
   const [activeImage, setActiveImage] = useState(null);
   const [attachmentMap, setAttachmentMap] = useState({});

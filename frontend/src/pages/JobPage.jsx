@@ -1553,7 +1553,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           />
 
 
-          <JobTimeline history={history} jobId={jobId} />
+          <JobTimeline history={history} jobId={jobId} visits={visits} />
 
           {/* Site map: loads only when asked (each load uses Google Maps credit). */}
           {hasSiteLocation && (

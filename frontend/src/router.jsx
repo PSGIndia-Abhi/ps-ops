@@ -137,6 +137,7 @@ const AuditDetail = lazy(() => import("./pages/audits/AuditDetail"));
 // Brigade Executive module — see pages/brigade/
 import BrigadeLayout from "./pages/brigade/BrigadeLayout";
 const BrigadeDashboard = lazy(() => import("./pages/brigade/BrigadeDashboard"));
+const BrigadeDashboardFlats = lazy(() => import("./pages/brigade/BrigadeDashboardFlats"));
 const BrigadeMasters = lazy(() => import("./pages/brigade/BrigadeMasters"));
 const BrigadeContacts = lazy(() => import("./pages/brigade/BrigadeContacts"));
 const BrigadeLocations = lazy(() => import("./pages/brigade/BrigadeLocations"));
@@ -165,6 +166,7 @@ import FeedbackSchedule from "./pages/feedback/ScheduleMaster";
 import FeedbackTemplatesSettings from "./pages/feedback/TemplatesSettings";
 import PublicFeedbackForm from "./pages/feedback/PublicFeedbackForm";
 import PublicQuotationAccept from "./pages/leads/PublicQuotationAccept";
+import PublicQuotationMoreInfo from "./pages/leads/PublicQuotationMoreInfo";
 import FeedbackGate from "./pages/feedback/FeedbackGate";
 import { FEEDBACK_HOME } from "./pages/feedback/access";
 // Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/

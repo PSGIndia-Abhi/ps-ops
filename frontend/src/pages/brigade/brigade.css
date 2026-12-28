@@ -5575,7 +5575,6 @@
 .binv-cancelled td { color: #94a3b8; }
 .binv-cancelled .binv-no { color: #94a3b8; text-decoration: line-through; }
 
-<<<<<<< HEAD
 /* ---- Dashboard card lists (/brigade/dashboard/flats) ---- */
 .bdf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bdf-btn { height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background .15s; }
@@ -5693,7 +5692,6 @@
 .bge-price-input { width: 130px; height: 34px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 8px; font: inherit; font-weight: 600; text-align: right; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
 .bge-price-input.invalid { border-color: #f87171; box-shadow: 0 0 0 3px rgba(239, 68, 68, .12); }
 .bge-sub.bge-bad { color: #b91c1c; font-weight: 600; }
-=======
 /* Hero numbers open what they count (BrigadeDashboard.jsx). */
 .bdz-hstat.bdz-hstat-link { display: block; width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: transform .15s ease, background .15s ease, border-color .15s ease; }
 .bdz-hstat.bdz-hstat-link:hover { transform: translateY(-2px); background: rgba(255, 255, 255, .11); border-color: rgba(255, 255, 255, .24); }
@@ -5745,4 +5743,3 @@
 .awo-tech-list.rr-tech-list {
   max-height: calc(44px * 4 + 2px);
 }
->>>>>>> 4f346d48bcb48a38e0157a61c853442de4b51597
