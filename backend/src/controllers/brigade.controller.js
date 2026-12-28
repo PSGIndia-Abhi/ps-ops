@@ -1076,7 +1076,7 @@ async function applyBookingEdit(conn, bookingId, input, user) {
       }
       if (changedNumber && linkedLines.length) {
         throw withStatus(
-          `${linkedLines.map((j) => j.code).join(", ")} ${linkedLines.length === 1 ? "is" : "are"} on PO ${linkedLines[0] && lines[linkedLines[0].id].po_number} on the Billing page - change the PO there`,
+          `${linkedLines.map((j) => j.code).join(", ")} ${linkedLines.length === 1 ? "is" : "are"} on PO ${linkedLines[0] && lines[linkedLines[0].id].po_number} - to correct the PO number, use the pencil next to it on the PO page`,
           400
         );
       }
@@ -1147,7 +1147,7 @@ async function applyBookingEdit(conn, bookingId, input, user) {
       anyInvoiced
         ? "A service is already invoiced, so the PO number cannot change"
         : linkedLines.length
-          ? `Services are on PO ${lines[linkedLines[0].id].po_number} on the Billing page - change the PO there`
+          ? `Services are on PO ${lines[linkedLines[0].id].po_number} - to correct the PO number, use the pencil next to it on the PO page`
           : null,
     changes: {
       bhk: newBhk !== oldBhk ? { from: oldBhk, to: newBhk } : null,
@@ -1916,6 +1916,13 @@ async function listPos({ allStatuses = false } = {}) {
       WHERE l.job_id IS NOT NULL`
   ).catch((err) => (err.code === "ER_NO_SUCH_TABLE" ? [[]] : Promise.reject(err)));
   const invoicedJobs = new Set(onInvoice.map((r) => r.job_id));
+  // POs with a generated invoice (draft or issued): their number can't be changed (renameBillingPo).
+  const [withInvoice] = await pool.query(
+    `SELECT DISTINCT p.brigade_po_key AS po_key FROM billing_invoice_pos ip
+       JOIN billing_invoices i ON i.id = ip.invoice_id AND i.status <> 'CANCELLED'
+       JOIN customer_pos p ON p.id = ip.po_id AND p.source = 'BRIGADE'`
+  ).catch((err) => (err.code === "ER_NO_SUCH_TABLE" ? [[]] : Promise.reject(err)));
+  const invoicedPos = new Set(withInvoice.map((r) => r.po_key));
   const list = [...byPo.values()].map(({ header, services, pending }) => {
     const poAmount = toAmount(header?.po_amount);
     const poNo = header?.po_number || services[0]?.po_number;
@@ -1935,6 +1942,7 @@ async function listPos({ allStatuses = false } = {}) {
       flats: [...new Set([...services, ...(pending?.flats || [])].map((s) => s.flat_number).filter(Boolean))],
       updated_at: header?.updated_at ?? null,
       totals,
+      has_invoice: invoicedPos.has(String(poNo || "").trim().toLowerCase()),
       pending_flats: pending?.flats.length || 0,
       // How far the work has got: services done vs assigned (PO tab).
       completed: services.filter((s) => s.status === "COMPLETED").length,
@@ -2263,6 +2271,87 @@ async function saveBillingPo(req, res) {
       return res.status(409).json({ error: "This PO or service was just changed by someone else. Please reload." });
     }
     sendBillingError(res, err, "Failed to save PO");
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
+// PUT /api/brigade/pos/rename { from, to } - corrects a PO's number (admin + Brigade Executive).
+// The PO keeps its id, so its services (brigade_po_lines), files and invoices (billing_invoice_pos)
+// follow it; the bookings and pending flat requests that typed the old number get the new one.
+// Refused once an invoice (draft or issued; a cancelled one doesn't count) is generated on the PO -
+// that invoice carries the number - and when another PO already has the new number (POs are never
+// merged by a rename). Each job on the PO gets a BOOKING_EDITED line.
+async function renameBillingPo(req, res) {
+  let conn;
+  try {
+    if (!canEditBrigadeBooking(req.user)) throw withStatus("Only the Brigade Executive can change a PO number", 403);
+    const from = readPoNumber(req.body?.from);
+    const to = readPoNumber(req.body?.to);
+
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [[po]] = await conn.query(
+      "SELECT id, po_number FROM customer_pos WHERE source = 'BRIGADE' AND brigade_po_key = LOWER(TRIM(?)) FOR UPDATE",
+      [from]
+    );
+    if (!po) throw withStatus(`PO ${from} was not found`, 404);
+    if (po.po_number === to) throw withStatus("That is already the PO number", 400);
+    const [[invoice]] = await conn.query(
+      `SELECT i.invoice_number, i.status FROM billing_invoice_pos ip JOIN billing_invoices i ON i.id = ip.invoice_id
+       WHERE ip.po_id = ? AND i.status <> 'CANCELLED' ORDER BY i.status = 'ISSUED' DESC LIMIT 1`,
+      [po.id]
+    );
+    if (invoice) {
+      throw withStatus(
+        `An invoice is already generated on PO ${po.po_number}${invoice.invoice_number ? ` (${invoice.invoice_number})` : ""}, so its number can't change`,
+        409
+      );
+    }
+    if (!samePo(po.po_number, to)) {
+      const [[taken]] = await conn.query(
+        "SELECT po_number FROM customer_pos WHERE source = 'BRIGADE' AND brigade_po_key = LOWER(TRIM(?)) AND id <> ?",
+        [to, po.id]
+      );
+      if (taken) throw withStatus(`PO ${taken.po_number} already exists - pick another number, or open that PO`, 409);
+    }
+
+    await conn.query("UPDATE customer_pos SET po_number = ?, updated_by = ? WHERE id = ? AND source = 'BRIGADE'", [to, req.user.id, po.id]);
+    // The bookings and pending flat requests that typed the old number (matched like the PO key).
+    const [bookings] = await conn.query(
+      "SELECT booking_id FROM brigade_booking_details WHERE LOWER(TRIM(client_po_number)) = LOWER(TRIM(?))",
+      [po.po_number]
+    );
+    await conn.query(
+      "UPDATE brigade_booking_details SET client_po_number = ? WHERE LOWER(TRIM(client_po_number)) = LOWER(TRIM(?))",
+      [to, po.po_number]
+    );
+    await conn.query(
+      "UPDATE brigade_flat_requests SET client_po_number = ? WHERE LOWER(TRIM(client_po_number)) = LOWER(TRIM(?))",
+      [to, po.po_number]
+    );
+
+    // History: every job on the PO, and every job of a booking that typed it.
+    const bookingIds = bookings.map((b) => b.booking_id).filter(Boolean);
+    const [jobs] = await conn.query(
+      `SELECT id FROM jobs WHERE id IN (SELECT job_id FROM brigade_po_lines WHERE po_id = ?)
+       ${bookingIds.length ? "OR booking_id IN (?)" : ""}`,
+      bookingIds.length ? [po.id, bookingIds] : [po.id]
+    );
+    for (const j of jobs) {
+      await conn.query(
+        `INSERT INTO job_history (id, job_id, action, message, metadata, visible_to_client, created_by_user_id, created_at)
+         VALUES (?, ?, 'BOOKING_EDITED', ?, ?, 0, ?, NOW())`,
+        [uuid(), j.id, `PO number changed: ${po.po_number} -> ${to}`.slice(0, 1000), JSON.stringify({ po_id: po.id, from: po.po_number, to }), req.user.id]
+      );
+    }
+
+    await conn.commit();
+    res.json({ po_number: to, previous: po.po_number, bookings: bookingIds.length, jobs: jobs.length });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    if (err?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "Another PO already has that number" });
+    sendBillingError(res, err, "Failed to change the PO number");
   } finally {
     if (conn) conn.release();
   }
@@ -2683,6 +2772,7 @@ module.exports = {
   listUnassignedServices,
   addServicesToPo,
   saveBillingPo,
+  renameBillingPo,
   getFlatHistory,
   getFlatsStatus,
   getJobFlats,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { brigadeRequest, formatDate, formatInr } from "./brigadeShared";
+import { BRIGADE_ROLE, brigadeRequest, formatDate, formatInr } from "./brigadeShared";
+import BrandLoader from "../../components/BrandLoader";
 import PoSheet, { NewPoDialog, SearchIcon } from "./PoSheet";
 import "./brigade.css";
 import BrigadePager from "./BrigadePager";
@@ -77,6 +78,10 @@ function PoTable({ onOpen }) {
   const [sort, setSort] = useState("newest");
   const [property, setProperty] = useState("");
   const [newPo, setNewPo] = useState(null); // null | prefilled PO number
+  // Correct a PO number (admin + Brigade Executive, as the server allows).
+  const canRename = ["admin", BRIGADE_ROLE].includes(localStorage.getItem("role"));
+  const [renaming, setRenaming] = useState(null); // the PO row being renamed
+  const [renamed, setRenamed] = useState(""); // the message after a rename
 
   useEffect(() => {
     brigadeRequest("/api/brigade/pos")
@@ -156,6 +161,12 @@ function PoTable({ onOpen }) {
       </section>
 
       {error && <div className="bg-error">{error}</div>}
+      {renamed && (
+        <div className="bpo-done" role="status">
+          <span>{renamed}</span>
+          <button type="button" onClick={() => setRenamed("")} aria-label="Close">×</button>
+        </div>
+      )}
 
       <section className="bdz-panel bnp-panel">
         <div className="bnp-toolbar">
@@ -230,7 +241,33 @@ function PoTable({ onOpen }) {
                           <span className="bpo-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg>
                           </span>
-                          <span><strong>{p.po_number}</strong><small className="bpo-meta">{p.po_date ? formatDate(p.po_date) : "No date"} · {p.po_source || "Source not set"}</small></span>
+                          <span>
+                            <span className="bpo-number">
+                              <strong>{p.po_number}</strong>
+                              {canRename && p.has_invoice && (
+                                <span
+                                  className="bpo-edit-lock"
+                                  title="An invoice is generated on this PO, so its number can't change"
+                                  aria-label="PO number locked: an invoice is generated on this PO"
+                                  role="img"
+                                >
+                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+                                </span>
+                              )}
+                              {canRename && !p.has_invoice && (
+                                <button
+                                  type="button"
+                                  className="bpo-edit"
+                                  title="Change PO number"
+                                  aria-label={`Change PO number ${p.po_number}`}
+                                  onClick={(e) => { e.stopPropagation(); setRenaming(p); }}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+                                </button>
+                              )}
+                            </span>
+                            <small className="bpo-meta">{p.po_date ? formatDate(p.po_date) : "No date"} · {p.po_source || "Source not set"}</small></span>
                         </div>
                       </td>
                       <td className="bpo-props">
@@ -257,6 +294,19 @@ function PoTable({ onOpen }) {
         <BrigadePager total={shown.length} page={page} size={PAGE_SIZE} onPage={setPage} />
       </section>
 
+      {renaming && (
+        <RenamePoDialog
+          po={renaming}
+          existing={pos}
+          onClose={() => setRenaming(null)}
+          onDone={(res) => {
+            setPos((list) => list.map((x) => (x.po_number === res.previous ? { ...x, po_number: res.po_number } : x)));
+            setRenaming(null);
+            setRenamed(`PO ${res.previous} is now ${res.po_number}${res.bookings ? ` · ${res.bookings} booking${res.bookings === 1 ? "" : "s"} updated` : ""}`);
+          }}
+        />
+      )}
+
       {newPo !== null && (
         <NewPoDialog
           initial={newPo}
@@ -268,6 +318,88 @@ function PoTable({ onOpen }) {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Change a PO's number (a typo, or the client re-numbered it). The PO keeps its services, files and
+ * invoices; bookings that typed the old number get the new one. Refused when another PO has it.
+ */
+function RenamePoDialog({ po, existing, onClose, onDone }) {
+  const [number, setNumber] = useState(po.po_number);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const value = number.trim();
+  const same = value === po.po_number;
+  const taken = value && !same && existing.find((p) => p.po_number !== po.po_number && p.po_number.toLowerCase() === value.toLowerCase());
+
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && !saving && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, saving]);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!value || same || taken || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await brigadeRequest("/api/brigade/pos/rename", {
+        method: "PUT",
+        body: JSON.stringify({ from: po.po_number, to: value }),
+      });
+      onDone(res);
+    } catch (err) {
+      setError(err.message || "Could not change the PO number");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="bgm-overlay" onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}>
+      <form className="bgb-newpo" role="dialog" aria-modal="true" aria-labelledby="bpo-rename-title" onSubmit={submit}>
+        <div className="bgb-newpo-head">
+          <span className="bgb-newpo-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+          </span>
+          <div>
+            <h3 id="bpo-rename-title">Change PO number</h3>
+            <p>PO <b>{po.po_number}</b> keeps its services and files. Bookings that use it get the new number everywhere.</p>
+          </div>
+        </div>
+
+        <div className="bgb-meta-field">
+          <label htmlFor="bpo-rename-number">New PO number</label>
+          <input
+            id="bpo-rename-number"
+            value={number}
+            maxLength={100}
+            autoFocus
+            autoComplete="off"
+            disabled={saving}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => { setNumber(e.target.value); setError(""); }}
+          />
+          {taken ? (
+            <span className="bgb-newpo-note warn">PO {taken.po_number} already exists — pick another number.</span>
+          ) : (
+            <span className="bgb-newpo-note">Use the number exactly as it is on the client&apos;s PO.</span>
+          )}
+          {error && <span className="bgb-newpo-note bpo-rename-error" role="alert">{error}</span>}
+        </div>
+
+        <div className="bgb-newpo-foot">
+          <button type="button" className="bgb-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="primary" disabled={!value || same || !!taken || saving}>Change number</button>
+        </div>
+        {saving && (
+          <div className="bpo-rename-busy">
+            <BrandLoader label="Changing the PO number…" />
+          </div>
+        )}
+      </form>
     </div>
   );
 }

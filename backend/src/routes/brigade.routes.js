@@ -77,6 +77,8 @@ router.get("/billing/unassigned-services", auth, requirePermission(PERMISSIONS.B
 
 // PO tab: every PO and, inside one, every service assigned to it (any status). Read only.
 router.get("/pos", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.listAllPos);
+// Correct a PO's number (admin + Brigade Executive): the PO, its bookings and job history.
+router.put("/pos/rename", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.renameBillingPo);
 router.get("/dashboard", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getDashboard);
 router.get("/dashboard/flats", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getDashboardFlats);
 router.get("/dashboard/options", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getDashboardOptions);
