@@ -164,6 +164,7 @@ const toQuotation = (r: Row): Quotation => ({
   acceptedAt: idOrNull(r.accepted_at),
   acceptedName: str(r.accepted_name),
   acceptedDesignation: str(r.accepted_designation),
+  acceptedGst: str(r.accepted_gst_number),
   acceptUrl: str(r.accept_url),
   infoRequestedAt: idOrNull(r.info_requested_at),
   infoRequestName: str(r.info_request_name),

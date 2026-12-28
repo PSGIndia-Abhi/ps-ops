@@ -6,7 +6,7 @@ const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, isValidDate, logLeadHistory, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,
-  isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode,
+  isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode, readGstNumber, saveLeadGstNumber,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
@@ -516,12 +516,16 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
     // Pincode: changed only when sent (null / "" clears it).
     const pincode = body.pincode !== undefined ? readPincode(body.pincode) : undefined;
     if (pincode === false) throw new HttpError(400, "Pincode must be 6 digits");
+    // GST number: likewise.
+    const gstNumber = body.gst_number !== undefined ? readGstNumber(body.gst_number) : undefined;
+    if (gstNumber === false) throw new HttpError(400, "Enter a correct 15-character GST number, or leave it empty");
 
     await inTransaction(async (conn) => {
       if (competitor.present) {
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, lead.id]);
       }
       if (pincode !== undefined) await saveLeadPincode(conn, lead.id, pincode);
+      if (gstNumber !== undefined) await saveLeadGstNumber(conn, lead.id, gstNumber);
       const [upd] = await conn.query(
         `UPDATE crm_leads SET company_name=?, customer_name=?, phone=?, alternate_phone=?, customer_email=?,
                 location=?, notes=?, amount=?, lead_source=?, contact_designation=?, reference_by=?,

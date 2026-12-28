@@ -106,6 +106,7 @@ function toLead(row, closingNote) {
     source: sourceLabel(row.lead_source),
     sourceRaw: row.lead_source || "", // as stored, for the edit form (Cold call / Referral / Telecall / Other)
     designation: row.contact_designation || "", // the contact person's title
+    gstNumber: row.gst_number || "",
     referenceBy: row.reference_by || "", // who referred it (source Referral)
     quote,
     requirement: row.notes || "",
@@ -769,6 +770,7 @@ export async function submitLead(input, actor) {
         amount: 0, // the approximate quote is no longer asked for
         notes: input.requirement?.trim() || "",
         contact_designation: input.designation?.trim() || "",
+        gst_number: input.gstNumber || "",
         reference_by: input.referenceBy?.trim() || "",
         // where the executive was when adding it (Your Location), kept beside the lead's address
         ...(input.execLocation ? { exec_location: input.execLocation } : {}),
@@ -1098,6 +1100,7 @@ export async function updateLead(leadId, input) {
         services_requested: input.services || [],
         // The lead form's newer fields: sent only when the form has them.
         ...(input.designation !== undefined ? { contact_designation: input.designation.trim() } : {}),
+        ...(input.gstNumber !== undefined ? { gst_number: input.gstNumber } : {}),
         ...(input.referenceBy !== undefined ? { reference_by: input.referenceBy.trim() } : {}),
         ...(input.source ? { lead_source: input.source } : {}),
         ...competitorBody(input),
@@ -1321,6 +1324,7 @@ const toQuotation = (row) => ({
   acceptedAt: wall(row.accepted_at),
   acceptedName: row.accepted_name || "",
   acceptedDesignation: row.accepted_designation || "",
+  acceptedGst: row.accepted_gst_number || "",
   acceptUrl: row.accept_url || "", // the customer's online Accept link (for the Word file)
   // The customer tapped NEED MORE INFO in the quotation and sent this (the latest request); null if never.
   infoRequestedAt: wall(row.info_requested_at),

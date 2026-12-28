@@ -190,6 +190,7 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     acceptedAt: null,
     acceptedName: '',
     acceptedDesignation: '',
+    acceptedGst: '',
     acceptUrl: '',
     infoRequestedAt: null,
     infoRequestName: '',

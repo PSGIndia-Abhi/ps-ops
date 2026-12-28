@@ -546,6 +546,46 @@ async function saveLeadExecLocation(executor, leadId, execLocation) {
   }
 }
 
+// ---- GST number (migration 20261228_crm_gst_number.sql) --------------------------------------
+
+const GST_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/** True for a correct GST number: 15 characters in the GST layout, with the right check character at the end. */
+function isGstNumber(v) {
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/.test(v)) return false;
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const n = GST_CHARS.indexOf(v[i]) * (i % 2 ? 2 : 1);
+    sum += Math.floor(n / 36) + (n % 36);
+  }
+  return GST_CHARS[(36 - (sum % 36)) % 36] === v[14];
+}
+/** A GST number from a request: null when not given, false when not a correct one, else in capitals without spaces. */
+function readGstNumber(value) {
+  const v = String(value ?? "").replace(/\s+/g, "").toUpperCase();
+  if (!v) return null;
+  return isGstNumber(v) ? v : false;
+}
+/** Saves a lead's GST number (null clears it); not kept before the migration, the lead itself still saves. */
+async function saveLeadGstNumber(executor, leadId, gstNumber) {
+  try {
+    await executor.query("UPDATE crm_leads SET gst_number = ? WHERE id = ?", [gstNumber || null, leadId]);
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("crm_leads.gst_number is missing - run migration 20261228_crm_gst_number.sql");
+  }
+}
+/** lead id -> its GST number, for the leads that have one (empty before the migration). */
+async function leadGstNumbers(executor, leadIds) {
+  if (!leadIds.length) return new Map();
+  try {
+    const [rows] = await executor.query("SELECT id, gst_number FROM crm_leads WHERE id IN (?) AND gst_number IS NOT NULL", [leadIds]);
+    return new Map(rows.map((r) => [r.id, r.gst_number]));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
+    throw err;
+  }
+}
+
 // ---- a lead for a customer we already have ("Existing? > Customer" on the new-lead form)
 // Only the heads of sales (sales manager / MD / PA / MANAGE_LEADS) and admin pick a customer.
 const canPickCustomer = (req) => req.user.role === "admin" || isLeadHead(req);
@@ -605,7 +645,7 @@ const notExistingCustomerSql = (alias = "l") =>
 
 module.exports = {
   notExistingCustomerSql,
-  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
+  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, saveLeadExecLocation, leadExecLocations, readGstNumber, saveLeadGstNumber, leadGstNumbers, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,

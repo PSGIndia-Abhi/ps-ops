@@ -106,6 +106,9 @@ export function LeadQuotationsScreen() {
                           </Text>
                         </View>
                       )}
+                      {!!q.acceptedGst && !cancelled && (
+                        <Text style={styles.qEmailedText}>{`GST number: ${q.acceptedGst}`}</Text>
+                      )}
                       {!!q.emailedAt && (
                         <View style={styles.qEmailed}>
                           <EmailIcon size={13} color={theme.successText} />

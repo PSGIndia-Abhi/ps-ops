@@ -292,6 +292,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                     <div className="muted" style={{ marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={q.acceptedDesignation || undefined}>
                       By {q.acceptedName}
                       {q.acceptedDesignation ? ` (${q.acceptedDesignation})` : ""} · {dateTime(q.acceptedAt)}
+                      {!!q.acceptedGst && <div style={{ marginTop: 3 }}>GST number: {q.acceptedGst}</div>}
                     </div>
                   )}
                   {/* Emailed to the client from the app - from the lead's history, the same for everyone. */}
@@ -594,6 +595,7 @@ function DetailsPanel({ lead, provider, onCall }) {
       <InfoSection icon={<FiUser />} title="Contact">
         <Info label="Contact person">{lead.contact}</Info>
         {!!lead.designation && <Info label="Designation">{lead.designation}</Info>}
+        {!!lead.gstNumber && <Info label="GST number">{lead.gstNumber}</Info>}
         <Info label="Phone">
           {lead.phone ? (
             provider ? (

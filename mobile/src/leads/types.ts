@@ -132,6 +132,8 @@ export interface Quotation {
   /** The name (and designation) the customer typed when accepting. */
   acceptedName: string;
   acceptedDesignation: string;
+  /** The GST number confirmed when accepting ('' when none). */
+  acceptedGst: string;
   /** The customer's online Accept link (put in the Word file); empty once accepted or cancelled. */
   acceptUrl: string;
   /** When the customer last tapped NEED MORE INFO in the quotation and sent a request, else null. */

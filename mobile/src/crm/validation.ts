@@ -89,6 +89,8 @@ export interface CommercialLeadFormValues {
   phone: string;
   alternatePhone: string;
   email: string;
+  /** The customer's GST number (optional). */
+  gstNumber: string;
   /** Cold call / Referral / Telecall / Other (see the form's source options). */
   source: string | null;
   /** Typed when the source is 'Other' - saved at the start of the remarks (the server has no field). */
@@ -114,6 +116,22 @@ export function pincodeIn(text: string | null | undefined): string {
 export function pincodeError(pin: string): string | null {
   if (!pin) return 'Enter the pincode.';
   return /^[1-9]\d{5}$/.test(pin) ? null : 'A pincode has 6 digits.';
+}
+
+const GST_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** A GST number as typed: capitals, no spaces, at most 15 characters. */
+export const cleanGst = (v: string | null | undefined) => String(v ?? '').replace(/[^0-9a-z]/gi, '').toUpperCase().slice(0, 15);
+/** What is wrong with a GST number, or null when it is fine or empty (it is optional). The server checks the same. */
+export function gstError(v: string): string | null {
+  if (!v) return null;
+  if (v.length !== 15) return 'A GST number has 15 characters.';
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const n = GST_CHARS.indexOf(v[i]) * (i % 2 ? 2 : 1);
+    sum += Math.floor(n / 36) + (n % 36);
+  }
+  const ok = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/.test(v) && GST_CHARS[(36 - (sum % 36)) % 36] === v[14];
+  return ok ? null : 'This GST number is not correct - check it.';
 }
 
 /** A further contact person on a commercial lead (saved in the remarks - the server keeps one contact). */
@@ -155,8 +173,8 @@ export function validateExtraContact(c: ExtraContact, taken: string[] = []): Ext
   return errors;
 }
 
-/** Form-level keys that are not plain values: the competitor's contract end date. */
-export type CommercialErrorKey = keyof CommercialLeadFormValues | 'competitorEnd';
+/** Form-level keys that are not plain values: the competitor's contract end date and the photos. */
+export type CommercialErrorKey = keyof CommercialLeadFormValues | 'competitorEnd' | 'photos';
 export type CommercialLeadFormErrors = Partial<Record<CommercialErrorKey, string>>;
 
 /**
@@ -177,6 +195,8 @@ export function validateCommercialLead(
     pincodeOptional?: boolean;
     /** An existing customer ("Existing > Customer"): no source of lead is asked. */
     noSource?: boolean;
+    /** A new lead: how many photos it has - at least one is needed, a Cold lead's too. Not given: not checked. */
+    photoCount?: number;
   } = {},
 ): CommercialLeadFormErrors {
   const errors: CommercialLeadFormErrors = {};
@@ -210,6 +230,9 @@ export function validateCommercialLead(
     errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
   }
 
+  const gst = gstError(values.gstNumber);
+  if (gst) errors.gstNumber = gst;
+
   const pin = values.pincode.trim();
   const pincode = extra.pincodeOptional && !pin ? null : pincodeError(pin);
   if (pincode) errors.pincode = pincode;
@@ -225,6 +248,7 @@ export function validateCommercialLead(
   if (extra.competitorName?.trim() && !extra.competitorEnd) {
     errors.competitorEnd = 'Pick the date their contract ends.';
   }
+  if (extra.photoCount === 0) errors.photos = 'Add at least 1 photo.';
   // The approximate quote is no longer asked for (as on the web).
 
   return errors;

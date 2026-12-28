@@ -41,7 +41,7 @@ import BrandLoader from "../../components/BrandLoader";
 import { activeContactDesignations, BUILT_IN_DESIGNATIONS, leadSourceNames, setLeadTemperature, TEMPERATURE_LABEL, TEMPERATURE_ROLES } from "./leadsApi";
 import {
   composeRemarks, designationText, emptyContact, extraContactProblems, MAX_EXTRA_CONTACTS, SOURCE_OPTIONS, sourceChoice, sourceToSave,
-  splitDesignation, splitRemarks,
+  splitDesignation, splitRemarks, cleanGst, gstProblem,
 } from "./leadFormHelpers";
 import { TemperatureChoice } from "./temperature";
 import { ExistingLeadPicker } from "./existingLead";
@@ -200,7 +200,7 @@ function readDraft(key, fixedSource) {
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
   industry: "", services: [],
-  designation: "", designationOther: "", sourceOther: "", referenceBy: "",
+  designation: "", designationOther: "", sourceOther: "", referenceBy: "", gstNumber: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
 
@@ -467,6 +467,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         ? digits(e.target.value)
         : key === "pincode"
           ? e.target.value.replace(/\D/g, "").slice(0, 6)
+          : key === "gstNumber"
+            ? cleanGst(e.target.value)
           : key === "competitorAmount"
             ? e.target.value.replace(/\D/g, "").slice(0, 9)
             : e.target.value;
@@ -634,6 +636,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
+    if (!provider && gstProblem(values.gstNumber)) found.gstNumber = gstProblem(values.gstNumber);
     if (provider) {
       if (!values.address.trim()) found.address = "Enter the address.";
       if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
@@ -954,6 +957,11 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         <Field label="Email" error={errors.email}>
           <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" />
         </Field>
+        {!provider && (
+          <Field label="GST Number" error={errors.gstNumber}>
+            <input className={cls("gstNumber")} value={values.gstNumber} onChange={set("gstNumber")} placeholder="15-character GST number (optional)" autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
         {!provider && <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />}
       </div>
 
@@ -1508,6 +1516,7 @@ export function EditLeadModal({ lead, onClose }) {
     phone: lead.phone,
     altPhone: lead.altPhone,
     email: lead.email,
+    gstNumber: lead.gstNumber || "",
     address: lead.address,
     // An older lead without one takes the pincode written in its address, if there is one.
     pincode: lead.pincode || pinIn(lead.address),
@@ -1533,6 +1542,8 @@ export function EditLeadModal({ lead, onClose }) {
         ? digits(e.target.value)
         : key === "pincode"
           ? e.target.value.replace(/\D/g, "").slice(0, 6)
+          : key === "gstNumber"
+            ? cleanGst(e.target.value)
           : key === "competitorAmount"
             ? e.target.value.replace(/\D/g, "").slice(0, 8)
             : e.target.value;
@@ -1554,6 +1565,7 @@ export function EditLeadModal({ lead, onClose }) {
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
+    if (gstProblem(values.gstNumber)) found.gstNumber = gstProblem(values.gstNumber);
     if (!values.address.trim()) found.address = "Enter the address.";
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     if (!values.source) found.source = "Choose the source of this lead.";
@@ -1650,6 +1662,9 @@ export function EditLeadModal({ lead, onClose }) {
           </Field>
           <Field label="Email" error={errors.email}>
             <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" maxLength={150} />
+          </Field>
+          <Field label="GST Number" error={errors.gstNumber}>
+            <input className={cls("gstNumber")} value={values.gstNumber} onChange={set("gstNumber")} placeholder="15-character GST number (optional)" autoCapitalize="characters" autoComplete="off" spellCheck={false} />
           </Field>
           <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />
         </div>

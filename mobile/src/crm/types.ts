@@ -45,6 +45,8 @@ export interface Lead {
   industryType?: IndustryType | null;
   /** Commercial only: the contact person's designation. */
   designation?: string;
+  /** Commercial only: the customer's GST number ("" when not given). */
+  gstNumber?: string;
   /** Commercial only. */
   alternatePhone?: string;
   /** Commercial only: one or more services the business asked about. */

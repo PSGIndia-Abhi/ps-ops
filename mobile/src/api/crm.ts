@@ -30,6 +30,7 @@ interface ApiLead {
   company_name?: string;
   industry_type?: IndustryType | null;
   contact_designation?: string;
+  gst_number?: string | null;
   services_requested?: CommercialService[];
   services_requested_names?: string[];
   latitude?: number | null;
@@ -78,6 +79,7 @@ function toLead(row: ApiLead): Lead {
     companyName: row.company_name ?? '',
     industryType: row.industry_type ?? null,
     designation: row.contact_designation ?? '',
+    gstNumber: row.gst_number ?? '',
     servicesRequested: row.services_requested ?? [],
     serviceNames: row.services_requested_names ?? [],
     competitorName: row.competitor_name ?? '',
@@ -156,6 +158,7 @@ function toApiBody(input: NewLeadInput) {
           ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
           // Likewise where the executive was: older saves without it leave the saved one alone.
           ...(input.execLocation !== undefined ? { exec_location: input.execLocation } : {}),
+          ...(input.gstNumber !== undefined ? { gst_number: input.gstNumber } : {}),
           // a lead for a customer we already have (new leads only): its conversion uses that company
           ...('customerCompanyId' in input && input.customerCompanyId ? { customer_company_id: input.customerCompanyId } : {}),
           ...('existingCustomer' in input && input.existingCustomer && input.customerCompanyId ? { existing_customer: true } : {}),

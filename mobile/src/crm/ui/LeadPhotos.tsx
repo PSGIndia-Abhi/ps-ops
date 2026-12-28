@@ -209,6 +209,8 @@ interface LeadPhotoPickerProps {
   onProblem: (message: string) => void;
   /** How many may be picked here - fewer than MAX_LEAD_PHOTOS when the lead already has some saved. */
   max?: number;
+  /** At least one photo is needed (a new lead): the hint says so instead of "optional". */
+  required?: boolean;
 }
 
 /** "Take photo" / "From gallery" plus the photos picked so far, each removable. Up to MAX_LEAD_PHOTOS. */
@@ -217,6 +219,7 @@ export function LeadPhotoPicker({
   onChange,
   onProblem,
   max = MAX_LEAD_PHOTOS,
+  required = false,
 }: LeadPhotoPickerProps) {
   const { styles, theme } = useCrmStyles(factory);
   const remaining = max - photos.length;
@@ -329,7 +332,7 @@ export function LeadPhotoPicker({
           ? `That is the most a lead can have (${MAX_LEAD_PHOTOS} photos).`
           : max < MAX_LEAD_PHOTOS
           ? `${photos.length} new photo${photos.length === 1 ? '' : 's'} added - room for ${remaining} more.`
-          : `${photos.length} of ${MAX_LEAD_PHOTOS} photos added (optional).`}
+          : `${photos.length} of ${MAX_LEAD_PHOTOS} photos added (${required ? 'at least 1 needed' : 'optional'}).`}
       </Text>
     </View>
   );

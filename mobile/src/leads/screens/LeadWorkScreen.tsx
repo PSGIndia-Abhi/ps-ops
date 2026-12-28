@@ -30,7 +30,8 @@ import { crmApi } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { industryLabel, useIndustryTypes } from '../../crm/industryTypes';
-import { whatsappUrl } from '../../crm/leadHelpers';
+import { leadMapUrl, whatsappUrl } from '../../crm/leadHelpers';
+import { pincodeIn } from '../../crm/validation';
 import { leadSourceLabel } from '../../crm/leadSources';
 import { useLeads } from '../../crm/LeadsContext';
 import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -615,13 +616,7 @@ export function LeadWorkScreen() {
   const contact = lead.contactPerson || crm.customerName;
   const phone = lead.phone || crm.phone;
   const hasPoint = typeof crm.latitude === 'number' && typeof crm.longitude === 'number';
-  const openMaps = () =>
-    open(
-      hasPoint
-        ? `https://www.google.com/maps/search/?api=1&query=${crm.latitude},${crm.longitude}`
-        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(crm.location)}`,
-      'No maps app found on this phone.',
-    );
+  const openMaps = () => open(leadMapUrl(crm), 'No maps app found on this phone.');
   const value = isConvertedStage(lead.stage) && lead.amount > 0 ? { label: 'Deal value', amount: lead.amount } : latestQuote && latestQuote.total > 0 ? { label: 'Quoted', amount: latestQuote.total } : null;
   const closed = isTerminal(lead.stage);
   // A customer already: no "next step" block on the page.
@@ -1038,10 +1033,14 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
     { key: 'phone', icon: <PhoneIcon size={16} color={c} />, label: 'Phone', value: crm.phone, onPress: () => onCall(crm.phone) },
     ...(crm.alternatePhone ? [{ key: 'alt', icon: <PhoneIcon size={16} color={c} />, label: 'Alternate phone', value: crm.alternatePhone, onPress: () => onCall(crm.alternatePhone as string) }] : []),
     ...(crm.email ? [{ key: 'email', icon: <EmailIcon size={16} color={c} />, label: 'Email', value: crm.email }] : []),
-    ...(crm.location || hasPoint ? [{ key: 'addr', icon: <PinIcon size={16} color={c} />, label: 'Address', value: crm.location || 'Open in Maps', onPress: onMaps }] : []),
+    ...(crm.location || hasPoint ? [{ key: 'addr', icon: <PinIcon size={16} color={c} />, label: 'Lead address', value: crm.location || 'Open in Maps', onPress: onMaps }] : []),
     // Always shown - "Not added" when empty, so Edit can fill it in.
-    { key: 'pincode', icon: <PinIcon size={16} color={c} />, label: 'Pincode', value: crm.pincode || '', empty: !crm.pincode },
+    { key: 'pincode', icon: <PinIcon size={16} color={c} />, label: 'Lead pincode', value: crm.pincode || '', empty: !crm.pincode },
+    // Where the executive was when adding the lead (the form's "Your Location"); older leads: "Not added".
+    { key: 'exec', icon: <PinIcon size={16} color={c} />, label: "Executive's location", value: crm.execLocation || '', empty: !crm.execLocation },
+    ...(pincodeIn(crm.execLocation) ? [{ key: 'execPin', icon: <PinIcon size={16} color={c} />, label: "Executive's location pincode", value: pincodeIn(crm.execLocation) }] : []),
     ...(crm.designation ? [{ key: 'desig', icon: <PersonIcon size={16} color={c} />, label: 'Designation', value: crm.designation }] : []),
+    ...(crm.gstNumber ? [{ key: 'gst', icon: <BriefcaseIcon size={16} color={c} />, label: 'GST number', value: crm.gstNumber }] : []),
     { key: 'industry', icon: <BriefcaseIcon size={16} color={c} />, label: 'Industry', value: industry, empty: !industry },
     { key: 'services', icon: <BriefcaseIcon size={16} color={c} />, label: 'Services', value: services, empty: !services },
     { key: 'source', icon: <TagIcon size={16} color={c} />, label: 'Source', value: source, empty: !source },

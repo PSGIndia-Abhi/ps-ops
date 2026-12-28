@@ -158,11 +158,12 @@ function getCachedFixIfGoodEnough(): Promise<DeviceLocation | null> {
  * in a few seconds - not the visit check-in's precise fix (which may wait up to 15s for <=25m).
  * A recent fix the phone already has (up to a minute old - e.g. from field tracking) is used at once;
  * else the first reading within PUNCH_ACCURACY_METERS, or the best one seen after PUNCH_WINDOW_MS.
+ * `fresh`: the person asked for where they are now, so a fix the phone already has is not used.
  */
 const PUNCH_ACCURACY_METERS = 100;
 const PUNCH_CACHE_MAX_AGE_MS = 60000;
 const PUNCH_WINDOW_MS = 6000;
-export async function getQuickLocation(): Promise<DeviceLocation> {
+export async function getQuickLocation({ fresh = false }: { fresh?: boolean } = {}): Promise<DeviceLocation> {
   const hasPermission = await ensureLocationPermission();
   if (!hasPermission) throw new LocationError('Location permission is required.');
   if (Platform.OS === 'android' && LocationEnabler) {
@@ -192,11 +193,13 @@ export async function getQuickLocation(): Promise<DeviceLocation> {
     };
     const windowTimer = setTimeout(() => finish(best), PUNCH_WINDOW_MS);
     // A recent fix already on the phone answers at once ...
-    Geolocation.getCurrentPosition(
-      (position) => consider(position.coords),
-      () => {},
-      { enableHighAccuracy: false, maximumAge: PUNCH_CACHE_MAX_AGE_MS, timeout: 1500 },
-    );
+    if (!fresh) {
+      Geolocation.getCurrentPosition(
+        (position) => consider(position.coords),
+        () => {},
+        { enableHighAccuracy: false, maximumAge: PUNCH_CACHE_MAX_AGE_MS, timeout: 1500 },
+      );
+    }
     // ... and a fresh one is read at the same time, in case there is none.
     watchId = Geolocation.watchPosition(
       (position) => consider(position.coords),

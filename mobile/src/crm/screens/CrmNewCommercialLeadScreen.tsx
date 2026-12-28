@@ -40,9 +40,7 @@ import {
   clearCommercialDraft,
   isCommercialDraftEmpty,
   loadCommercialDraft,
-  loadLastChoices,
   saveCommercialDraft,
-  saveLastChoices,
   type CommercialDraft,
 } from '../draft';
 import { canPickCustomer, canSetLeadDate, leadAssignees, roleName, setLeadTemperature, todayYmd } from '../../leads/api';
@@ -66,7 +64,7 @@ import { DateSheet } from '../../tasks/ui/sheets';
 import type { Person } from '../../leads/types';
 import { formatINR } from '../format';
 import { useLeads } from '../LeadsContext';
-import { industryLabel, industryOptions, isActiveIndustry, RESIDENCE_INDUSTRY, useIndustryTypes } from '../industryTypes';
+import { industryLabel, industryOptions, RESIDENCE_INDUSTRY, useIndustryTypes } from '../industryTypes';
 import { useContactDesignations } from '../contactDesignations';
 import { useLeadSources } from '../leadSources';
 import { useQuoteServices } from '../quoteServices';
@@ -90,6 +88,7 @@ import {
   cleanPhoneInput,
   normalizePhone,
   parseAmount,
+  cleanGst,
   pincodeIn,
   validateCommercialLead,
   validateExtraContact,
@@ -205,6 +204,7 @@ const factory = (t: CrmTheme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
+  myPinLabel: { marginTop: spacing.md },
   myLocationText: { ...typography.body, color: t.textPrimary, flex: 1, paddingTop: 4 },
   myLocationEmpty: { color: t.textMuted },
   myLocationSpinner: { marginTop: 6 },
@@ -504,6 +504,7 @@ const INITIAL_VALUES: CommercialLeadFormValues = {
   phone: '',
   alternatePhone: '',
   email: '',
+  gstNumber: '',
   source: null,
   sourceOther: '',
   referenceBy: '',
@@ -531,6 +532,7 @@ function valuesOf(lead: Lead): CommercialLeadFormValues {
     phone: lead.phone,
     alternatePhone: lead.alternatePhone ?? '',
     email: lead.email ?? '',
+    gstNumber: lead.gstNumber ?? '',
     source,
     sourceOther,
     referenceBy: lead.referenceBy ?? '',
@@ -724,7 +726,7 @@ export function CrmNewCommercialLeadScreen({
   // Hot / Warm / Cold: asked first on a new lead, of those who may set it (the server refuses others).
   // (not for an existing customer: it is a customer already)
   const askTemperature = !editLead && !customer && TEMPERATURE_ROLES.includes(user?.role ?? '');
-  // Cold: the basics are enough - segment, contact and (optional) competitor; no lead details or photos.
+  // Cold: the basics are enough - segment, contact, (optional) competitor and a photo; no lead details.
   const isCold = askTemperature && values.temperature === 'COLD';
   // Industry Type "Residential": the residential details continue on this page (its own save).
   const isResidential = !editLead && values.industryType === RESIDENTIAL;
@@ -746,10 +748,10 @@ export function CrmNewCommercialLeadScreen({
   /**
    * Ticked: the lead is where the executive is, so the lead's address is the fetched one.
    * Unticked (e.g. added from the office): the lead's address is typed in its own box. A new lead
-   * starts ticked; an edited one only when both saved addresses are the same.
+   * starts unticked; an edited one is ticked only when both saved addresses are the same.
    */
   const [sameAsMine, setSameAsMine] = useState(
-    () => !editLead || (!!editLead.execLocation?.trim() && editLead.execLocation.trim() === (editLead.location ?? '').trim()),
+    () => !!editLead?.execLocation?.trim() && editLead.execLocation.trim() === (editLead.location ?? '').trim(),
   );
   const sameRef = useRef(sameAsMine);
   sameRef.current = sameAsMine;
@@ -835,7 +837,7 @@ export function CrmNewCommercialLeadScreen({
   const scrollY = useRef(0);
   const FIELD_ORDER: (CommercialErrorKey | 'contacts')[] = [
     'temperature', 'industryType', 'companyName', 'address', 'pincode', 'customerName', 'designationOther',
-    'phone', 'alternatePhone', 'email', 'contacts', 'source', 'sourceOther', 'services', 'competitorEnd',
+    'phone', 'alternatePhone', 'email', 'gstNumber', 'contacts', 'source', 'sourceOther', 'services', 'competitorEnd', 'photos',
   ];
   /** Scrolls to the first field with a problem, a little below the top bar. */
   const scrollToFirstError = (found: CommercialLeadFormErrors, contactProblem = false) => {
@@ -862,6 +864,7 @@ export function CrmNewCommercialLeadScreen({
   const phoneRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const alternateRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const gstRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const amountNumber = parseAmount(values.amount);
   const hasErrors = Object.values(errors).some(Boolean);
@@ -876,24 +879,40 @@ export function CrmNewCommercialLeadScreen({
   useMineRef.current = useMine;
 
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set here too: a live reload runs this again on the open form, which must not stay "closed"
+    // (its location readings would be ignored and the spinner never stop).
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const [hasTriedLocation, setHasTriedLocation] = useState(false);
-  const readLocation = useCallback(async (replaceAddress = false) => {
+  /** The last position read (or saved): kept when a refresh fails. */
+  const lastFix = useRef<LocationState | null>(location.status === 'ok' ? location : null);
+  if (location.status === 'ok') lastFix.current = location;
+  /** Counts the reads, so an earlier one still refining never overwrites a refresh. */
+  const readRun = useRef(0);
+  const noticeRef = useRef(showNotice);
+  noticeRef.current = showNotice;
+  /** `refresh`: the round symbol was tapped - where the phone is now, not a position it already had. */
+  const readLocation = useCallback(async (refresh = false) => {
+    const run = ++readRun.current;
+    const stale = () => !mounted.current || run !== readRun.current;
     setHasTriedLocation(true);
+    setFindingAddress(false); // an earlier read still looking up its address no longer counts
     setLocation({ status: 'locating' });
     // Fill in the written address for a spot - unless the rep has typed their own.
     const fillAddress = async (latitude: number, longitude: number, replace: boolean) => {
       setFindingAddress(true);
       const found = await reverseGeocode(latitude, longitude);
-      if (!mounted.current) return;
+      if (stale()) return;
       setFindingAddress(false);
-      if (!found) return;
+      if (!found) {
+        if (refresh) noticeRef.current('Could not find the address for your location. Check the internet and try again.', 'warning');
+        return;
+      }
       const address = found.slice(0, 255);
       const current = latest.current.address.trim();
       // The lead's address follows only while ticked, and never over one the rep typed.
@@ -903,38 +922,39 @@ export function CrmNewCommercialLeadScreen({
       if (follow) {
         latest.current = { ...latest.current, address };
         setValues(prev => ({ ...prev, address }));
+        // The Pincode box is the lead address's: it follows only when that address does.
+        pincodeFromAddress(address);
       }
-      // The Pincode box belongs to this fetched address, ticked or not.
-      pincodeFromAddress(address);
     };
     // 1) A quick fix (a second or two - one the phone already has, or the first within ~100m), so
     //    the address is there straight away ...
     let quick: { latitude: number; longitude: number; accuracy?: number | null };
     try {
-      quick = await getQuickLocation();
+      quick = await getQuickLocation({ fresh: refresh });
     } catch {
-      // Permission refused, location switched off, or no fix indoors: the rep types the address instead.
-      if (!mounted.current) return;
-      setLocation({ status: 'failed' });
+      // Permission refused, location switched off, or no fix indoors: the rep types the address
+      // instead. A refresh that fails keeps the position there was.
+      if (stale()) return;
+      setLocation(lastFix.current ?? { status: 'failed' });
+      if (lastFix.current) noticeRef.current('Could not read your location - the last one is kept', 'warning');
       return;
     }
-    if (!mounted.current) return;
+    if (stale()) return;
     setLocation({ status: 'ok', latitude: quick.latitude, longitude: quick.longitude, accuracy: quick.accuracy ?? null });
     setErrors(prev => (prev.address ? { ...prev, address: undefined } : prev));
-    await fillAddress(quick.latitude, quick.longitude, replaceAddress);
-    if (!mounted.current) return;
+    await fillAddress(quick.latitude, quick.longitude, refresh);
+    if (stale()) return;
 
     // 2) ... then, quietly, the precise fix (as before: up to ~15s, within 25m) for the lead's saved
-    //    spot. The address is looked up again only when the spot moved noticeably and the rep has
-    //    not changed the address meanwhile.
+    //    spot. The address is looked up again only when the spot moved noticeably (a lead address
+    //    the rep typed is never changed by it - see fillAddress).
     if ((quick.accuracy ?? Infinity) <= PRECISE_ENOUGH_M) return;
     try {
       const fine = await getCurrentLocation();
-      if (!mounted.current) return;
+      if (stale()) return;
       if ((fine.accuracy ?? Infinity) >= (quick.accuracy ?? Infinity)) return;
       setLocation({ status: 'ok', latitude: fine.latitude, longitude: fine.longitude, accuracy: fine.accuracy ?? null });
-      const current = latest.current.address.trim();
-      if (metersBetween(quick, fine) > READDRESS_AFTER_M && current === filledAddress.current) {
+      if (metersBetween(quick, fine) > READDRESS_AFTER_M) {
         await fillAddress(fine.latitude, fine.longitude, false);
       }
     } catch {
@@ -948,30 +968,7 @@ export function CrmNewCommercialLeadScreen({
     if (!editing) readLocation();
   }, [editing, readLocation]);
 
-  // A new lead opens with the industry type and lead source picked last time (still changeable).
-  useEffect(() => {
-    if (editing) return;
-    let cancelled = false;
-    loadLastChoices(scope).then(last => {
-      if (cancelled) return;
-      const industryType = isActiveIndustry(last.industryType) ? last.industryType : null;
-      // The source used last time, if it is Cold call, Referral or Telecall (Other needs typing again).
-      const lastSource = sourceChoice(last.commercialSource);
-      const source = lastSource && lastSource !== 'other' && SOURCE_OPTIONS.some(o => o.value === lastSource) ? lastSource : null;
-      setValues(prev => {
-        const next = {
-          ...prev,
-          industryType: prev.industryType ?? (industryType as IndustryType | null),
-          source: prev.source ?? (source as LeadSource | null),
-        };
-        latest.current = next;
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [editing, scope]);
+  // The segment and the lead source start empty on a new lead: they are chosen for each one.
 
   useEffect(() => {
     if (!editLead) return;
@@ -1082,8 +1079,8 @@ export function CrmNewCommercialLeadScreen({
     latest.current = { ...latest.current, [key]: value };
     setValues(prev => ({ ...prev, [key]: value }));
     setErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev));
-    // The Pincode box goes with Your Location: only a ticked address (the fetched one) changes it.
-    if (key === 'address' && sameRef.current) pincodeFromAddress(String(value));
+    // The pincode follows the lead address, unless one was typed by hand.
+    if (key === 'address' && (pinAuto.current || !latest.current.pincode)) pincodeFromAddress(String(value));
     if (key === 'pincode') pinAuto.current = false; // typed by hand: an address change never overwrites it
   }
 
@@ -1116,8 +1113,12 @@ export function CrmNewCommercialLeadScreen({
     setSameAsMine(false);
     sameRef.current = false;
     setField('companyName', c.name);
+    pinAuto.current = true; // a new address altogether: the pincode goes with it
     setField('address', c.address);
-    if (c.address && c.pincode) setLookedUp({ address: c.address.trim(), pin: c.pincode });
+    if (c.address && c.pincode) {
+      setField('pincode', c.pincode);
+      pinAuto.current = true;
+    }
     setErrors(prev => ({ ...prev, companyName: undefined, address: undefined, pincode: undefined }));
     showNotice(`New lead for ${c.name}`, 'success');
   }
@@ -1129,27 +1130,38 @@ export function CrmNewCommercialLeadScreen({
     sameRef.current = next;
     // Unticked, the pincode is optional: an old "Enter the pincode" message no longer applies.
     if (!next) setErrors(prev => (prev.pincode ? { ...prev, pincode: undefined } : prev));
-    // Ticked: the fetched address. Unticked: an empty box for the lead's own address.
+    // Ticked: the fetched address and its pincode. Unticked: empty boxes for the lead's own.
+    pinAuto.current = true;
     setField('address', next ? myAddress : '');
+  }
+
+  /** Typing in Lead Address: it is no longer the fetched one, so "same as my location" unticks. */
+  function typeAddress(text: string) {
+    if (sameRef.current) {
+      setSameAsMine(false);
+      sameRef.current = false;
+      setErrors(prev => (prev.pincode ? { ...prev, pincode: undefined } : prev));
+    }
+    setField('address', text);
   }
 
   // Lead Address typed by hand: a moment after typing stops, its pincode is looked up (Android's
   // geocoder, as for the fetched address) and filled in. A pincode written in the address, or one
   // the rep typed into the Pincode box, is kept.
-  // The Pincode box stays with Your Location, so it is not changed here: the lead's own pincode is
-  // the one written in the typed address, or looked up for it, and is shown under the box.
   const [findingPin, setFindingPin] = useState(false);
-  const [lookedUp, setLookedUp] = useState<{ address: string; pin: string } | null>(null);
   useEffect(() => {
     const typed = values.address.trim();
-    if (useMine || typed.length < 8 || pincodeIn(typed)) return;
+    if (useMine || typed.length < 8 || latest.current.pincode) return;
     let alive = true;
     const timer = setTimeout(async () => {
       setFindingPin(true);
       const pin = await pincodeForAddress(typed);
       if (!alive || !mounted.current) return;
       setFindingPin(false);
-      if (pin) setLookedUp({ address: typed, pin });
+      if (!pin || latest.current.pincode) return; // none found, or typed by hand meanwhile
+      pinAuto.current = true;
+      latest.current = { ...latest.current, pincode: pin };
+      setValues(prev => ({ ...prev, pincode: pin }));
     }, 900);
     return () => {
       alive = false;
@@ -1157,11 +1169,6 @@ export function CrmNewCommercialLeadScreen({
       setFindingPin(false);
     };
   }, [useMine, values.address]);
-  /** The pincode saved with the lead: the fetched one when ticked, else the typed address's (or ""). */
-  const typedAddress = values.address.trim();
-  const leadPin = useMine
-    ? values.pincode.trim()
-    : pincodeIn(typedAddress) || (lookedUp && lookedUp.address === typedAddress ? lookedUp.pin : '');
 
   /** Checks a field as the user leaves it: the error appears right there, not only on Next. */
   function checkField(key: keyof CommercialLeadFormValues) {
@@ -1218,6 +1225,8 @@ export function CrmNewCommercialLeadScreen({
       competitorEnd: competitor.contractEnd,
       // A lead address typed by hand needs no pincode (one given must still be 6 digits).
       pincodeOptional: !useMine,
+      // Every new lead needs a photo, Cold ones too. An older lead without one can still be edited.
+      photoCount: editing ? undefined : photos.length,
     });
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) =>
@@ -1271,6 +1280,7 @@ export function CrmNewCommercialLeadScreen({
       phone: normalizePhone(values.phone),
       alternatePhone: normalizePhone(values.alternatePhone),
       email: values.email.trim(),
+      gstNumber: values.gstNumber,
       latitude: location.status === 'ok' ? location.latitude : null,
       longitude: location.status === 'ok' ? location.longitude : null,
       // The lead's address: the fetched one when ticked, else the one typed in Lead Address.
@@ -1286,7 +1296,7 @@ export function CrmNewCommercialLeadScreen({
       servicesRequested: isCold ? [] : (values.services as CommercialService[]),
       // The approximate quote is no longer asked (as on the web): a new lead saves 0, an edit keeps its own.
       amount: editing && Number.isFinite(amountNumber) && amountNumber >= 0 ? amountNumber : 0,
-      pincode: leadPin,
+      pincode: values.pincode.trim(),
       // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
       notes: composeRemarks(
         isCold ? '' : values.notes,
@@ -1343,11 +1353,10 @@ export function CrmNewCommercialLeadScreen({
         navigation.goBack();
         return;
       }
-      const saved = await addLead(input, isCold ? [] : photos);
+      const saved = await addLead(input, photos);
       // Saved (on the server, or on this phone to send later): the draft has done its job.
       submitted.current = true;
       clearCommercialDraft(scope);
-      saveLastChoices(scope, { industryType: input.industryType ?? undefined, commercialSource: input.source ?? undefined }).catch(() => {});
       // Hot / Warm / Cold is set by its own request once the lead exists on the server.
       if (askTemperature && values.temperature) {
         const label = TEMPERATURE_LABEL[values.temperature];
@@ -1386,6 +1395,8 @@ export function CrmNewCommercialLeadScreen({
 
   const reviewing = step === 'review';
   const savedCount = savedPhotos?.length ?? 0;
+  /** Your Location's pincode, as written in the fetched address ('' when it has none). */
+  const myPin = pincodeIn(myAddress);
   const myLocationText = myAddress
     ? myAddress
     : location.status === 'locating'
@@ -1467,7 +1478,7 @@ export function CrmNewCommercialLeadScreen({
               label="Segment *"
               sheetTitle="Segment"
               icon={<TagIcon size={18} color={theme.textMuted} />}
-              placeholder="Select segment"
+              placeholder="Choose the segment"
               options={industryChoices}
               value={values.industryType}
               onChange={value => setField('industryType', value)}
@@ -1565,13 +1576,13 @@ export function CrmNewCommercialLeadScreen({
                 value={industryLabel(values.industryType)}
               />
               <ReviewRow label="Company / Business Name" value={values.companyName.trim()} />
-              <ReviewRow label="Your Location" value={myAddress.trim()} />
               <ReviewRow
                 label="Lead Address"
                 value={useMine ? 'Same as your location' : values.address.trim()}
               />
               <ReviewRow label="Pincode" value={values.pincode.trim()} />
-              {!useMine && <ReviewRow label="Lead Pincode" value={leadPin} />}
+              <ReviewRow label="Your Location" value={myAddress.trim()} />
+              <ReviewRow label="Your Location Pincode" value={myPin} />
             </ReviewSection>
 
             <ReviewSection title="CONTACT" onEdit={() => editSection('secContact')}>
@@ -1587,6 +1598,7 @@ export function CrmNewCommercialLeadScreen({
                 }
               />
               <ReviewRow label="Email" value={values.email.trim()} />
+              <ReviewRow label="GST Number" value={values.gstNumber} />
               {contacts.map((c, i) => (
                 <ReviewRow
                   key={i}
@@ -1652,7 +1664,6 @@ export function CrmNewCommercialLeadScreen({
             </ReviewSection>
             )}
 
-            {!isCold && (
             <ReviewSection
               title={`PHOTOS (${savedCount + photos.length} of ${MAX_LEAD_PHOTOS})`}
               onEdit={() => editSection('secPhotos')}
@@ -1676,7 +1687,6 @@ export function CrmNewCommercialLeadScreen({
                 <ReviewRow first={!editing} label={editing ? 'New photos' : 'Photos'} value="" />
               )}
             </ReviewSection>
-            )}
           </>
         ) : (
           <>
@@ -1728,7 +1738,7 @@ export function CrmNewCommercialLeadScreen({
                 label="Segment *"
                 sheetTitle="Segment"
                 icon={<TagIcon size={18} color={theme.textMuted} />}
-                placeholder="Select segment"
+                placeholder="Choose the segment"
                 options={industryChoices}
                 value={values.industryType as IndustryType | null}
                 onChange={value => setField('industryType', value)}
@@ -1753,35 +1763,28 @@ export function CrmNewCommercialLeadScreen({
               </View>
 
               <View style={styles.addressWrap} ref={anchor('address')} collapsable={false}>
-                {/* Where the executive is now: read from the phone, not editable. */}
-                <Text style={styles.fieldLabel}>Your Location</Text>
-                <Pressable
-                  onPress={() => readLocation(true)}
-                  disabled={readingMine || !!myAddress}
-                  accessibilityRole={myAddress ? 'text' : 'button'}
-                  accessibilityLabel={myAddress ? `Your location: ${myAddress}` : myLocationText}
-                  style={styles.myLocation}
-                  testID="commercial-my-location"
-                >
-                  <View style={styles.myLocationIcon}>
-                    <PinIcon size={17} color={theme.primary} />
-                  </View>
-                  <Text style={[styles.myLocationText, !myAddress && styles.myLocationEmpty]}>{myLocationText}</Text>
-                  {readingMine ? (
-                    <ActivityIndicator size="small" color={theme.primary} style={styles.myLocationSpinner} />
-                  ) : !myAddress ? (
-                    <View style={styles.myLocationRefresh}>
-                      <LocateIcon size={17} color={theme.primary} />
-                    </View>
-                  ) : null}
-                </Pressable>
+                {/* The lead's own address: the fetched one while ticked; typing in it unticks. */}
+                <CrmTextField
+                  strongLabel
+                  label="Lead Address *"
+                  placeholder={useMine && !myAddress ? myLocationText : 'Building, street, area, city'}
+                  value={useMine && myAddress ? myAddress : values.address}
+                  onChangeText={typeAddress}
+                  onBlur={() => checkField('address')}
+                  error={errors.address}
+                  icon={<PinIcon size={18} color={theme.textMuted} />}
+                  maxLength={255}
+                  multiline
+                  testID="commercial-address"
+                />
 
-                {/* The pincode of the fetched location (optional once the lead address is typed). */}
+                {/* The lead address's pincode (optional once the address is typed). */}
                 <View ref={anchor('pincode')} collapsable={false}>
                 <CrmTextField
                   strongLabel
                   label={useMine ? 'Pincode *' : 'Pincode'}
                   placeholder={useMine ? '6-digit pincode' : '6-digit pincode (optional)'}
+                  hint={findingPin ? 'Finding the pincode for this address...' : undefined}
                   value={values.pincode}
                   onChangeText={text => setField('pincode', text.replace(/\D/g, '').slice(0, 6))}
                   onBlur={() => checkField('pincode')}
@@ -1808,24 +1811,39 @@ export function CrmNewCommercialLeadScreen({
                   <Text style={styles.sameText}>Lead address is the same as my location</Text>
                 </Pressable>
 
-                {!useMine && (
-                  <CrmTextField
-                    strongLabel
-                    label="Lead Address *"
-                    placeholder="Building, street, area, city"
-                    hint={
-                      findingPin ? 'Finding the pincode for this address...' : leadPin ? `Pincode: ${leadPin}` : undefined
-                    }
-                    value={values.address}
-                    onChangeText={text => setField('address', text)}
-                    onBlur={() => checkField('address')}
-                    error={errors.address}
-                    icon={<PinIcon size={18} color={theme.textMuted} />}
-                    maxLength={255}
-                    multiline
-                    testID="commercial-address"
-                  />
-                )}
+                {/* Where the executive is now: read from the phone, not editable. A tap reads it again. */}
+                <Text style={styles.fieldLabel}>Your Location</Text>
+                <Pressable
+                  onPress={() => readLocation(true)}
+                  disabled={readingMine}
+                  accessibilityRole="button"
+                  accessibilityLabel={myAddress ? `Your location: ${myAddress}. Tap to read it again.` : myLocationText}
+                  style={styles.myLocation}
+                  testID="commercial-my-location"
+                >
+                  <View style={styles.myLocationIcon}>
+                    <PinIcon size={17} color={theme.primary} />
+                  </View>
+                  <Text style={[styles.myLocationText, !myAddress && styles.myLocationEmpty]}>{myLocationText}</Text>
+                  {readingMine ? (
+                    <ActivityIndicator size="small" color={theme.primary} style={styles.myLocationSpinner} />
+                  ) : (
+                    <View style={styles.myLocationRefresh}>
+                      <LocateIcon size={17} color={theme.primary} />
+                    </View>
+                  )}
+                </Pressable>
+
+                {/* That location's pincode: part of the fetched address, so read-only as well. */}
+                <Text style={[styles.fieldLabel, styles.myPinLabel]}>Your Location Pincode</Text>
+                <View style={styles.myLocation} testID="commercial-my-pincode">
+                  <View style={styles.myLocationIcon}>
+                    <PinIcon size={17} color={theme.primary} />
+                  </View>
+                  <Text style={[styles.myLocationText, !myPin && styles.myLocationEmpty]}>
+                    {myPin || (readingMine ? 'Reading...' : myAddress ? 'No pincode found for this location' : 'Fills in from your location')}
+                  </Text>
+                </View>
               </View>
             </View>
 
@@ -1949,8 +1967,25 @@ export function CrmNewCommercialLeadScreen({
                 autoCapitalize="none"
                 autoCorrect={false}
                 autoComplete="email"
-                returnKeyType="done"
+                returnKeyType="next"
+                onSubmitEditing={() => gstRef.current?.focus()}
                 testID="commercial-email"
+              />
+              </View>
+              <View ref={anchor('gstNumber')} collapsable={false}>
+              <CrmTextField
+                strongLabel
+                ref={gstRef}
+                label="GST Number"
+                placeholder="15-character number (optional)"
+                value={values.gstNumber}
+                onChangeText={text => setField('gstNumber', cleanGst(text))}
+                onBlur={() => checkField('gstNumber')}
+                error={errors.gstNumber}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                returnKeyType="done"
+                testID="commercial-gst"
               />
               </View>
 
@@ -2141,7 +2176,7 @@ export function CrmNewCommercialLeadScreen({
                 label="Source of Lead *"
                 sheetTitle="Source of Lead"
                 icon={<ExternalLinkIcon size={18} color={theme.textMuted} />}
-                placeholder="Select source of lead"
+                placeholder="Choose the source of lead"
                 options={sourceOptions}
                 value={values.source as LeadSource | null}
                 onChange={value => setField('source', value)}
@@ -2339,11 +2374,10 @@ export function CrmNewCommercialLeadScreen({
             </View>
             )}
 
-            {!isCold && (
             <View style={styles.section} ref={anchor('secPhotos')} collapsable={false}>
               <SectionHeader
                 icon={<CameraIcon size={20} color={theme.warning} />}
-                title="Photos"
+                title={editing ? 'Photos' : 'Photos *'}
               />
               <CrmErrorBanner message={photoProblem} />
               {editLead && savedPhotos !== null && (
@@ -2359,18 +2393,22 @@ export function CrmNewCommercialLeadScreen({
               {editing && savedPhotos === null ? (
                 <ActivityIndicator color={theme.primary} />
               ) : (
-                <LeadPhotoPicker
-                  photos={photos}
-                  max={MAX_LEAD_PHOTOS - savedCount}
-                  onChange={next => {
-                    setPhotoProblem(null);
-                    setPhotos(next);
-                  }}
-                  onProblem={setPhotoProblem}
-                />
+                <View ref={anchor('photos')} collapsable={false}>
+                  <LeadPhotoPicker
+                    photos={photos}
+                    max={MAX_LEAD_PHOTOS - savedCount}
+                    required={!editing}
+                    onChange={next => {
+                      setPhotoProblem(null);
+                      setPhotos(next);
+                      if (next.length > 0) setErrors(prev => (prev.photos ? { ...prev, photos: undefined } : prev));
+                    }}
+                    onProblem={setPhotoProblem}
+                  />
+                  {!!errors.photos && <Text style={styles.fieldError}>{errors.photos}</Text>}
+                </View>
               )}
             </View>
-            )}
           </>
         )}
       </ScrollView>

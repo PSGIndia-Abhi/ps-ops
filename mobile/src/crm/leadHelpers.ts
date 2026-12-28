@@ -67,6 +67,20 @@ export function whatsappUrl(phone: string, message?: string): string {
   return message ? `${base}?text=${encodeURIComponent(message)}` : base;
 }
 
+/**
+ * Google Maps for the lead's own address. Its saved position is where the executive's phone was, so
+ * it is used only when the lead is there too (or no other address is known); a lead address that
+ * was typed separately is looked up as written.
+ */
+export function leadMapUrl(lead: Pick<Lead, 'location' | 'execLocation' | 'latitude' | 'longitude'>): string {
+  const address = (lead.location ?? '').trim();
+  const mine = (lead.execLocation ?? '').trim();
+  const hasPoint = typeof lead.latitude === 'number' && typeof lead.longitude === 'number';
+  const elsewhere = !!address && !!mine && address !== mine;
+  const query = hasPoint && !elsewhere ? `${lead.latitude},${lead.longitude}` : encodeURIComponent(address);
+  return `https://www.google.com/maps/search/?api=1&query=${query}`;
+}
+
 /** A client-generated id sent with a lead so a retried save can never create a second lead. */
 export function newClientRef(): string {
   const random = () => Math.random().toString(36).slice(2, 10);
