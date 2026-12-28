@@ -33,6 +33,14 @@ const maxDate = (...dates) => dates.filter(Boolean).sort().at(-1);
 const isSunday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
 const workDay = (d) => (isSunday(d) ? addDays(d, 1) : d);
 const sundayNote = (d) => (isSunday(d) ? ` (${dayText(d)} is a Sunday - the call is made on Monday ${dayText(addDays(d, 1))})` : "");
+// The day a call is made for a schedule date: never before today, so a call that is new or moved by
+// a schedule change (a start date in the past) is due today, not already overdue - "Overdue" means a
+// collector had the call and did not make it. Its period (what it asks about) still ends on `due`,
+// so the calls after it keep the schedule's own dates. A Sunday becomes the Monday.
+const callDayFor = (due, today) => workDay(maxDate(due, today));
+// History note for a call made later than its schedule date: why.
+const callDayNote = (due, callDay) =>
+  workDay(due) === callDay ? sundayNote(due) : ` (its schedule date ${dayText(due)} had passed - the call is made on ${dayText(callDay)})`;
 
 // A call (r) someone has started on: taken by a collector, tried, a form sent or the right number
 // asked for. A schedule whose open call is started can't have its start date changed until it is done.
@@ -258,18 +266,22 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
     for (let d = s.start_date, i = 0; i < 62 && !due; d = addDays(d, 1), i += 1) if (onMonthDay(d, days)) due = d;
   }
   if (!due || (s.end_date && due > s.end_date)) return;
-  const callDay = workDay(due);
+  // Moved to a past start date: the call is due today (see callDayFor), not overdue at once.
+  const [[{ today }]] = await conn.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today");
+  const callDay = callDayFor(due, today);
   // The new period: no later than the day before the new due date.
   const periodFrom = addDays(due, -(s.every_days || 30));
+  // A call already on the new call day (e.g. due today, start moved to a past date) keeps its day but
+  // takes the new schedule date as its period end, so the calls after it follow the new start date.
   const [calls] = await conn.query(
     `SELECT r.id, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date
      FROM feedback_requests r
      WHERE r.schedule_id = ? AND r.company_id = ? AND (? IS NULL OR r.site_id = ?)
-       AND r.due_date <> ? AND r.status <> 'DONE' AND NOT ${CALL_STARTED}
-       AND NOT EXISTS (SELECT 1 FROM feedback_requests o WHERE o.site_id = r.site_id AND o.due_date = ?)
+       AND (r.due_date <> ? OR r.period_end <> ?) AND r.status <> 'DONE' AND NOT ${CALL_STARTED}
+       AND NOT EXISTS (SELECT 1 FROM feedback_requests o WHERE o.site_id = r.site_id AND o.due_date = ? AND o.id <> r.id)
      ORDER BY r.due_date DESC
      FOR UPDATE`,
-    [scheduleId, s.company_id, s.site_id, s.site_id, callDay, callDay]
+    [scheduleId, s.company_id, s.site_id, s.site_id, callDay, due, callDay]
   );
   for (const c of calls) {
     // IGNORE: a site has one call per day, so a second old call of the same site keeps its date
@@ -281,7 +293,9 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
     if (!moved.affectedRows) continue;
     await addHistory(conn, {
       requestId: c.id, event: "SCHEDULED", from: "TO_CALL", to: "TO_CALL",
-      note: `Due date moved from ${dayText(c.due_date)} to ${dayText(callDay)} - the schedule's start date was changed${sundayNote(due)}`,
+      note: c.due_date === callDay
+        ? `The schedule's start date was changed - the call stays on ${dayText(callDay)}, for the schedule date ${dayText(due)}`
+        : `Due date moved from ${dayText(c.due_date)} to ${dayText(callDay)} - the schedule's start date was changed${callDayNote(due, callDay)}`,
       userId,
     });
   }
@@ -482,7 +496,9 @@ async function generateDueCalls() {
     }
     if (!call) continue;
     const id = crypto.randomUUID();
-    const callDay = workDay(call.due); // a Sunday call is made on the Monday (its period still ends on the Sunday)
+    // Never before today (a schedule started in the past), and a Sunday call is made on the Monday;
+    // its period still ends on the schedule date either way.
+    const callDay = callDayFor(call.due, today);
     const [result] = await pool.query(
       `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
@@ -490,7 +506,7 @@ async function generateDueCalls() {
     );
     if (!result.affectedRows) continue;
     added += 1;
-    await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${callDay} - ${ruleText(rule)}${sundayNote(call.due)}` });
+    await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${callDay} - ${ruleText(rule)}${callDayNote(call.due, callDay)}` });
   }
   return added;
 }
