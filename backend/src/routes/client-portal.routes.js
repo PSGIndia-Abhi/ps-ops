@@ -6,12 +6,14 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const minioClient = require("../lib/minio");
+const { clientPhotoFilter } = require("../services/attachmentVisibility.service");
 const multer = require("multer");
 const { v4: uuid } = require("uuid");
 const { sendTicketCreatedEmail } = require("../utils/mailer");
 const { requireClientAccess } = require("../services/clientPortal.service");
 const { writeInvoiceSummaryPdf } = require("../utils/clientInvoiceSummaryPdf");
 const { renderBillingInvoicePdf } = require("../utils/billingInvoiceDocument");
+const { streamPhoto: streamReturnCopyPhoto } = require("../services/returnCopies.service");
 
 // Same file name the Billing panel gives an invoice: its number ("/" cannot be in a file name).
 const billingPdfName = (inv) => `${String(inv.invoice_number || "Invoice").replace(/\//g, "-")}.pdf`;
@@ -626,7 +628,7 @@ router.get("/jobs/:jobId", async (req, res) => {
       `SELECT h.id, h.action, h.message, h.created_at, h.metadata,
               a.id AS attachment_id, a.type AS attachment_type, a.file_name, a.file_type
        FROM job_history h
-       LEFT JOIN job_attachments a ON a.history_id = h.id
+       LEFT JOIN job_attachments a ON a.history_id = h.id AND ${await clientPhotoFilter("a")}
        WHERE h.job_id = ? AND ${CLIENT_HISTORY_FILTER}
        ORDER BY h.created_at DESC`,
       [job.id, ...CLIENT_SAFE_ACTIONS]
@@ -682,7 +684,7 @@ router.get("/attachments/:id", async (req, res) => {
        JOIN job_history h ON h.id = a.history_id
        JOIN jobs j ON j.id = a.job_id
        WHERE a.id = ? AND j.company_id IN (${placeholders(siteIds)}) AND COALESCE(j.is_archived, 0) = 0
-         AND ${CLIENT_HISTORY_FILTER}`,
+         AND ${CLIENT_HISTORY_FILTER} AND ${await clientPhotoFilter("a")}`,
       [req.params.id, ...siteIds, ...CLIENT_SAFE_ACTIONS]
     );
     if (!att || !att.object_key) return res.status(404).json({ error: "File not found" });
@@ -1199,7 +1201,7 @@ router.get("/complaint-files/:id", async (req, res) => {
 //   CONTRACT -> agreement, QUOTATION -> quotation, MSDS -> msds, anything else -> bestserve.
 // "audit" and "photos" are only returned when asked for (they have their own pages: Audit
 // Reports and Service photos); they are not part of "All".
-const DOC_KINDS = ["agreement", "bestserve", "quotation", "invoice", "msds", "photos", "audit"];
+const DOC_KINDS = ["agreement", "bestserve", "quotation", "invoice", "msds", "photos", "audit", "return_copy"];
 const DOC_SOURCE_LIMIT = 500;
 
 function sharedKind(docType) {
@@ -1291,6 +1293,33 @@ async function invoicePayments(invoiceIds) {
   return map;
 }
 
+// The current (not removed) return copy of each invoice -- the customer's signed / stamped copy the
+// accountant attached. Returns Map(invoice_id -> { received_on, photos: [{ id, file_name, file_type, path }] }).
+async function invoiceReturnCopies(invoiceIds) {
+  const map = new Map();
+  if (!invoiceIds.length) return map;
+  const [rows] = await pool.query(
+    `SELECT l.invoice_id, DATE_FORMAT(rc.received_on, '%Y-%m-%d') AS received_on,
+            f.id AS file_id, f.file_name, f.file_type
+     FROM invoice_return_copy_invoices l
+     JOIN invoice_return_copies rc ON rc.id = l.return_copy_id AND rc.status = 'ACTIVE'
+     JOIN invoice_return_copy_files f ON f.return_copy_id = rc.id
+     WHERE l.active_invoice_id IN (${placeholders(invoiceIds)})
+     ORDER BY f.sort_order, f.created_at`,
+    invoiceIds
+  );
+  for (const r of rows) {
+    if (!map.has(r.invoice_id)) map.set(r.invoice_id, { received_on: r.received_on, photos: [] });
+    map.get(r.invoice_id).photos.push({
+      id: r.file_id,
+      file_name: r.file_name,
+      file_type: r.file_type,
+      path: `/api/client-portal/documents/invoice/${encodeURIComponent(r.invoice_id)}/return-copy/${encodeURIComponent(r.file_id)}`,
+    });
+  }
+  return map;
+}
+
 async function invoiceDocuments(req, siteFilter) {
   const inv = invoiceScope(req, siteFilter);
   const [rows] = await pool.query(
@@ -1304,6 +1333,7 @@ async function invoiceDocuments(req, siteFilter) {
     inv.params
   );
   const payments = await invoicePayments(rows.map((r) => r.id));
+  const returnCopies = await invoiceReturnCopies(rows.map((r) => r.id));
   return rows.map((i) => ({
     key: `invoice:${i.id}`,
     kind: "invoice",
@@ -1318,6 +1348,7 @@ async function invoiceDocuments(req, siteFilter) {
     due_date: i.due_date,
     invoice_number: i.invoice_number || null,
     payments: payments.get(i.id) || [],
+    return_copy: returnCopies.get(i.id) || null,
     // The Billing panel's tax invoice when it was issued there, else a generated invoice summary
     // (see GET /documents/invoice/:id/file).
     download: `/api/client-portal/documents/invoice/${encodeURIComponent(i.id)}/file`,
@@ -1369,6 +1400,7 @@ async function photoDocuments(req, siteFilter) {
      JOIN jobs j ON j.id = a.job_id
      LEFT JOIN sites s ON s.id = j.company_id
      WHERE j.company_id IN (${placeholders(sites)}) AND COALESCE(j.is_archived, 0) = 0 AND ${CLIENT_HISTORY_FILTER}
+       AND ${await clientPhotoFilter("a")}
      GROUP BY j.id, j.code, j.service_type, j.sub_service, s.name
      ORDER BY last_at DESC
      LIMIT ${DOC_SOURCE_LIMIT}`,
@@ -1399,7 +1431,7 @@ router.get("/photos", async (req, res) => {
     const { from, to } = optionalRange(req);
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
 
-    const where = [`j.company_id IN (${placeholders(siteIds)})`, "COALESCE(j.is_archived, 0) = 0", CLIENT_HISTORY_FILTER];
+    const where = [`j.company_id IN (${placeholders(siteIds)})`, "COALESCE(j.is_archived, 0) = 0", CLIENT_HISTORY_FILTER, await clientPhotoFilter("a")];
     const params = [...siteIds, ...CLIENT_SAFE_ACTIONS];
     if (search) {
       where.push("(j.code LIKE ? OR j.sub_service LIKE ? OR s.name LIKE ? OR s.city LIKE ?)");
@@ -1441,7 +1473,7 @@ router.get("/photos", async (req, res) => {
         `SELECT a.id, a.job_id, a.type, a.file_name, a.file_type, h.action, h.created_at
          FROM job_attachments a
          JOIN job_history h ON h.id = a.history_id
-         WHERE a.job_id IN (${placeholders(ids)}) AND ${CLIENT_HISTORY_FILTER}
+         WHERE a.job_id IN (${placeholders(ids)}) AND ${CLIENT_HISTORY_FILTER} AND ${await clientPhotoFilter("a")}
          ORDER BY h.created_at ASC, a.id ASC`,
         [...ids, ...CLIENT_SAFE_ACTIONS]
       );
@@ -1525,7 +1557,7 @@ router.get("/photos", async (req, res) => {
   }
 });
 
-// GET /api/client-portal/documents?site_id=&kind=shared|invoice|audit|photos&search=&from=&to=&page=
+// GET /api/client-portal/documents?site_id=&kind=shared|invoice|audit|photos|return_copy&search=&from=&to=&page=
 router.get("/documents", async (req, res) => {
   try {
     const siteFilter = resolveSites(req);
@@ -1563,7 +1595,8 @@ router.get("/documents", async (req, res) => {
       msds: sharedShown.filter((d) => d.kind === "msds"),
     };
     // Own pages (Audit Reports, Service photos): only when asked for, never in "All".
-    const ownPages = { audit: audits.filter(inFilters), photos: photos.filter(inFilters) };
+    // return_copy: the invoices that have a return copy (the Invoices page's "Return copies" tab).
+    const ownPages = { audit: audits.filter(inFilters), photos: photos.filter(inFilters), return_copy: byKind.invoice.filter((d) => d.return_copy) };
     const kind = DOC_KINDS.includes(req.query.kind) ? req.query.kind : null;
     const list = (ownPages[kind] || (kind ? byKind[kind] : [].concat(...Object.values(byKind))))
       .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
@@ -1585,6 +1618,7 @@ router.get("/documents", async (req, res) => {
         msds: byKind.msds.length,
         photos: ownPages.photos.length,
         audit: ownPages.audit.length,
+        return_copy: ownPages.return_copy.length,
       },
       expiring_soon: expiring,
       documents: list.slice(offset, offset + size),
@@ -1644,7 +1678,7 @@ router.get("/documents/audit/:auditId/file", async (req, res) => {
 
 // The issued Billing invoice behind a receivable (invoices row), or null. Before the Billing
 // tables exist (migration not run) it is null too.
-async function billingInvoiceFor(receivableId) {
+async function billingInvoiceFor(receivableId, match = null) {
   try {
     const [[row]] = await pool.query(
       `SELECT invoice_number, status, content FROM billing_invoices
@@ -1652,7 +1686,17 @@ async function billingInvoiceFor(receivableId) {
        ORDER BY (status = 'ISSUED') DESC, issued_at DESC LIMIT 1`,
       [receivableId]
     );
-    return row || null;
+    if (row || !match?.invoice_number) return row || null;
+    // Not linked: the same invoice issued from the Billing panel, found by number + invoice date +
+    // total. (The customer can differ: accounts may keep it under the parent company, Billing under
+    // the project/outlet.) Only an ISSUED one, and only when exactly one matches.
+    const [byNumber] = await pool.query(
+      `SELECT invoice_number, status, content FROM billing_invoices
+       WHERE invoice_number = ? AND status = 'ISSUED' AND content IS NOT NULL
+         AND invoice_date = ? AND ABS(total - ?) < 1`,
+      [match.invoice_number, match.invoice_date, Number(match.invoice_amount || 0)]
+    );
+    return byNumber.length === 1 ? byNumber[0] : null;
   } catch (err) {
     if (err.code === "ER_NO_SUCH_TABLE" || err.code === "ER_BAD_FIELD_ERROR") return null;
     throw err;
@@ -1669,7 +1713,7 @@ router.get("/documents/invoice/:id/file", async (req, res) => {
   try {
     const scope = invoiceScope(req, { siteIds: req.clientAccess.siteIds, singleSite: null });
     const [[invoice]] = await pool.query(
-      `SELECT i.id, i.invoice_number, i.invoice_date, i.due_date, i.invoice_amount, i.paid_amount, i.pending_amount, i.status,
+      `SELECT i.id, i.invoice_number, i.invoice_date, i.due_date, i.invoice_amount, i.taxable_amount, i.paid_amount, i.pending_amount, i.status,
               COALESCE(NULLIF(c.display_name, ''), c.name) AS company_name, s.name AS site_name,
               CONCAT_WS(', ', NULLIF(s.address, ''), NULLIF(s.city, '')) AS site_address
        FROM invoices i
@@ -1680,7 +1724,7 @@ router.get("/documents/invoice/:id/file", async (req, res) => {
     );
     if (!invoice) return res.status(404).json({ error: "Invoice not found" });
 
-    const billed = await billingInvoiceFor(invoice.id);
+    const billed = await billingInvoiceFor(invoice.id, invoice);
     const content = billed && (typeof billed.content === "string" ? JSON.parse(billed.content) : billed.content);
     if (content) {
       const fileName = billingPdfName(billed);
@@ -1690,15 +1734,38 @@ router.get("/documents/invoice/:id/file", async (req, res) => {
       return renderBillingInvoicePdf(content, res, { cancelled: billed.status === "CANCELLED" });
     }
 
-    const payments = (await invoicePayments([invoice.id])).get(invoice.id) || [];
-    const name = `Invoice-summary-${String(invoice.invoice_number || invoice.id).replace(/[^\w.-]+/g, "_")}.pdf`;
+    // Same file name the Billing panel gives an invoice (e.g. BSPMPL26-27-961.pdf).
+    const name = billingPdfName(invoice);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `${req.query.download ? "attachment" : "inline"}; filename="${name}"`);
     res.setHeader("Cache-Control", "private, no-store");
-    writeInvoiceSummaryPdf(res, invoice, payments, { email: "info@bestserve.in", phone: "+91 88844 42625" });
+    writeInvoiceSummaryPdf(res, invoice, { email: "info@bestserve.in", phone: "+91 88844 42625" });
   } catch (err) {
     if (res.headersSent) return res.destroy();
     sendError(res, err, "invoice");
+  }
+});
+
+// GET /api/client-portal/documents/invoice/:id/return-copy/:fileId
+// One photo of the invoice's current return copy (the signed / stamped copy the accountant attached).
+// Same visibility as the invoice file above; a photo of a removed copy, or of another invoice's copy, is not found.
+router.get("/documents/invoice/:id/return-copy/:fileId", async (req, res) => {
+  try {
+    const scope = invoiceScope(req, { siteIds: req.clientAccess.siteIds, singleSite: null });
+    const [[file]] = await pool.query(
+      `SELECT f.object_key, f.file_name, f.file_type
+       FROM invoices i
+       JOIN invoice_return_copy_invoices l ON l.active_invoice_id = i.id
+       JOIN invoice_return_copies rc ON rc.id = l.return_copy_id AND rc.status = 'ACTIVE'
+       JOIN invoice_return_copy_files f ON f.return_copy_id = rc.id
+       WHERE i.id = ? AND f.id = ? AND ${scope.sql}`,
+      [req.params.id, req.params.fileId, ...scope.params]
+    );
+    if (!file) return res.status(404).json({ error: "Return copy not found" });
+    await streamReturnCopyPhoto(res, file);
+  } catch (err) {
+    if (res.headersSent) return res.destroy();
+    sendError(res, err, "return copy");
   }
 });
 

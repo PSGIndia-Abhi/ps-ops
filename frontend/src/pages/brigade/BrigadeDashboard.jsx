@@ -6,6 +6,7 @@ import BrigadeBookingModal from "./BrigadeBookingModal";
 import { apiFetch } from "../../api";
 import { brigadeRequest, formatDate, formatInr, gstOn, statusLabel } from "./brigadeShared";
 import { SearchIcon } from "./PoSheet";
+import TileDetails from "../../components/TileDetails";
 import "./brigade.css";
 
 // Brigade Executive dashboard: the shared jobs dashboard (backend limits it to
@@ -90,6 +91,7 @@ function FlatsBoard() {
   const [downloading, setDownloading] = useState(false);
   const [addFor, setAddFor] = useState(null); // flat to add services to
   const [reloadKey, setReloadKey] = useState(0);
+  const [servicesOpen, setServicesOpen] = useState(null); // "completed" | "booked": that hero number's details
 
   useEffect(() => {
     brigadeRequest("/api/brigade/flats-status")
@@ -155,8 +157,39 @@ function FlatsBoard() {
   const donePct = totals.completed + totals.booked ? Math.round((totals.completed / (totals.completed + totals.booked)) * 100) : null;
   const propCounts = useMemo(() => data.flats.reduce((m, f) => { m[f.company_id] = (m[f.company_id] || 0) + 1; return m; }, {}), [data.flats]);
 
+  // "Flats booked" / "Flats with open work": the flats list below with that filter, scrolled into view.
+  function showFlats(which) {
+    setProperty("");
+    setQuery("");
+    setFilter(which);
+    requestAnimationFrame(() => document.getElementById("bfl-flats")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+  // "Services done" / "Services booked": one row per flat with those services.
+  const serviceRows = servicesOpen
+    ? data.flats
+      .filter((f) => (servicesOpen === "completed" ? f.completed : f.booked) > 0)
+      .map((f) => ({ ...f, key: `${f.company_id}|${f.flat_number}`, list: f.services.filter((s) => s.state === servicesOpen).map((s) => s.sub_service) }))
+    : [];
+
   return (
     <div className="bg-page bdz bdz-embedded bfl">
+      {servicesOpen && (
+        <TileDetails
+          title={servicesOpen === "completed" ? "Services done" : "Services booked"}
+          summary={`${(servicesOpen === "completed" ? totals.completed : totals.booked).toLocaleString("en-IN")} services${servicesOpen === "booked" ? " · scheduled or in progress" : ""}`}
+          tone={servicesOpen === "completed" ? "#0d9488" : "#2563eb"}
+          rows={serviceRows}
+          rowKey={(r) => r.key}
+          empty={servicesOpen === "completed" ? "No services done yet." : "No services booked right now."}
+          onClose={() => setServicesOpen(null)}
+          columns={[
+            { key: "flat_number", label: "Flat", render: (r) => <>{r.flat_number}{r.bhk ? <span className="tdx-sub"> {r.bhk}</span> : null}</> },
+            { key: "property", label: "Property", render: (r) => r.property || "—" },
+            { key: "list", label: "Services", render: (r) => r.list.join(", "), text: (r) => r.list.join(" ") },
+            { key: "count", label: "Count", align: "right", render: (r) => r.list.length, text: () => "" },
+          ]}
+        />
+      )}
       <section className="bdz-hero">
         <div className="bdz-hero-top">
           <div>
@@ -176,17 +209,18 @@ function FlatsBoard() {
           <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
           <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat blue"><span>Flats booked</span><b>{totals.flats.toLocaleString("en-IN")}</b><em>Across {properties.length} propert{properties.length === 1 ? "y" : "ies"}</em></div>
-            <div className="bdz-hstat aqua"><span>Services done</span><b>{totals.completed.toLocaleString("en-IN")}</b><em>{donePct === null ? "Nothing booked yet" : `${donePct}% of booked work`}</em></div>
-            <div className="bdz-hstat"><span>Services booked</span><b>{totals.booked.toLocaleString("en-IN")}</b><em>Scheduled or in progress</em></div>
-            <div className={`bdz-hstat ${totals.open ? "red" : ""}`}><span>Flats with open work</span><b>{totals.open.toLocaleString("en-IN")}</b><em>{(totals.flats - totals.open).toLocaleString("en-IN")} with nothing pending</em></div>
+            {/* Each number opens what it counts: the flats list below, or the services in a pop-up. */}
+            <button type="button" className="bdz-hstat bdz-hstat-link blue" onClick={() => showFlats("all")} title="Show all flats"><span>Flats booked</span><b>{totals.flats.toLocaleString("en-IN")}</b><em>Across {properties.length} propert{properties.length === 1 ? "y" : "ies"}</em></button>
+            <button type="button" className="bdz-hstat bdz-hstat-link aqua" onClick={() => setServicesOpen("completed")} title="See the services done"><span>Services done</span><b>{totals.completed.toLocaleString("en-IN")}</b><em>{donePct === null ? "Nothing booked yet" : `${donePct}% of booked work`}</em></button>
+            <button type="button" className="bdz-hstat bdz-hstat-link" onClick={() => setServicesOpen("booked")} title="See the services booked"><span>Services booked</span><b>{totals.booked.toLocaleString("en-IN")}</b><em>Scheduled or in progress</em></button>
+            <button type="button" className={`bdz-hstat bdz-hstat-link ${totals.open ? "red" : ""}`} onClick={() => showFlats("open")} title="Show the flats with open work"><span>Flats with open work</span><b>{totals.open.toLocaleString("en-IN")}</b><em>{(totals.flats - totals.open).toLocaleString("en-IN")} with nothing pending</em></button>
           </div>
         )}
       </section>
 
       {error && <div className="bg-error">{error}</div>}
 
-      <section className="bdz-panel bnp-panel">
+      <section className="bdz-panel bnp-panel" id="bfl-flats">
         {properties.length > 1 && (
           <div className="bnp-props" role="radiogroup" aria-label="Property">
             <button type="button" role="radio" aria-checked={!property} className={!property ? "on" : ""} onClick={() => setProperty("")}>All properties <span>{data.flats.length}</span></button>
@@ -407,6 +441,9 @@ function PendingFlats({ onChanged }) {
   const noServices = rows.filter((r) => !(r.services || []).length).length;
   const noPo = rows.filter((r) => !r.client_po_number).length;
 
+  // The hero numbers all describe the list below: they bring it into view.
+  const toPendingList = () => document.getElementById("bfl-pending")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   return (
     <div className="bg-page bdz bdz-embedded bpe">
       <section className="bdz-hero">
@@ -425,17 +462,17 @@ function PendingFlats({ onChanged }) {
           <div className="bdz-hero-kpis bnp-kpis">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel dark" />)}</div>
         ) : (
           <div className="bdz-hero-kpis bnp-kpis">
-            <div className="bdz-hstat red"><span>Flats waiting</span><b>{rows.length.toLocaleString("en-IN")}</b><em>{props.length} propert{props.length === 1 ? "y" : "ies"}</em></div>
-            <div className="bdz-hstat aqua"><span>Value of the work</span><b title={formatInr(totalIncl)}>{totalIncl >= 1e5 ? `₹${(totalIncl / 1e5).toFixed(1)} L` : formatInr(totalIncl)}</b><em>incl. GST</em></div>
-            <div className="bdz-hstat blue"><span>Without a PO</span><b>{noPo.toLocaleString("en-IN")}</b><em>{noServices ? `${noServices} with no services picked` : "All have services picked"}</em></div>
-            <div className="bdz-hstat"><span>Oldest saved</span><b>{oldest ? formatDate(oldest) : "—"}</b><em>Schedule the oldest first</em></div>
+            <button type="button" className="bdz-hstat bdz-hstat-link red" onClick={toPendingList}><span>Flats waiting</span><b>{rows.length.toLocaleString("en-IN")}</b><em>{props.length} propert{props.length === 1 ? "y" : "ies"}</em></button>
+            <button type="button" className="bdz-hstat bdz-hstat-link aqua" onClick={toPendingList}><span>Value of the work</span><b title={formatInr(totalIncl)}>{totalIncl >= 1e5 ? `₹${(totalIncl / 1e5).toFixed(1)} L` : formatInr(totalIncl)}</b><em>incl. GST</em></button>
+            <button type="button" className="bdz-hstat bdz-hstat-link blue" onClick={toPendingList}><span>Without a PO</span><b>{noPo.toLocaleString("en-IN")}</b><em>{noServices ? `${noServices} with no services picked` : "All have services picked"}</em></button>
+            <button type="button" className="bdz-hstat bdz-hstat-link" onClick={toPendingList}><span>Oldest saved</span><b>{oldest ? formatDate(oldest) : "—"}</b><em>Schedule the oldest first</em></button>
           </div>
         )}
       </section>
 
       {error && <div className="bg-error">{error}</div>}
 
-      <section className="bdz-panel bnp-panel">
+      <section className="bdz-panel bnp-panel" id="bfl-pending">
         {props.length > 1 && (
           <div className="bnp-props" role="radiogroup" aria-label="Property">
             <button type="button" role="radio" aria-checked={!property} className={!property ? "on" : ""} onClick={() => setProperty("")}>All properties <span>{rows.length}</span></button>

@@ -419,6 +419,83 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
 });
 
 // =====================================================
+// GET /api/dashboard/top-tiles/jobs?kind=&from=&to=&branchId=&status=&companyId=
+// The jobs behind one top tile, for the page a tile opens. Read only. Same scope
+// (buildJobScope) and the same conditions as /top-tiles above, so the list
+// matches the number on the tile:
+//   scheduled  every job in the range
+//   completed  status COMPLETED (also behind "Completion %")
+//   pending    status CREATED / NOT_STARTED
+//   overdue    start time passed, not COMPLETED / CANCELED
+//   onTime     the completed jobs, each marked on time or late (behind "On-time %")
+// =====================================================
+const TILE_JOB_KINDS = {
+  scheduled: "",
+  completed: " AND j.status = 'COMPLETED'",
+  pending: " AND j.status IN ('CREATED','NOT_STARTED')",
+  overdue: " AND j.start_date < NOW() AND j.status NOT IN ('COMPLETED','CANCELED')",
+  onTime: " AND j.status = 'COMPLETED'",
+};
+const TILE_LIST_CAP = 5000;
+
+router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), async (req, res) => {
+  try {
+    const kind = String(req.query.kind || "");
+    if (!Object.prototype.hasOwnProperty.call(TILE_JOB_KINDS, kind)) {
+      return res.status(400).json({ error: "Unknown tile" });
+    }
+    const scope = await buildJobScope(req);
+    if (scope.forbidden) {
+      return res.status(403).json({ error: "Branch not assigned" });
+    }
+    const { where, params } = scope;
+    const { fromDate, toDate } = parseDateRange(req);
+
+    // LEFT JOINs: /top-tiles counts every job, even one whose site is missing.
+    const [jobRows] = await pool.query(
+      `
+      SELECT
+        j.id AS job_id,
+        co.name AS company_name,
+        s.name  AS site_name,
+        j.sub_service,
+        j.supervisor_id,
+        j.team,
+        j.start_date AS due_date,
+        DATEDIFF(CURDATE(), j.start_date) AS days_late,
+        j.status,
+        j.completed_at,
+        (j.status = 'COMPLETED'
+          AND j.completed_at IS NOT NULL
+          AND DATE(j.completed_at) <= DATE(j.start_date)) AS on_time
+      FROM jobs j
+      LEFT JOIN sites s      ON j.company_id = s.id
+      LEFT JOIN companies co ON s.company_id = co.id
+      ${where}
+        AND DATE(j.start_date) BETWEEN ? AND ?${TILE_JOB_KINDS[kind]}
+      ORDER BY j.start_date ASC
+      LIMIT ${TILE_LIST_CAP}
+      `,
+      [...params, fromDate, toDate]
+    );
+
+    const named = await resolveJobTeamNames(jobRows);
+    const rows = named.map((row, i) => ({
+      ...row,
+      daysLate: kind === "overdue" ? row.daysLate : undefined,
+      status: jobRows[i].status,
+      completedAt: jobRows[i].completed_at,
+      onTime: Number(jobRows[i].on_time) === 1,
+    }));
+
+    res.json({ rows, capped: rows.length >= TILE_LIST_CAP, range: { from: fromDate, to: toDate } });
+  } catch (err) {
+    console.error("Dashboard top-tiles jobs error:", err);
+    res.status(500).json({ error: "Failed to fetch the tile's jobs" });
+  }
+});
+
+// =====================================================
 // ANALYSIS TAB — SERVICE PIPELINE / STATUS / CUSTOMER WIDGETS
 // GET /api/dashboard/service-overview?from=&to=&branchId=&status=&companyId=
 //

@@ -1,6 +1,7 @@
 import { FiAlertTriangle, FiBarChart2, FiCheckCircle, FiClipboard, FiClock, FiMessageSquare, FiUserX } from "react-icons/fi";
 import { AuditPdfButtons, Avatar, Ring } from "./svParts";
 import { showDate } from "./reportUtils";
+import { kpiLink } from "./kpiLink";
 import "./SupervisorReport.css";
 
 // Supervisor report > Dashboard tab: the period at a glance, from the report data.
@@ -64,13 +65,14 @@ export default function SupervisorDashboard({ data, onOpenTab }) {
           </p>
         </div>
         {[
-          ["Visits done", donePct, donePct === null ? "—" : `${donePct}%`, `${done} of ${visits}`],
-          ["On time", onTimePct, onTimePct === null ? "—" : `${onTimePct}%`, `${onTimeDone} on the day`],
+          ["Visits done", donePct, donePct === null ? "—" : `${donePct}%`, `${done} of ${visits}`, "overview"],
+          ["On time", onTimePct, onTimePct === null ? "—" : `${onTimePct}%`, `${onTimeDone} on the day`, "performance"],
           // ring: approved vs still waiting; middle: the average time to approve
-          ["Avg approval", pct(t.approved || 0, (t.approved || 0) + (t.waiting_approval || 0)), hrs(t.avg_approval_hours), `${t.approved || 0} approved · ${t.waiting_approval || 0} waiting`],
-          ["Open issues", openIssues ? 100 : 0, String(openIssues), `${t.complaints_open || 0} complaints · ${overdue.length} overdue`],
-        ].map(([label, value, center, note]) => (
-          <div key={label} className="sv-hero-kpi">
+          ["Avg approval", pct(t.approved || 0, (t.approved || 0) + (t.waiting_approval || 0)), hrs(t.avg_approval_hours), `${t.approved || 0} approved · ${t.waiting_approval || 0} waiting`, "approvals"],
+          ["Open issues", openIssues ? 100 : 0, String(openIssues), `${t.complaints_open || 0} complaints · ${overdue.length} overdue`, "complaints"],
+        ].map(([label, value, center, note, tab]) => (
+          // Each figure opens the tab with its details.
+          <div key={label} className="sv-hero-kpi sv-hero-link" {...kpiLink(() => onOpenTab(tab), label.toLowerCase())}>
             <Ring value={value} size={58} stroke={6} color="#ffffff" track="rgba(255,255,255,.22)" label={center} fs={13} />
             <div style={{ minWidth: 0 }}>
               <b>{label}</b>

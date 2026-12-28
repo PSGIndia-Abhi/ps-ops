@@ -114,6 +114,11 @@ const PERMISSIONS = {
   TENDER_CREATE: 'TENDER_CREATE',     // Tender Executive: enter tenders, send them to the PA
   TENDER_MANAGE: 'TENDER_MANAGE',     // Personal Assistant: documents, submit, stage, result
   TENDER_VIEW_ALL: 'TENDER_VIEW_ALL', // Managing Director (and PA): see every tender
+
+  // Monthly service cards (routes/service-cards.routes.js, migration 20261216_service_cards.sql).
+  UPLOAD_SERVICE_CARD: 'UPLOAD_SERVICE_CARD',   // Technician: upload the signed card per outlet per month
+  VIEW_SERVICE_CARD: 'VIEW_SERVICE_CARD',       // Admin panel: see the review page and the photos
+  APPROVE_SERVICE_CARD: 'APPROVE_SERVICE_CARD', // Admin panel: approve, reject, withdraw
 };
 
 module.exports = PERMISSIONS;

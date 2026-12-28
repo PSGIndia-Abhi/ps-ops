@@ -36,7 +36,7 @@ const requestsIcon = ({ color, size }: TabIconProps) => <SendIcon size={size} co
 function TabLabel({ focused, color, children }: { focused: boolean; color: string; children: string }) {
   return (
     <View style={styles.labelWrap}>
-      <Text style={[styles.label, { color }]}>{children}</Text>
+      <Text style={[styles.label, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.2}>{children}</Text>
       <View style={[styles.activeDot, focused && { backgroundColor: color }]} />
     </View>
   );

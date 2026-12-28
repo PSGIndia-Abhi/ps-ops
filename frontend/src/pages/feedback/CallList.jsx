@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { FiAlertTriangle, FiCalendar, FiCheckCircle, FiChevronLeft, FiChevronRight, FiInbox, FiLayers, FiPhoneCall, FiPhoneMissed, FiSearch, FiSend } from "react-icons/fi";
+import FilterSelect from "../../components/FilterSelect";
 import { FEEDBACK_HOME } from "./access";
 import { CALL_STATUS, formatDate, formatDay, isPast, listCalls, listCompletedSites, listNumberRequests, monthLabel, periodText, shiftMonth, takeCall, takeUpcomingCall, thisMonth } from "./feedbackApi";
 import { CompletedFeedbackPanel, CompletedTable } from "./CompletedFeedback";
@@ -23,6 +24,18 @@ const FILTERS = [
   { value: "ALL", label: "All" },
 ];
 const PAGE_SIZE = 50;
+
+/** The row's action button colour: one colour per call status (same size and shape for all). */
+const ACT_CLASS = {
+  TO_CALL: "fb-act-blue",
+  NOT_ANSWERED: "fb-act-amber",
+  WRONG_NUMBER: "fb-act-rose",
+  FORM_SENT: "fb-act-indigo",
+  FORM_RECEIVED: "fb-act-violet",
+  TICKET_OPEN: "fb-act-red",
+  DONE: "fb-act-green",
+};
+const actClass = (status) => ACT_CLASS[status] || ACT_CLASS.TO_CALL;
 
 function todayIso() {
   const d = new Date();
@@ -247,12 +260,7 @@ export default function CallList() {
 
       <Card bodyClass="is-flush">
         <div className="fb-filters">
-          <Segmented
-            label="Status"
-            options={FILTERS}
-            value={status}
-            onChange={(v) => setParam({ status: v })}
-          />
+          <FilterSelect className="fb-status-select" label="Status" options={FILTERS} value={status} onChange={(v) => setParam({ status: v })} />
           <label className="fb-row" style={{ gap: 6, flex: "1 1 220px", maxWidth: 300 }}>
             <FiSearch aria-hidden="true" className="fb-muted" />
             <input className="fb-input" placeholder="Search customer, site or number" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search customer, site or number" />
@@ -364,13 +372,14 @@ export default function CallList() {
                         ) : row.collector || !canCollect ? (
                           <button
                             type="button"
-                            className={`fb-btn fb-btn-sm ${row.status === "FORM_RECEIVED" ? "fb-btn-dark" : row.next_call_at && isPast(row.next_call_at) && row.status !== "DONE" ? "fb-btn-primary" : ""}`}
+                            className={`fb-act ${actClass(row.status)} ${row.next_call_at && isPast(row.next_call_at) && row.status !== "DONE" ? "is-due" : ""}`}
+                            title={row.next_call_at && isPast(row.next_call_at) && row.status !== "DONE" ? "Call-back due now" : undefined}
                             onClick={open}
                           >
                             {row.status === "FORM_RECEIVED" ? "Review form" : row.status === "DONE" ? "View" : takenBySomeoneElse ? "View" : "Open"}
                           </button>
                         ) : (
-                          <button type="button" className="fb-btn fb-btn-sm fb-btn-primary" disabled={busySite === key} onClick={() => start(row)}>
+                          <button type="button" className={`fb-act ${actClass(row.status)}`} disabled={busySite === key} onClick={() => start(row)}>
                             {busySite === key ? "Taking…" : "Take call"}
                           </button>
                         )}
@@ -404,6 +413,7 @@ export default function CallList() {
           siteId={doneSite}
           filters={{ ...periodQuery, q, mine: mine ? "1" : "" }}
           onOpenTicket={(ticketId) => navigate(`${FEEDBACK_HOME}/tickets/${ticketId}`)}
+          onOpenCall={(callId) => navigate(`${FEEDBACK_HOME}/calls/${callId}`)}
           onClose={() => setDoneSite(null)}
         />
       )}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute, type NavigationProp, type RouteProp } from '@react-navigation/native';
+import { useAppActive } from '../useAppActive';
 import Svg, { Path } from 'react-native-svg';
 import { BriefcaseIcon, CalendarIcon, CameraIcon, CheckCircleIcon, ChevronRightIcon, LockIcon, PinIcon, SendIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -157,9 +158,12 @@ export function ClientComplaintDetailScreen() {
   }, [load]);
 
   // Check for new replies / status changes every 5 seconds while this page is open. Quiet: no
-  // loader, and nothing re-renders unless something actually changed.
+  // loader, and nothing re-renders unless something actually changed. Paused while the phone is
+  // locked or the app is in the background (battery); it picks up again within 5 s of coming back.
+  const appActive = useAppActive();
   useFocusEffect(
     useCallback(() => {
+      if (!appActive) return undefined;
       const timer = setInterval(async () => {
         if (sendingRef.current) return;
         try {
@@ -174,7 +178,7 @@ export function ClientComplaintDetailScreen() {
         }
       }, 5000);
       return () => clearInterval(timer);
-    }, [params.complaintId, seenScope]),
+    }, [params.complaintId, seenScope, appActive]),
   );
 
   // A new message: follow it if the reader is at the bottom (or wrote it), else offer the pill.

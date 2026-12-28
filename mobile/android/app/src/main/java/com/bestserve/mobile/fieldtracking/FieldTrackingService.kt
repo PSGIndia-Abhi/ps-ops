@@ -112,6 +112,9 @@ class FieldTrackingService : Service() {
       val interval = prefs.getLong(KEY_INTERVAL, DEFAULT_INTERVAL_MS)
       val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
         .setMinUpdateIntervalMillis(interval / 2)
+        // Battery: let the phone hold fixes and hand them over in batches of up to two intervals.
+        // Every fix is still recorded with its own time; the upload runs every few minutes anyway.
+        .setMaxUpdateDelayMillis(interval * 2)
         .setWaitForAccurateLocation(false)
         .build()
       client.removeLocationUpdates(callback)

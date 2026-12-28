@@ -25,6 +25,7 @@ import {
 import { ACTIVE, PRIORITY_LABEL, priorityColors, statusColors, TEAM_STATUS } from '../format';
 import { AskIcon, FlagIcon, ReopenIcon, ResolveIcon, UserPlusIcon } from '../icons';
 import { Composer, PriorityChip, StatusChip, Thread } from '../ui';
+import { useAppActive } from '../../audits/useAppActive';
 
 type Nav = NavigationProp<AuthenticatedStackParamList>;
 type Picker = 'assign' | 'status' | 'priority' | null;
@@ -62,12 +63,16 @@ export function HelpdeskTicketScreen() {
     }
   }, [ticketId]);
 
+  // Refresh every 15 s while in view and the app is on screen (paused when the phone is locked;
+  // coming back reloads at once).
+  const appActive = useAppActive();
   useFocusEffect(
     useCallback(() => {
+      if (!appActive) return undefined;
       load();
       const timer = setInterval(load, 15000);
       return () => clearInterval(timer);
-    }, [load]),
+    }, [load, appActive]),
   );
 
   const team = !!data?.actions.addNote;

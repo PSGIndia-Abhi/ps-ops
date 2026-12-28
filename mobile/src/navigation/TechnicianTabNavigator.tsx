@@ -101,6 +101,7 @@ export function TechnicianTabNavigator() {
           tabPress: () => navigation.setParams({ filter: 'today' }),
         })}
       />
+      {/* Level, badges and progress (Service cards is opened from More). */}
       <Tab.Screen
         name="Performance"
         component={MyPerformanceScreen}

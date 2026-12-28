@@ -7,7 +7,6 @@ import {
   FiBarChart2,
   FiBell,
   FiCalendar,
-  FiCheckSquare,
   FiChevronDown,
   FiChevronRight,
   FiClock,
@@ -36,7 +35,7 @@ import {
 } from "react-icons/fi";
 import logo from "../../assets/logo.png";
 import { roleBasePath } from "../../auth/roleBasePath";
-import { LEAD_MANAGER_ROLES, LEAD_ROLES, TASKPRO_HOME } from "../taskpro/access";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import { LEADS_HOME, PERSONAS, resolvePersona, roleIsPersona } from "./access";
 import { getNotifications, loadWorkspace, markNotificationRead, markNotificationsRead, resetWorkspace, useLeadData } from "./leadsApi";
 import { isPast, isToday } from "./format";
@@ -340,12 +339,15 @@ export default function LeadsLayout() {
   }
 
   const info = PERSONAS[persona];
-  // Lead staff open Task Management from here with the same login (it has its own login for everyone else).
+  // The other areas this login can open (Task Management, Admin Panel, ...) sit at the sidebar bottom.
+  const switches = useAreaSwitches("leads");
+  // "Back to my panel" only when that panel is not already one of the switches.
+  const backPath = canPick ? roleBasePath(role) : "";
+  const showBack = !!backPath && !backPath.startsWith(LEADS_HOME) && !switches.some((a) => backPath.startsWith(a.path));
   const nav = [
     ...(residential ? residentialNav() : navFor(persona, counts)),
     ...(showTickets ? [{ to: `${LEADS_HOME}/tickets`, label: "Tickets", icon: <FiInbox />, count: unseenTickets }] : []),
     ...(persona !== "lead_provider" ? [{ to: `${LEADS_HOME}/reminders`, label: "Reminders", icon: <FiBell /> }] : []),
-    ...(LEAD_ROLES.includes(role) || LEAD_MANAGER_ROLES.includes(role) ? [{ to: TASKPRO_HOME, label: "Task Management", icon: <FiCheckSquare /> }] : []),
   ];
 
   // "Master" group: open while one of its pages is showing (and opens by itself on arriving at one).
@@ -421,14 +423,25 @@ export default function LeadsLayout() {
             </nav>
 
             <div className="lm-side-foot">
-              {canPick && (
-                <button type="button" className="lm-nav-item" onClick={() => navigate(roleBasePath(role))} data-tip="Back to my panel">
+              {showBack && (
+                <button type="button" className="lm-nav-item" onClick={() => navigate(backPath)} data-tip="Back to my panel">
                   <span className="lm-nav-icon">
                     <FiArrowLeft />
                   </span>
                   <span className="lm-nav-label">Back to my panel</span>
                 </button>
               )}
+              {switches.map((area) => {
+                const Icon = area.Icon;
+                return (
+                  <button key={area.key} type="button" className="lm-nav-item" onClick={() => { setNavOpen(false); navigate(area.path); }} data-tip={area.label}>
+                    <span className="lm-nav-icon">
+                      <Icon />
+                    </span>
+                    <span className="lm-nav-label">{area.label}</span>
+                  </button>
+                );
+              })}
               <button type="button" className="lm-nav-item" onClick={logout} data-tip="Logout">
                 <span className="lm-nav-icon">
                   <FiLogOut />
@@ -554,11 +567,19 @@ export default function LeadsLayout() {
                       <strong>{viewer.me.name}</strong>
                       <small>{info.blurb}</small>
                     </div>
-                    {canPick && (
-                      <button type="button" className="lm-pop-item" role="menuitem" onClick={() => go(roleBasePath(role))}>
+                    {showBack && (
+                      <button type="button" className="lm-pop-item" role="menuitem" onClick={() => go(backPath)}>
                         <FiArrowLeft /> Back to my panel
                       </button>
                     )}
+                    {switches.map((area) => {
+                      const Icon = area.Icon;
+                      return (
+                        <button key={area.key} type="button" className="lm-pop-item" role="menuitem" onClick={() => go(area.path)}>
+                          <Icon /> {area.label}
+                        </button>
+                      );
+                    })}
                     <button type="button" className="lm-pop-item danger" role="menuitem" onClick={logout}>
                       <FiLogOut /> Logout
                     </button>

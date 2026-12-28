@@ -167,170 +167,242 @@
   border-color: #e5e9f0;
 }
 
-/* ---------- Timeline tabs: Work history / Booking edits (job page only) ---------- */
-.job-timeline .timeline-head {
+/* Photos of one entry: a grid of thumbnails. Admin / supervisor tick photos and
+   show them to (or hide them from) the client. */
+.job-timeline .tl-photos {
+  margin-top: 10px;
+}
+.job-timeline .tl-photo-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 8px 12px;
   margin-bottom: 10px;
 }
-.job-timeline .timeline-head > h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 800;
-  color: #1b1c1f;
-}
-.job-timeline .timeline-tabs {
+.job-timeline .tl-photo-selectall {
   display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
-  background: #f1f4f9;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1b1c1f;
+  cursor: pointer;
+  user-select: none;
 }
-.job-timeline .timeline-tabs button {
+.job-timeline .tl-photo-selectall input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #0b57d0;
+  cursor: pointer;
+}
+.job-timeline .tl-photo-count {
+  font-weight: 500;
+  color: #8a93a2;
+}
+.job-timeline .tl-photo-actions {
+  display: flex;
+  gap: 8px;
+}
+.job-timeline .tl-photo-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  margin: 0;
+  height: 32px;
   padding: 0 14px;
-  border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: #5b6474;
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-  box-shadow: none;
-}
-.job-timeline .timeline-tabs button:hover { color: #1b1c1f; }
-.job-timeline .timeline-tabs button.on {
+  border: 1px solid #e2e6ee;
+  border-radius: 10px;
   background: #fff;
-  color: #1d4ed8;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  color: #3c4250;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
 }
-.job-timeline .timeline-tab-count {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: #e2e8f0;
-  color: #475569;
-  font-size: 11.5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.job-timeline .tl-photo-btn:hover:not(:disabled) {
+  background: #f5f7fb;
 }
-.job-timeline .timeline-tabs button.on .timeline-tab-count { background: #ffedd5; color: #c2410c; }
-.job-timeline .timeline-subhead {
-  margin: 18px 0 2px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #8a93a2;
+.job-timeline .tl-photo-btn-primary {
+  border-color: #0b57d0;
+  background: #0b57d0;
+  color: #fff;
+}
+.job-timeline .tl-photo-btn-primary:hover:not(:disabled) {
+  background: #0a4cb6;
+}
+.job-timeline .tl-photo-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
-.jwh-empty {
-  margin: 6px 0 14px;
-  padding: 16px 18px;
-  border: 1px dashed #dbe2ec;
-  border-radius: 14px;
-  background: #fafbfd;
-  color: #64748b;
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.jwh { display: flex; flex-direction: column; gap: 12px; }
-.jwh-summary {
+.job-timeline .tl-photo-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 10px;
 }
-.jwh-stat {
+.job-timeline .tl-photo {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  background: #f2f4f8;
+}
+.job-timeline .tl-photo.is-selected {
+  border-color: #0b57d0;
+}
+.job-timeline .tl-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: zoom-in;
+}
+.job-timeline .tl-photo-loading {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #f2f4f8 25%, #e8ebf1 50%, #f2f4f8 75%);
+  background-size: 200% 100%;
+  animation: tl-photo-shimmer 1.2s linear infinite;
+}
+@keyframes tl-photo-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.job-timeline .tl-photo-missing {
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, #f8fbff 0%, #f1f6fe 100%);
-  border: 1px solid #e3ecfa;
-  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: #f5f6f9;
+  color: #9aa3b2;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  padding: 8px;
+  cursor: pointer;
 }
-.jwh-stat-label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #64748b; }
-.jwh-stat-value { font-size: 17px; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; }
-.jwh-stat-sub { font-size: 12px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jwh-visit {
-  border: 1px solid #eceff4;
-  border-radius: 14px;
-  padding: 14px 16px 10px;
-  background: #fff;
+.job-timeline .tl-photo-missing svg {
+  font-size: 22px;
 }
-.jwh-visit-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-.jwh-visit-title { font-size: 15px; font-weight: 800; color: #1b1c1f; }
-.jwh-visit-date { font-weight: 600; color: #5b6474; }
-.jwh-visit-team { margin-top: 2px; font-size: 12.5px; color: #64748b; }
-.jwh-pill {
-  flex: none;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  background: #f1f5f9;
-  color: #475569;
-}
-.jwh-pill-completed { background: #dcfce7; color: #166534; }
-.jwh-pill-in_progress { background: #dbeafe; color: #1d4ed8; }
-.jwh-pill-awaiting_approval { background: #fef3c7; color: #b45309; }
-.jwh-pill-missed, .jwh-pill-canceled { background: #fee2e2; color: #b91c1c; }
-.jwh-steps { display: flex; flex-direction: column; }
-.jwh-step {
-  position: relative;
-  display: grid;
-  grid-template-columns: 14px 110px 1fr;
-  align-items: baseline;
-  gap: 10px;
-  padding: 6px 0;
-  font-size: 13.5px;
-}
-.jwh-step:not(:last-child)::after {
-  content: "";
+.job-timeline .tl-photo-check {
   position: absolute;
-  left: 4px;
-  top: 20px;
-  bottom: -8px;
-  width: 2px;
-  background: #eef1f6;
+  z-index: 2;
+  top: 7px;
+  left: 7px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #0b57d0;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
 }
-.jwh-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #cbd5e1;
-  align-self: center;
-  position: relative;
-  z-index: 1;
+.job-timeline .tl-photo img.is-pickable {
+  cursor: pointer;
 }
-.jwh-step-start .jwh-dot { background: #3b82f6; }
-.jwh-step-end .jwh-dot { background: #8b5cf6; }
-.jwh-step-time .jwh-dot { background: #f59e0b; }
-.jwh-step-done .jwh-dot { background: #16a34a; }
-.jwh-step-missed .jwh-dot { background: #ef4444; }
-.jwh-step-label { font-weight: 700; color: #475569; }
-.jwh-step-value { color: #0f172a; font-weight: 600; font-variant-numeric: tabular-nums; }
-.jwh-step-time .jwh-step-value { color: #b45309; }
-.jwh-step-extra { font-weight: 500; color: #64748b; }
-@media (max-width: 720px) {
-  .jwh-summary { grid-template-columns: 1fr; }
-  .jwh-step { grid-template-columns: 14px 92px 1fr; }
+.job-timeline .tl-photo-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+}
+/* padding: 0 overrides the global button padding (index.css), which hid the icons */
+.job-timeline .tl-photo-tool {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dbe3f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #0b57d0;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+.job-timeline .tl-photo-tool svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.job-timeline .tl-photo-tool:hover:not(:disabled) {
+  background: #0b57d0;
+  border-color: #0b57d0;
+  color: #fff;
+}
+.job-timeline .tl-photo-tool:disabled {
+  color: #b6bdc9;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.job-timeline .tl-photo-client {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: #0b57d0;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  pointer-events: none;
+}
+
+/* Full-size viewer when the photo file is not available */
+.tl-preview-empty {
+  width: min(420px, 90vw);
+  aspect-ratio: 4 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  border-radius: 16px;
+  background: #fff;
+  color: #64748b;
+  text-align: center;
+  cursor: default;
+}
+.tl-preview-empty svg {
+  font-size: 44px;
+  color: #b6bdc9;
+}
+.tl-preview-empty strong {
+  font-size: 16px;
+  color: #1b1c1f;
+}
+.tl-preview-empty span {
+  font-size: 13px;
+  word-break: break-word;
+}
+.tl-preview-empty button {
+  margin-top: 8px;
+  height: 34px;
+  padding: 0 18px;
+  border: 1px solid #e2e6ee;
+  border-radius: 10px;
+  background: #fff;
+  color: #3c4250;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Save error for the photo Show / Hide buttons */
+.job-timeline .tl-photo-error {
+  margin: -2px 0 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fdecea;
+  color: #b3261e;
+  font-size: 13px;
 }

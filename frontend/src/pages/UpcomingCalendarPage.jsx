@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { apiFetch, safeJson } from "../api";
 import "./AnalysisDataPage.css";
 import BrandLoader from "../components/BrandLoader";
+import BackButton from "../components/BackButton";
 
 const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -96,7 +97,7 @@ export default function UpcomingCalendarPage() {
 
   return (
     <div className="adp-page">
-      <Link to="/admin/analysis" className="adp-back-link">← Back to Analysis</Link>
+      <BackButton fallback="/admin/analysis" label="Back to Analysis" />
 
       <div className="adp-header">
         <h1>Upcoming Services</h1>

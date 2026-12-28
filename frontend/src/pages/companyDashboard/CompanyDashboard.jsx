@@ -193,7 +193,7 @@ function HBars({ data, color, labelWidth = 120, fmt = n0, start = 0.6, sqrt = fa
 // ---------- headline tile ----------
 // When a refresh changes the number, the tile flashes green (better) or red
 // (worse) and a small ▲/▼ floats up. The first load never flashes.
-function Tile({ k, i, statusWord }) {
+function Tile({ k, i, statusWord, onOpen }) {
   const [seen, setSeen] = useState(k.value);
   const [flash, setFlash] = useState(null);
   if (seen !== k.value) {
@@ -210,7 +210,8 @@ function Tile({ k, i, statusWord }) {
   }, [flash]);
   const tone = flash ? (flash.better ? "good" : "bad") : "";
   return (
-    <div className={`cod-tile cod-3d cod-in-left ${k.s === "r" ? "alert" : ""}`} style={{ ...delay(0.12 + i * 0.06), "--sc": C[k.s] }}>
+    <div className={`cod-tile cod-3d cod-in-left ${k.s === "r" ? "alert" : ""}${onOpen ? " cod-tile-link" : ""}`} style={{ ...delay(0.12 + i * 0.06), "--sc": C[k.s] }}
+      {...(onOpen ? { role: "button", tabIndex: 0, title: `Open the details of ${k.label.toLowerCase()}`, onClick: onOpen, onKeyDown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen()) } : {})}>
       {flash && <span key={`f${flash.id}`} className={`cod-flash ${tone}`} aria-hidden="true" />}
       {flash && <span key={`a${flash.id}`} className={`cod-float ${tone}`} aria-hidden="true">{flash.up ? "▲" : "▼"}</span>}
       <div className="cod-tile-top">
@@ -2856,6 +2857,13 @@ export default function CompanyDashboard() {
   ];
   const TILE_ORDER = ["Invoiced", "Collected", "Outstanding", "90+ days due", "Services completed", "Missed services", "Open complaints", "Customer satisfaction", "New leads", "Sales pipeline", "Orders won", "Customers at risk"];
   const tileFor = (label) => tiles[TILE_ORDER.indexOf(label)];
+  // Each headline tile opens the tab that breaks its number down.
+  const TILE_TAB = {
+    Invoiced: "accounts", Collected: "collection", Outstanding: "collection", "90+ days due": "collection",
+    "Services completed": "operations", "Missed services": "operations",
+    "Open complaints": "customer", "Customer satisfaction": "customer", "Customers at risk": "customer",
+    "New leads": "sales", "Sales pipeline": "sales", "Orders won": "sales",
+  };
   const statusWord = { g: "On track", a: "Watch", r: "Act today", t: "Info", n: "No data" };
 
   // ---------- company pulse ----------
@@ -2906,7 +2914,7 @@ export default function CompanyDashboard() {
     <section className="cod-tiles" aria-label="Headline numbers">
       {labels.map((label, i) => {
         const k = tileFor(label);
-        return k ? <Tile key={label} k={k} i={i} statusWord={statusWord} /> : <div key={label} className="cod-tile"><div className="cod-skel" style={{ height: 74 }} /></div>;
+        return k ? <Tile key={label} k={k} i={i} statusWord={statusWord} onOpen={TILE_TAB[label] ? () => pickTab(TILE_TAB[label]) : undefined} /> : <div key={label} className="cod-tile"><div className="cod-skel" style={{ height: 74 }} /></div>;
       })}
     </section>
   );

@@ -1285,7 +1285,7 @@
 
 @media (max-width: 760px) {
   .sos-top { flex-wrap: wrap; }
-  .sos-monthpill { margin-left: 50px; }
+  .sos-top-right { margin-left: 50px; flex-wrap: wrap; }
   .sos-page .sos-row, .sos-page .sos-extra { grid-template-columns: minmax(0, 1fr) 60px; }
   .sos-page .sos-row > :nth-child(n+3) { grid-column: 1 / -1; }
   .sos-page .sos-stp { margin: 0; }
@@ -2085,3 +2085,73 @@
 .dl-part-h { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: #334155; }
 .dl-part-add { justify-self: start; border: 1px dashed #93c5fd; background: #eff6ff; color: #1d4ed8; font-size: 12.5px; font-weight: 700; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 .dl-part-add:hover { background: #dbeafe; }
+
+/* ---------- Service cards on the Monthly SOS screens (ServiceCardDialog.jsx) ---------- */
+.sos-top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.scard-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.scard-open { width: 28px; height: 28px; padding: 0; line-height: 0; border: 0; border-radius: 7px; background: none; color: #94a3b8; display: inline-grid; place-items: center; cursor: pointer; }
+.scard-open:hover { background: #f1f5f9; color: #2563eb; }
+.scard-btn { white-space: nowrap; }
+.scard-btn svg { display: block; flex: none; color: #2563eb; }
+.scard-btn.scard-btn-lg { padding: 8px 14px; font-size: 13.5px; border-radius: 999px; background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.scard-btn.scard-btn-lg:hover { background: #dbeafe; }
+/* Every outlet has an approved card. */
+.scard-btn.done, .scard-btn.scard-btn-lg.done { background: #dcfce7; border-color: #86efac; color: #15803d; }
+.scard-btn.done:hover, .scard-btn.scard-btn-lg.done:hover { background: #bbf7d0; }
+.scard-btn.done svg { color: #16a34a; }
+/* The dialog is drawn on document.body: text wraps normally there. */
+.scard-modal { white-space: normal; text-align: left; }
+
+.scard-modal { max-width: 760px; }
+.scard-head-icon { width: 38px; height: 38px; border-radius: 10px; background: #eff6ff; color: #2563eb; display: grid; place-items: center; font-size: 19px; flex: none; }
+.scard-head-icon svg { display: block; }
+.scard-head-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.scard-head-actions .bl-x { margin-left: 0; width: 34px; height: 34px; padding: 0; line-height: 0; border-radius: 8px; display: grid; place-items: center; }
+.scard-head-actions .bl-x:hover { background: #f1f5f9; color: #0f172a; }
+.scard-head-actions .bl-x svg, .scard-viewer-btn svg, .scard-viewer-nav svg { display: block; }
+.scard-body { gap: 12px; }
+.scard-loading, .scard-empty { color: #64748b; font-size: 14px; padding: 18px 0; text-align: center; }
+.scard-summary { font-size: 13.5px; color: #475569; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px; }
+.scard-summary b { color: #0f172a; }
+.scard-outlets { display: grid; gap: 10px; }
+.scard-outlet { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; background: #fff; }
+.scard-outlet.done { border-color: #bbf7d0; }
+.scard-outlet-head { display: flex; align-items: center; gap: 12px; }
+.scard-outlet-name { font-weight: 700; color: #0f172a; font-size: 14.5px; }
+.scard-outlet-city { font-size: 12.5px; color: #64748b; margin-top: 1px; }
+.scard-outlet-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.scard-thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+.scard-thumb { width: 92px; height: 92px; padding: 0; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; background: #f8fafc; cursor: zoom-in; }
+.scard-thumb:hover { border-color: #93c5fd; box-shadow: 0 0 0 3px #dbeafe; }
+.scard-thumb img, .scard-thumb .scard-img-loading, .scard-thumb .scard-img-missing { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scard-img-loading { background: linear-gradient(90deg, #f1f5f9, #e2e8f0, #f1f5f9); background-size: 200% 100%; animation: scard-shimmer 1.2s linear infinite; }
+.scard-img-missing { display: grid !important; place-items: center; color: #94a3b8; font-size: 22px; background: #f8fafc; }
+@keyframes scard-shimmer { to { background-position: -200% 0; } }
+.scard-meta { font-size: 12.5px; color: #64748b; }
+.scard-note { margin-top: 4px; color: #334155; font-style: italic; }
+.scard-other { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: #64748b; }
+.scard-reason { color: #b91c1c; width: 100%; }
+
+
+.scard-viewer { position: fixed; inset: 0; z-index: 2000; background: rgba(2, 6, 23, .88); display: flex; align-items: center; justify-content: center; padding: 64px 72px 24px; }
+.scard-viewer-bar { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 12px 16px; color: #e2e8f0; font-size: 14px; }
+.scard-viewer-bar span { margin-right: auto; }
+.scard-viewer-btn, .scard-viewer-nav { padding: 0; line-height: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .12); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.scard-viewer-btn { width: 38px; height: 38px; font-size: 18px; }
+.scard-viewer-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; font-size: 24px; }
+.scard-viewer-nav.prev { left: 14px; }
+.scard-viewer-nav.next { right: 14px; }
+.scard-viewer-btn:hover, .scard-viewer-nav:hover { background: rgba(255, 255, 255, .24); }
+.scard-viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+.scard-viewer .scard-img-loading { width: 320px; height: 420px; border-radius: 8px; opacity: .3; }
+
+@media (max-width: 640px) {
+  .scard-outlet-head { flex-wrap: wrap; }
+  .scard-outlet-actions { margin-left: 0; justify-content: flex-start; }
+  .scard-viewer { padding: 60px 8px 16px; }
+  .scard-viewer-nav.prev { left: 6px; }
+  .scard-viewer-nav.next { right: 6px; }
+}
+
+/* Back buttons sit in a row with the page title here, so no space under them. */
+.bl-backrow .page-back, .sos-top .page-back { margin-bottom: 0; flex-shrink: 0; }

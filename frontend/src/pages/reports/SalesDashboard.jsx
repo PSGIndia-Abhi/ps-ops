@@ -4,6 +4,7 @@ import {
 } from "react-icons/fi";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card } from "./reportParts";
+import { kpiLink } from "./kpiLink";
 
 // Sales Executive report > Dashboard tab: the month at a glance, from the report data.
 // onOpenTab(tab): switch to a list tab ("executives", "meetings", "quotations", "conversions", "lost").
@@ -324,10 +325,10 @@ export default function SalesDashboard({ data, single, onOpenTab = () => {} }) {
           <span className="fd-hero-label">Business won in this period</span>
           <b>{money(s.converted_value)}<small>{s.target ? ` of ${money(s.target)} target` : " · no target set"}</small></b>
           <div className="sd-kpis">
-            <div className="green"><i aria-hidden="true"><FiAward /></i><b>{s.converted}</b><span>leads converted</span></div>
-            <div className="amber"><i aria-hidden="true"><FiFileText /></i><b>{short(s.quotation_value)}</b><span>{s.quotations} quotations sent</span></div>
-            <div className="blue"><i aria-hidden="true"><FiPercent /></i><b>{s.win_rate === null ? "—" : `${s.win_rate}%`}</b><span>of quotes sent were won</span></div>
-            <div className="violet"><i aria-hidden="true"><FiTrendingUp /></i><b>{s.open_leads}</b><span>open leads today</span></div>
+            <div className="green sd-kpi-link" {...kpiLink(() => onOpenTab("conversions"), "conversions")}><i aria-hidden="true"><FiAward /></i><b>{s.converted}</b><span>leads converted</span></div>
+            <div className="amber sd-kpi-link" {...kpiLink(() => onOpenTab("quotations"), "quotations")}><i aria-hidden="true"><FiFileText /></i><b>{short(s.quotation_value)}</b><span>{s.quotations} quotations sent</span></div>
+            <div className="blue sd-kpi-link" {...kpiLink(() => onOpenTab("quotations"), "quotations")}><i aria-hidden="true"><FiPercent /></i><b>{s.win_rate === null ? "—" : `${s.win_rate}%`}</b><span>of quotes sent were won</span></div>
+            <div className="violet sd-kpi-link" {...kpiLink(() => (single ? document.getElementById("sl-pipeline")?.scrollIntoView({ behavior: "smooth", block: "start" }) : onOpenTab("executives")), "open leads")}><i aria-hidden="true"><FiTrendingUp /></i><b>{s.open_leads}</b><span>open leads today</span></div>
           </div>
         </div>
       </section>
@@ -338,7 +339,7 @@ export default function SalesDashboard({ data, single, onOpenTab = () => {} }) {
       </Card>
 
       {/* Pipeline (today) + activity (this month), side by side in one card - no empty space */}
-      <Card title="Pipeline & activity" sub="Open leads today · work done in this period" icon={FiClipboard} tone="violet" className="wide"
+      <Card id="sl-pipeline" title="Pipeline & activity" sub="Open leads today · work done in this period" icon={FiClipboard} tone="violet" className="wide"
         actions={[s.meetings_scheduled > 0 && { label: "View follow-ups", onClick: () => onOpenTab("meetings") }, s.lost > 0 && { label: "View lost leads", onClick: () => onOpenTab("lost") }]}>
         <div className="sl-pa sl-pa2">
           <div className="fd-ov-block">

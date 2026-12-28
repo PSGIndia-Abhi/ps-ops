@@ -10,6 +10,7 @@ import { Kpi, Msg, MonthPicker } from "./ui";
 import useDebounced from "./useDebounced";
 import { BILLING_HOME } from "./access";
 import { RowsSkeleton } from "./Skeletons";
+import TileDetails from "../../components/TileDetails";
 
 // Accounts dashboard: the month at a glance and the three one-click actions.
 //   Generate all ready  -> drafts for every contract whose SOS is in and nothing blocks it
@@ -40,6 +41,7 @@ export default function AccountsDashboard() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState({});
   const [issuing, setIssuing] = useState(null);
+  const [lateOpen, setLateOpen] = useState(false); // the "Late" tile's details
   const k = data?.kpis;
   const canGenerate = me.can("GENERATE_INVOICE");
   const canIssue = me.can("ISSUE_INVOICE");
@@ -92,6 +94,30 @@ export default function AccountsDashboard() {
 
   return (
     <div className="ac-page">
+      {lateOpen && (
+        <TileDetails
+          title="Late - past the bill-by day"
+          summary={monthLabel(month)}
+          tone="#ef4444"
+          rows={data?.late || []}
+          rowKey={(r) => r.contract_id}
+          onRow={(r) => (r.sos === "PENDING" ? goSos(r) : goRun())}
+          empty="Nobody is late."
+          onClose={() => setLateOpen(false)}
+          columns={[
+            { key: "customer", label: "Customer" },
+            { key: "contract_code", label: "Contract" },
+            { key: "period", label: "Period", render: (r) => periodLabel(r.period_start, r.period_end), text: (r) => periodLabel(r.period_start, r.period_end) },
+            { key: "missed_days", label: "Days late", align: "right", render: (r) => <span className="tdx-bad">{r.missed_days > 0 ? r.missed_days : "—"}</span> },
+            {
+              key: "state",
+              label: "State",
+              render: (r) => <span className={`bl-tag ${r.sos === "PENDING" ? "warn" : r.already_drafted ? "info" : "err"}`}>{r.sos === "PENDING" ? "Waiting for SOS" : r.already_drafted ? "Draft - issue it" : "Not billed"}</span>,
+              text: (r) => (r.sos === "PENDING" ? "Waiting for SOS" : r.already_drafted ? "Draft" : "Not billed"),
+            },
+          ]}
+        />
+      )}
       <div className="ac-head">
         <div>
           <h1 className="ac-title">Billing dashboard</h1>
@@ -143,7 +169,7 @@ export default function AccountsDashboard() {
         <Kpi color="orange" label="Waiting for SOS" icon={FiClock} value={k?.waiting_sos ?? "—"} note="cannot bill yet" onClick={() => navigate(`${BILLING_HOME}/sos?month=${month}&status=NOT_STARTED`)} />
         <Kpi color="purple" label="Drafts" icon={FiEdit3} value={k?.drafts ?? "—"} note={k ? rupeesShort(k.drafts_value) : ""} onClick={() => navigate(`${BILLING_HOME}/drafts`)} />
         <Kpi color="blue" label="Issued" icon={FiFileText} value={k?.issued ?? "—"} note={k ? rupeesShort(k.issued_value) : ""} onClick={() => navigate(`${BILLING_HOME}/invoices`)} />
-        <Kpi color="red" label="Late" icon={FiAlertTriangle} value={k?.late ?? "—"} note="past the bill-by day" />
+        <Kpi color="red" label="Late" icon={FiAlertTriangle} value={k?.late ?? "—"} note="past the bill-by day" onClick={() => setLateOpen(true)} />
       </div>
 
       <div className="ad-grid">

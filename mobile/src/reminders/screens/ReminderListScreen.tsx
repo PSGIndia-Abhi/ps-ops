@@ -3,7 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Tex
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { BellIcon } from '../../components/icons';
+import { BellIcon, PlusIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner } from '../../crm/ui/CrmScreen';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
@@ -22,6 +22,17 @@ const factory = (t: CrmTheme) => ({
   screen: { flex: 1, backgroundColor: t.background },
   flex: { flex: 1 },
   head: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
+  headRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm },
+  setButton: {
+    minHeight: 42,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.xxs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: t.primary,
+  },
+  setText: { ...typography.button, fontSize: 14, color: t.textOnPrimary },
   title: { ...typography.title, color: t.textPrimary },
   sub: { ...typography.caption, color: t.textSecondary, marginTop: 2 },
   tabs: { flexGrow: 0, marginTop: spacing.md },
@@ -139,9 +150,18 @@ export function ReminderListScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.head}>
-        <Text style={styles.title}>Reminders</Text>
-        <Text style={styles.sub}>Payment reminders for your customers and invoices</Text>
+      <View style={[styles.head, styles.headRow]}>
+        <Text style={[styles.title, styles.flex]}>Reminders</Text>
+        <Pressable
+          onPress={() => navigation.navigate('CreateReminder')}
+          accessibilityRole="button"
+          accessibilityLabel="Set Reminder"
+          testID="set-reminder"
+          style={({ pressed }) => [styles.setButton, pressed && styles.pressed]}
+        >
+          <PlusIcon size={18} color={theme.textOnPrimary} />
+          <Text style={styles.setText}>Set Reminder</Text>
+        </Pressable>
       </View>
 
       <ScrollView ref={strip} horizontal showsHorizontalScrollIndicator={false} style={styles.tabs} contentContainerStyle={styles.tabsContent}>
@@ -188,7 +208,7 @@ export function ReminderListScreen() {
               <CrmEmptyState
                 icon={<BellIcon size={30} color={theme.textMuted} />}
                 title={tab === 'ALL' ? 'No reminders yet' : 'Nothing here'}
-                subtitle={tab === 'ALL' ? 'Tap + to create a reminder for a customer or an invoice.' : 'No reminders match this tab right now.'}
+                subtitle={tab === 'ALL' ? 'Tap Set Reminder to create a reminder for a customer or an invoice.' : 'No reminders match this tab right now.'}
               />
             )
           }

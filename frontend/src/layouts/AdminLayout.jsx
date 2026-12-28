@@ -5,24 +5,25 @@ import { useState, useEffect } from "react";
 import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
-import AuditsNav from "../pages/audits/AuditsNav";
+import { useAreaSwitches } from "../components/areaSwitch";
 import {
   HiOutlineBriefcase,
   HiOutlineBuildingOffice2,
   HiOutlineBuildingStorefront,
-  HiOutlineCalendarDays,
+  HiOutlineBanknotes,
   HiOutlineChatBubbleLeftRight,
+  HiOutlineQueueList,
+  HiOutlineCalendarDays,
   HiOutlineClipboardDocumentCheck,
   HiOutlineClock,
   HiOutlineCog6Tooth,
   HiOutlineDocumentChartBar,
-  HiOutlineFunnel,
   HiOutlineIdentification,
   HiOutlineInboxArrowDown,
   HiOutlineMap,
+  HiOutlineArrowsRightLeft,
   HiOutlinePresentationChartLine,
   HiOutlineRectangleGroup,
-  HiOutlineShieldCheck,
   HiOutlineSquare3Stack3D,
   HiOutlineSquares2X2,
   HiOutlineTicket,
@@ -33,14 +34,15 @@ import {
   HiOutlineWrenchScrewdriver,
 } from "react-icons/hi2";
 import useServiceRequestCount from "../pages/serviceRequests/useServiceRequestCount";
+import useServiceCardCount from "../pages/serviceCards/useServiceCardCount";
 import {
   getPendingGroupManagementCounts,
   getPendingGroupManagementTotal,
   subscribePendingGroupManagementCounts,
 } from "../utils/groupManagementNotice";
 
-/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Companies, Contacts and
-   Group Management. Its data is limited to its own branch by the backend (Branch Admin rules). These are
+/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Reports, Service Cards and
+   Reassign Log (no Master: Companies, Contacts and Group Management are hidden and blocked). Its data is limited to its own branch by the backend (Branch Admin rules). These are
    the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
 const ASSISTANT_PATHS = [
   /^\/admin\/?$/,
@@ -49,10 +51,9 @@ const ASSISTANT_PATHS = [
   /^\/admin\/service-requests(\/|$)/,
   /^\/admin\/reports\/?$/,
   /^\/admin\/reports\/(technicians|supervisors)(\/|$)/, // only these two reports for the assistant
-  /^\/admin\/companies(\/|$)/,
-  /^\/admin\/contacts(\/|$)/,
   /^\/admin\/sites\/[^/]+\/contacts/,
-  /^\/admin\/group-management(\/|$)/,
+  /^\/admin\/service-cards(\/|$)/, // own branch only (the backend limits it)
+  /^\/admin\/reassign-log\/?$/, // own branch only (the backend limits it)
   /^\/admin\/profile(\/|$)/,
   /^\/admin\/tracking\/history\//,
 ];
@@ -63,6 +64,8 @@ export default function AdminLayout() {
   const location = useLocation();
   const { user } = useMe();
   const role = localStorage.getItem("role");
+  // The other areas this login can open (Lead Management, Billing, Customer Feedback, ...).
+  const switches = useAreaSwitches("admin");
   const isAssistant = role === "admin_assistant";
 
   /* ---------------- GROUP MANAGEMENT NOTIFICATION BADGE ---------------- */
@@ -78,6 +81,9 @@ export default function AdminLayout() {
 
   /* ---------------- CLIENT SERVICE REQUESTS BADGE ---------------- */
   const serviceRequestCount = useServiceRequestCount(location.pathname);
+
+  /* ---------------- SERVICE CARDS WAITING FOR APPROVAL BADGE (admin; admin assistant: own branch) ---------------- */
+  const serviceCardCount = useServiceCardCount(location.pathname, role?.trim() === "admin" || isAssistant);
 
   /* ---------------- MOBILE DETECTION ---------------- */
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -169,6 +175,17 @@ export default function AdminLayout() {
     "/admin/tickets",
   ].some(isActive);
   const [masterOpen, setMasterOpen] = useState(inMasterGroup);
+
+  /* ---------------- "LOGS" SIDEBAR GROUP ---------------- */
+  // Site Audits, Reassign Log, Collection Log (the Accountant Panel's audit log) and Feedback Log
+  // under one collapsible "Audits" item. Opens by itself on any of its pages.
+  const inLogsGroup = ["/admin/audits", "/admin/reassign-log", "/admin/audit-log", "/admin/feedback-log"].some(isActive);
+  const [logsOpen, setLogsOpen] = useState(inLogsGroup);
+  const [wasInLogs, setWasInLogs] = useState(inLogsGroup);
+  if (inLogsGroup !== wasInLogs) {
+    setWasInLogs(inLogsGroup);
+    if (inLogsGroup) setLogsOpen(true);
+  }
   const [wasInMaster, setWasInMaster] = useState(inMasterGroup);
   if (inMasterGroup !== wasInMaster) {
     setWasInMaster(inMasterGroup);
@@ -191,7 +208,7 @@ export default function AdminLayout() {
           onClick={() => navigate(isAssistant ? "/admin" : "/admin/analysis")}
         >
           <img src={logo} alt="BestServe" className="logo" />
-          <span className="header-title">Admin Panel</span>
+          <span className="header-title">{isAssistant ? "Booking Panel" : "Admin Panel"}</span>
         </button>
 
         <div className="header-right">
@@ -257,13 +274,14 @@ export default function AdminLayout() {
                 {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
               </button>
 
-              {/* Reports > Technicians: admin and admin assistant (own branch) */}
+              {/* Technicians' monthly signed service cards - approve / reject (admin; admin assistant for its own branch). */}
               {(isAdmin || isAssistant) && (
-                <button  
-                  className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}  
-                  onClick={() => navigate("/admin/reports")}  
-                >  
-                  <span className="nav-ico"><HiOutlineDocumentChartBar aria-hidden="true" /></span>Reports  
+                <button
+                  className={`nav-btn ${isActive("/admin/service-cards") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/service-cards")}
+                >
+                  <span className="nav-ico"><HiOutlineClipboardDocumentCheck aria-hidden="true" /></span>Service Cards
+                  {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
                 </button>
               )}
 
@@ -276,6 +294,69 @@ export default function AdminLayout() {
                 </button>
               )}
 
+              {/* Reports > Technicians: admin and admin assistant (own branch) */}
+              {(isAdmin || isAssistant) && (
+                <button
+                  className={`nav-btn ${isActive("/admin/reports") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/reports")}
+                >
+                  <span className="nav-ico"><HiOutlineDocumentChartBar aria-hidden="true" /></span>Reports
+                </button>
+              )}
+
+              {/* Logs: Site Audits, Reassign Log, Collection Log, Feedback Log.
+                  The admin assistant sees only Reassign Log (own branch). */}
+              {(isAdmin || isAssistant) && (
+                <>
+              <button
+                className={`nav-btn ${inLogsGroup ? "parent-active" : ""}`}
+                onClick={() => setLogsOpen((open) => !open)}
+                aria-expanded={logsOpen}
+              >
+                <span className="nav-ico"><HiOutlineQueueList aria-hidden="true" /></span>Audits
+                <span className="nav-chevron">{logsOpen ? "▾" : "▸"}</span>
+              </button>
+
+              {logsOpen && (
+                <div className="nav-sub">
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/audits") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/audits")}
+                    >
+                      <span className="nav-ico"><HiOutlineClipboardDocumentCheck aria-hidden="true" /></span>Site Audits
+                    </button>
+                  )}
+                  <button
+                    className={`nav-btn nav-sub-btn ${isActive("/admin/reassign-log") ? "active" : ""}`}
+                    onClick={() => navigate("/admin/reassign-log")}
+                  >
+                    <span className="nav-ico"><HiOutlineArrowsRightLeft aria-hidden="true" /></span>Reassign Log
+                  </button>
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/audit-log") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/audit-log")}
+                    >
+                      <span className="nav-ico"><HiOutlineBanknotes aria-hidden="true" /></span>Collection Log
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      className={`nav-btn nav-sub-btn ${isActive("/admin/feedback-log") ? "active" : ""}`}
+                      onClick={() => navigate("/admin/feedback-log")}
+                    >
+                      <span className="nav-ico"><HiOutlineChatBubbleLeftRight aria-hidden="true" /></span>Feedback Log
+                    </button>
+                  )}
+                </div>
+              )}
+                </>
+              )}
+
+              {/* Master (setup) last. Not for the admin assistant (Booking Panel). */}
+              {!isAssistant && (
+                <>
               <button
                 className={`nav-btn ${inMasterGroup ? "parent-active" : ""}`}
                 onClick={() => setMasterOpen((open) => !open)}
@@ -397,34 +478,24 @@ export default function AdminLayout() {
                   )}
                 </div>
               )}
-
-              {isAdmin && <AuditsNav base="/admin" icon={<HiOutlineClipboardDocumentCheck aria-hidden="true" />} />}
-
-              {/* Audit Log: who changed what in the Accountant Panel (admin only). */}
-              {isAdmin && (
-                <button
-                  className={`nav-btn ${isActive("/admin/audit-log") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/audit-log")}
-                >
-                  <span className="nav-ico"><HiOutlineShieldCheck aria-hidden="true" /></span>Audit Log
-                </button>
-              )}
-
-              {/* Lead Management is its own area (pages/leads); admin can look at every dashboard there. */}
-              {role === "admin" && (
-                <button className="nav-btn" onClick={() => navigate("/leads")}>
-                  <span className="nav-ico"><HiOutlineFunnel aria-hidden="true" /></span>Lead Management
-                </button>
-              )}
-
-              {/* Customer Feedback desk is its own area (pages/feedback). */}
-              {role === "admin" && (
-                <button className="nav-btn" onClick={() => navigate("/feedback-desk")}>
-                  <span className="nav-ico"><HiOutlineChatBubbleLeftRight aria-hidden="true" /></span>Customer Feedback
-                </button>
+                </>
               )}
 
             </nav>
+
+            {/* The other areas this login can open, at the bottom (components/areaSwitch.js). */}
+            {switches.length > 0 && (
+              <nav className="nav nav-iconed nav-switch" aria-label="Switch area">
+                {switches.map((area) => {
+                  const Icon = area.Icon;
+                  return (
+                    <button key={area.key} className="nav-btn" onClick={() => navigate(area.path)}>
+                      <span className="nav-ico"><Icon aria-hidden="true" /></span>{area.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
           </aside>
         )}
 
@@ -476,23 +547,16 @@ export default function AdminLayout() {
             {serviceRequestCount > 0 && <span className="nav-badge">{serviceRequestCount}</span>}
           </button>
           {(isAdmin || isAssistant) && (
-            <button  
-              onClick={() => {  
-                setMobilePanel(null);  
-                navigate("/admin/reports");  
-              }}  
-            >  
-              Reports  
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/service-cards");
+              }}
+            >
+              Service Cards
+              {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
             </button>
           )}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/companies");
-            }}
-          >
-            Companies
-          </button>
           {!isAssistant && (
             <button
               onClick={() => {
@@ -503,14 +567,78 @@ export default function AdminLayout() {
               Client Accounts
             </button>
           )}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/contacts");
-            }}
-          >
-            Contacts
-          </button>
+          {(isAdmin || isAssistant) && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/reports");
+              }}
+            >
+              Reports
+            </button>
+          )}
+          {/* Audits group */}
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/audits");
+              }}
+            >
+              Site Audits
+            </button>
+          )}
+          {(isAdmin || isAssistant) && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/reassign-log");
+              }}
+            >
+              Reassign Log
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/audit-log");
+              }}
+            >
+              Collection Log
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/feedback-log");
+              }}
+            >
+              Feedback Log
+            </button>
+          )}
+          {/* Master (setup) items last. Not for the admin assistant. */}
+          {!isAssistant && (
+            <>
+              <button
+                onClick={() => {
+                  setMobilePanel(null);
+                  navigate("/admin/companies");
+                }}
+              >
+                Companies
+              </button>
+              <button
+                onClick={() => {
+                  setMobilePanel(null);
+                  navigate("/admin/contacts");
+                }}
+              >
+                Contacts
+              </button>
+            </>
+          )}
           {role?.trim() === "admin" && (
             <button
               onClick={() => {
@@ -569,15 +697,17 @@ export default function AdminLayout() {
               </button>
             </>
           )}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/group-management");
-            }}
-          >
-            Group Management
-            {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
-          </button>
+          {!isAssistant && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/group-management");
+              }}
+            >
+              Group Management
+              {groupMgmtCount > 0 && <span className="nav-badge">{groupMgmtCount}</span>}
+            </button>
+          )}
           {!isAssistant && (
             <button
               onClick={() => {
@@ -598,39 +728,17 @@ export default function AdminLayout() {
             </button>
           )}
 
-
-          {isAdmin && (
+          {switches.map((area) => (
             <button
+              key={area.key}
               onClick={() => {
                 setMobilePanel(null);
-                navigate("/admin/audits");
+                navigate(area.path);
               }}
             >
-              Site Audits
+              {area.label}
             </button>
-          )}
-
-          {role === "admin" && (
-            <button
-              onClick={() => {
-                setMobilePanel(null);
-                navigate("/feedback-desk");
-              }}
-            >
-              Customer Feedback
-            </button>
-          )}
-
-          {isAdmin && (
-            <button
-              onClick={() => {
-                setMobilePanel(null);
-                navigate("/admin/audit-log");
-              }}
-            >
-              Audit Log
-            </button>
-          )}
+          ))}
 
           <button
             onClick={() => {

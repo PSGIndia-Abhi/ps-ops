@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { useOutletContext, useParams } from "react-router-dom";
+import { useLocation, useOutletContext, useParams } from "react-router-dom";
+import BackButton from "../components/BackButton";
 import JobHeader from "../components/JobHeader";
 import JobUpdateComposer from "../components/JobUpdateComposer";
 import JobTimeline from "../components/JobTimeline";
@@ -21,6 +22,11 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import { FiCheck, FiMap, FiPlay, FiSend } from "react-icons/fi";
 import { SkeletonDetail } from "../components/Skeleton";
 
+// Job page sections switched off for now (kept so they can be turned back on).
+// The booking code is shown in the job header instead.
+const SHOW_BOOKING_SECTION = false; // Booking code + "Generate Next 30 Days"
+const SHOW_TEMP_ACCESS_SECTION = false; // Temporary Worker OTP Access
+
 /* One visit per job for now. The multi-visit tools - "Edit Visit" on each visit card (Reschedule,
    Change Technicians, Cancel Visit) and "Schedule Visit" at the bottom - are switched off, not removed.
    Set to true to bring them back. Today the visit is changed from "Reassign / Reschedule" at the top. */
@@ -37,12 +43,17 @@ const VISIT_STATUS_LABEL = {
 
 export default function JobPage() {
   const { jobId } = useParams();
+  // Back goes to the page the job was opened from, else this area's home (/admin, /supervisor, ...).
+  const routeLocation = useLocation();
+  const areaHome = routeLocation.pathname.replace(/\/jobs\/[^/]+.*$/, "");
+  const backTo = /^\/(brigade|temp)\b/.test(routeLocation.pathname) ? "" : areaHome || "/";
   const { activeVisit, setActiveVisit } =
     useOutletContext() || {};
   const [isAssignOpen, setIsAssignOpen] = useState(false);
   const [job, setJob] = useState(null);
   const [history, setHistory] = useState([]);
   const [visits, setVisits] = useState([]);
+  // false, or the dialog mode: "reassign" (supervisor / technician) or "reschedule" (date & time).
   const [reassignOpen, setReassignOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // { title, message, confirmLabel, run }
   const [showMap, setShowMap] = useState(false); // the site map loads only after "View map"
@@ -1069,6 +1080,8 @@ console.log(
 console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
   return (
     <div className="job-page">
+      {/* Brigade's layout has its own Back; the temporary worker's page is opened from a link. */}
+      {backTo && <BackButton fallback={backTo} />}
       <div className="job-page-layout">
 
 
@@ -1079,7 +1092,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
             // Supervisor is plain text now: it is changed from "Reassign / Reschedule". (The old assign
             // dialog, AssignWorkOrderModal, stays mounted below for when it is needed again.)
             setIsAssignOpen={null}
-            onReassign={canAssign && !["COMPLETED", "CANCELED"].includes(String(job.status || "").toUpperCase()) ? () => setReassignOpen(true) : null}
+            onReassign={canAssign && !["COMPLETED", "CANCELED"].includes(String(job.status || "").toUpperCase()) ? (mode) => setReassignOpen(mode || "both") : null}
             visitSummary={visitSummary}
             visitAction={visitAction}
           />
@@ -1125,7 +1138,12 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
                       <div className="job-schedule-field">
                         <span>Date of service</span>
                         <div className="job-schedule-value">
-                          {formatDate(job.start_date)}
+                          {formatDate(summaryVisit?.scheduled_date || job.start_date)}
+                          {" · "}
+                          {(() => {
+                            const t = formatTime(summaryVisit?.scheduled_date || job.start_date);
+                            return t && t !== "-" ? t : "Time not set";
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -1183,7 +1201,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           </div>
           )}
 
-          {canGenerateRecurring && job?.booking_id && (
+          {SHOW_BOOKING_SECTION && canGenerateRecurring && job?.booking_id && (
             <section className="job-accordion job-booking-card">
               <button
                 type="button"
@@ -1220,7 +1238,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
             </section>
           )}
 
-          {canGenerateTemporaryAccess && (
+          {SHOW_TEMP_ACCESS_SECTION && canGenerateTemporaryAccess && (
             <section className="job-accordion job-booking-card">
               <button
                 type="button"
@@ -1535,7 +1553,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
           />
 
 
-          <JobTimeline history={history} visits={visits} />
+          <JobTimeline history={history} jobId={jobId} />
 
           {/* Site map: loads only when asked (each load uses Google Maps credit). */}
           {hasSiteLocation && (
@@ -1590,6 +1608,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
         {reassignOpen && (
           <ReassignRescheduleDialog
             job={job}
+            mode={reassignOpen}
             visit={openVisit}
             initialDate={openVisit ? toDateInputValue(openVisit.scheduled_date) : ""}
             initialTime={openVisit ? toTimeInputValue(openVisit.scheduled_date) : ""}

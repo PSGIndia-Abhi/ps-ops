@@ -2000,3 +2000,11 @@
 .rp-petrol .rp-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .rp-petrol-h { margin: 18px 0 10px; font-size: 15px; color: #0f172a; }
 @media (max-width: 900px) { .rp-petrol .rp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Headline figures that open their details (reportParts.jsx kpiLink). */
+.sd-kpis > div.sd-kpi-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.sd-kpis > div.sd-kpi-link:hover { transform: translateY(-2px); box-shadow: 0 10px 20px -14px var(--ac); }
+.sd-kpis > div.sd-kpi-link:focus-visible { outline: 3px solid var(--ac); outline-offset: 2px; }
+.rp-tile.rp-tile-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.rp-tile.rp-tile-link:hover { transform: translateY(-2px); box-shadow: 0 12px 24px -16px rgba(15, 23, 42, .4); }
+.rp-tile.rp-tile-link:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }

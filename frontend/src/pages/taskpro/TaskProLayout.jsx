@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  FiArrowLeft,
   FiArrowRight,
   FiBarChart2,
-  FiBriefcase,
   FiBell,
   FiInbox,
   FiCalendar,
@@ -12,7 +10,6 @@ import {
   FiCheckSquare,
   FiChevronDown,
   FiClipboard,
-  FiFileText,
   FiGrid,
   FiList,
   FiLogOut,
@@ -26,10 +23,9 @@ import {
   FiRefreshCw,
   FiStar,
 } from "react-icons/fi";
-import { ACCOUNTANT_PANEL_ROLES, LEAD_MANAGER_ROLES, LEAD_ROLES, TASKPRO_HOME } from "./access";
+import { TASKPRO_HOME } from "./access";
 import { FEEDBACK_ROLE } from "./Feedback";
 import { FEEDBACK_HOME } from "../feedback/access";
-import { BILLING_HOME, canOpenBilling } from "../billing/access";
 import { TICKET_PERMISSIONS, useFeedbackPermissions, useFeedbackSwitchCount, useFeedbackTicketCount } from "../feedback/useHasFeedbackAccess";
 import { useUnseenCounts } from "../feedback/unseenCounts";
 import NewTaskModal from "./NewTaskModal";
@@ -43,6 +39,7 @@ import { useViewer } from "./viewerContext";
 import { Avatar } from "./ui";
 import { isHelpdeskAgentRole, useHelpdeskSummary } from "../../helpdesk/helpdeskHooks";
 import { FiLifeBuoy } from "react-icons/fi";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import "./taskpro.css";
 import { showRole } from "../../utils/roleDisplay";
 
@@ -108,10 +105,9 @@ function TaskProShell() {
   // "Tickets" here as well.
   const { permissions: feedbackPerms, ticketsOnly } = useFeedbackPermissions();
   const hasFeedback = feedbackPerms.length > 0 && !ticketsOnly;
-  // The Accounts department works feedback tickets too: the "Customer Feedback" switch shows for them
-  // even when they only have ticket permissions (the desk opens on their tickets).
-  const ACCOUNTS_ROLES = ["Accounts Head", "Accounts Executive"];
-  const showFeedbackLink = hasFeedback || (feedbackPerms.length > 0 && ACCOUNTS_ROLES.includes(localStorage.getItem("role")));
+  // The other areas this user can open, at the bottom of the sidebar (Customer Feedback among them
+  // when they have a feedback permission - see components/areaSwitch.js).
+  const switches = useAreaSwitches("taskpro");
   const showTickets = feedbackPerms.some((p) => TICKET_PERMISSIONS.includes(p));
   const navigate = useNavigate();
   const location = useLocation();
@@ -268,50 +264,26 @@ function TaskProShell() {
             )}
           </nav>
 
-          {/* Lead staff come here from Lead Management, so they get a way back without logging in again. */}
-          {/* Managing Director / Personal Assistant also work Lead Management, as a sales manager. */}
-          {LEAD_MANAGER_ROLES.includes(localStorage.getItem("role")) && (
-            <button type="button" className="tp-nav-item" onClick={() => navigate("/leads")} title={collapsed ? "Lead Management" : undefined}>
-              <FiBriefcase className="tp-nav-icon" />
-              <span className="tp-nav-label">Lead Management</span>
-            </button>
-          )}
-          {LEAD_ROLES.includes(localStorage.getItem("role")) && (
-            <button type="button" className="tp-nav-item" onClick={() => navigate("/leads")} title={collapsed ? "Lead Management" : undefined}>
-              <FiArrowLeft className="tp-nav-icon" />
-              <span className="tp-nav-label">Lead Management</span>
-            </button>
-          )}
-          {/* The Collection Executive comes here from the Accountant Panel: the same way back. */}
-          {ACCOUNTANT_PANEL_ROLES.includes(localStorage.getItem("role")) && (
-            <button type="button" className="tp-nav-item" onClick={() => navigate("/accountant")} title={collapsed ? "Accountant Panel" : undefined}>
-              <FiArrowLeft className="tp-nav-icon" />
-              <span className="tp-nav-label">Accountant Panel</span>
-            </button>
-          )}
-          {/* Accounts Head / Accounts Executive (Billing) and the Service Coordinator (Service Plans). */}
-          {canOpenBilling(localStorage.getItem("role")) && (
-            <button type="button" className="tp-nav-item" onClick={() => navigate(BILLING_HOME)} title={collapsed ? "Billing" : undefined}>
-              <FiFileText className="tp-nav-icon" />
-              <span className="tp-nav-label">{localStorage.getItem("role") === "Service Coordinator" ? "Service Plans" : "Billing"}</span>
-            </button>
-          )}
-          {/* Roles that admin gave a Customer Feedback permission (e.g. Operations Manager) open the desk here. */}
-          {showFeedbackLink && (
-            <button
-              type="button"
-              className="tp-nav-item"
-              onClick={() => {
-                markSeen("feedback");
-                navigate(FEEDBACK_HOME);
-              }}
-              title={collapsed ? "Customer Feedback" : undefined}
-            >
-              <FiMessageSquare className="tp-nav-icon" />
-              <span className="tp-nav-label">Customer Feedback</span>
-              {unseen("feedback") > 0 && <span className="tp-nav-badge">{unseen("feedback")}</span>}
-            </button>
-          )}
+          {/* The user's other areas (components/areaSwitch.js): every one they can open, so none is missed. */}
+          {switches.map((area) => {
+            const Icon = area.Icon;
+            return (
+              <button
+                key={area.key}
+                type="button"
+                className="tp-nav-item"
+                onClick={() => {
+                  if (area.key === "feedback") markSeen("feedback");
+                  navigate(area.path);
+                }}
+                title={collapsed ? area.label : undefined}
+              >
+                <Icon className="tp-nav-icon" />
+                <span className="tp-nav-label">{area.label}</span>
+                {area.key === "feedback" && unseen("feedback") > 0 && <span className="tp-nav-badge">{unseen("feedback")}</span>}
+              </button>
+            );
+          })}
           <button type="button" className="tp-nav-item tp-exit" onClick={logout} title="Log out">
             <FiLogOut className="tp-nav-icon" />
             <span className="tp-nav-label">Log out</span>

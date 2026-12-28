@@ -12,6 +12,8 @@ import { SOS_STATUS } from "./sosStatus";
 import { BILLING_HOME } from "./access";
 import { PageSkeleton } from "./Skeletons";
 import SosFiles from "./SosFiles";
+import { ServiceCardButton } from "./ServiceCardDialog";
+import useServiceCardCounts, { useApprovedOutlets } from "./useServiceCardCounts";
 
 // SOS entry: one customer, one month. The services agreed in the customer's billing profile come up
 // per outlet with "assigned"; the Service Coordinator enters "completed" (filled with the assigned
@@ -55,6 +57,11 @@ export default function SosEntry() {
   const navigate = useNavigate();
   const { data, error, loading, reload } = useBilling(`/sos/${encodeURIComponent(companyId)}${qs({ month })}`);
   const { data: options } = useBilling(canFill ? `/service-options${qs({ company_id: companyId })}` : null);
+  // Service cards of this customer and month: approved / outlets (the "Service card" button).
+  const cardRows = useMemo(() => [{ company_id: companyId, sos_month: month }], [companyId, month]);
+  const { counts: cardCounts } = useServiceCardCounts(cardRows);
+  // Outlets with an approved card (the per-outlet "Service card" buttons turn green).
+  const approvedOutlets = useApprovedOutlets(companyId, month);
 
   const [done, setDone] = useState({}); // lineKey -> completed (string for the input)
   const [remarks, setRemarks] = useState({});
@@ -237,8 +244,8 @@ export default function SosEntry() {
   return (
     <div className="ac-page sos-page">
       <div className="sos-top">
-        <button type="button" className="sos-back" onClick={() => navigate(fromRun ? `${BILLING_HOME}/run${runBack}` : backDate ? `${BILLING_HOME}/sos?date=${backDate}` : `${BILLING_HOME}/sos?month=${month}${params.get("view") === "month" ? "&view=month" : ""}`)}
-          aria-label={fromRun ? "Back to Bill Run" : "Back to Monthly SOS"} title={fromRun ? "Bill Run" : "Monthly SOS"}><FiArrowLeft /></button>
+        <button type="button" className="page-back" onClick={() => navigate(fromRun ? `${BILLING_HOME}/run${runBack}` : backDate ? `${BILLING_HOME}/sos?date=${backDate}` : `${BILLING_HOME}/sos?month=${month}${params.get("view") === "month" ? "&view=month" : ""}`)}
+          title={fromRun ? "Back to Bill Run" : "Back to Monthly SOS"}><FiArrowLeft aria-hidden="true" /> {fromRun ? "Back to Bill Run" : "Back to Monthly SOS"}</button>
         <div className="sos-top-main">
           <h1>{data.billing_group ? data.billing_group.group : data.customer}</h1>
           <div className="bl-meta">
@@ -253,10 +260,13 @@ export default function SosEntry() {
             )}
           </div>
         </div>
-        <div className="sos-monthpill">
-          <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} aria-label="Previous month"><FiChevronLeft /></button>
-          <b>{monthLabel(month)}</b>
-          <button type="button" disabled={month >= thisMonth()} onClick={() => changeMonth(shiftMonth(month, 1))} aria-label="Next month"><FiChevronRight /></button>
+        <div className="sos-top-right">
+          <ServiceCardButton companyId={companyId} month={month} count={cardCounts[`${companyId}|${month}`]} className="scard-btn-lg" />
+          <div className="sos-monthpill">
+            <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} aria-label="Previous month"><FiChevronLeft /></button>
+            <b>{monthLabel(month)}</b>
+            <button type="button" disabled={month >= thisMonth()} onClick={() => changeMonth(shiftMonth(month, 1))} aria-label="Next month"><FiChevronRight /></button>
+          </div>
         </div>
       </div>
 
@@ -462,6 +472,8 @@ export default function SosEntry() {
               <span className="ac-sub">{card.outlet && card.outlet !== card.name ? `${card.outlet} · ` : ""}{`${lines.length} service${lines.length === 1 ? "" : "s"}`}</span>
               {cards.length > 1 && lines.length > 0 && <span className={c < a ? "sos-amber" : "sos-green"}><b>{c}</b> / {a}</span>}
               <span className="sos-card-right">
+                {/* This outlet's service card (cards are per outlet; none for "All outlets"). */}
+                {card.id !== ALL && <ServiceCardButton companyId={companyId} month={month} siteId={card.id} approved={approvedOutlets.has(card.id)} />}
                 {lines.length > 0 && <span className="sos-bill-note">{fixedCard ? "Fixed amount: assigned services are billed" : "Service based: completed services are billed"}</span>}
                 {canFillCard && <button type="button" className="bl-link" onClick={() => fillLines(lines)}><FiClipboard /> Fill as assigned</button>}
                 {editable && (!grp || card.extras) && <button type="button" className="ac-btn sos-addbtn" onClick={() => addExtra(card.id)}><FiPlusCircle /> Add extra service</button>}

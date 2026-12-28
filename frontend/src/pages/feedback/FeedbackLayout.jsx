@@ -1,16 +1,16 @@
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FiArrowLeft, FiCheckSquare, FiClipboard, FiFileText, FiLogOut } from "react-icons/fi";
+import { FiClipboard, FiLogOut } from "react-icons/fi";
 import logo from "../../assets/logo.png";
 import useMe from "../../hooks/useMe";
 import UserMenu from "../../components/UserMenu";
 import NotificationsMenu from "../../components/NotificationsMenu";
 import { complaintRequest } from "./complaints/complaintApi";
-import { FEEDBACK_HOME, feedbackBackLink } from "./access";
+import { FEEDBACK_HOME } from "./access";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import { getBadges, getDepartments, getMyAccess, getSchedules } from "./feedbackApi";
 import { taskSwitchCount } from "../taskpro/tasksApi";
 import { useUnseenCounts } from "./unseenCounts";
-import { TASKPRO_HOME } from "../taskpro/access";
 import { BILLING_HOME } from "../billing/access";
 import { FeedbackContext } from "./feedbackContext";
 import { ErrorBox, Loading } from "./ui";
@@ -45,7 +45,8 @@ export default function FeedbackLayout() {
   const location = useLocation();
   const { user } = useMe();
   const role = localStorage.getItem("role");
-  const back = feedbackBackLink(role);
+  // The other areas this user can open, at the bottom of the menu (components/areaSwitch.js).
+  const switches = useAreaSwitches("feedback");
 
   const [access, setAccess] = useState(null);
   const [departmentList, setDepartmentList] = useState([]);
@@ -108,7 +109,7 @@ export default function FeedbackLayout() {
   }, [access, location.pathname]);
 
   // The number on the "Task Management" switch: its menu's red numbers added up (Overdue + Requests).
-  const switchesToTasks = back?.path === TASKPRO_HOME;
+  const switchesToTasks = switches.some((a) => a.key === "taskpro");
   const [taskUpdates, setTaskUpdates] = useState(null);
   useEffect(() => {
     if (!access || !switchesToTasks) return undefined;
@@ -200,12 +201,11 @@ export default function FeedbackLayout() {
   });
 
   const showSos = (access?.role ?? role) === "Service Coordinator";
-  // The Accounts department: Billing one click away (next to Task Management, their own panel).
-  const showBilling = ["Accounts Head", "Accounts Executive"].includes(access?.role ?? role);
 
-  function openSwitch() {
-    if (switchesToTasks) markSeen("tasks");
-    go(back.path);
+  // Opening Task Management counts as seeing its number.
+  function openArea(area) {
+    if (area.key === "taskpro") markSeen("tasks");
+    go(area.path);
   }
 
   return (
@@ -218,7 +218,7 @@ export default function FeedbackLayout() {
 
         <div className="header-right">
           <NotificationsMenu iconOnly />
-          <UserMenu user={user} onLogout={logout} actions={back ? [{ label: back.label, onClick: () => navigate(back.path) }] : []} />
+          <UserMenu user={user} onLogout={logout} actions={switches.map((area) => ({ label: area.label, onClick: () => openArea(area) }))} />
         </div>
       </header>
 
@@ -259,19 +259,17 @@ export default function FeedbackLayout() {
                   <span>Monthly SOS</span>
                 </button>
               )}
-              {back && (
-                <button type="button" className="nav-btn" onClick={openSwitch}>
-                  {switchesToTasks ? <FiCheckSquare aria-hidden="true" /> : <FiArrowLeft aria-hidden="true" />}
-                  <span>{back.label}</span>
-                  {unseen("tasks") > 0 && <span className="fb-nav-count">{unseen("tasks")}</span>}
-                </button>
-              )}
-              {showBilling && (
-                <button type="button" className="nav-btn" onClick={() => go(BILLING_HOME)}>
-                  <FiFileText aria-hidden="true" />
-                  <span>Billing</span>
-                </button>
-              )}
+              {/* Every other area this user can open (components/areaSwitch.js). */}
+              {switches.map((area) => {
+                const Icon = area.Icon;
+                return (
+                  <button key={area.key} type="button" className="nav-btn" onClick={() => openArea(area)}>
+                    <Icon aria-hidden="true" />
+                    <span>{area.label}</span>
+                    {area.key === "taskpro" && unseen("tasks") > 0 && <span className="fb-nav-count">{unseen("tasks")}</span>}
+                  </button>
+                );
+              })}
               <button type="button" className="nav-btn" onClick={logout}>
                 <FiLogOut aria-hidden="true" />
                 <span>Logout</span>
@@ -304,13 +302,12 @@ export default function FeedbackLayout() {
               </button>
             ))}
           {showSos && <button onClick={() => go(`${BILLING_HOME}/sos`)}>Monthly SOS</button>}
-          {back && (
-            <button onClick={openSwitch}>
-              {back.label}
-              {unseen("tasks") > 0 ? ` (${unseen("tasks")})` : ""}
+          {switches.map((area) => (
+            <button key={area.key} onClick={() => openArea(area)}>
+              {area.label}
+              {area.key === "taskpro" && unseen("tasks") > 0 ? ` (${unseen("tasks")})` : ""}
             </button>
-          )}
-          {showBilling && <button onClick={() => go(BILLING_HOME)}>Billing</button>}
+          ))}
           <button onClick={logout}>Logout</button>
         </div>
       )}

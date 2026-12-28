@@ -10,6 +10,8 @@ interface ScreenContainerProps {
   edges?: Edge[];
   /** Opts out of this container's own solid background fill, so a screen-specific decoration rendered behind it (e.g. Technician Home's background wash) actually shows through instead of being covered. Every other screen leaves this unset and keeps the normal flat `colors.background`. */
   transparent?: boolean;
+  /** Lets taps on buttons inside the screen go through while the keyboard is open (e.g. an inline searchable dropdown). */
+  keyboardShouldPersistTaps?: 'always' | 'never' | 'handled';
 }
 
 /**
@@ -23,6 +25,7 @@ export function ScreenContainer({
   refreshing = false,
   edges = ['bottom'],
   transparent = false,
+  keyboardShouldPersistTaps,
 }: ScreenContainerProps) {
   return (
     <SafeAreaView style={[styles.screen, transparent && styles.screenTransparent]} edges={edges}>
@@ -34,6 +37,7 @@ export function ScreenContainer({
           ) : undefined
         }
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps={keyboardShouldPersistTaps}
       >
         <View style={styles.inner}>{children}</View>
       </ScrollView>
