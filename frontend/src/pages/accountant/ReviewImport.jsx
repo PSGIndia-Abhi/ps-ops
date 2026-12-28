@@ -188,7 +188,7 @@ export default function ReviewImport() {
       <div className="ac-page rv-page" aria-busy="true">
         <div className="rv-head">
           <div className="rv-head-left">
-            <span className="rv-back" aria-hidden="true"><FiArrowLeft /></span>
+            <span className="page-back rv-back" aria-hidden="true"><FiArrowLeft /> Back to upload</span>
             <div className="rv-head-text"><Skeleton width={260} height={24} /></div>
           </div>
         </div>

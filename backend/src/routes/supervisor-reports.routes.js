@@ -83,27 +83,35 @@ function periodOf(req) {
   return from <= to ? { from, to } : { from: to, to: from };
 }
 
-// Returns { branchId } (null = every branch) or null after answering 403.
-async function allowed(req, res) {
+/**
+ * Who may open it (both branches' rules, merged):
+ *  - admin and the Managing Director: everyone, or one supervisor
+ *  - admin assistant: the supervisors of their own branch only
+ *  - a supervisor: their own report only ("My Report" in the Supervisor Panel; ?user_id= is ignored)
+ * -> { mine, branchId } (branchId null = every branch) or null (a 403 has been sent).
+ */
+async function access(req, res) {
   const role = req.user?.role_name || req.user?.role;
+  if (String(role || "").toLowerCase() === "supervisor") return { mine: true, branchId: null };
   if (!ALLOWED.includes(role)) {
-    res.status(403).json({ error: "The Supervisor report is for admin, admin assistant and the Managing Director" });
+    res.status(403).json({ error: "The Supervisor report is for admin, admin assistant, the Managing Director and supervisors" });
     return null;
   }
-  if (role !== "admin_assistant") return { branchId: null };
+  if (role !== "admin_assistant") return { mine: false, branchId: null };
   const [[me]] = await pool.query("SELECT branch_id FROM users WHERE id = ?", [req.user.id]);
   if (!me?.branch_id) {
     res.status(403).json({ error: "Branch not assigned" });
     return null;
   }
-  return { branchId: me.branch_id };
+  return { mine: false, branchId: me.branch_id };
 }
 
-async function loadReport(req, branchId = null) {
+async function loadReport(req, scope = { mine: false, branchId: null }) {
+  const branchId = scope.branchId || null;
   const { from, to } = periodOf(req);
   const today = istToday();
 
-  const [people] = await pool.query(
+  const [allPeople] = await pool.query(
     `SELECT u.id, u.name, b.name AS branch
        FROM users u
        LEFT JOIN roles r ON r.id = u.role_id
@@ -113,11 +121,13 @@ async function loadReport(req, branchId = null) {
       ORDER BY u.name`,
     branchId ? [branchId] : []
   );
-  const pick = Number(req.query.user_id) || null;
+  // A supervisor sees only themselves: the list holds just them and the pick is always them.
+  const people = scope.mine ? allPeople.filter((p) => Number(p.id) === Number(req.user.id)) : allPeople;
+  const pick = scope.mine ? Number(req.user.id) : Number(req.query.user_id) || null;
   const sups = pick ? people.filter((p) => Number(p.id) === pick) : people;
   const supIds = sups.map((p) => Number(p.id));
   const nameOf = new Map(people.map((p) => [Number(p.id), p.name]));
-  const base = { from, to, people, person: pick ? sups[0] || null : null };
+  const base = { from, to, people, mine: !!scope.mine, person: pick ? sups[0] || null : null };
   if (!supIds.length) {
     return { ...base, rows: [], totals: {}, approvals: { waiting: [], approved: [] }, audits: [], complaints: [], followups: [], changes: [] };
   }
@@ -287,6 +297,7 @@ async function loadReport(req, branchId = null) {
         raised_at: t.created_at,
         closed_at: closed ? t.updated_at : null,
         hours_to_close: closed ? hoursBetween(t.created_at, t.updated_at) : null,
+        days_open: closed ? null : Math.max(0, Math.floor((Date.now() - new Date(t.created_at)) / 86400000)),
       });
     }
   }
@@ -522,9 +533,9 @@ function sendExcel(res, d) {
 
 router.get("/supervisors", auth, async (req, res) => {
   try {
-    const scope = await allowed(req, res);
+    const scope = await access(req, res);
     if (!scope) return;
-    const data = await loadReport(req, scope.branchId);
+    const data = await loadReport(req, scope);
     if (["xlsx", "pdf"].includes(req.query.format)) return sendExcel(res, data);
     res.json(data);
   } catch (err) {

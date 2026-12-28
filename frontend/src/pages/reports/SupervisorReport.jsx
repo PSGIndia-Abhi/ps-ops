@@ -77,7 +77,11 @@ function Strip({ items }) {
   );
 }
 
-export default function SupervisorReport() {
+/**
+ * mine: the logged-in supervisor's own report (Supervisor Panel > My Report, /supervisor/report) -
+ * no supervisor picker or back link; the server limits it to them.
+ */
+export default function SupervisorReport({ mine = false }) {
   const navigate = useNavigate();
   const period = usePeriod(); // Month | Date range, same as every other report
   const { from, to } = period;
@@ -108,12 +112,12 @@ export default function SupervisorReport() {
 
   const q = search.trim().toLowerCase();
   const match = (...vals) => !q || vals.some((v) => String(v || "").toLowerCase().includes(q));
-  const showSup = !person; // the Supervisor column only when all are shown
+  const showSup = !person && !mine; // the Supervisor column only when all are shown
 
   const tabs = data
     ? [
         ["dashboard", "Dashboard"],
-        ["performance", "Performance", data.rows.filter((r) => r.score !== null).length],
+        mine ? ["performance", "My score"] : ["performance", "Performance", data.rows.filter((r) => r.score !== null).length],
         ["overview", "Overview", data.rows.length],
         ["approvals", "Approvals", data.approvals.waiting.length + data.approvals.approved.length],
         ["audits", "Site audits", data.audits.length],
@@ -129,12 +133,19 @@ export default function SupervisorReport() {
     <div className="rh-page rp-page sv-page">
       <div className="rh-head rp-head">
         <div>
-          <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
-            <FiArrowLeft aria-hidden="true" /> All reports
-          </button>
-          <h2>{data?.person ? `Supervisor report · ${data.person.name}` : "Supervisor report"}</h2>
+          {!mine && (
+            <button type="button" className="rh-back" onClick={() => navigate("/admin/reports")}>
+              <FiArrowLeft aria-hidden="true" /> All reports
+            </button>
+          )}
+          <h2>{mine ? "My report" : data?.person ? `Supervisor report · ${data.person.name}` : "Supervisor report"}</h2>
           <p className="rh-sub">
-            {period.label} · {data?.person ? "this supervisor's team, approvals, audits, complaints and follow-ups" : "every supervisor: team performance, approvals, audits, complaints and follow-ups"}
+            {period.label} ·{" "}
+            {mine
+              ? "your team's visits, approvals, site audits, complaints and follow-ups"
+              : data?.person
+                ? "this supervisor's team, approvals, audits, complaints and follow-ups"
+                : "every supervisor: team performance, approvals, audits, complaints and follow-ups"}
           </p>
         </div>
         <DownloadButtons onDownload={download} disabled={!data} />
@@ -142,7 +153,7 @@ export default function SupervisorReport() {
 
       <div className="rp-toolbar">
         <PeriodPicker period={period} />
-        <PersonPicker people={data?.people || []} value={person} allLabel="All supervisors" onChange={(id) => setPerson(id)} />
+        {!mine && <PersonPicker people={data?.people || []} value={person} allLabel="All supervisors" onChange={(id) => setPerson(id)} />}
         <div className="rp-tabs" role="tablist">
           {tabs.map(([k, l, n]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
@@ -170,7 +181,7 @@ export default function SupervisorReport() {
 
           {tab === "dashboard" && <SupervisorDashboard data={data} onOpenTab={(k) => { setSearch(""); setTab(k); }} />}
 
-          {tab === "performance" && <SupervisorPerformance rows={data.rows} onPick={(id) => setPerson(id)} />}
+          {tab === "performance" && <SupervisorPerformance rows={data.rows} mine={mine} onPick={(id) => !mine && setPerson(id)} />}
 
           {tab === "overview" && (
             <Table
