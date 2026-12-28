@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusAlertModal from "../../components/StatusAlertModal";
 import {
+  BRIGADE_ROLE,
   brigadeBasePath,
   brigadeRequest,
   formatDate,
@@ -21,6 +22,9 @@ import PoFiles from "./PoFiles";
 import PoInvoices from "./PoInvoices";
 import "./brigade.css";
 import BrandLoader from "../../components/BrandLoader";
+
+// The message after a PO number change, shown once by the page that opens under the new number.
+let renamedNote = null;
 
 // One client PO, shown the same way in two places:
 //  mode="manage" (PO section, /brigade/pos?po=): everything about the PO - details, files,
@@ -167,7 +171,16 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState(null);
+  const [status, setStatus] = useState(() => {
+    const note = renamedNote;
+    renamedNote = null;
+    return note;
+  });
+  // Change the PO number (PO section only; admin + Brigade Executive, as the server allows).
+  // The PO list says which POs have a generated invoice (draft or issued): those are locked.
+  const canRename = manage && ["admin", BRIGADE_ROLE].includes(localStorage.getItem("role"));
+  const [allPos, setAllPos] = useState(null);
+  const [renaming, setRenaming] = useState(false);
   const [picking, setPicking] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [booking, setBooking] = useState(false); // "+ Book flat": booking form fixed to this PO
@@ -196,6 +209,17 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
       .catch((err) => setLoadError(err.message || "Failed to load PO"))
       .finally(() => setLoading(false));
   }, [load]);
+
+  useEffect(() => {
+    if (!canRename) return undefined;
+    let live = true;
+    brigadeRequest("/api/brigade/pos")
+      .then((list) => live && setAllPos(Array.isArray(list) ? list : []))
+      .catch(() => live && setAllPos(null));
+    return () => { live = false; };
+  }, [canRename, number]);
+  const listed = allPos?.find((p) => String(p.po_number).trim().toLowerCase() === String(po?.po_number || number).trim().toLowerCase());
+  const renameLocked = !!listed?.has_invoice;
 
   const dirty = useMemo(() => {
     if (!manage || !po || !form) return false;
@@ -315,6 +339,17 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
     }
   }
 
+  // A service row opens its job, except clicks on the row's own controls (price, remove, tick box).
+  // Unsaved changes on the PO would be lost, so the row says so instead of leaving.
+  function openJobRow(e, jobId) {
+    if (e.target.closest("input, button, label, a, select, textarea")) return;
+    if (dirty) {
+      setStatus({ type: "error", message: "Save or discard your changes on this PO first, then open the job." });
+      return;
+    }
+    navigate(`${jobBase}/jobs/${jobId}`);
+  }
+
   function back() {
     if (dirty) setConfirmLeave(true);
     else onBack();
@@ -342,6 +377,29 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
           </button>
           <div className="bgb-title-row">
             <h2 className="bgb-h1">{po?.po_number || number}</h2>
+            {canRename && po && !po.is_new && listed && renameLocked && (
+              <span
+                className="bpo-edit-lock bgb-title-edit"
+                title="An invoice is generated on this PO, so its number can't change"
+                aria-label="PO number locked: an invoice is generated on this PO"
+                role="img"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+              </span>
+            )}
+            {canRename && po && !po.is_new && listed && !renameLocked && (
+              <button
+                type="button"
+                className="bpo-edit bgb-title-edit"
+                onClick={() => setRenaming(true)}
+                disabled={dirty}
+                title={dirty ? "Save or discard your changes first" : "Change PO number"}
+                aria-label={`Change PO number ${po.po_number}`}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+                <span>Edit number</span>
+              </button>
+            )}
             {po && <StateBadge state={state} />}
             {po?.is_new && <span className="bgb-badge muted">New</span>}
             {!manage && <span className="bgb-badge muted">View only</span>}
@@ -564,7 +622,12 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
                           const amt = toNumber(r.amountText);
                           const diff = amt !== null && r.booked_price !== null ? round2(amt - r.booked_price) : 0;
                           return (
-                            <tr key={r.job_id} className={r.added ? "bgb-added" : undefined}>
+                            <tr
+                              key={r.job_id}
+                              className={`${r.added ? "bgb-added" : ""} ${inBilling ? "" : "bgx-open"}`.trim() || undefined}
+                              title={inBilling ? undefined : `Open job ${r.code}`}
+                              onClick={inBilling ? undefined : (e) => openJobRow(e, r.job_id)}
+                            >
                               <td className="bgb-line-no">
                                 {manage ? (
                                   r.line
@@ -584,13 +647,7 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
                               <td>
                                 <div className="bgb-strong">{r.sub_service}</div>
                                 <div className="bgb-sub">
-                                  {inBilling ? (
-                                    <span className="bgb-code">{r.code}</span>
-                                  ) : (
-                                    <button type="button" className="bgb-code" onClick={() => navigate(`${jobBase}/jobs/${r.job_id}`)}>
-                                      {r.code}
-                                    </button>
-                                  )}
+                                  <span className="bgb-code-text">{r.code}</span>
                                   {r.start_date && <> · {formatDate(r.start_date)}</>}
                                   {r.from_booking && <> · <span className="bgb-tag"><LockIcon /> Booked on this PO</span></>}
                                   {r.added && <> · <span className="bgb-tag new">New line</span></>}
@@ -741,6 +798,24 @@ export default function PoSheet({ number, mode, onBack, onOpen, inBilling = fals
           existing={newPoFor}
           onClose={() => setNewPoFor(null)}
           onCreate={(n) => { setNewPoFor(null); onOpen(n); }}
+        />
+      )}
+
+      {renaming && po && (
+        <RenamePoDialog
+          po={po}
+          existing={allPos || []}
+          onClose={() => setRenaming(false)}
+          onDone={(res) => {
+            setRenaming(false);
+            const message = `PO ${res.previous} is now ${res.po_number}${res.bookings ? ` · ${res.bookings} booking${res.bookings === 1 ? "" : "s"} updated` : ""}`;
+            if (onOpen) {
+              renamedNote = { type: "success", message };
+              onOpen(res.po_number);
+            } else {
+              setStatus({ type: "success", message });
+            }
+          }}
         />
       )}
 
@@ -928,6 +1003,88 @@ function AddServicesModal({ exclude, onAdd, onClose }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Change a PO's number (a typo, or the client re-numbered it). The PO keeps its services, files and
+ * invoices; bookings that typed the old number get the new one. Refused when another PO has it.
+ */
+function RenamePoDialog({ po, existing, onClose, onDone }) {
+  const [number, setNumber] = useState(po.po_number);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const value = number.trim();
+  const same = value === po.po_number;
+  const taken = value && !same && existing.find((p) => p.po_number !== po.po_number && p.po_number.toLowerCase() === value.toLowerCase());
+
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && !saving && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, saving]);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!value || same || taken || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await brigadeRequest("/api/brigade/pos/rename", {
+        method: "PUT",
+        body: JSON.stringify({ from: po.po_number, to: value }),
+      });
+      onDone(res);
+    } catch (err) {
+      setError(err.message || "Could not change the PO number");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="bgm-overlay" onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}>
+      <form className="bgb-newpo" role="dialog" aria-modal="true" aria-labelledby="bpo-rename-title" onSubmit={submit}>
+        <div className="bgb-newpo-head">
+          <span className="bgb-newpo-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
+          </span>
+          <div>
+            <h3 id="bpo-rename-title">Change PO number</h3>
+            <p>PO <b>{po.po_number}</b> keeps its services and files. Bookings that use it get the new number everywhere.</p>
+          </div>
+        </div>
+
+        <div className="bgb-meta-field">
+          <label htmlFor="bpo-rename-number">New PO number</label>
+          <input
+            id="bpo-rename-number"
+            value={number}
+            maxLength={100}
+            autoFocus
+            autoComplete="off"
+            disabled={saving}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => { setNumber(e.target.value); setError(""); }}
+          />
+          {taken ? (
+            <span className="bgb-newpo-note warn">PO {taken.po_number} already exists — pick another number.</span>
+          ) : (
+            <span className="bgb-newpo-note">Use the number exactly as it is on the client&apos;s PO.</span>
+          )}
+          {error && <span className="bgb-newpo-note bpo-rename-error" role="alert">{error}</span>}
+        </div>
+
+        <div className="bgb-newpo-foot">
+          <button type="button" className="bgb-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="primary" disabled={!value || same || !!taken || saving}>Change number</button>
+        </div>
+        {saving && (
+          <div className="bpo-rename-busy">
+            <BrandLoader label="Changing the PO number…" />
+          </div>
+        )}
+      </form>
     </div>
   );
 }

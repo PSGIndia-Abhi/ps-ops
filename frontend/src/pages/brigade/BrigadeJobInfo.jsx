@@ -184,8 +184,20 @@ function BrigadeFlatCard({ jobId, onEdited }) {
           <tbody>
             {card.services.map((s) => {
               const current = s.job?.id === jobId;
+              // Another job of this flat: the whole row opens it (click or Enter).
+              const opens = s.job && !current;
+              const openIt = () => navigate(`/brigade/jobs/${s.job.id}`);
               return (
-                <tr key={s.sub_service} className={current ? "bgf-current" : undefined}>
+                <tr
+                  key={s.sub_service}
+                  className={current ? "bgf-current" : opens ? "bgx-open" : undefined}
+                  {...(opens ? {
+                    tabIndex: 0,
+                    title: `Open job ${s.job.code}`,
+                    onClick: openIt,
+                    onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); openIt(); } },
+                  } : {})}
+                >
                   <td>
                     <span className="bgb-strong">{s.sub_service}</span>
                     {current && <span className="bgf-this">This job</span>}
@@ -196,9 +208,7 @@ function BrigadeFlatCard({ jobId, onEdited }) {
                       current ? (
                         <span className="bgb-sub-inline">{s.job.code} · {statusLabel(s.job.status)}</span>
                       ) : (
-                        <button type="button" className="bgb-code" onClick={() => navigate(`/brigade/jobs/${s.job.id}`)}>
-                          {s.job.code}
-                        </button>
+                        <span className="bgb-code-text">{s.job.code}</span>
                       )
                     ) : (
                       "—"

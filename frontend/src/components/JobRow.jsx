@@ -155,7 +155,7 @@ export default function JobRow({
               <div className="job-supervisor-label">Date of Service</div>
               <div className="job-date">{formatScheduleDate(scheduleDate)}</div>
               <button type="button" className="job-view-btn" onClick={openJob}>
-                View all
+                {localStorage.getItem("role") === "brigade_executive" ? "View details" : "View all"}
               </button>
             </div>
           </div>

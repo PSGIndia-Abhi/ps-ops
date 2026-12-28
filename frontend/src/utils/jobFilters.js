@@ -9,14 +9,13 @@ const resolveId = (obj, fallback) =>
 export const STATUS_OPTIONS = [
   { value: "", label: "All Status" }, // no status picked; shown in the jobs filter dropdown
 
-  // "Created" and "Lost" are not offered: no listed job is ever in them (see jobDisplayStatus).
+  // "Created", "Lost", "Paused" and "Canceled" are not offered: no listed job is ever in them
+  // (nothing sets a job to Paused; a canceled job is archived with its booking, and archived jobs are not listed).
   { value: "NOT_STARTED", label: "Not Started" },
   { value: "PENDING", label: "Pending" },
   { value: "AWAITING_APPROVAL", label: "Awaiting Approval" },
   { value: "IN_PROGRESS", label: "In Progress" },
-  { value: "PAUSED", label: "Paused" },
   { value: "COMPLETED", label: "Completed" },
-  { value: "CANCELED", label: "Canceled" },
 ];
 
 export const TECHNICIAN_STATUS_OPTIONS = [

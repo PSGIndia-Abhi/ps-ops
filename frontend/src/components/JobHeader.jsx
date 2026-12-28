@@ -37,7 +37,8 @@ export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSumma
           {displayStatus ? displayStatus.replace(/_/g, " ") : "-"}
         </span>
         {/* Booking code here, since the job page's Booking section is hidden. */}
-        {(job.booking_code || job.booking_id) && (
+        {/* Brigade executives work by flat and PO, so the booking code is not shown to them. */}
+        {role !== "brigade_executive" && (job.booking_code || job.booking_id) && (
           <span className="jh-booking" title="Booking code">
             Booking <strong>{job.booking_code || job.booking_id}</strong>
           </span>

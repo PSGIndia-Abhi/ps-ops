@@ -39,11 +39,13 @@ const MASTERS = {
     { path: "/brigade/masters", label: "Prices & BHK", icon: HiOutlineCurrencyRupee, exact: true },
     { path: "/brigade/masters/contacts", label: "Contacts", icon: HiOutlineUserGroup },
     { path: "/brigade/masters/locations", label: "Locations", icon: HiOutlineMapPin },
+    { path: "/brigade/import", label: "Import", exact: true, icon: HiOutlineArrowUpTray },
+    { path: "/brigade/import-fixes", label: "Import fixes", badge: "fixes", icon: HiOutlineWrenchScrewdriver },
   ],
 };
 
 // Work flow: overview -> jobs -> services waiting for a PO -> POs -> billing
-// -> issued invoices -> import; Master Settings last.
+// -> issued invoices -> report; Master Settings (with Import and Import fixes) last.
 const NAV = [
   { path: "/brigade/dashboard", label: "Dashboard", icon: HiOutlineSquares2X2, tone: "indigo" },
   { path: "/brigade", label: "New Request", exact: true, icon: HiOutlineClipboardDocumentList, tone: "sky" },
@@ -51,8 +53,6 @@ const NAV = [
   { path: "/brigade/pos", label: "PO", icon: HiOutlineDocumentText, tone: "teal" },
   { path: "/brigade/billing", label: "Billing", icon: HiOutlineBanknotes, tone: "emerald" },
   { path: "/brigade/invoices", label: "Issued Invoices", icon: HiOutlineReceiptPercent, tone: "indigo" },
-  { path: "/brigade/import", label: "Import", exact: true, icon: HiOutlineArrowUpTray, tone: "pink" },
-  { path: "/brigade/import-fixes", label: "Import fixes", badge: "fixes", icon: HiOutlineWrenchScrewdriver, tone: "rose" },
   { path: "/brigade/report", label: "Report", icon: HiOutlineChartBar, tone: "slate" },
   MASTERS,
 ];
@@ -66,7 +66,7 @@ export default function BrigadeLayout() {
 
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [menuOpen, setMenuOpen] = useState(false);
-  const inMasters = location.pathname.startsWith("/brigade/masters");
+  const inMasters = /^\/brigade\/(masters|import)/.test(location.pathname);
   // Master Settings is open while one of its pages is showing, unless toggled.
   const [mastersToggle, setMastersToggle] = useState(null); // null = follow the page
   const mastersOpen = mastersToggle ?? inMasters;
@@ -158,6 +158,8 @@ export default function BrigadeLayout() {
           >
             <span className="bgl-ico" aria-hidden="true"><Icon /></span>
             <span className="bgl-text">{item.label}</span>
+            {/* Closed group: its sub-items' counts (Import fixes) show on the group row. */}
+            {!mastersOpen && fixes > 0 && <span className="bgn-nav-badge" aria-label={`${fixes} waiting`}>{fixes > 99 ? "99+" : fixes}</span>}
             <HiOutlineChevronDown className="bgl-chev" aria-hidden="true" />
           </button>
           {mastersOpen && (

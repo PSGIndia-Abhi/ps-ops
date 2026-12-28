@@ -199,26 +199,31 @@ export default function BrigadeHome() {
         <div className={`bdz-grid ${loading ? "busy" : ""}`} aria-busy={loading}>
           {/* project cards (one Excel row / booking = one project; a flat can have several). Each opens the list of exactly those projects. */}
           <div className="span-12 bdz-tiles even">
+          {/* Order: projects, completed, POs; then money and PO work; Not started last. Each card opens its list. */}
           <Tile tone="sky" icon="home" label="Total projects" value={num(t.projects)} onOpen={() => openFlats("all")}
             sub={`Each Excel row or booking is one project · ${num(t.flats)} flats`} />
           <Tile tone="aqua" icon="check" label="Completed" value={num(t.completed_flats)} onOpen={() => openFlats("completed")}
+            share={{ pct: pct(t.completed_flats, t.projects), of: `of ${num(t.projects)} projects` }}
             sub={`All work finished · ${pct(t.completed_flats, t.projects)}% of projects`} />
-          <Tile tone="slate" icon="clock" label="Not started" value={num(t.not_started_flats)} onOpen={() => openFlats("not_started")}
-            sub="No work done yet" />
+          <Tile tone="violet" icon="file" label="Total POs" value={num(ps.count)} onOpen={() => navigate("/brigade/pos")}
+            sub={`Worth ${money(ps.po_amount)}${ps.no_amount ? ` · ${num(ps.no_amount)} with no amount` : ""}`} />
           <Tile tone="orange" icon="alert" label="Waiting for a PO" value={num(t.no_po_flats)} onOpen={() => openFlats("no_po")}
+            share={{ pct: pct(t.no_po_flats, t.projects), of: `of ${num(t.projects)} projects` }}
             sub={`Projects with no PO from Brigade yet · ${num(t.no_po_completed_flats)} of them finished${t.no_po_completed_value ? ` (${money(t.no_po_completed_value)})` : ""}`}
             action={t.no_po_flats ? ["Add to a PO", () => navigate("/brigade/no-po")] : null} />
           <Tile tone="green" icon="rupee" label="Ready to invoice" value={money(readyIncl)} title={formatInr(readyIncl)} onOpen={() => openFlats("ready")}
             sub={`Work finished and PO received, invoice not made yet · ${num(t.ready_flats)} project${t.ready_flats === 1 ? "" : "s"} · with GST · POs needing revision not included`} />
           <Tile tone="fuchsia" icon="alert" label="PO revision" value={num(ps.revision || 0)} onOpen={() => navigate("/brigade/pos?view=work")}
+            share={{ pct: pct(ps.revision || 0, ps.count), of: `of ${num(ps.count)} POs` }}
             sub={`PO${ps.revision === 1 ? "" : "s"} where the work is more than the PO amount · ${num(t.revision_flats)} finished project${t.revision_flats === 1 ? "" : "s"} wait for it${t.revision_value ? ` (${money(gstOn(t.revision_value).total)} with GST)` : ""}`} />
           <Tile tone="rose" icon="clock" label="Work to do" value={num(t.todo_services)} onOpen={() => openFlats("todo")}
             sub={`Services booked, not done yet · in ${num(t.todo_flats)} project${t.todo_flats === 1 ? "" : "s"}${t.todo_value ? ` · worth ${money(gstOn(t.todo_value).total)} with GST` : ""}`} />
-          {/* purchase order cards (same POs as the hero's PO figures). Each opens the PO page on that tab. */}
-          <Tile tone="violet" icon="file" label="Total POs" value={num(ps.count)} onOpen={() => navigate("/brigade/pos")}
-            sub={`Worth ${money(ps.po_amount)}${ps.no_amount ? ` · ${num(ps.no_amount)} with no amount` : ""}`} />
           <Tile tone="blue" icon="check" label="POs fully invoiced" value={num(poCards.full.length)} onOpen={() => navigate("/brigade/pos?view=used")}
+            share={{ pct: pct(poCards.full.length, ps.count), of: `of ${num(ps.count)} POs` }}
             sub={`Whole PO amount invoiced${poCards.over ? ` · ${num(poCards.over)} invoiced more than the PO` : ""}`} />
+          <Tile tone="slate" icon="clock" label="Not started" value={num(t.not_started_flats)} onOpen={() => openFlats("not_started")}
+            share={{ pct: pct(t.not_started_flats, t.projects), of: `of ${num(t.projects)} projects` }}
+            sub="No work done yet" />
           </div>
 
           {/* trend */}
@@ -354,22 +359,38 @@ function HeroStat({ label, value, sub, title, accent = "" }) {
   );
 }
 
-/** A dashboard card. onOpen makes the whole card open its list (click or Enter); action is an extra button. */
-function Tile({ tone, icon, label, value, sub, title, action = null, onOpen = null }) {
+/** A dashboard card: label + icon, the number, what it means, a share bar when the number is part of a
+ *  whole, and a footer that opens its list. onOpen makes the whole card open the list (click or Enter);
+ *  action is an extra button in the footer. */
+function Tile({ tone, icon, label, value, sub, title, share = null, action = null, onOpen = null }) {
   const open = onOpen ? {
     role: "link", tabIndex: 0, onClick: onOpen, title: `Open the list: ${label}`,
     onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(); } },
   } : {};
   return (
-    <div className={`bdz-tile ${tone} ${onOpen ? "open" : ""}`} {...open}>
-      <div className="bdz-tile-top">
-        <span className="bdz-tile-icon"><Icon name={icon} /></span>
-        <span className="bdz-tile-label">{label}</span>
-        {onOpen && <span className="bdz-tile-go" aria-hidden="true">→</span>}
+    <div className={`bdz-tile bdc ${tone} ${onOpen ? "open" : ""}`} {...open}>
+      <div className="bdc-top">
+        <span className="bdc-label">{label}</span>
+        <span className="bdc-icon"><Icon name={icon} /></span>
       </div>
-      <b title={title}>{value}</b>
-      <span className="bdz-tile-sub">{sub}</span>
-      {action && <button type="button" className="bdz-tile-act" onClick={(e) => { e.stopPropagation(); action[1](); }}>{action[0]} <span aria-hidden="true">→</span></button>}
+      <b className="bdc-value" title={title}>{value}</b>
+      <span className="bdc-sub">{sub}</span>
+      {share && (
+        <div className="bdc-share">
+          <div className="bdc-bar" role="img" aria-label={`${share.pct}% ${share.of}`}>
+            <i style={{ width: `${Math.min(100, Math.max(share.pct, share.pct > 0 ? 2 : 0))}%` }} />
+          </div>
+          <span><b>{share.pct}%</b> {share.of}</span>
+        </div>
+      )}
+      <div className="bdc-foot">
+        {action ? (
+          <button type="button" className="bdc-act" onClick={(e) => { e.stopPropagation(); action[1](); }}>{action[0]} <span aria-hidden="true">→</span></button>
+        ) : onOpen ? (
+          <span className="bdc-open">View list</span>
+        ) : <span />}
+        {onOpen && <span className="bdc-go" aria-hidden="true">→</span>}
+      </div>
     </div>
   );
 }
@@ -647,7 +668,7 @@ function Seg({ value, items, onChange, label }) {
 function Skeleton() {
   return (
     <div className="bdz-grid" role="status" aria-label="Loading">
-      <div className="span-12 bdz-tiles even">{[0, 1, 2, 3].map((i) => <span key={i} className="bdz-skel" style={{ height: 150 }} />)}</div>
+      <div className="span-12 bdz-tiles even">{[0, 1, 2, 3, 4, 5].map((i) => <span key={i} className="bdz-skel" style={{ height: 130 }} />)}</div>
       <span className="bdz-skel span-8" style={{ height: 360 }} />
       <span className="bdz-skel span-4" style={{ height: 360 }} />
     </div>

@@ -505,9 +505,11 @@ export default function AdminDashboard() {
     <>
       <div className="dash">
         {/* HEADER: title, search, actions */}
-        <div className="dash-head">
+        <div className={`dash-head ${isBrigadeExecutive ? "dash-head-brigade" : ""}`}>
+          {/* Brigade Executive: no title block (the tabs above already say where they are). */}
+          {!isBrigadeExecutive && (
           <div>
-            <h2>{isBrigadeExecutive ? "Brigade jobs" : "Jobs"}</h2>
+            <h2>Jobs</h2>
             <p>
               {loading
                 ? "Loading jobs…"
@@ -516,6 +518,7 @@ export default function AdminDashboard() {
                   }`}
             </p>
           </div>
+          )}
           <div className="dash-head-actions">
             <input
               type="search"
@@ -532,7 +535,8 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        {/* STATUS TABS */}
+        {/* STATUS TABS (not for the Brigade Executive: the Status filter below does the same) */}
+        {!isBrigadeExecutive && (
         <div className="dash-tabs" role="tablist" aria-label="Job status">
           <button
             type="button"
@@ -561,6 +565,7 @@ export default function AdminDashboard() {
           ))}
           {!isBrigadeExecutive && <SourcePicker value={jobSource} onChange={setJobSource} />}
         </div>
+        )}
 
         {/* FILTERS */}
         <div className="dash-filters">
