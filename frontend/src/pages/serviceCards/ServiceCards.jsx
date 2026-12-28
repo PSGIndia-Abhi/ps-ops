@@ -262,6 +262,8 @@ export default function ServiceCards() {
   const [technicians, setTechnicians] = useState([]);
   const [data, setData] = useState({ total: 0, counts: { PENDING: 0, APPROVED: 0, REJECTED: 0 }, cards: [] });
   const [missing, setMissing] = useState({ total: 0, rows: [] });
+  // Missing tab, Uploaded filter: the month's cards already in (waiting for approval or approved).
+  const [uploaded, setUploaded] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
@@ -310,6 +312,21 @@ export default function ServiceCards() {
         const res = await apiFetch(`/api/service-cards/admin/missing?${q}`);
         if (!res?.ok) throw new Error(await errorText(res, "Could not load the missing cards"));
         setMissing(await safeJson(res));
+        // The cards already uploaded for the month (same filters), for the Uploaded chip. Rejected ones
+        // are left out: they are on the missing list until a new card comes in.
+        const upQ = new URLSearchParams(q);
+        upQ.set("status", "ALL");
+        upQ.set("page_size", "50");
+        const got = [];
+        for (let p = 1; p <= 40; p += 1) {
+          upQ.set("page", String(p));
+          const uRes = await apiFetch(`/api/service-cards/admin?${upQ}`);
+          const uData = uRes?.ok ? await safeJson(uRes) : null;
+          if (!uData) break;
+          got.push(...(uData.cards || []).filter((c) => c.status !== "REJECTED"));
+          if (p * 50 >= uData.total) break;
+        }
+        setUploaded(got);
         // Keep the tab counts fresh too.
         const countsQ = new URLSearchParams(q);
         countsQ.delete("month");
@@ -514,6 +531,8 @@ export default function ServiceCards() {
           <MissingTable
             rows={missing.rows}
             counts={missing.counts}
+            uploaded={uploaded}
+            onOpenCard={setOpenId}
             technicians={technicians}
             loading={loading}
             month={missingMonth}
@@ -643,12 +662,15 @@ const MISSING_KIND = {
   SERVED: { label: "Not uploaded", cls: "" },
   NO_COMPLETED_VISIT: { label: "No completed visit", cls: "scd-ac-chip-not-done" },
   NO_OUTLET: { label: "No outlet added", cls: "scd-ac-chip-no-visit" },
+  UPLOADED: { label: "Uploaded", cls: "scd-ac-chip-done" },
 };
 
-function MissingTable({ rows: allRows, counts = {}, technicians = [], loading, month, onUploaded }) {
+function MissingTable({ rows: allRows, counts: missingCounts = {}, uploaded = [], onOpenCard, technicians = [], loading, month, onUploaded }) {
   const [uploadRow, setUploadRow] = useState(null);
   const [show, setShow] = useState("");
-  const rows = show ? allRows.filter((r) => r.kind === show) : allRows;
+  const counts = { ...missingCounts, UPLOADED: uploaded.length };
+  const showUploaded = show === "UPLOADED";
+  const rows = show && !showUploaded ? allRows.filter((r) => r.kind === show) : allRows;
   return (
     <>
       <p className="scd-missing-note">
@@ -658,7 +680,7 @@ function MissingTable({ rows: allRows, counts = {}, technicians = [], loading, m
         {" "}Use <b>Upload</b> to add the card yourself; it is approved straight away.
       </p>
       <div className="scd-ac-chips" role="group" aria-label="Show">
-        <button type="button" className={!show ? "on" : ""} onClick={() => setShow("")}>All <b>{allRows.length}</b></button>
+        <button type="button" className={!show ? "on" : ""} onClick={() => setShow("")}>All missing <b>{allRows.length}</b></button>
         {Object.entries(MISSING_KIND).map(([k, v]) => (counts[k] ? (
           <button key={k} type="button" className={`${v.cls} ${show === k ? "on" : ""}`} onClick={() => setShow(show === k ? "" : k)}>
             {v.label} <b>{counts[k]}</b>
@@ -671,9 +693,27 @@ function MissingTable({ rows: allRows, counts = {}, technicians = [], loading, m
             <tr><th>Technician</th><th>Customer · Outlet</th><th>Visits</th><th>Card</th><th className="scd-upload-col" aria-label="Upload" /></tr>
           </thead>
           <tbody>
-            {loading && rows.length === 0 && Array.from({ length: 5 }).map((_, i) => <tr key={`s${i}`}><td colSpan={5}><div className="scd-skel" /></td></tr>)}
-            {!loading && rows.length === 0 && <tr><td colSpan={5} className="scd-empty">{show ? "No rows match this filter." : `Every card for ${monthLabel(month)} is in.`}</td></tr>}
-            {rows.map((r) => (
+            {showUploaded && !loading && uploaded.length === 0 && <tr><td colSpan={5} className="scd-empty">No card uploaded for {monthLabel(month)} yet.</td></tr>}
+            {showUploaded && uploaded.map((c) => (
+              <tr key={`up-${c.id}`} onClick={() => onOpenCard?.(c.id)} title="Open the card">
+                <td>{c.technician?.name}</td>
+                <td>
+                  <strong className="scd-cell-title">{c.company_name}</strong>
+                  <small className="scd-cell-sub">{c.site_id ? `${c.site_name}${c.city ? `, ${c.city}` : ""}` : <span className="scd-mi-flag">No outlet added</span>}</small>
+                </td>
+                <td>{c.visits_entered ?? "—"}</td>
+                <td>
+                  {c.status === "APPROVED" ? <span className="scd-pill scd-pill-approved">Approved</span> : <span className="scd-pill scd-pill-pending">Waiting for approval</span>}
+                  {c.uploaded_at && <small className="scd-cell-sub">Uploaded {new Date(c.uploaded_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</small>}
+                </td>
+                <td className="scd-upload-col">
+                  <button type="button" className="scd-btn scd-btn-ghost" onClick={(e) => { e.stopPropagation(); onOpenCard?.(c.id); }}>View</button>
+                </td>
+              </tr>
+            ))}
+            {!showUploaded && loading && rows.length === 0 && Array.from({ length: 5 }).map((_, i) => <tr key={`s${i}`}><td colSpan={5}><div className="scd-skel" /></td></tr>)}
+            {!showUploaded && !loading && rows.length === 0 && <tr><td colSpan={5} className="scd-empty">{show ? "No rows match this filter." : `Every card for ${monthLabel(month)} is in.`}</td></tr>}
+            {!showUploaded && rows.map((r) => (
               <tr
                 key={r.kind === "SERVED" ? `${r.technician.id}-${r.site_id}` : `${r.kind}-${r.site_id || r.company_id}`}
                 className={`scd-static ${r.kind === "NO_COMPLETED_VISIT" ? "scd-mi-novisit" : r.kind === "NO_OUTLET" ? "scd-mi-nooutlet" : ""}`}
