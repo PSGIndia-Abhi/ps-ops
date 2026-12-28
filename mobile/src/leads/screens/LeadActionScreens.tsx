@@ -799,7 +799,7 @@ export function LeadAssignScreen() {
   const currentName = current === myIdNum ? 'You' : people?.find((p) => p.id === current)?.name;
   const groups: { title: string; list: Person[] }[] = people
     ? [
-        { title: 'SALES EXECUTIVES', list: people.filter((p) => p.role === 'Sales Executive') },
+        { title: 'SALES EXECUTIVES', list: people.filter((p) => p.role === 'Sales Executive' || p.role === 'Tender Executive') },
         { title: 'SALES MANAGERS', list: people.filter((p) => api.isManagerRole(p.role) && p.id !== myIdNum) },
       ].filter((g) => g.list.length > 0)
     : [];

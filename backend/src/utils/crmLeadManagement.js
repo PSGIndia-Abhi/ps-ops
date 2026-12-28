@@ -78,8 +78,9 @@ function isOwnLead(lead, userId) {
 // provider - never sees it unless they are on the lead (creator, telecaller or sales rep).
 // The commercial sales executive's role is "Sales Executive" (the org-hierarchy role, which also
 // works in Task Management). "sales" is the residential CRM role, and the commercial leads it
-// created earlier are not a sales executive's own.
-const SALES_EXECUTIVE_ROLES = ["Sales Executive"];
+// created earlier are not a sales executive's own. The Tender Executive also works leads exactly as
+// a Sales Executive (their Leads app sits beside Tenders).
+const SALES_EXECUTIVE_ROLES = ["Sales Executive", "Tender Executive"];
 const SALES_EXECUTIVE_USER_IDS_SQL =
   "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name IN (?)";
 
@@ -135,7 +136,7 @@ async function isHiddenSalesOwnLead(executor, req, lead) {
 // ---------------------------------------------------------------------------
 const UNVERIFIED_STAGES = ["NEW", "TO_CALL", "NEED_MORE_INFO"];
 // The only roles a lead (or a meeting, or a follow-up picked from a list) is given to.
-const LEAD_ASSIGNEE_ROLES = ["Sales Executive", "sales_manager"];
+const LEAD_ASSIGNEE_ROLES = [...SALES_EXECUTIVE_ROLES, "sales_manager"];
 // Managing Director / Personal Assistant work Lead Management as sales managers, each with their
 // own leads: a lead can be given to them, and a manager can filter by them. Kept out of
 // LEAD_ASSIGNEE_ROLES so they are NOT on the team report / targets, meeting picker or site visits.

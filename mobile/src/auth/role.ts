@@ -64,6 +64,8 @@ const TASK_ROLES = [
   'Accounts Executive',
   'Collection Executive',
   'Admin Executive',
+  // Works leads and tasks as a Sales Executive, next to their Tenders app.
+  'Tender Executive',
 ].map((r) => r.toLowerCase());
 
 export function isTaskRole(role: string | null | undefined): boolean {
@@ -82,7 +84,8 @@ export function canSwitchToSales(role: string | null | undefined): boolean {
 }
 
 /**
- * Tenders: the Tender Executive enters tenders (their only app); the Managing Director and the
+ * Tenders: the Tender Executive enters tenders (and switches to Leads / Tasks, where they work as a
+ * Sales Executive); the Managing Director and the
  * Personal Assistant switch to the Tender app from their other apps. The server decides what each
  * may do there (TENDER_* permissions).
  */

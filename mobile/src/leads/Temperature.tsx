@@ -16,7 +16,7 @@ import type { LeadTemperature, PipelineLead } from './types';
 export const TEMPERATURES: LeadTemperature[] = ['HOT', 'WARM', 'COLD'];
 export const TEMPERATURE_LABEL: Record<LeadTemperature, string> = { HOT: 'Hot', WARM: 'Warm', COLD: 'Cold' };
 /** Login roles that may set it (the server checks the same, plus own-leads-only for a sales executive). */
-const SETTER_ROLES = ['Sales Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
+const SETTER_ROLES = ['Sales Executive', 'Tender Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 const HEAD_ROLES = ['sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 const CLOSED = ['CONVERTED', 'WON', 'NOT_GENUINE', 'LOST', 'CANCELLED'];
 

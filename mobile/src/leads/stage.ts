@@ -130,7 +130,8 @@ export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: stri
 export function leadPersonaForRole(role: string | null | undefined): LeadPersona | null {
   const r = (role || '').toLowerCase().trim();
   if (r === 'telecaller') return 'telecaller';
-  if (r === 'sales executive') return 'sales';
+  // The Tender Executive works leads exactly as a Sales Executive (beside their Tenders app).
+  if (r === 'sales executive' || r === 'tender executive') return 'sales';
   if (r === 'sales_manager') return 'sales_manager';
   // Managing Director / Personal Assistant work the Commercial and Residential apps as a sales manager.
   if (r === 'managing director' || r === 'personal assistant') return 'sales_manager';

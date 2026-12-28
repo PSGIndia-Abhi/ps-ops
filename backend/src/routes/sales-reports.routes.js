@@ -23,8 +23,9 @@ const { reportPeriod } = require("../utils/reportPeriod");
 const router = express.Router();
 // Admin only (the admin assistant sees just the Technician and Supervisor reports).
 const ALLOWED = ["admin"];
-const EXEC_ROLE = "Sales Executive";
-const MINE_ROLES = ["Sales Executive", "sales"]; // see their own report in Lead Management > My report
+// The Tender Executive also works leads as a Sales Executive, so they are on this report too.
+const EXEC_ROLES = ["Sales Executive", "Tender Executive"];
+const MINE_ROLES = [...EXEC_ROLES, "sales"]; // see their own report in Lead Management > My report
 const CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
 
 const todayIst = () =>
@@ -66,9 +67,9 @@ async function access(req, res) {
 async function executivesFor(branchId) {
   const [rows] = await pool.query(
     `SELECT u.id, u.name FROM users u JOIN roles r ON r.id = u.role_id
-      WHERE r.name = ? AND COALESCE(u.is_active, 1) = 1 ${branchId ? "AND u.branch_id = ?" : ""}
+      WHERE r.name IN (?) AND COALESCE(u.is_active, 1) = 1 ${branchId ? "AND u.branch_id = ?" : ""}
       ORDER BY u.name`,
-    branchId ? [EXEC_ROLE, branchId] : [EXEC_ROLE]
+    branchId ? [EXEC_ROLES, branchId] : [EXEC_ROLES]
   );
   return rows.map((r) => ({ id: Number(r.id), name: String(r.name || "").trim() }));
 }

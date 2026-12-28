@@ -471,7 +471,7 @@ const factory = (t: CrmTheme) => ({
 /** Segment "Residence" (the master's fixed row): opens the residential form instead. */
 const RESIDENTIAL = RESIDENCE_INDUSTRY;
 /** Who may mark Hot / Warm / Cold (the server checks the same - see leads/Temperature). */
-const TEMPERATURE_ROLES = ['Sales Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
+const TEMPERATURE_ROLES = ['Sales Executive', 'Tender Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 /** At most this many contacts besides the first. */
 const MAX_EXTRA_CONTACTS = 4;
 
