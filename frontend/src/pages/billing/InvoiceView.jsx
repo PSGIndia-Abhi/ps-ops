@@ -85,7 +85,7 @@ export default function InvoiceView() {
 
   return (
     <div className="ac-page iv-page">
-      <button type="button" className="bl-link iv-back" onClick={() => navigate(`${BILLING_HOME}/invoices`)}><FiArrowLeft /> Issued Invoices</button>
+      <button type="button" className="bl-link iv-back" onClick={() => navigate(`${BILLING_HOME}/invoices`)}><FiArrowLeft /> Invoices</button>
 
       <div className={`iv-hero ${cancelled ? "cancelled" : ""}`}>
         <div className="iv-hero-main">

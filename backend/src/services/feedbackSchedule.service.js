@@ -28,6 +28,11 @@ const DAY = 86400000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 const maxDate = (...dates) => dates.filter(Boolean).sort().at(-1);
+// No calls on Sundays: a call that falls on a Sunday is made on the Monday. Its period still ends
+// on the Sunday, so the dates after it keep counting from the schedule (they don't move a day).
+const isSunday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
+const workDay = (d) => (isSunday(d) ? addDays(d, 1) : d);
+const sundayNote = (d) => (isSunday(d) ? ` (${dayText(d)} is a Sunday - the call is made on Monday ${dayText(addDays(d, 1))})` : "");
 
 // A call (r) someone has started on: taken by a collector, tried, a form sent or the right number
 // asked for. A schedule whose open call is started can't have its start date changed until it is done.
@@ -41,6 +46,20 @@ const startedCallSql = (scheduleId) => `(SELECT CONCAT(DATE_FORMAT(r.due_date, '
      FROM feedback_requests r LEFT JOIN users cu ON cu.id = r.collector_user_id
      WHERE r.schedule_id = ${scheduleId} AND r.status <> 'DONE' AND ${CALL_STARTED}
      ORDER BY r.due_date LIMIT 1)`;
+// The schedule's first call someone has acted on (taken, tried, form sent, number asked for, or done),
+// as "YYYY-MM-DD|STATUS|collector name" (or null). Once its first call is acted on, a schedule's start
+// date is locked for good.
+const lockedCallSql = (scheduleId) => `(SELECT CONCAT(DATE_FORMAT(r.due_date, '%Y-%m-%d'), '|', r.status, '|', COALESCE(cu.name, ''))
+     FROM feedback_requests r LEFT JOIN users cu ON cu.id = r.collector_user_id
+     WHERE r.schedule_id = ${scheduleId} AND ${CALL_STARTED}
+     ORDER BY r.due_date LIMIT 1)`;
+function lockedCall(value) {
+  if (!value) return null;
+  const [due, status, ...by] = value.split("|");
+  return { due_date: due, done: status === "DONE", by: by.join("|") || null };
+}
+const lockedText = (c) =>
+  `The first call (due ${dayText(c.due_date)}) is already ${c.done ? "done" : c.by ? `taken by ${c.by}` : "started"} - the start date can't be changed now`;
 const dayText = (d) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
 
 const VISIT_DATE = "COALESCE(v.completed_at, v.scheduled_date)";
@@ -95,6 +114,8 @@ function scheduleRow(r) {
     waiting_calls: Number(r.waiting_calls || 0),
     waiting_due_date: r.waiting_due_date || null,
     started_call: r.started_call ? { due_date: r.started_call.slice(0, 10), by: r.started_call.slice(11) || null } : null,
+    // The start date can be changed only until the first call is acted on (then this is set).
+    locked_call: lockedCall(r.locked_call),
     updated_at: r.updated_at,
     updated_by: r.updated_by_name || null,
   };
@@ -110,9 +131,10 @@ async function listSchedules() {
             (SELECT DATE_FORMAT(MAX(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id) AS last_due_date,
             (SELECT COUNT(*) FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND NOT ${CALL_STARTED}) AS waiting_calls,
             (SELECT DATE_FORMAT(MIN(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND NOT ${CALL_STARTED}) AS waiting_due_date,
-            ${startedCallSql("fs.id")} AS started_call
+            ${startedCallSql("fs.id")} AS started_call,
+            ${lockedCallSql("fs.id")} AS locked_call
      FROM feedback_schedules fs
-     JOIN companies co ON co.id = fs.company_id
+     JOIN companies co ON co.is_active = 1 AND co.id = fs.company_id
      LEFT JOIN sites s ON s.id = fs.site_id
      LEFT JOIN users u ON u.id = COALESCE(fs.updated_by, fs.created_by)
      ORDER BY fs.is_active DESC, co.name, fs.site_id IS NOT NULL, s.name`
@@ -124,7 +146,7 @@ async function listSchedules() {
 async function scheduleOptions() {
   const [rows] = await pool.query(
     `SELECT co.id AS company_id, co.name AS company_name, s.id AS site_id, s.name AS site_name, s.city AS site_city
-     FROM companies co JOIN sites s ON s.company_id = co.id
+     FROM companies co JOIN sites s ON s.is_active = 1 AND s.company_id = co.id
      ORDER BY co.name, s.name`
   );
   const customers = new Map();
@@ -221,10 +243,12 @@ async function checkOneRule(conn, s, exceptId) {
   );
 }
 
-// A schedule's start date was moved later: a call it made for an earlier day, not acted on yet, moves
-// to the first day the changed schedule calls on (else it would stay on the list as overdue).
-// Left alone: calls someone has started (CALL_STARTED: taken, tried, form sent, number asked for); "after each
-// service" calls (their day comes from a service); a site that already has a call on the new day.
+// A schedule's start date was changed: its call not acted on yet (the first call - the date is locked
+// after that) moves to the first day the changed schedule calls on, earlier or later, so the calls
+// after it follow the new date (1 Dec -> 5 Dec, every 15 days: the next is 20 Dec). A Sunday becomes
+// the Monday. Left alone: calls someone has started (CALL_STARTED: taken, tried, form sent, number
+// asked for); "after each service" calls (their day comes from a service); a site that already has a
+// call on the new day.
 async function moveWaitingCalls(conn, scheduleId, s, userId) {
   if (!s.is_active) return;
   let due = null;
@@ -234,24 +258,32 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
     for (let d = s.start_date, i = 0; i < 62 && !due; d = addDays(d, 1), i += 1) if (onMonthDay(d, days)) due = d;
   }
   if (!due || (s.end_date && due > s.end_date)) return;
+  const callDay = workDay(due);
+  // The new period: no later than the day before the new due date.
+  const periodFrom = addDays(due, -(s.every_days || 30));
   const [calls] = await conn.query(
     `SELECT r.id, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date
      FROM feedback_requests r
      WHERE r.schedule_id = ? AND r.company_id = ? AND (? IS NULL OR r.site_id = ?)
-       AND r.due_date < ? AND NOT ${CALL_STARTED}
+       AND r.due_date <> ? AND r.status <> 'DONE' AND NOT ${CALL_STARTED}
        AND NOT EXISTS (SELECT 1 FROM feedback_requests o WHERE o.site_id = r.site_id AND o.due_date = ?)
      ORDER BY r.due_date DESC
      FOR UPDATE`,
-    [scheduleId, s.company_id, s.site_id, s.site_id, s.start_date, due]
+    [scheduleId, s.company_id, s.site_id, s.site_id, callDay, callDay]
   );
   for (const c of calls) {
     // IGNORE: a site has one call per day, so a second old call of the same site keeps its date
     const [moved] = await conn.query(
-      "UPDATE IGNORE feedback_requests SET due_date = ?, period_end = ?, period_month = ?, row_version = row_version + 1 WHERE id = ?",
-      [due, due, `${due.slice(0, 7)}-01`, c.id]
+      `UPDATE IGNORE feedback_requests SET due_date = ?, period_end = ?, period_month = ?,
+              period_start = LEAST(period_start, ?), row_version = row_version + 1 WHERE id = ?`,
+      [callDay, due, `${callDay.slice(0, 7)}-01`, periodFrom, c.id]
     );
     if (!moved.affectedRows) continue;
-    await addHistory(conn, { requestId: c.id, event: "SCHEDULED", from: "TO_CALL", to: "TO_CALL", note: `Due date moved from ${c.due_date} to ${due} - the schedule was changed`, userId });
+    await addHistory(conn, {
+      requestId: c.id, event: "SCHEDULED", from: "TO_CALL", to: "TO_CALL",
+      note: `Due date moved from ${dayText(c.due_date)} to ${dayText(callDay)} - the schedule's start date was changed${sundayNote(due)}`,
+      userId,
+    });
   }
 }
 
@@ -280,19 +312,21 @@ async function saveSchedule(req, id, body) {
       const s = { ...target, ...rule };
       const keys = Object.keys(s);
       if (id && n === 0) {
-        const [[found]] = await conn.query("SELECT id, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date FROM feedback_schedules WHERE id = ? FOR UPDATE", [id]);
+        const [[found]] = await conn.query(
+          `SELECT id, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, (end_date IS NOT NULL AND end_date < CURDATE()) AS ended
+           FROM feedback_schedules WHERE id = ? FOR UPDATE`,
+          [id]
+        );
         if (!found) throw new HttpError(404, "Schedule not found");
-        // The start date moves its call on the Home list - only while nobody has started on that call.
-        if (found.start_date !== s.start_date) {
-          const [[{ started }]] = await conn.query(`SELECT ${startedCallSql("?")} AS started`, [Number(id)]);
-          if (started) {
-            const by = started.slice(11);
-            throw new HttpError(409, `The call due ${dayText(started.slice(0, 10))} is already ${by ? `taken by ${by}` : "started"} - finish it before changing the start date`);
-          }
+        // The start date can be changed only until the schedule's first call is acted on (taken,
+        // tried, form sent, number asked for or done). An ended schedule can be scheduled again.
+        if (found.start_date !== s.start_date && !Number(found.ended)) {
+          const [[{ locked }]] = await conn.query(`SELECT ${lockedCallSql("?")} AS locked`, [Number(id)]);
+          if (locked) throw new HttpError(409, lockedText(lockedCall(locked)));
         }
         await checkOneRule(conn, s, Number(id));
         await conn.query(`UPDATE feedback_schedules SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_by = ? WHERE id = ?`, [...keys.map((k) => s[k]), req.user.id, id]);
-        await moveWaitingCalls(conn, Number(id), s, req.user.id);
+        if (found.start_date !== s.start_date) await moveWaitingCalls(conn, Number(id), s, req.user.id);
       } else {
         await checkOneRule(conn, s, null);
         await conn.query(
@@ -415,7 +449,7 @@ async function rulesBySite(rules) {
   const customerRules = new Map();
   for (const r of rules.filter((x) => !x.site_id)) customerRules.set(r.company_id, [...(customerRules.get(r.company_id) || []), r]);
   if (customerRules.size) {
-    const [sites] = await pool.query("SELECT id, company_id FROM sites WHERE company_id IN (?)", [[...customerRules.keys()]]);
+    const [sites] = await pool.query("SELECT id, company_id FROM sites WHERE is_active = 1 AND company_id IN (?)", [[...customerRules.keys()]]);
     for (const s of sites) bySite.set(s.id, { rules: customerRules.get(s.company_id), companyId: s.company_id, own: false });
   }
   for (const r of rules.filter((x) => x.site_id)) {
@@ -448,14 +482,15 @@ async function generateDueCalls() {
     }
     if (!call) continue;
     const id = crypto.randomUUID();
+    const callDay = workDay(call.due); // a Sunday call is made on the Monday (its period still ends on the Sunday)
     const [result] = await pool.query(
       `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
-      [id, `${call.due.slice(0, 7)}-01`, call.due, call.start, call.due, rule.id, companyId, siteId]
+      [id, `${callDay.slice(0, 7)}-01`, callDay, call.start, call.due, rule.id, companyId, siteId]
     );
     if (!result.affectedRows) continue;
     added += 1;
-    await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${call.due} - ${ruleText(rule)}` });
+    await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${callDay} - ${ruleText(rule)}${sundayNote(call.due)}` });
   }
   return added;
 }
@@ -494,6 +529,16 @@ async function ruleCallsOn(siteId, rule, day) {
   return false;
 }
 
+// The day the rule's call made on `day` is for: `day` itself, or on a Monday the Sunday before (Sunday
+// calls are made on the Monday). Null when there is none - never on a Sunday.
+async function ruleCallDay(siteId, rule, day) {
+  if (isSunday(day)) return null;
+  if (await ruleCallsOn(siteId, rule, day)) return day;
+  const sunday = addDays(day, -1);
+  if (isSunday(sunday) && (await ruleCallsOn(siteId, rule, sunday))) return sunday;
+  return null;
+}
+
 // Where the services the call asks about start, as the call made on `day` would have it
 // (the same periods as dueCallFor). covered = where the site's last call stopped.
 function forecastStart(rule, day, covered) {
@@ -527,8 +572,9 @@ async function forecastCalls(day, onlySite = null) {
   for (const [siteId, { rules: siteRules, companyId }] of await rulesBySite(rules)) {
     if (onlySite && siteId !== onlySite) continue;
     for (const r of siteRules) {
-      if (await ruleCallsOn(siteId, r, day)) {
-        due.push({ siteId, companyId, rule: r });
+      const ruleDay = await ruleCallDay(siteId, r, day);
+      if (ruleDay) {
+        due.push({ siteId, companyId, rule: r, ruleDay });
         break;
       }
     }
@@ -553,7 +599,7 @@ async function forecastCalls(day, onlySite = null) {
       const l = lastBySite.get(d.siteId);
       return {
         ...d,
-        start: forecastStart(d.rule, day, l?.status === "DONE" ? l.covered : null),
+        start: forecastStart(d.rule, d.ruleDay, l?.status === "DONE" ? l.covered : null),
         waiting: l && l.status !== "DONE" ? { status: l.status, due_date: l.due_date } : null,
       };
     });
@@ -579,7 +625,7 @@ async function upcomingCallList(req) {
   // Each site's names and its services in the period so far (up to today), else its last earlier one.
   const [sites] = await pool.query(
     `SELECT s.id, s.name, s.city, co.id AS company_id, co.name AS company_name
-     FROM sites s JOIN companies co ON co.id = s.company_id WHERE s.id IN (?)`,
+     FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id WHERE s.id IN (?)`,
     [forecast.map((f) => f.siteId)]
   );
   const siteById = new Map(sites.map((s) => [s.id, s]));
@@ -661,10 +707,10 @@ async function takeUpcomingCall(req, body) {
     const [result] = await pool.query(
       `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
-      [id, `${day.slice(0, 7)}-01`, day, f.start, day, f.rule.id, f.companyId, siteId]
+      [id, `${day.slice(0, 7)}-01`, day, f.start, f.ruleDay, f.rule.id, f.companyId, siteId]
     );
     if (result.affectedRows) {
-      await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${day} - ${ruleText(f.rule)} (taken early)`, userId: req.user.id });
+      await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${day} - ${ruleText(f.rule)} (taken early)${sundayNote(f.ruleDay)}`, userId: req.user.id });
     } else {
       [[{ id }]] = await pool.query("SELECT id FROM feedback_requests WHERE site_id = ? AND due_date = ?", [siteId, day]);
     }

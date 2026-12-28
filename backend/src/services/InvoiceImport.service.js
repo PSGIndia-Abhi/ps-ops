@@ -210,7 +210,7 @@ async function validateRows(rows, user) {
   const customersInBranch = new Set();
   if (userBranchId && allCustomerIds.length) {
     const [inBranch] = await pool.query(
-      "SELECT DISTINCT company_id FROM sites WHERE company_id IN (?) AND branch_id = ? AND COALESCE(is_active, 1) = 1",
+      "SELECT DISTINCT company_id FROM sites WHERE is_active = 1 AND company_id IN (?) AND branch_id = ? AND COALESCE(is_active, 1) = 1",
       [allCustomerIds, userBranchId]
     );
     for (const s of inBranch) customersInBranch.add(s.company_id);

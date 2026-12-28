@@ -29,7 +29,7 @@ async function clientUsersFor({ siteId = null, companyId = null }) {
     scopeSql = "(us.scope_type = 'site' AND us.scope_id = ?)";
     params.push(siteId);
   } else {
-    scopeSql = "(us.scope_type = 'site' AND us.scope_id IN (SELECT id FROM sites WHERE company_id = ?))";
+    scopeSql = "(us.scope_type = 'site' AND us.scope_id IN (SELECT id FROM sites WHERE is_active = 1 AND company_id = ?))";
     params.push(company);
   }
   if (company) {

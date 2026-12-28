@@ -244,7 +244,7 @@ async function createBooking(req, res) {
         `
         SELECT co.code
         FROM sites s
-        JOIN companies co ON co.id = s.company_id
+        JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
         WHERE s.id = ?
         `,
         [jobCompanyId]

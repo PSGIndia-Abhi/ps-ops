@@ -19,6 +19,7 @@
 // projects (e.g. extra work on a new PO); each counts.
 
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const OPEN = new Set(["CREATED", "NOT_STARTED", "SCHEDULED", "ASSIGNED"]);
@@ -171,7 +172,7 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
        LEFT JOIN (SELECT DISTINCT il.job_id FROM billing_invoice_lines il
                     JOIN billing_invoices bi ON bi.id = il.invoice_id AND bi.source = 'BRIGADE' AND bi.status = 'ISSUED'
                    WHERE il.job_id IS NOT NULL) inv ON inv.job_id = j.id
-      WHERE ${where.join(" AND ")}`,
+      WHERE ${liveSite("j.company_id")} AND (${where.join(" AND ")})`,
     params
   );
   for (const j of jobRows) j.key = keyOfBooking(j.booking_id);
@@ -263,7 +264,7 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
        FROM billing_invoices bi
        LEFT JOIN invoices r ON r.id = bi.receivable_invoice_id
        LEFT JOIN companies co ON co.id = bi.company_id
-      WHERE ${iw.join(" AND ")}`,
+      WHERE ${liveCustomer("bi.company_id")} AND ${liveSite("bi.site_id")} AND (${iw.join(" AND ")})`,
     ip
   );
   // A status filter splits an invoice between projects by its lines (an invoice of a wanted project
@@ -475,11 +476,11 @@ async function brigadeDashboard({ from = null, to = null, companyIds = [], servi
 async function dashboardOptions() {
   const [properties] = await pool.query(
     `SELECT c.id AS company_id, TRIM(c.name) AS name FROM companies c JOIN group_name g ON g.id = c.group_id
-      WHERE g.name = 'Brigade Group' ORDER BY c.name`
+      WHERE g.name = 'Brigade Group' AND c.is_active = 1 ORDER BY c.name`
   );
   const [svc] = await pool.query(
     `SELECT DISTINCT j.sub_service AS name FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
-      WHERE j.sub_service IS NOT NULL AND j.sub_service <> '' ORDER BY j.sub_service`
+      WHERE ${liveSite("j.company_id")} AND (j.sub_service IS NOT NULL AND j.sub_service <> '') ORDER BY j.sub_service`
   );
   return { properties, services: svc.map((s) => s.name) };
 }

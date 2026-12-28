@@ -296,6 +296,21 @@ async function addHistory(conn, cardId, action, actorId, reason = null) {
   );
 }
 
+// A customer's cards saved with no outlet (site_id NULL: uploaded while it had none) move to an
+// outlet of that customer - called when an outlet is added (POST /api/sites). Returns how many moved.
+async function moveOutletlessCards(siteId, companyId, actorId = null) {
+  return inTransaction(async (conn) => {
+    const [[site]] = await conn.query("SELECT name, city FROM sites WHERE id = ? AND company_id = ?", [siteId, companyId]);
+    if (!site) return 0;
+    const [cards] = await conn.query("SELECT id FROM service_cards WHERE company_id = ? AND site_id IS NULL FOR UPDATE", [companyId]);
+    for (const c of cards) {
+      await conn.query("UPDATE service_cards SET site_id = ? WHERE id = ?", [siteId, c.id]);
+      await addHistory(conn, c.id, "MOVED", actorId, `Moved to the outlet ${site.name}${site.city ? `, ${site.city}` : ""} when it was added`);
+    }
+    return cards.length;
+  });
+}
+
 // Runs fn(conn) in one transaction.
 async function inTransaction(fn) {
   const conn = await pool.getConnection();
@@ -358,6 +373,7 @@ module.exports = {
   parseReason,
   addHistory,
   inTransaction,
+  moveOutletlessCards,
   parsePaging,
   placeholders,
 };

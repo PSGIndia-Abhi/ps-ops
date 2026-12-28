@@ -103,8 +103,8 @@ router.get("/feedback", auth, async (req, res) => {
               (SELECT COUNT(*) FROM feedback_call_attempts a WHERE a.request_id = r.id) AS attempts,
               (SELECT MAX(a.called_at) FROM feedback_call_attempts a WHERE a.request_id = r.id) AS last_call_at
          FROM feedback_requests r
-         JOIN companies c ON c.id = r.company_id
-         JOIN sites s ON s.id = r.site_id
+         JOIN companies c ON c.is_active = 1 AND c.id = r.company_id
+         JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
          LEFT JOIN users cu ON cu.id = r.collector_user_id
          LEFT JOIN users du ON du.id = r.done_by
         WHERE r.due_date >= ? AND r.due_date < ?${branchSql}${mineCalls}
@@ -118,7 +118,7 @@ router.get("/feedback", auth, async (req, res) => {
          FROM feedback_responses fr
          JOIN feedback_submissions fs ON fs.id = fr.submission_id
          JOIN feedback_requests r ON r.id = fs.request_id
-         JOIN sites s ON s.id = r.site_id
+         JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
         WHERE fs.submitted_at >= ? AND fs.submitted_at < ?${branchSql}${mineAnswers}
         GROUP BY r.collector_user_id`,
       [start, next, ...branchArg, ...meArgs]
@@ -132,8 +132,8 @@ router.get("/feedback", auth, async (req, res) => {
               tu.name AS technician, ru.name AS raised_by, r.collector_user_id
          FROM feedback_tickets t
          JOIN feedback_requests r ON r.id = t.request_id
-         JOIN companies c ON c.id = t.company_id
-         JOIN sites s ON s.id = t.site_id
+         JOIN companies c ON c.is_active = 1 AND c.id = t.company_id
+         JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
          LEFT JOIN users tu ON tu.id = t.technician_user_id
          LEFT JOIN users ru ON ru.id = t.raised_by
         WHERE t.created_at >= ? AND t.created_at < ?${branchSql}${mineTickets}

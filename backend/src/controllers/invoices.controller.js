@@ -1,5 +1,6 @@
 const { pool } = require("../../db");
 const { v4: uuid } = require("uuid");
+const { liveSite } = require("../utils/softDeleted");
 const { insertInvoiceTds } = require("../services/Tds.service");
 const { syncInvoiceStatusesSafely } = require("../services/InvoiceStatus.service");
 const { logAudit, diff } = require("../services/Audit.service");
@@ -48,7 +49,7 @@ async function getClientCompanyId(connection, userId) {
     `SELECT s.company_id AS company_id
      FROM users u
      JOIN contacts c ON c.id = u.contact_id
-     JOIN sites s ON s.id = c.company_id
+     JOIN sites s ON s.is_active = 1 AND s.id = c.company_id
      WHERE u.id = ?`,
     [userId]
   );
@@ -93,6 +94,8 @@ async function listInvoices(req, res) {
       where = "WHERE (s.branch_id = ? OR i.site_id IS NULL)";
       params = [branchId];
     }
+    // Invoices of a deleted outlet are hidden (deleted customers: the JOIN below).
+    where = `${where ? `${where} AND` : "WHERE"} ${liveSite("i.site_id")}`;
 
     const [rows] = await connection.query(
       `SELECT i.*, COALESCE(co.display_name, co.name) AS customer_name, co.code AS customer_code, s.name AS site_name,
@@ -103,7 +106,7 @@ async function listInvoices(req, res) {
               -- Group: the customer's own group, else the group of the company the site belongs to.
               COALESCE(g.name, sg.name) AS group_name
        FROM invoices i
-       JOIN companies co ON co.id = i.customer_id
+       JOIN companies co ON co.is_active = 1 AND co.id = i.customer_id
        LEFT JOIN sites s ON s.id = i.site_id
        LEFT JOIN invoice_tds t ON t.invoice_id = i.id
        LEFT JOIN group_name g ON g.id = co.group_id
@@ -131,9 +134,9 @@ async function getInvoice(req, res) {
     const [[invoice]] = await connection.query(
       `SELECT i.*, COALESCE(co.display_name, co.name) AS customer_name, co.code AS customer_code, s.name AS site_name
        FROM invoices i
-       JOIN companies co ON co.id = i.customer_id
+       JOIN companies co ON co.is_active = 1 AND co.id = i.customer_id
        LEFT JOIN sites s ON s.id = i.site_id
-       WHERE i.id = ?`,
+       WHERE i.id = ? AND ${liveSite("i.site_id")}`,
       [id]
     );
     if (!invoice) return res.status(404).json({ error: "Invoice not found" });

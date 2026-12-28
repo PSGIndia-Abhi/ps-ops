@@ -15,6 +15,7 @@
 const crypto = require("crypto");
 const sharp = require("sharp");
 const { pool } = require("../../db");
+const { liveCustomer } = require("../utils/softDeleted");
 const minioClient = require("../lib/minio");
 
 // No limit on how many photos one return copy has (each is still 10 MB at most).
@@ -158,7 +159,7 @@ async function canSeeCustomer(conn, req, customerId) {
   const branchId = await userBranchId(conn, req.user?.id);
   if (!branchId) return false;
   const [[ok]] = await conn.query(
-    `SELECT 1 AS ok FROM DUAL WHERE EXISTS (SELECT 1 FROM sites WHERE company_id = ? AND branch_id = ?)
+    `SELECT 1 AS ok FROM DUAL WHERE EXISTS (SELECT 1 FROM sites WHERE is_active = 1 AND company_id = ? AND branch_id = ?)
        OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ? AND site_id IS NULL)`,
     [customerId, branchId, customerId]
   );
@@ -172,7 +173,7 @@ async function visibleInvoiceSql(conn, req) {
   const branchId = await userBranchId(conn, req.user?.id);
   if (!branchId) return { sql: "1 = 0", params: [] };
   return {
-    sql: `(EXISTS (SELECT 1 FROM sites s WHERE s.company_id = i.customer_id AND s.branch_id = ?)
+    sql: `(EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = i.customer_id AND s.branch_id = ?)
            OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.customer_id = i.customer_id AND ni.site_id IS NULL))`,
     params: [branchId],
   };
@@ -261,7 +262,7 @@ async function loadCopies(conn, ids, { detail = false } = {}) {
        LEFT JOIN companies co ON co.id = rc.customer_id
        LEFT JOIN users up ON up.id = rc.uploaded_by
        LEFT JOIN users rm ON rm.id = rc.removed_by
-      WHERE rc.id IN (?)`,
+      WHERE rc.id IN (?) AND ${liveCustomer("rc.customer_id")}`,
     [ids]
   );
   const [invoices] = await conn.query(

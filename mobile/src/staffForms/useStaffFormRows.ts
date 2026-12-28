@@ -17,9 +17,13 @@ export interface StaffFormRow {
  * someone for a job) and "New lead" (bring a new customer). Empty for a client login.
  * The forms are app-only for now - nothing is sent anywhere yet (see StaffFormScreens).
  */
+/** Hidden for now in every login (REFER section disappears when this returns no rows). Set to true to show it again. */
+const SHOW_STAFF_FORMS = false;
+
 export function useStaffFormRows(): StaffFormRow[] {
   const navigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
   const rawRole = useRawRole();
+  if (!SHOW_STAFF_FORMS) return [];
   if (rawRole && rawRole.toLowerCase().trim() === 'client') return [];
   return [
     {

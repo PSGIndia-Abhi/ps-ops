@@ -12,6 +12,7 @@ const upload = multer({
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const { createBooking } = require("../controllers/bookings.controller");
 const { notifyJobAssignmentChange } = require("../services/notifications.service");
 const { writeReassignedHistory } = require("../services/reassignLog.service");
@@ -116,6 +117,13 @@ const resolveJobBranchForAccess = async (executor, job) => {
 };
 
 const canAccessJob = async (executor, user, jobId) => {
+  // A job of a deleted outlet or customer is hidden from everyone.
+  const [[liveJob]] = await executor.query(
+    `SELECT j.id FROM jobs j WHERE j.id = ? AND ${liveSite("j.company_id")} LIMIT 1`,
+    [jobId]
+  );
+  if (!liveJob) return false;
+
   if (user.is_temporary_worker) {
     return String(user.temp_access_job_id) === String(jobId);
   }
@@ -125,8 +133,8 @@ const canAccessJob = async (executor, user, jobId) => {
     const [[job]] = await executor.query(
       `SELECT j.id
        FROM jobs j
-       JOIN sites s ON s.id = j.company_id
-       JOIN companies co ON co.id = s.company_id
+       JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+       JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
        JOIN group_name g ON g.id = co.group_id
        WHERE j.id = ? AND g.name = ?
        LIMIT 1`,
@@ -370,6 +378,7 @@ router.get(
         }
       }
       conditions.push("COALESCE(j.is_archived, 0) = 0");
+      conditions.push(liveSite("j.company_id"));
 
       const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 

@@ -4,6 +4,7 @@ const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
+const { liveSite } = require("../utils/softDeleted");
 
 // Parses "YYYY-MM-DD" into a local Date (NOT via `new Date(str)`, which
 // treats a date-only string as UTC midnight and can roll the calendar date
@@ -130,9 +131,12 @@ async function buildJobScope(req) {
   // Customer filter: jobs.company_id actually points at sites.id, not
   // companies.id directly (see docs/Summary.md) — resolve through sites.
   if (req.query.companyId) {
-    extra += " AND j.company_id IN (SELECT id FROM sites WHERE company_id = ?)";
+    extra += " AND j.company_id IN (SELECT id FROM sites WHERE is_active = 1 AND company_id = ?)";
     params.push(req.query.companyId);
   }
+
+  // Jobs of a deleted outlet / customer are not counted anywhere.
+  extra += ` AND ${liveSite("j.company_id")}`;
 
   const where = `WHERE 1=1 AND COALESCE(j.is_archived, 0) = 0${extra}`;
   return { where, extra, params, branchId };
@@ -586,8 +590,8 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         COUNT(*) AS pending_count,
         MIN(j.start_date) AS oldest_due
       FROM jobs j
-      JOIN sites s     ON j.company_id = s.id
-      JOIN companies co ON s.company_id = co.id
+      JOIN sites s     ON s.is_active = 1 AND j.company_id = s.id
+      JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
       ${where}
         AND DATE(j.start_date) BETWEEN ? AND ?
         AND j.status NOT IN ('COMPLETED','CANCELED')
@@ -631,8 +635,8 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
               AND j.completed_at IS NOT NULL
               AND DATE(j.completed_at) > DATE(j.start_date)) AS late_completed_count
         FROM jobs j
-        JOIN sites s     ON j.company_id = s.id
-        JOIN companies co ON s.company_id = co.id
+        JOIN sites s     ON s.is_active = 1 AND j.company_id = s.id
+        JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
         ${where}
           AND DATE(j.start_date) BETWEEN ? AND ?
         GROUP BY co.id
@@ -894,8 +898,8 @@ router.get("/overdue-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         j.start_date AS due_date,
         DATEDIFF(CURDATE(), j.start_date) AS days_late
       FROM jobs j
-      JOIN sites s      ON j.company_id = s.id
-      JOIN companies co ON s.company_id = co.id
+      JOIN sites s      ON s.is_active = 1 AND j.company_id = s.id
+      JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
       WHERE COALESCE(j.is_archived, 0) = 0
         AND j.status NOT IN ('COMPLETED','CANCELED')
         AND j.start_date < NOW()
@@ -978,8 +982,8 @@ router.get("/pending-customers", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
         COUNT(*) AS pending_count,
         MIN(j.start_date) AS oldest_due
       FROM jobs j
-      JOIN sites s     ON j.company_id = s.id
-      JOIN companies co ON s.company_id = co.id
+      JOIN sites s     ON s.is_active = 1 AND j.company_id = s.id
+      JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
       ${where}
         AND DATE(j.start_date) BETWEEN ? AND ?
         AND j.status NOT IN ('COMPLETED','CANCELED')
@@ -1042,8 +1046,8 @@ router.get("/at-risk-customers", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
               AND j.completed_at IS NOT NULL
               AND DATE(j.completed_at) > DATE(j.start_date)) AS late_completed_count
         FROM jobs j
-        JOIN sites s     ON j.company_id = s.id
-        JOIN companies co ON s.company_id = co.id
+        JOIN sites s     ON s.is_active = 1 AND j.company_id = s.id
+        JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
         ${where}
           AND DATE(j.start_date) BETWEEN ? AND ?
         GROUP BY co.id, co.name
@@ -1188,8 +1192,8 @@ router.get("/overdue-services", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         j.start_date AS due_date,
         DATEDIFF(CURDATE(), j.start_date) AS days_late
       FROM jobs j
-      JOIN sites s      ON j.company_id = s.id
-      JOIN companies co ON s.company_id = co.id
+      JOIN sites s      ON s.is_active = 1 AND j.company_id = s.id
+      JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
       WHERE COALESCE(j.is_archived, 0) = 0
         AND j.status NOT IN ('COMPLETED','CANCELED')
         AND j.start_date < NOW()

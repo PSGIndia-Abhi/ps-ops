@@ -49,7 +49,7 @@ const LIST_SELECT = `
          u.name AS requested_by_name, u.email AS requested_by_email, u.phone AS requested_by_phone,
          h.name AS handled_by_name, r.complaint_id, ct.subject AS complaint_subject
   FROM client_service_requests r
-  JOIN sites s ON s.id = r.site_id
+  JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
   LEFT JOIN companies c ON c.id = r.company_id
   LEFT JOIN branches b ON b.id = s.branch_id
   LEFT JOIN users u ON u.id = r.requested_by
@@ -65,7 +65,7 @@ router.get("/count", auth, requirePermission(PERMISSIONS.VIEW_BOOKING), async (r
   try {
     const scope = await scopeFor(req);
     const [[row]] = await pool.query(
-      `SELECT COUNT(*) AS n FROM client_service_requests r JOIN sites s ON s.id = r.site_id
+      `SELECT COUNT(*) AS n FROM client_service_requests r JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
        WHERE r.status = 'NEW'${scope.sql}`,
       scope.params
     );
@@ -97,7 +97,7 @@ router.get("/", auth, requirePermission(PERMISSIONS.VIEW_BOOKING), async (req, r
       params
     );
     const [counts] = await pool.query(
-      `SELECT r.status, COUNT(*) AS n FROM client_service_requests r JOIN sites s ON s.id = r.site_id
+      `SELECT r.status, COUNT(*) AS n FROM client_service_requests r JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
        WHERE 1 = 1${scope.sql} GROUP BY r.status`,
       scope.params
     );

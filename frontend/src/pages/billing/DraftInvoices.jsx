@@ -76,7 +76,7 @@ export default function DraftInvoices() {
     <div className="ac-page">
       <div className="ac-head">
         <div>
-          <h1 className="ac-title">Draft Invoices</h1>
+          <h1 className="ac-title">Draft{data ? <span className="bl-title-count">{data.total || 0}</span> : null}</h1>
           <p className="ac-sub">Check each draft before issuing: an issued invoice gets its number and cannot be edited.</p>
         </div>
         <div className="ac-actions">

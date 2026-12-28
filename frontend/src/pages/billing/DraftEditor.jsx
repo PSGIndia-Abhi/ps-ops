@@ -157,7 +157,7 @@ export default function DraftEditor() {
     <div className="ac-page">
       <div className="ac-head">
         <div>
-          <div className="bl-backrow"><BackButton to="/billing/drafts" label="Draft Invoices" /></div>
+          <div className="bl-backrow"><BackButton to="/billing/drafts" label="Draft" /></div>
           <h1 className="ac-title">
             {inv.status === "DRAFT" ? "Draft Invoice" : `Invoice ${inv.invoice_number}`}{" "}
             <span className={`ac-badge ${inv.status === "DRAFT" ? "b-amber" : inv.status === "ISSUED" ? "b-green" : "b-grey"}`} style={{ verticalAlign: "middle" }}>
@@ -179,7 +179,7 @@ export default function DraftEditor() {
         )}
       </div>
       {inv.status !== "DRAFT" && (
-        <div className="ac-info"><span>ⓘ This invoice is {inv.status.toLowerCase()} and can no longer be edited. <Link to="/billing/invoices">Go to Issued Invoices</Link></span></div>
+        <div className="ac-info"><span>ⓘ This invoice is {inv.status.toLowerCase()} and can no longer be edited. <Link to="/billing/invoices">Go to Invoices</Link></span></div>
       )}
       <Msg {...msg} />
 

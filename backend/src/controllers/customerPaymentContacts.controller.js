@@ -42,8 +42,8 @@ async function assertCustomerAccess(connection, req, customerId) {
   const [[me]] = await connection.query("SELECT branch_id FROM users WHERE id = ?", [userId]);
   if (!me?.branch_id) throw withStatus("Branch not assigned", 403);
   const [[ok]] = await connection.query(
-    `SELECT (EXISTS (SELECT 1 FROM sites s WHERE s.company_id = ? AND s.branch_id = ?)
-          OR EXISTS (SELECT 1 FROM invoices i JOIN sites s ON s.id = i.site_id
+    `SELECT (EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = ? AND s.branch_id = ?)
+          OR EXISTS (SELECT 1 FROM invoices i JOIN sites s ON s.is_active = 1 AND s.id = i.site_id
                       WHERE i.customer_id = ? AND s.branch_id = ?)
           OR EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = ? AND i.site_id IS NULL)) AS ok`,
     [customerId, me.branch_id, customerId, me.branch_id, customerId]
@@ -220,8 +220,8 @@ async function listCustomerContacts(req, res) {
     if (role !== "admin") {
       const [[me]] = await connection.query("SELECT branch_id FROM users WHERE id = ?", [userId]);
       if (!me?.branch_id) return res.status(403).json({ error: "Branch not assigned" });
-      branchFilter = `AND (EXISTS (SELECT 1 FROM sites s WHERE s.company_id = c.customer_id AND s.branch_id = ?)
-                        OR EXISTS (SELECT 1 FROM invoices i JOIN sites s ON s.id = i.site_id
+      branchFilter = `AND (EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = c.customer_id AND s.branch_id = ?)
+                        OR EXISTS (SELECT 1 FROM invoices i JOIN sites s ON s.is_active = 1 AND s.id = i.site_id
                                     WHERE i.customer_id = c.customer_id AND s.branch_id = ?)
                         OR EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = c.customer_id AND i.site_id IS NULL))`;
       params.push(me.branch_id, me.branch_id);
@@ -231,7 +231,7 @@ async function listCustomerContacts(req, res) {
       `SELECT c.id, c.customer_id, COALESCE(co.display_name, co.name) AS customer_name, co.code AS customer_code,
               c.name, c.phone, c.email, c.is_primary, c.is_active, c.updated_at
          FROM customer_payment_contacts c
-         JOIN companies co ON co.id = c.customer_id
+         JOIN companies co ON co.is_active = 1 AND co.id = c.customer_id
         WHERE c.is_active = ? ${branchFilter}
         ORDER BY COALESCE(co.display_name, co.name) ASC, c.is_primary DESC, c.created_at ASC, c.id ASC`,
       params

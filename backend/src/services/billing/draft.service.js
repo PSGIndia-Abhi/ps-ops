@@ -300,7 +300,7 @@ async function dueList(db, month, { type = null, category = null, q = null } = {
   const [contracts] = await db.query(
     `SELECT bc.*, c.name AS customer, IF(bc.contract_kind = 'GROUP', TRIM(g.name), NULL) AS billing_group
        FROM billing_contracts bc
-       JOIN companies c ON c.id = bc.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
        LEFT JOIN group_name g ON g.id = bc.group_id
       WHERE bc.status = 'ACTIVE' AND bc.next_period_start <= ?
         AND (? IS NULL OR bc.billing_type = ?)
@@ -315,7 +315,7 @@ async function dueList(db, month, { type = null, category = null, q = null } = {
   if (groupIds.length) {
     const [gc] = await db.query(
       `SELECT cc.contract_id, cc.company_id, TRIM(co.name) AS name FROM billing_contract_companies cc
-         JOIN companies co ON co.id = cc.company_id WHERE cc.contract_id IN (?) ORDER BY co.name`,
+         JOIN companies co ON co.is_active = 1 AND co.id = cc.company_id WHERE cc.contract_id IN (?) ORDER BY co.name`,
       [groupIds]
     );
     for (const r of gc) {
@@ -660,7 +660,7 @@ async function generateDrafts(pool, month, contractIds, userId, extras = []) {
     } catch (err) {
       if (!(err instanceof C.HttpError) && err?.code !== "ER_DUP_ENTRY") throw err;
       const [[c]] = await pool.query(
-        "SELECT bc.contract_code, c.name AS customer FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id WHERE bc.id = ?",
+        "SELECT bc.contract_code, c.name AS customer FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id WHERE bc.id = ?",
         [contractId]
       );
       // ER_DUP_ENTRY: the database refused a second invoice for the same contract + outlet + period
@@ -774,7 +774,7 @@ async function loadInvoice(db, id, { lock = false } = {}) {
             IF(bi.status = 'ISSUED', ${PAY.STATUS_SQL}, NULL) AS receivable_status
        FROM billing_invoices bi
        JOIN billing_contracts bc ON bc.id = bi.contract_id
-       JOIN companies c ON c.id = bi.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
        LEFT JOIN billing_profiles bp ON bp.company_id = bi.company_id
        -- a group based contract is billed to the group's Bill To
        LEFT JOIN billing_group_profiles gp ON gp.group_id = bc.group_id AND bc.contract_kind = 'GROUP'
@@ -967,7 +967,7 @@ async function saveDraft(pool, id, body, userId) {
     const [contractLineIds] = await conn.query("SELECT id FROM billing_contract_lines WHERE contract_id = ?", [contract.id]);
     const known = new Set(contractLineIds.map((r) => r.id));
     const [siteRows] = await conn.query(
-      "SELECT id FROM sites WHERE company_id = ? OR company_id IN (SELECT company_id FROM billing_contract_companies WHERE contract_id = ?)",
+      "SELECT id FROM sites WHERE is_active = 1 AND company_id = ? OR company_id IN (SELECT company_id FROM billing_contract_companies WHERE contract_id = ?)",
       [inv.customer.company_id, inv.contract.id]
     );
     const sites = new Set(siteRows.map((r) => r.id));

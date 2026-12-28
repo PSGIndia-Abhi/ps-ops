@@ -1,4 +1,8 @@
 const { v4: uuid } = require("uuid");
+const { liveSite, liveCustomer } = require("./softDeleted");
+
+// Audits of a deleted outlet / customer are hidden everywhere (alias `a` = audits).
+const LIVE_AUDIT = `${liveCustomer("a.company_id")} AND ${liveSite("a.site_id")}`;
 
 // ---------------------------------------------------------------------------
 // Site Audit module: shared helpers for audits.routes.js.
@@ -89,14 +93,14 @@ function canAccess(user, audit) {
 
 // SQL condition for list queries (alias `a` = audits): the same rule as canAccess.
 function scopeCondition(user) {
-  if (seesAll(user)) return { sql: "1=1", params: [] };
+  if (seesAll(user)) return { sql: LIVE_AUDIT, params: [] };
   const parts = ["a.auditor_user_id = ?"];
   const params = [user.id];
   for (const s of user.scopes || []) {
     if (s.scope_type === "company") { parts.push("a.company_id = ?"); params.push(s.scope_id); }
     if (s.scope_type === "site") { parts.push("a.site_id = ?"); params.push(s.scope_id); }
   }
-  return { sql: `(${parts.join(" OR ")})`, params };
+  return { sql: `(${parts.join(" OR ")}) AND ${LIVE_AUDIT}`, params };
 }
 
 // Where a user may START an audit: the sites in their area (branch / company / site), as before.
@@ -111,7 +115,7 @@ function inArea(user, place) {
 
 // SQL condition (alias `a` = audits) for the user's area - used to copy a site's areas from its last audit.
 function areaCondition(user) {
-  if (anyArea(user)) return { sql: "1=1", params: [] };
+  if (anyArea(user)) return { sql: LIVE_AUDIT, params: [] };
   const parts = ["a.auditor_user_id = ?"];
   const params = [user.id];
   for (const s of user.scopes || []) {
@@ -119,7 +123,7 @@ function areaCondition(user) {
     if (s.scope_type === "company") { parts.push("a.company_id = ?"); params.push(s.scope_id); }
     if (s.scope_type === "site") { parts.push("a.site_id = ?"); params.push(s.scope_id); }
   }
-  return { sql: `(${parts.join(" OR ")})`, params };
+  return { sql: `(${parts.join(" OR ")}) AND ${LIVE_AUDIT}`, params };
 }
 
 const AUDIT_SELECT = `
@@ -137,7 +141,7 @@ const AUDIT_SELECT = `
 // Loads an audit the user may see. 404 (never 403) so access never leaks existence.
 async function loadAudit(db, req, auditId, { forUpdate = false } = {}) {
   if (!isUuid(auditId)) throw new HttpError(404, "NOT_FOUND", "Audit not found");
-  const [[audit]] = await db.query(`${AUDIT_SELECT} WHERE a.id = ?${forUpdate ? " FOR UPDATE" : ""}`, [auditId]);
+  const [[audit]] = await db.query(`${AUDIT_SELECT} WHERE a.id = ? AND ${LIVE_AUDIT}${forUpdate ? " FOR UPDATE" : ""}`, [auditId]);
   if (!audit || !canAccess(req.user, audit)) throw new HttpError(404, "NOT_FOUND", "Audit not found");
   return audit;
 }

@@ -203,7 +203,7 @@ router.get("/site-options", ...can(PERMISSIONS.CREATE_AUDIT), async (req, res) =
     const [rows] = await pool.query(
       `SELECT s.id AS site_id, s.name AS site_name, CONCAT_WS(', ', NULLIF(s.address,''), NULLIF(s.city,'')) AS site_address,
               c.id AS company_id, COALESCE(c.display_name, c.name) AS company_name
-       FROM sites s JOIN companies c ON c.id = s.company_id
+       FROM sites s JOIN companies c ON c.is_active = 1 AND c.id = s.company_id
        WHERE ${where.join(" AND ")}
        ORDER BY company_name, s.name LIMIT 50`,
       params,
@@ -313,8 +313,8 @@ router.get("/", ...can(PERMISSIONS.VIEW_AUDIT), async (req, res) => {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(req.query.pageSize, 10) || 20));
     const from = `FROM audits a
-      JOIN companies c ON c.id = a.company_id
-      JOIN sites s ON s.id = a.site_id
+      JOIN companies c ON c.is_active = 1 AND c.id = a.company_id
+      JOIN sites s ON s.is_active = 1 AND s.id = a.site_id
       LEFT JOIN users u ON u.id = a.auditor_user_id
       WHERE ${where.join(" AND ")}`;
 

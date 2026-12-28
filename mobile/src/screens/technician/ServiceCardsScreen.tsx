@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, Dimensions, FlatList, Image, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, Pressable, StyleSheet, Text,
-  ScrollView, TextInput, View,
+  ScrollView, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import { useFocusEffect, useRoute, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,7 +17,7 @@ import { Toast, type ToastMessage } from '../../components/Toast';
 import {
   AlertCircleIcon, BuildingIcon, CalendarIcon, CameraIcon, CheckCircleIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon,
   CloseIcon, DocumentIcon,
-  EyeIcon, GalleryIcon, PencilIcon, TrashIcon, UploadIcon,
+  EyeIcon, GalleryIcon, PencilIcon, SparkleIcon, TrashIcon, UploadIcon,
 } from '../../components/icons';
 import { useRefreshOnForeground } from '../../hooks/useRefreshOnForeground';
 import { ApiError } from '../../api';
@@ -83,6 +83,7 @@ const ALL = 'ALL';
  */
 export function ServiceCardsScreen() {
   const route = useRoute<Route>();
+  const up = useUploadLayout();
 
   const [months, setMonths] = useState<ServiceCardMonth[] | null>(null);
   // Customers per month, for the months the filter shows and the month in the form.
@@ -426,16 +427,45 @@ export function ServiceCardsScreen() {
             <Modal visible={uploadOpen && !!formCurrent} transparent animationType="fade" onRequestClose={closeUpload} statusBarTranslucent>
               <KeyboardAvoidingView style={styles.flex1} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
               <Pressable style={styles.dialogOverlay} onPress={closeUpload}>
-              <Pressable style={styles.dialog} onPress={(e) => e.stopPropagation()}>
+              <Pressable style={[styles.dialog, { width: up.width, maxHeight: up.maxHeight }]} onPress={(e) => e.stopPropagation()}>
               {formCurrent && (
-              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                <View style={styles.cardHead}>
-                  <View style={[styles.iconBubble, { backgroundColor: colors.primarySoftBg }]}>
-                    <UploadIcon size={18} color={colors.primary} />
+              <>
+              {/* Header band: what is being uploaded, and a close button. */}
+              <GradientCard color={colors.primary} radius={0} style={styles.upHead}>
+                <View style={styles.upHeadRow}>
+                  <View style={styles.upHeadIcon}>
+                    <UploadIcon size={20} color={colors.primary} />
                   </View>
-                  <Text style={[styles.cardTitle, styles.flex1]}>{replaceId ? 'Replace card photos' : 'Upload a card'}</Text>
+                  <View style={styles.flex1}>
+                    <Text style={styles.upTitle}>{replaceId ? 'Replace card photos' : 'Upload service card'}</Text>
+                    <Text style={styles.upSub} numberOfLines={1}>
+                      {[formCurrent.label, selected?.site_name].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={closeUpload}
+                    disabled={busy}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.upClose, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                  >
+                    <CloseIcon size={18} color={colors.textOnPrimary} />
+                  </Pressable>
                 </View>
+              </GradientCard>
 
+              {/* The whole form scrolls, with a scroll bar that stays visible. */}
+              <ScrollView
+                style={styles.upBody}
+                contentContainerStyle={styles.upBodyPad}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator
+                persistentScrollbar
+                indicatorStyle="black"
+              >
+                <StepTitle n={1} label="Card details" />
+                <View style={styles.group}>
                 <DropdownField
                   Icon={CalendarIcon}
                   label="Month"
@@ -455,8 +485,10 @@ export function ServiceCardsScreen() {
                       selected: m.month === formMonth,
                     }))}
                     onPick={pickFormMonth}
+                    inGroup
                   />
                 )}
+                <View style={styles.groupLine} />
                 <DropdownField
                   Icon={BuildingIcon}
                   label="Customer"
@@ -482,8 +514,10 @@ export function ServiceCardsScreen() {
                       };
                     })}
                     onPick={pickCustomer}
+                    inGroup
                   />
                 )}
+                </View>
 
                 {selected?.card?.status === 'REJECTED' && selected.card.reject_reason ? (
                   <View style={styles.rejectBox}>
@@ -494,59 +528,81 @@ export function ServiceCardsScreen() {
 
                 {selected && (
                   <>
-                    <View style={styles.photosHead}>
-                      <Text style={styles.label}>Photos of the signed card</Text>
+                    <View style={styles.stepRow}>
+                      <StepTitle n={2} label="Photos of the signed card" />
                       <View style={styles.counter}><Text style={styles.counterText}>{photos.length} photo{photos.length === 1 ? '' : 's'}</Text></View>
                     </View>
-                    <View style={styles.grid}>
-                      {photos.map((p, i) => (
-                        <View key={`${p.uri}-${i}`} style={styles.thumbWrap}>
-                          <Image source={{ uri: p.uri }} style={styles.thumb} />
-                          {!busy && (
-                            <Pressable
-                              style={styles.remove}
-                              onPress={() => setPhotos((list) => list.filter((_, j) => j !== i))}
-                              hitSlop={8}
-                              accessibilityLabel={`Remove photo ${i + 1}`}
-                            >
-                              <CloseIcon size={14} color={colors.textOnPrimary} />
-                            </Pressable>
-                          )}
-                        </View>
-                      ))}
-                      {!busy && (
-                        <>
-                          <AddTile Icon={CameraIcon} label="Camera" onPress={() => addPhotos('camera')} />
-                          <AddTile Icon={GalleryIcon} label="Gallery" onPress={() => addPhotos('gallery')} />
-                        </>
-                      )}
+                    {photos.length === 0 ? (
+                      <View style={styles.photoEmpty}>
+                        <View style={styles.photoEmptyIcon}><GalleryIcon size={24} color={colors.primary} /></View>
+                        <Text style={styles.photoEmptyTitle}>No photos yet</Text>
+                        <Text style={styles.photoEmptySub}>Add at least 1 photo of the signed card</Text>
+                      </View>
+                    ) : (
+                      <View style={styles.grid}>
+                        {photos.map((p, i) => (
+                          <View key={`${p.uri}-${i}`} style={[styles.thumbWrap, { width: up.thumb, height: Math.round(up.thumb * 4 / 3) }]}>
+                            <Image source={{ uri: p.uri }} style={styles.thumb} />
+                            <View style={styles.thumbNo}><Text style={styles.thumbNoText}>{i + 1}</Text></View>
+                            {!busy && (
+                              <Pressable
+                                style={styles.remove}
+                                onPress={() => setPhotos((list) => list.filter((_, j) => j !== i))}
+                                hitSlop={8}
+                                accessibilityLabel={`Remove photo ${i + 1}`}
+                              >
+                                <CloseIcon size={13} color={colors.textOnPrimary} />
+                              </Pressable>
+                            )}
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                    {!busy && (
+                      <View style={styles.pickRow}>
+                        <PickButton Icon={CameraIcon} label="Camera" solid onPress={() => addPhotos('camera')} />
+                        <PickButton Icon={GalleryIcon} label="Gallery" onPress={() => addPhotos('gallery')} />
+                      </View>
+                    )}
+                    <View style={styles.tipBox}>
+                      <SparkleIcon size={16} color={colors.warningText} />
+                      <Text style={styles.tipText}>One card for the whole month. Make sure the signature and stamp are clear.</Text>
                     </View>
-                    <Text style={styles.hint}>One card for the whole month - make sure the signature and stamp are clear.</Text>
 
-                    <Text style={styles.label}>Note (optional)</Text>
-                    <TextInput
-                      style={styles.note}
-                      value={note}
-                      onChangeText={setNote}
-                      maxLength={MAX_NOTE_LENGTH}
-                      multiline
-                      editable={!busy}
-                      placeholder="Anything the office should know"
-                      placeholderTextColor={colors.textMuted}
-                    />
+                    <StepTitle n={3} label="Note" optional />
+                    <View>
+                      <TextInput
+                        style={styles.note}
+                        value={note}
+                        onChangeText={setNote}
+                        maxLength={MAX_NOTE_LENGTH}
+                        multiline
+                        editable={!busy}
+                        placeholder="Anything the office should know"
+                        placeholderTextColor={colors.textMuted}
+                      />
+                      <Text style={styles.noteCount}>{note.length}/{MAX_NOTE_LENGTH}</Text>
+                    </View>
 
                     {formError && <View style={styles.formError}><Banner message={formError} variant="error" /></View>}
-                    <Button
-                      label={formError ? 'Try again' : 'Submit for approval'}
-                      onPress={submit}
-                      loading={busy}
-                      disabled={!photos.length}
-                      style={styles.submit}
-                    />
                   </>
                 )}
-                <Button label="Cancel" variant="ghost" onPress={closeUpload} disabled={busy} style={styles.dialogCancel} />
               </ScrollView>
+
+              {/* Buttons stay at the bottom while the form scrolls. */}
+              <View style={styles.upFoot}>
+                <Button label="Cancel" variant="secondary" onPress={closeUpload} disabled={busy} style={styles.upCancel} />
+                {selected && (
+                  <Button
+                    label={formError ? 'Try again' : photos.length ? `Submit ${photos.length} photo${photos.length === 1 ? '' : 's'}` : 'Submit'}
+                    onPress={submit}
+                    loading={busy}
+                    disabled={!photos.length}
+                    style={styles.upSubmit}
+                  />
+                )}
+              </View>
+              </>
               )}
               </Pressable>
               </Pressable>
@@ -652,11 +708,43 @@ function HeroChip({ Icon, label }: { Icon: IconComp; label: string }) {
   );
 }
 
-function AddTile({ Icon, label, onPress }: { Icon: IconComp; label: string; onPress: () => void }) {
+/**
+ * Upload form size for the current screen: the popup is the screen width less a margin (at most 560 wide,
+ * centred on tablets), as tall as the screen allows, and the photo grid has 3, 4 or 5 columns by width.
+ */
+function useUploadLayout() {
+  const { width: w, height: h } = useWindowDimensions();
+  const width = Math.min(w - spacing.md * 2, 560);
+  const cols = width >= 520 ? 5 : width >= 400 ? 4 : 3;
+  const inner = width - spacing.md * 2;
+  const thumb = Math.floor((inner - (cols - 1) * spacing.xs) / cols);
+  const maxHeight = Math.round(h * (h < 640 ? 0.96 : 0.9));
+  return { width, thumb, maxHeight };
+}
+
+/** Upload form: a numbered step heading. */
+function StepTitle({ n, label, optional }: { n: number; label: string; optional?: boolean }) {
   return (
-    <Pressable style={({ pressed }) => [styles.addTile, pressed && styles.pressed]} onPress={onPress} accessibilityRole="button">
-      <View style={styles.addIcon}><Icon size={22} color={colors.primary} /></View>
-      <Text style={styles.addText}>{label}</Text>
+    <View style={styles.stepTitle}>
+      <View style={styles.stepNo}><Text style={styles.stepNoText}>{n}</Text></View>
+      <Text style={styles.stepLabel}>{label}</Text>
+      {optional && <Text style={styles.stepOptional}>optional</Text>}
+    </View>
+  );
+}
+
+/** Upload form: Camera (solid) / Gallery (soft) button. */
+function PickButton({ Icon, label, solid, onPress }: { Icon: IconComp; label: string; solid?: boolean; onPress: () => void }) {
+  const fg = solid ? colors.textOnPrimary : colors.primary;
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.pickBtn, solid ? styles.pickBtnSolid : styles.pickBtnSoft, pressed && styles.pressed]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Add photo from ${label}`}
+    >
+      <Icon size={20} color={fg} />
+      <Text style={[styles.pickText, { color: fg }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -758,7 +846,6 @@ function DropdownField({
   open?: boolean;
   onPress: () => void;
 }) {
-  const hintColor = hintTone === 'warn' ? colors.warningText : hintTone === 'ok' ? colors.successText : colors.textMuted;
   return (
     <Pressable
       onPress={onPress}
@@ -771,9 +858,16 @@ function DropdownField({
       <View style={styles.flex1}>
         <Text style={styles.fieldLabel}>{label}</Text>
         <Text style={value ? styles.fieldValue : styles.fieldPlaceholder} numberOfLines={1}>{value || placeholder}</Text>
-        {!!hint && <Text style={[styles.fieldHint, { color: hintColor }]} numberOfLines={1}>{hint}</Text>}
+        {!!hint && !hintTone && <Text style={styles.fieldHint} numberOfLines={1}>{hint}</Text>}
+        {!!hint && !!hintTone && (
+          <View style={[styles.fieldPill, { backgroundColor: hintTone === 'warn' ? colors.warningBg : colors.successBg }]}>
+            <Text style={[styles.fieldPillText, { color: hintTone === 'warn' ? colors.warningText : colors.successText }]}>{hint}</Text>
+          </View>
+        )}
       </View>
-      <Text style={styles.caret}>{open ? '▴' : '▾'}</Text>
+      <View style={[styles.caretWrap, open && styles.caretWrapOpen]}>
+        <Text style={[styles.caret, open && styles.caretOpen]}>{open ? '▴' : '▾'}</Text>
+      </View>
     </Pressable>
   );
 }
@@ -793,12 +887,14 @@ interface SheetOption {
 
 /** The options of a dropdown, shown right below its field, with an optional search box. */
 function OptionList({
-  options, searchable, floating, onPick,
+  options, searchable, floating, inGroup, onPick,
 }: {
   options: SheetOption[];
   searchable?: boolean;
   /** Shown on its own (the month filter), not joined to a field: a plain border all round. */
   floating?: boolean;
+  /** Inside the upload form's grouped card: an inset box under its row. */
+  inGroup?: boolean;
   onPick: (key: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -806,7 +902,7 @@ function OptionList({
   const shown = q ? options.filter((o) => (o.search || o.title).toLowerCase().includes(q)) : options;
 
   return (
-    <View style={floating ? styles.dropFloating : styles.dropList}>
+    <View style={floating ? styles.dropFloating : inGroup ? styles.dropInGroup : styles.dropList}>
       {searchable && (
         <TextInput
           style={styles.search}
@@ -995,9 +1091,92 @@ const styles = StyleSheet.create({
   floatOverlay: { flex: 1 },
   floatList: { position: 'absolute', borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.surface, ...shadows.floating },
   // The upload dialog box.
-  dialogOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing.md },
-  dialog: { backgroundColor: colors.surface, borderRadius: radii.xl, padding: spacing.md, maxHeight: '88%', ...shadows.floating },
-  dialogCancel: { marginTop: spacing.xs },
+  dialogOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', alignItems: 'center' },
+  dialog: { backgroundColor: colors.surface, borderRadius: radii.xl + 4, overflow: 'hidden', ...shadows.floating },
+  upHead: { paddingHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.md },
+  upHeadRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  upHeadIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  upTitle: { ...typography.subtitle, color: colors.textOnPrimary },
+  upSub: { ...typography.caption, color: colors.textOnPrimary, opacity: 0.85, marginTop: 1 },
+  upClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.2)', alignItems: 'center', justifyContent: 'center' },
+  upBody: { flexGrow: 0, flexShrink: 1 },
+  upBodyPad: { paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  upFoot: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.divider,
+    backgroundColor: colors.surface,
+  },
+  upCancel: { flex: 1 },
+  upSubmit: { flex: 1.6 },
+  stepTitle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md, marginBottom: spacing.xs },
+  stepNo: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  stepNoText: { fontSize: 12, fontWeight: '800', color: colors.textOnPrimary },
+  stepLabel: { ...typography.bodyMedium, color: colors.textPrimary },
+  stepOptional: { ...typography.caption, color: colors.textMuted },
+  stepRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  group: { borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, overflow: 'hidden' },
+  groupLine: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 60 },
+  photoEmpty: {
+    alignItems: 'center',
+    paddingVertical: spacing.md,
+    borderRadius: radii.lg,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.primarySoft,
+    backgroundColor: colors.primarySoftBg,
+  },
+  photoEmptyIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  photoEmptyTitle: { ...typography.bodyMedium, color: colors.textPrimary, marginTop: spacing.xs },
+  photoEmptySub: { ...typography.caption, color: colors.textMuted, marginTop: 2 },
+  thumbNo: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbNoText: { fontSize: 12, fontWeight: '800', color: colors.textOnPrimary },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  thumbWrap: { borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border },
+  pickRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  pickBtn: { flex: 1, height: 50, borderRadius: radii.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
+  pickBtnSolid: { backgroundColor: colors.primary },
+  pickBtnSoft: { backgroundColor: colors.primarySoftBg, borderWidth: 1.5, borderColor: colors.primary },
+  pickText: { ...typography.bodyMedium },
+  tipBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radii.md,
+    backgroundColor: colors.warningBg,
+  },
+  tipText: { ...typography.caption, color: colors.warningText, flex: 1 },
+  noteCount: { ...typography.caption, color: colors.textMuted, textAlign: 'right', marginTop: 4 },
+  fieldPill: { alignSelf: 'flex-start', marginTop: 3, paddingHorizontal: 8, paddingVertical: 1, borderRadius: radii.pill },
+  fieldPillText: { fontSize: 11.5, fontWeight: '700' },
+  caretWrap: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  caretWrapOpen: { backgroundColor: colors.primary },
+  caretOpen: { color: colors.textOnPrimary },
+  dropInGroup: {
+    marginHorizontal: spacing.sm,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+  },
   monthBlock: { marginBottom: spacing.sm },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   heroOverline: { ...typography.overline, color: 'rgba(255,255,255,0.8)' },
@@ -1028,34 +1207,29 @@ const styles = StyleSheet.create({
   cardTitle: { ...typography.subtitle, color: colors.textPrimary },
   iconBubble: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
 
+  // A row of the upload form's grouped "Card details" card.
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    minHeight: 60,
+    minHeight: 64,
     paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    marginTop: spacing.xs,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
+    paddingVertical: spacing.sm,
   },
   fieldIcon: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
     borderRadius: radii.md,
-    backgroundColor: colors.primarySoftBg,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   fieldLabel: { ...typography.overline, color: colors.textMuted },
   fieldValue: { ...typography.bodyMedium, color: colors.textPrimary },
   fieldPlaceholder: { ...typography.body, color: colors.textMuted },
-  fieldHint: { ...typography.caption },
-  caret: { fontSize: 18, color: colors.textMuted, paddingHorizontal: spacing.xxs },
-  // The open field and its list read as one box: square corners where they join.
-  fieldOpen: { borderColor: colors.primary, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
+  fieldHint: { ...typography.caption, color: colors.textMuted },
+  caret: { fontSize: 14, color: colors.textMuted },
+  fieldOpen: { backgroundColor: colors.primarySoftBg },
   dropList: {
     borderWidth: 1,
     borderTopWidth: 0,
@@ -1080,12 +1254,8 @@ const styles = StyleSheet.create({
   },
   rejectText: { ...typography.caption, color: colors.dangerText, flex: 1 },
 
-  label: { ...typography.captionMedium, color: colors.textSecondary, marginTop: spacing.md, marginBottom: spacing.xs },
-  photosHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  counter: { marginTop: spacing.md - 2, paddingHorizontal: spacing.xs, paddingVertical: 2, borderRadius: radii.pill, backgroundColor: colors.primarySoftBg },
+  counter: { marginTop: spacing.md - 6, paddingHorizontal: spacing.xs, paddingVertical: 2, borderRadius: radii.pill, backgroundColor: colors.primarySoftBg },
   counterText: { ...typography.captionMedium, color: colors.primary },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  thumbWrap: { width: '31.5%', aspectRatio: 3 / 4, borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
   thumb: { width: '100%', height: '100%' },
   remove: {
     position: 'absolute',
@@ -1098,20 +1268,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addTile: {
-    width: '31.5%',
-    aspectRatio: 3 / 4,
-    borderRadius: radii.md,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoftBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  addIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  addText: { ...typography.captionMedium, color: colors.primary },
   hint: { ...typography.caption, color: colors.textMuted, marginTop: spacing.xs },
   note: {
     ...typography.body,
@@ -1125,7 +1281,6 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   formError: { marginTop: spacing.sm },
-  submit: { marginTop: spacing.md },
 
   custCard: {
     backgroundColor: colors.surface,

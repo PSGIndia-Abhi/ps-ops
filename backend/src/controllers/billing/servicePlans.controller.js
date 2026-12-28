@@ -47,7 +47,7 @@ const listPlans = C.handle("Failed to load service plans", async (req, res) => {
   // Every customer with an active contract or a plan.
   const [rows] = await pool.query(
     `SELECT c.id AS company_id, c.name AS customer,
-            (SELECT COUNT(*) FROM sites s WHERE s.company_id = c.id) AS outlets,
+            (SELECT COUNT(*) FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS outlets,
             sp.id AS plan_id, sp.version, sp.effective_from, sp.print_copies, sp.invoices_per_month, sp.invoice_split,
             u.name AS updated_by,
             (SELECT SUM(l.visits_per_month) FROM billing_service_plan_lines l WHERE l.plan_id = sp.id) AS services_per_month,
@@ -63,7 +63,7 @@ const listPlans = C.handle("Failed to load service plans", async (req, res) => {
              AND sp.effective_from = (SELECT MAX(x.effective_from) FROM billing_service_plans x
                                        WHERE x.company_id = c.id AND x.effective_from <= ?)
        LEFT JOIN users u ON u.id = sp.updated_by
-      WHERE (EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id AND bc.status = 'ACTIVE')
+      WHERE c.is_active = 1 AND (EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id AND bc.status = 'ACTIVE')
              OR EXISTS (SELECT 1 FROM billing_service_plans y WHERE y.company_id = c.id))
         AND (? IS NULL OR c.name LIKE CONCAT('%', ?, '%'))
       ORDER BY (sp.id IS NULL) DESC, c.name`,
@@ -148,7 +148,7 @@ const savePlan = C.handle("Failed to save the service plan", async (req, res) =>
   const result = await C.inTransaction(pool, async (conn) => {
     const [[company]] = await conn.query("SELECT id, name FROM companies WHERE id = ?", [companyId]);
     if (!company) throw C.notFound("Customer not found");
-    const [siteRows] = await conn.query("SELECT id, name FROM sites WHERE company_id = ?", [companyId]);
+    const [siteRows] = await conn.query("SELECT id, name FROM sites WHERE is_active = 1 AND company_id = ?", [companyId]);
     const siteNames = new Map(siteRows.map((s) => [s.id, s.name]));
     const seen = new Set();
     // site_id and service_type are optional: without them the service is planned for the whole

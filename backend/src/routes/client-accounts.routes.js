@@ -39,7 +39,7 @@ async function assertCanManageCompany(req, companyId) {
   const branchId = await getUserBranchId(req.user.id);
   if (!branchId) throw httpError(403, "Branch not assigned");
   const [[site]] = await pool.query(
-    "SELECT id FROM sites WHERE company_id = ? AND branch_id = ? LIMIT 1",
+    "SELECT id FROM sites WHERE is_active = 1 AND company_id = ? AND branch_id = ? LIMIT 1",
     [companyId, branchId]
   );
   if (!site) throw httpError(403, "This company has no outlet in your branch");
@@ -69,7 +69,7 @@ async function parseAccess(body, companyId) {
   if (!unique.length) throw httpError(400, "Select at least one outlet");
 
   const [rows] = await pool.query(
-    `SELECT id FROM sites WHERE company_id = ? AND id IN (${unique.map(() => "?").join(",")})`,
+    `SELECT id FROM sites WHERE is_active = 1 AND company_id = ? AND id IN (${unique.map(() => "?").join(",")})`,
     [companyId, ...unique]
   );
   if (rows.length !== unique.length) throw httpError(400, "One or more outlets do not belong to this company");
@@ -103,7 +103,7 @@ async function resolveBranchId(companyId, siteIds) {
     if (row?.branch_id) return row.branch_id;
   }
   const [[row]] = await pool.query(
-    "SELECT branch_id FROM sites WHERE company_id = ? AND branch_id IS NOT NULL ORDER BY created_at LIMIT 1",
+    "SELECT branch_id FROM sites WHERE is_active = 1 AND company_id = ? AND branch_id IS NOT NULL ORDER BY created_at LIMIT 1",
     [companyId]
   );
   return row?.branch_id || null;
@@ -179,7 +179,7 @@ router.get("/companies", auth, requirePermission(PERMISSIONS.VIEW_USER), async (
     if (req.user.role !== "admin") {
       const branchId = await getUserBranchId(req.user.id);
       if (!branchId) return res.status(403).json({ error: "Branch not assigned" });
-      conditions.push("EXISTS (SELECT 1 FROM sites bs WHERE bs.company_id = c.id AND bs.branch_id = ?)");
+      conditions.push("EXISTS (SELECT 1 FROM sites bs WHERE bs.is_active = 1 AND bs.company_id = c.id AND bs.branch_id = ?)");
       params.push(branchId);
     }
     if (search) {
@@ -189,7 +189,7 @@ router.get("/companies", auth, requirePermission(PERMISSIONS.VIEW_USER), async (
 
     const [rows] = await pool.query(
       `SELECT c.id, c.name, c.display_name, c.code, c.type,
-              (SELECT COUNT(*) FROM sites s WHERE s.company_id = c.id AND COALESCE(s.is_active, 1) = 1) AS outlet_count,
+              (SELECT COUNT(*) FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id AND COALESCE(s.is_active, 1) = 1) AS outlet_count,
               (SELECT COUNT(DISTINCT u.id)
                  FROM users u
                  JOIN roles r ON r.id = u.role_id AND r.name = ?
@@ -214,7 +214,7 @@ router.get("/companies/:companyId", auth, requirePermission(PERMISSIONS.VIEW_USE
     const company = await assertCanManageCompany(req, req.params.companyId);
     const [sites] = await pool.query(
       `SELECT id, name, address, city, branch_id
-       FROM sites WHERE company_id = ? AND COALESCE(is_active, 1) = 1 ORDER BY name`,
+       FROM sites WHERE is_active = 1 AND company_id = ? AND COALESCE(is_active, 1) = 1 ORDER BY name`,
       [company.id]
     );
     const logins = await loadLogins(company.id);
@@ -400,7 +400,7 @@ async function parseDocFields(body, companyId, partial = false) {
     if (visibility === "SITES") {
       if (!siteIds.length) throw httpError(400, "Tick at least one outlet");
       const [rows] = await pool.query(
-        `SELECT id FROM sites WHERE company_id = ? AND id IN (${siteIds.map(() => "?").join(",")})`,
+        `SELECT id FROM sites WHERE is_active = 1 AND company_id = ? AND id IN (${siteIds.map(() => "?").join(",")})`,
         [companyId, ...siteIds]
       );
       if (rows.length !== siteIds.length) throw httpError(400, "An outlet does not belong to this company");
@@ -425,7 +425,7 @@ const DOC_SELECT = `
   SELECT d.id, d.company_id, d.visibility, d.title, d.doc_type, d.file_name, d.file_type,
          d.size_bytes, d.valid_until, d.notes, d.created_at, d.updated_at, u.name AS uploaded_by_name,
          (SELECT JSON_ARRAYAGG(JSON_OBJECT('id', s.id, 'name', s.name))
-          FROM client_document_sites ds JOIN sites s ON s.id = ds.site_id
+          FROM client_document_sites ds JOIN sites s ON s.is_active = 1 AND s.id = ds.site_id
           WHERE ds.document_id = d.id) AS sites_json
   FROM client_documents d
   LEFT JOIN users u ON u.id = d.uploaded_by`;

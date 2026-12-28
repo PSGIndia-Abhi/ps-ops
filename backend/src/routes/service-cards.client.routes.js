@@ -50,7 +50,7 @@ router.get("/", async (req, res) => {
       params.push(`%${search}%`, `%${search}%`);
     }
 
-    const fromSql = `FROM service_cards c JOIN sites s ON s.id = c.site_id WHERE ${where.join(" AND ")}`;
+    const fromSql = `FROM service_cards c JOIN sites s ON s.is_active = 1 AND s.id = c.site_id WHERE ${where.join(" AND ")}`;
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total ${fromSql}`, params);
     const [cards] = await pool.query(
       `SELECT c.id, ${sc.ymSql("c.period_month")} AS month, c.site_id, s.name AS site_name, s.city,

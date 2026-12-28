@@ -41,10 +41,10 @@ async function openContracts(db) {
 const listGroups = C.handle("Failed to load the groups", async (req, res) => {
   const [rows] = await pool.query(
     `SELECT g.id AS group_id, g.name AS group_name, c.id AS company_id, c.name, c.type,
-            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.company_id = c.id) AS outlets,
-            (SELECT JSON_ARRAYAGG(JSON_OBJECT('site_id', s.id, 'name', s.name)) FROM sites s WHERE s.company_id = c.id) AS site_list
+            (SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS outlets,
+            (SELECT JSON_ARRAYAGG(JSON_OBJECT('site_id', s.id, 'name', s.name)) FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id) AS site_list
        FROM group_name g
-       JOIN companies c ON c.group_id = g.id
+       JOIN companies c ON c.is_active = 1 AND c.group_id = g.id
       WHERE COALESCE(g.is_active, 1) = 1
       ORDER BY g.name, c.name`
   );

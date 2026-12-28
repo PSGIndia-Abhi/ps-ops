@@ -266,7 +266,7 @@ async function groupBillingFor(db, companyIds) {
        FROM billing_contracts bc
        JOIN group_name g ON g.id = bc.group_id
        JOIN billing_contract_companies cc ON cc.contract_id = bc.id
-       JOIN companies co ON co.id = cc.company_id
+       JOIN companies co ON co.is_active = 1 AND co.id = cc.company_id
       WHERE bc.contract_kind = 'GROUP' AND bc.status = 'ACTIVE' AND bc.company_id IN (?)
       ORDER BY co.name`,
     [companyIds]
@@ -349,7 +349,7 @@ async function sosView(db, companyId, month) {
   }
 
   const [sites] = await db.query(`SELECT id, name FROM sites
-      WHERE company_id = ?
+      WHERE is_active = 1 AND company_id = ?
          OR company_id IN (SELECT cc.company_id FROM billing_contract_companies cc JOIN billing_contracts bc ON bc.id = cc.contract_id
                             WHERE bc.company_id = ? AND bc.status = 'ACTIVE') ORDER BY name`, [companyId, companyId]);
   const invoiced = so ? await invoicedFor(db, companyId, m) : [];
@@ -417,7 +417,7 @@ async function saveSos(conn, req, companyId, month, body, { submit = false } = {
   const areasDue = await areaLines(conn, companyId, m);
   if (!agreed.length && !areasDue.length) throw C.bad(`${company.name} has no services billed per service for ${C.monthName(m)} in its billing profile`);
   const [siteRows] = await conn.query(`SELECT id, name FROM sites
-      WHERE company_id = ?
+      WHERE is_active = 1 AND company_id = ?
          OR company_id IN (SELECT cc.company_id FROM billing_contract_companies cc JOIN billing_contracts bc ON bc.id = cc.contract_id
                             WHERE bc.company_id = ? AND bc.status = 'ACTIVE')`, [companyId, companyId]);
   const sites = new Set(siteRows.map((s) => s.id));
@@ -656,12 +656,12 @@ async function monthOverview(db, month, { q = null, groupId = null, companyIds =
             COUNT(DISTINCT l.id) AS services, COUNT(DISTINCT l.site_id) AS outlets, COALESCE(SUM(IF(l.pricing_basis = 'PER_SERVICE', l.default_qty, 0)), 0) AS assigned,
             SUM(l.pricing_basis = 'PER_SERVICE') AS counted_lines,
             so.id AS sos_id, so.status, so.submitted_at, su.name AS submitted_by,
-            (SELECT GROUP_CONCAT(s2.name ORDER BY s2.name SEPARATOR ', ') FROM sites s2 WHERE s2.company_id = c.id) AS outlet_names,
+            (SELECT GROUP_CONCAT(s2.name ORDER BY s2.name SEPARATOR ', ') FROM sites s2 WHERE s2.is_active = 1 AND s2.company_id = c.id) AS outlet_names,
             (SELECT COALESCE(SUM(sl.completed), 0) FROM billing_sos_lines sl WHERE sl.sos_id = so.id AND sl.is_extra = 0) AS completed,
             (SELECT COALESCE(SUM(sl.completed), 0) FROM billing_sos_lines sl WHERE sl.sos_id = so.id AND sl.is_extra = 1) AS extra
        FROM billing_contract_lines l
        JOIN billing_contracts bc ON bc.id = l.contract_id
-       JOIN companies c ON c.id = bc.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
        LEFT JOIN group_name g ON g.id = c.group_id
        LEFT JOIN billing_sos so ON so.company_id = c.id AND so.month = ?
        LEFT JOIN users su ON su.id = so.submitted_by
@@ -676,7 +676,7 @@ async function monthOverview(db, month, { q = null, groupId = null, companyIds =
         ${companyIds.length ? "AND c.id IN (?)" : ""}
         AND (? IS NULL OR c.name LIKE CONCAT('%', ?, '%') OR g.name LIKE CONCAT('%', ?, '%')
              -- a group contract is found by any of its companies
-             OR EXISTS (SELECT 1 FROM billing_contract_companies cc JOIN companies co ON co.id = cc.company_id
+             OR EXISTS (SELECT 1 FROM billing_contract_companies cc JOIN companies co ON co.is_active = 1 AND co.id = cc.company_id
                          WHERE cc.contract_id = bc.id AND co.name LIKE CONCAT('%', ?, '%')))
       GROUP BY c.id, c.name, g.name, so.id, so.status, so.submitted_at, su.name
       ORDER BY c.name`,
