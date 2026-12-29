@@ -12,7 +12,7 @@ import type { LeadStackParamList } from '../navigation';
 import { getQuotationContent, savedQuotationPdf, sendQuotationEmail } from '../quotation';
 import { quotationWordFile } from '../quotationWord';
 import { QuotationPdfDialog } from '../QuotationDialogs';
-import { actionLabel, isConvertedStage, isTerminal } from '../stage';
+import { actionLabel, isCold, isConvertedStage, isTerminal } from '../stage';
 import type { Quotation } from '../types';
 import { useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { DocListSkeleton } from '../skeletons';
@@ -36,9 +36,9 @@ export function LeadQuotationsScreen() {
   const lead = data?.lead;
   const list = data?.quotations ?? [];
   const latestId = list.find((x) => x.status !== 'CANCELLED')?.id;
-  // A saved quotation can be opened again to edit or duplicate while the lead is still open - and on a
+  // A saved quotation can be opened again to edit or duplicate while the lead is still open (not Cold) - and on a
   // customer by the heads of sales (sales manager, MD, PA), as the server allows.
-  const leadOpen = !!lead && (!isTerminal(lead.stage) || (isConvertedStage(lead.stage) && persona === 'sales_manager'));
+  const leadOpen = !!lead && ((!isTerminal(lead.stage) && !isCold(lead)) || (isConvertedStage(lead.stage) && persona === 'sales_manager'));
   const reopenable = (q: Quotation) => leadOpen && q.status !== 'CANCELLED' && q.hasContent;
   const reopen = (q: Quotation, mode: 'edit' | 'duplicate') => {
     setPdfFor(null);

@@ -96,10 +96,14 @@ export interface CommercialLeadFormValues {
   /** Typed when the source is 'Other' - saved at the start of the remarks (the server has no field). */
   sourceOther: string;
   referenceBy: string;
-  /** Hot / Warm / Cold - asked first on a new lead, for the roles that may set it. */
-  temperature: 'HOT' | 'WARM' | 'COLD' | null;
   /** One or more of the commercial services. */
   services: string[];
+  /** When the customer is expected to close, 'YYYY-MM-DD' (new leads): decides Hot / Warm / Cold. */
+  expectedClosingDate: string;
+  /** Pricing Master: the site type's code (or MANPOWER_SITE), the number of manpower, and sq ft per service id (as typed). */
+  siteType: string;
+  manpower: string;
+  serviceAreas: Record<string, string>;
   /** Approximate quote - no longer asked (as on the web); kept so an edit saves the lead's own amount. */
   amount: string;
   /** The customer's 6-digit pincode - required (as on the web); fills in from the address. */
@@ -177,31 +181,40 @@ export function validateExtraContact(c: ExtraContact, taken: string[] = []): Ext
 export type CommercialErrorKey = keyof CommercialLeadFormValues | 'competitorEnd' | 'photos';
 export type CommercialLeadFormErrors = Partial<Record<CommercialErrorKey, string>>;
 
+/** The Site Type choice that asks for a number of manpower instead of the sq ft (form only, never saved as a site type). */
+export const MANPOWER_SITE = '__manpower__';
+export const manpowerPicked = (v: Pick<CommercialLeadFormValues, 'siteType' | 'manpower'>): boolean =>
+  v.siteType === MANPOWER_SITE || (!v.siteType && Number(v.manpower) > 0);
+
 /**
  * Required: industry type, company, contact person, phone, pincode, source and at least one
  * service - plus where the business is: the phone's location (`hasLocation`) or, when that could not
- * be read, a typed address. `extra`: Hot / Warm / Cold when the person may set it, and the
+ * be read, a typed address. `extra`: the
  * competitor's contract end date once a service provider is named.
  */
 export function validateCommercialLead(
   values: CommercialLeadFormValues,
   hasLocation = false,
   extra: {
-    askTemperature?: boolean;
-    basic?: boolean;
     competitorName?: string;
     competitorEnd?: string | null;
-    /** The lead's address was typed by hand: its pincode may be left empty (checked only when given). */
-    pincodeOptional?: boolean;
     /** An existing customer ("Existing > Customer"): no source of lead is asked. */
     noSource?: boolean;
-    /** A new lead: how many photos it has - at least one is needed, a Cold lead's too. Not given: not checked. */
+    /** A new lead: how many photos it has - at least one is needed. Not given: not checked. */
     photoCount?: number;
+    /** A new lead: today, 'YYYY-MM-DD' - the closing date is needed, today or later. Not given: not checked. */
+    closingFrom?: string;
+    /**
+     * A new lead: whether a site type is asked, and the ticked services that need their sq ft. Both are
+     * needed unless Manpower is chosen. Not given (an edit, or no Pricing Master): not checked.
+     */
+    site?: { hasTypes: boolean; areaFor: string[] };
+    /** The Site Type choices are on the form: with Manpower chosen, its number is needed (edits too). */
+    manpowerAsked?: boolean;
   } = {},
 ): CommercialLeadFormErrors {
   const errors: CommercialLeadFormErrors = {};
 
-  if (extra.askTemperature && !values.temperature) errors.temperature = 'Select Hot, Warm or Cold.';
   if (!values.industryType) errors.industryType = 'Select the segment.';
   if (values.companyName.trim().length < 2) errors.companyName = 'Enter the company / business name.';
   if (!hasLocation && !values.address.trim()) {
@@ -233,20 +246,26 @@ export function validateCommercialLead(
   const gst = gstError(values.gstNumber);
   if (gst) errors.gstNumber = gst;
 
-  const pin = values.pincode.trim();
-  const pincode = extra.pincodeOptional && !pin ? null : pincodeError(pin);
+  const pincode = pincodeError(values.pincode.trim());
   if (pincode) errors.pincode = pincode;
 
-  // A Cold lead keeps the basics only (segment, contact, competitor): no source or services asked.
-  if (!extra.basic) {
-    if (extra.noSource) {
-      // an existing customer: saved with source "other", nothing to check
-    } else if (!values.source) errors.source = 'Select where this lead came from.';
-    else if (values.source === 'other' && !values.sourceOther.trim()) errors.sourceOther = 'Type where this lead came from.';
-    if (values.services.length === 0) errors.services = 'Select at least one service.';
-  }
+  if (extra.noSource) {
+    // an existing customer: saved with source "other", nothing to check
+  } else if (!values.source) errors.source = 'Select where this lead came from.';
+  else if (values.source === 'other' && !values.sourceOther.trim()) errors.sourceOther = 'Type where this lead came from.';
+  if (values.services.length === 0) errors.services = 'Select at least one service.';
   if (extra.competitorName?.trim() && !extra.competitorEnd) {
     errors.competitorEnd = 'Pick the date their contract ends.';
+  }
+  if (manpowerPicked(values)) {
+    if (extra.manpowerAsked && !(Number(values.manpower) > 0)) errors.manpower = 'Enter the number of manpower.';
+  } else if (extra.site) {
+    if (extra.site.hasTypes && !values.siteType) errors.siteType = 'Choose the site type.';
+    if (extra.site.areaFor.some((id) => !(Number(values.serviceAreas[id]) > 0))) errors.serviceAreas = 'Enter the area (sq ft).';
+  }
+  if (extra.closingFrom) {
+    if (!values.expectedClosingDate) errors.expectedClosingDate = 'Pick the expected closing date.';
+    else if (values.expectedClosingDate < extra.closingFrom) errors.expectedClosingDate = 'The closing date must be today or later.';
   }
   if (extra.photoCount === 0) errors.photos = 'Add at least 1 photo.';
   // The approximate quote is no longer asked for (as on the web).

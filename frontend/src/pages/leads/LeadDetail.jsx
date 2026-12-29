@@ -1,6 +1,6 @@
 import { industryLabel } from "./constants";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   FiAlertTriangle,
   FiArrowLeft,
@@ -40,10 +40,10 @@ import {
   MeetingChangeModal,
   ProviderUpdateModal,
   ScheduleMeetingModal,
-  InfestationName, SiteTypeName,
+  ClosingDateField, InfestationName, SiteTypeName,
   VisitModal,
 } from "./dialogs";
-import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
+import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, todayYmd, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
@@ -589,6 +589,62 @@ function Person({ id, empty }) {
   return name ? <Who name={name} size={28} /> : <span className="muted">{empty}</span>;
 }
 
+/**
+ * The expected closing date of an open lead, and the way back for a Cold one: a new date starts its
+ * Hot / Warm / Cold again, and near enough it can have a quotation.
+ */
+function ClosingDateCard({ lead, canChange, canQuote, onQuote }) {
+  const toast = useToast();
+  const cold = lead.temperature === "COLD";
+  const [editing, setEditing] = useState(false);
+  const [date, setDate] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const open = canChange && (cold || editing);
+  const pretty = lead.closingDate ? new Date(`${lead.closingDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+
+  async function save() {
+    if (busy) return;
+    if (!date || date < todayYmd()) return setError(date ? "The closing date must be today or later." : "Pick the new closing date.");
+    setBusy(true);
+    try {
+      const now = await setLeadClosingDate(lead.id, date);
+      setEditing(false);
+      setDate("");
+      setError("");
+      toast(now === "COLD" ? "Closing date saved. It is still far away, so the lead stays Cold." : `The lead is ${now === "HOT" ? "Hot" : "Warm"} now - the quotation can be made.`);
+    } catch (err) {
+      setError(err.message || "Could not save the closing date.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card index={1} className="lm-detail">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <strong>Expected closing date: {pretty || "Not added"}</strong>
+          {cold && <div className="lm-hint">This lead is Cold, so no quotation can be made. {canChange ? "When the customer is ready, give a new closing date to open it again." : ""}</div>}
+        </div>
+        <span style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {canQuote && needsQuotation(lead) && <Button size="sm" icon={<FiFileText />} onClick={onQuote}>Make quotation</Button>}
+          {canChange && !cold && !editing && <Button size="sm" variant="ghost" icon={<FiCalendar />} onClick={() => setEditing(true)}>{pretty ? "Change" : "Add"}</Button>}
+        </span>
+      </div>
+      {open && (
+        <div style={{ marginTop: 14, display: "grid", gap: 12, maxWidth: 420 }}>
+          <ClosingDateField value={date} error={error} onChange={(e) => (setDate(e.target.value), setError(""))} />
+          <span style={{ display: "flex", gap: 10 }}>
+            <Button size="sm" busy={busy} onClick={save}>Save closing date</Button>
+            {!cold && <Button size="sm" variant="ghost" disabled={busy} onClick={() => (setEditing(false), setError(""))}>Cancel</Button>}
+          </span>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /** The Details tab: the lead's facts grouped the way people look for them. */
 function DetailsPanel({ lead, provider, onCall }) {
   return (
@@ -726,6 +782,7 @@ function LeadDetailSkeleton() {
 export default function LeadDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const viewer = useViewer();
   const { persona } = viewer;
   const { ready, leads, activities, meetings, me } = useLeadData();
@@ -775,6 +832,12 @@ export default function LeadDetail() {
   // and edit a lead after it became a customer; the server checks the same.
   const isHead = persona === "sales_manager" || viewer.canPick;
   const headOnCustomer = isHead && lead.stage === "WON";
+
+  // Cold: no quotation until a nearer closing date is given (the server refuses it too).
+  const cold = !closed && lead.temperature === "COLD";
+  const canQuote = (canSell && canManage && !closed && !cold) || headOnCustomer;
+  // Straight from the lead form of a lead closing soon: its quotation opens by itself (it can be closed).
+  const mustQuote = !!location.state?.mustQuote && canQuote && needsQuotation(lead);
 
   // The provider sees only the lead's details: its activity would tell them its status.
   const events = provider ? [] : timeline;
@@ -868,6 +931,8 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !provider && <ConversionCard lead={lead} isAdmin={viewer.canPick} canPerson={isHead} />}
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
+
+      {!provider && !closed && <ClosingDateCard lead={lead} canChange={canManage} canQuote={canQuote} onQuote={() => setDialog({ buildQuote: {} })} />}
 
       {!provider && !closed && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
@@ -994,13 +1059,13 @@ export default function LeadDetail() {
           {tab === "quotations" && (
             <QuotationsTab
               lead={lead}
-              canAdd={(canSell && !closed) || headOnCustomer}
+              canAdd={(canSell && !closed && !cold) || headOnCustomer}
               onBuild={() => setDialog({ buildQuote: {} })}
               onReopen={(q, mode) => setDialog({ buildQuote: { from: q, mode } })}
               // The server's rule: whoever sent it, a lead manager or admin, while the lead is open.
               canCancel={(q) => !closed && (q.createdBy === myId || viewer.canPick || !!me?.canManage)}
               // Editing makes a revised quotation; on a customer only the heads of sales can.
-              canEdit={(q) => headOnCustomer || (!closed && (q.createdBy === myId || viewer.canPick || !!me?.canManage))}
+              canEdit={(q) => headOnCustomer || (!closed && !cold && (q.createdBy === myId || viewer.canPick || !!me?.canManage))}
               onCancel={(q) => setDialog({ cancelQuote: q })}
               refreshKey={timeline.length}
             />
@@ -1012,7 +1077,8 @@ export default function LeadDetail() {
 
       {dialog === "call" && <CallVerifyModal lead={lead} onClose={() => setDialog(null)} onScheduleMeeting={() => setDialog("meeting")} />}
       {dialog === "meeting" && <ScheduleMeetingModal lead={lead} onClose={() => setDialog(null)} />}
-      {dialog?.buildQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
+      {mustQuote && <QuotationBuilder key="must" lead={lead} onClose={() => navigate(location.pathname, { replace: true, state: null })} />}
+      {dialog?.buildQuote && !mustQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
       {dialog === "won" && <CloseLeadModal lead={lead} won onClose={() => setDialog(null)} />}
       {dialog === "lost" && <CloseLeadModal lead={lead} won={false} onClose={() => setDialog(null)} />}
       {dialog?.visit && <VisitModal meeting={dialog.visit} lead={lead} onClose={() => setDialog(null)} />}

@@ -67,6 +67,7 @@ export function isCommercialDraftEmpty(d: CommercialDraft): boolean {
     v.notes.trim() ||
     v.referenceBy.trim() ||
     v.services.length ||
+    v.expectedClosingDate || // not in drafts from before it was asked
     (!d.sameAsMine && v.address.trim()) ||
     d.contacts.length ||
     d.photos.length ||

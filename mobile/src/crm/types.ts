@@ -86,6 +86,13 @@ export interface Lead {
    * the lead's own address stays in `location`. "" when not known (older leads).
    */
   execLocation?: string;
+  /**
+   * Commercial leads, the Pricing Master's details: site type code, manpower and sq ft per service.
+   * undefined = not known (the lead list does not carry them), so an edit leaves the saved ones alone.
+   */
+  siteType?: string;
+  manpower?: number | null;
+  serviceAreas?: Record<string, number>;
   source: LeadSource | null;
   /** Who referred this lead (free text). */
   referenceBy: string;
@@ -106,6 +113,8 @@ export type NewLeadInput = Omit<Lead, 'id' | 'createdAt' | 'pendingSync' | 'sync
   assignTo?: number;
   /** MD / PA / sales manager / admin, new commercial leads: an earlier lead date ("YYYY-MM-DD"); not set = today. */
   leadDate?: string;
+  /** New commercial leads: when the customer is expected to close ("YYYY-MM-DD"). */
+  expectedClosingDate?: string;
   /**
    * Sales manager / MD / PA, new commercial leads: the existing customer (companies.id) picked in
    * "Existing > Customer" - converting the lead uses that company instead of adding a duplicate.

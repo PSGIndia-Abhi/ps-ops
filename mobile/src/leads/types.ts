@@ -61,10 +61,16 @@ export interface PipelineLead {
   temperatureBy?: string;
   /** 'YYYY-MM-DD HH:MM:SS' wall clock. */
   temperatureAt?: string | null;
-  /** What was picked by hand - `temperature` is today's after cooling (Hot days 0-4, Warm 4-10, then Cold). */
+  /** What it started as - `temperature` is today's after cooling (the days are in the Pricing Master). */
   temperaturePicked?: LeadTemperature | null;
   /** 'YYYY-MM-DD' it cools next if not converted (null once Cold). */
   temperatureChangesOn?: string | null;
+  /** 'YYYY-MM-DD' the customer is expected to close (null = not given). */
+  closingDate?: string | null;
+  /** From the lead form, for the quotation's price: sq ft per service id, manpower, infestation code. */
+  serviceAreas?: Record<string, number>;
+  manpower?: number | null;
+  infestation?: string;
 }
 
 export type LeadTemperature = 'HOT' | 'WARM' | 'COLD';

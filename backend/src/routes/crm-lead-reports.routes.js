@@ -3,7 +3,7 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
-const { isValidDate, hasPerm, resolveVisibleUserIds, LEAD_ASSIGNEE_ROLES, temperatureSql, notExistingCustomerSql } = require("../utils/crmLeadManagement");
+const { isValidDate, hasPerm, resolveVisibleUserIds, LEAD_ASSIGNEE_ROLES, temperatureSql, loadTemperatureDays, notExistingCustomerSql } = require("../utils/crmLeadManagement");
 const { buildLeadsReport } = require("../services/crmLeadsReport.service");
 
 class HttpError extends Error {
@@ -87,7 +87,7 @@ async function temperatureCounts(employeeId) {
   const out = { hotLeads: 0, warmLeads: 0, coldLeads: 0 };
   try {
     const [rows] = await pool.query(
-      `SELECT x.t, COUNT(*) AS n FROM (SELECT ${temperatureSql("l")} AS t FROM crm_leads l WHERE ${OPEN_OWNED_LEADS_SQL}) x
+      `SELECT x.t, COUNT(*) AS n FROM (SELECT ${temperatureSql("l", await loadTemperatureDays(pool))} AS t FROM crm_leads l WHERE ${OPEN_OWNED_LEADS_SQL}) x
         WHERE x.t IS NOT NULL GROUP BY x.t`,
       [employeeId]
     );
@@ -237,16 +237,16 @@ const PERFORMANCE_ITEMS = {
       FROM crm_lead_history h WHERE h.action = 'MARK_LOST' AND h.changed_by = ? AND DATE(h.changed_at) BETWEEN ? AND ?
       GROUP BY h.lead_id`,
   // Hot / Warm / Cold: a snapshot of today (see temperatureCounts), so the two dates are not used.
-  // Getters: the SQL carries today's date, so it is built on each request, not once at start-up.
-  get hotLeads() { return temperatureItemsSql("HOT"); },
-  get warmLeads() { return temperatureItemsSql("WARM"); },
-  get coldLeads() { return temperatureItemsSql("COLD"); },
+  // Built on each request: the SQL carries today's date and the master's days.
+  hotLeads: (days) => temperatureItemsSql("HOT", days),
+  warmLeads: (days) => temperatureItemsSql("WARM", days),
+  coldLeads: (days) => temperatureItemsSql("COLD", days),
 };
 // `at` = when it was picked, `a` = who picked it; the kind is what it is today (after cooling).
-function temperatureItemsSql(kind) {
+function temperatureItemsSql(kind, days) {
   return `SELECT l.id AS lead_id, l.temperature_set_at AS at, su.name AS a, NULL AS b, l.amount AS amount
       FROM crm_leads l LEFT JOIN users su ON su.id = l.temperature_set_by
-      WHERE ${OPEN_OWNED_LEADS_SQL} AND ${temperatureSql("l")} = '${kind}' AND ? IS NOT NULL AND ? IS NOT NULL`;
+      WHERE ${OPEN_OWNED_LEADS_SQL} AND ${temperatureSql("l", days)} = '${kind}' AND ? IS NOT NULL AND ? IS NOT NULL`;
 }
 // The short line under each record.
 function itemDetail(metric, row) {
@@ -262,8 +262,9 @@ function itemDetail(metric, row) {
 router.get("/reports/sales-performance/items", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
     const metric = String(req.query.metric || "");
-    const sql = PERFORMANCE_ITEMS[metric];
-    if (!sql) throw new HttpError(400, "Unknown metric");
+    const entry = PERFORMANCE_ITEMS[metric];
+    if (!entry) throw new HttpError(400, "Unknown metric");
+    const sql = typeof entry === "function" ? entry(await loadTemperatureDays(pool)) : entry;
     const { from, to } = reportPeriod(req);
     const employeeId = await reportSubject(req);
     const [rows] = await pool.query(

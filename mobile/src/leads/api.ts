@@ -70,6 +70,10 @@ function toLead(row: Row): PipelineLead {
     temperatureAt: idOrNull(row.temperature_set_at),
     temperaturePicked: row.temperature_picked === 'HOT' || row.temperature_picked === 'WARM' || row.temperature_picked === 'COLD' ? row.temperature_picked : null,
     temperatureChangesOn: idOrNull(row.temperature_changes_on),
+    closingDate: idOrNull(row.expected_closing_date)?.slice(0, 10) ?? null,
+    serviceAreas: (row.service_areas as Record<string, number> | null | undefined) ?? {},
+    manpower: Number(row.manpower) || null,
+    infestation: str(row.infestation),
   };
 }
 
@@ -134,6 +138,15 @@ export async function createLead(input: NewCommercialLead, clientRef: string): P
 /** POST /api/crm/leads/:id/temperature - Hot / Warm / Cold, or null to clear. */
 export async function setLeadTemperature(id: string, temperature: LeadTemperature | null): Promise<void> {
   await httpClient.post(`/api/crm/leads/${id}/temperature`, { temperature });
+}
+
+/**
+ * POST /api/crm/leads/:id/closing-date - a new expected closing date ('YYYY-MM-DD', today or later).
+ * Hot / Warm / Cold starts again from it; the answer is what the lead is now.
+ */
+export async function setClosingDate(id: string, date: string): Promise<LeadTemperature | null> {
+  const { data } = await httpClient.post<Row>(`/api/crm/leads/${id}/closing-date`, { expected_closing_date: date });
+  return toLead(data).temperature ?? null;
 }
 
 export async function getTimeline(id: string): Promise<TimelineEntry[]> {

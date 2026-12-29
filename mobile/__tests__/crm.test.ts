@@ -319,10 +319,10 @@ describe('commercial leads', () => {
     alternatePhone: '',
     email: 'ramesh@skyline.com',
     gstNumber: '',
+    expectedClosingDate: '', siteType: '', manpower: '', serviceAreas: {},
     source: 'google',
     sourceOther: '',
     referenceBy: '',
-    temperature: null,
     services: ['gpc', 'rodent_control'],
     amount: '150000',
     pincode: '560068',
@@ -421,12 +421,12 @@ describe('computeCommercialAchievements', () => {
   });
 });
 
-describe('commercial lead form: temperature, designation, sources, contacts', () => {
+describe('commercial lead form: designation, sources, contacts', () => {
   const base: CommercialLeadFormValues = {
     industryType: 'builder', companyName: 'Skyline Builders', address: '', customerName: 'Ramesh Kumar',
     designation: '', designationOther: '', phone: '9876543210', alternatePhone: '', email: 'ramesh@skyline.com',
-    source: 'cold_call', sourceOther: '', referenceBy: '', temperature: null, services: ['gpc'], amount: '',
-    pincode: '560068', notes: '', gstNumber: '',
+    source: 'cold_call', sourceOther: '', referenceBy: '', services: ['gpc'], amount: '',
+    pincode: '560068', notes: '', gstNumber: '', expectedClosingDate: '', siteType: '', manpower: '', serviceAreas: {},
   };
 
   it('leaves the GST number optional, but checks one that is typed', () => {
@@ -441,29 +441,19 @@ describe('commercial lead form: temperature, designation, sources, contacts', ()
     expect(validateCommercialLead({ ...base, email: 'name@' }, true).email).toBeDefined();
   });
 
-  it('asks Hot / Warm / Cold only when told to', () => {
-    expect(validateCommercialLead(base, true).temperature).toBeUndefined();
-    expect(validateCommercialLead(base, true, { askTemperature: true }).temperature).toBeDefined();
-    expect(validateCommercialLead({ ...base, temperature: 'WARM' }, true, { askTemperature: true })).toEqual({});
-  });
-
   it('needs the typed text for an Other designation or source', () => {
     expect(validateCommercialLead({ ...base, designation: 'Other' }, true).designationOther).toBeDefined();
     expect(validateCommercialLead({ ...base, source: 'other' }, true).sourceOther).toBeDefined();
     expect(validateCommercialLead({ ...base, designation: 'Other', designationOther: 'Estate head', source: 'other', sourceOther: 'Expo' }, true)).toEqual({});
   });
 
-  it('asks a Cold lead for the basics only - no source or services', () => {
-    const cold = { ...base, temperature: 'COLD' as const, source: null, services: [] };
-    expect(validateCommercialLead(cold, true, { askTemperature: true, basic: true })).toEqual({});
-    expect(Object.keys(validateCommercialLead(cold, true, { askTemperature: true })).sort()).toEqual(['services', 'source']);
+  it('needs a source and at least one service on every lead', () => {
+    expect(Object.keys(validateCommercialLead({ ...base, source: null, services: [] }, true)).sort()).toEqual(['services', 'source']);
   });
 
-  it('needs at least one photo on a new lead, a Cold one too - not checked on an edit', () => {
-    const cold = { ...base, temperature: 'COLD' as const, source: null, services: [] };
+  it('needs at least one photo on a new lead - not checked on an edit', () => {
     expect(validateCommercialLead(base, true, { photoCount: 0 }).photos).toBeDefined();
-    expect(validateCommercialLead(cold, true, { askTemperature: true, basic: true, photoCount: 0 }).photos).toBeDefined();
-    expect(validateCommercialLead(cold, true, { askTemperature: true, basic: true, photoCount: 1 })).toEqual({});
+    expect(validateCommercialLead(base, true, { photoCount: 1 })).toEqual({});
     expect(validateCommercialLead(base, true)).toEqual({});
   });
 

@@ -43,10 +43,7 @@ import {
   saveCommercialDraft,
   type CommercialDraft,
 } from '../draft';
-import { canPickCustomer, canSetLeadDate, leadAssignees, roleName, setLeadTemperature, todayYmd } from '../../leads/api';
-import { FlameIcon, SnowIcon, TemperatureChip, TEMPERATURES, TEMPERATURE_LABEL } from '../../leads/Temperature';
-import { GradientFill } from '../../leads/ui';
-import { SunIcon } from '../../components/icons';
+import { canPickCustomer, canSetLeadDate, leadAssignees, roleName, todayYmd } from '../../leads/api';
 import {
   designationOptions,
   SOURCE_OPTIONS,
@@ -68,6 +65,8 @@ import { industryLabel, industryOptions, RESIDENCE_INDUSTRY, useIndustryTypes } 
 import { useContactDesignations } from '../contactDesignations';
 import { useLeadSources } from '../leadSources';
 import { useQuoteServices } from '../quoteServices';
+import { loadPricingMaster, usePricingMaster, type PricingMaster } from '../pricing';
+import { ClosingDateField } from '../ui/ClosingDateField';
 import type { CrmStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import {
@@ -90,6 +89,8 @@ import {
   parseAmount,
   cleanGst,
   pincodeIn,
+  MANPOWER_SITE,
+  manpowerPicked,
   validateCommercialLead,
   validateExtraContact,
   type CommercialErrorKey,
@@ -123,6 +124,7 @@ const factory = (t: CrmTheme) => ({
     marginBottom: spacing.md,
     ...t.cardShadow,
   },
+  sectionError: { borderWidth: 1.5, borderColor: t.danger },
   formError: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -152,6 +154,7 @@ const factory = (t: CrmTheme) => ({
     color: t.textPrimary,
     marginBottom: spacing.xxs,
   },
+  chipBad: { borderColor: t.danger },
   fieldError: {
     ...typography.caption,
     color: t.dangerText,
@@ -413,29 +416,6 @@ const factory = (t: CrmTheme) => ({
   footerButton: { flex: 1 },
   footerButtonWide: { flex: 1.6 },
 
-  // Hot / Warm / Cold: three tiles at the top of the form - an icon in a soft circle of its colour
-  // and the name; the picked one fills with its colour (a gradient) and glows.
-  tempWrap: { marginBottom: spacing.md },
-  tempRow: { flexDirection: 'row' as const, gap: spacing.sm },
-  tempPill: {
-    flex: 1,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: spacing.xs + 2,
-    paddingVertical: spacing.sm,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: t.border,
-    backgroundColor: t.surface,
-    overflow: 'hidden' as const,
-  },
-  tempPillOn: { borderColor: 'transparent', elevation: 6, shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 5 } },
-  tempIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center' as const, justifyContent: 'center' as const },
-  tempIconOn: { backgroundColor: 'rgba(255,255,255,0.25)' },
-  tempPillText: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
-  tempPillTextOn: { color: '#FFFFFF' },
-
   // A further contact, inside the Contact card.
   extraContact: { borderTopWidth: 1, borderTopColor: t.border, marginTop: spacing.sm, paddingTop: spacing.md },
   extraHead: {
@@ -470,17 +450,8 @@ const factory = (t: CrmTheme) => ({
 
 /** Segment "Residence" (the master's fixed row): opens the residential form instead. */
 const RESIDENTIAL = RESIDENCE_INDUSTRY;
-/** Who may mark Hot / Warm / Cold (the server checks the same - see leads/Temperature). */
-const TEMPERATURE_ROLES = ['Sales Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 /** At most this many contacts besides the first. */
 const MAX_EXTRA_CONTACTS = 4;
-
-/** Each Hot / Warm / Cold tile's icon and colours (the picked tile's gradient). */
-const TEMP_LOOK = {
-  HOT: { Icon: FlameIcon, from: '#F87171', to: '#DC2626' },
-  WARM: { Icon: SunIcon, from: '#FDBA74', to: '#EA580C' },
-  COLD: { Icon: SnowIcon, from: '#60A5FA', to: '#2563EB' },
-} as const;
 
 /** A quick location this close needs no second, precise read. */
 const PRECISE_ENOUGH_M = 25;
@@ -508,8 +479,11 @@ const INITIAL_VALUES: CommercialLeadFormValues = {
   source: null,
   sourceOther: '',
   referenceBy: '',
-  temperature: null,
   services: [],
+  expectedClosingDate: '',
+  siteType: '',
+  manpower: '',
+  serviceAreas: {},
   amount: '',
   pincode: '',
   notes: '',
@@ -533,11 +507,13 @@ function valuesOf(lead: Lead): CommercialLeadFormValues {
     alternatePhone: lead.alternatePhone ?? '',
     email: lead.email ?? '',
     gstNumber: lead.gstNumber ?? '',
+    expectedClosingDate: '', // changed on the lead's own page, not here
+    siteType: Number(lead.manpower) > 0 ? MANPOWER_SITE : lead.siteType ?? '',
+    manpower: lead.manpower ? String(lead.manpower) : '',
+    serviceAreas: Object.fromEntries(Object.entries(lead.serviceAreas ?? {}).map(([id, area]) => [id, String(area)])),
     source,
     sourceOther,
     referenceBy: lead.referenceBy ?? '',
-    // Hot / Warm / Cold is changed on the lead's own page once it exists.
-    temperature: null,
     services: lead.servicesRequested ?? [],
     amount: Number.isFinite(lead.amount) && lead.amount >= 0 ? String(Math.round(lead.amount)) : '',
     // An older lead without one takes the pincode written in its address, if there is one.
@@ -599,7 +575,6 @@ function ReviewRow({
 
 /** Each review card's heading and icon (the card titles stay those of the form's sections). */
 const REVIEW_HEADS: Record<string, { label: string; icon: (color: string) => React.ReactNode }> = {
-  'HOT / WARM / COLD': { label: 'Hot / Warm / Cold', icon: (c) => <FlameIcon size={17} color={c} /> },
   'CUSTOMER INFO': { label: 'Customer Info', icon: (c) => <BriefcaseIcon size={17} color={c} /> },
   CONTACT: { label: 'Contact', icon: (c) => <PersonIcon size={17} color={c} /> },
   'LEAD DETAILS': { label: 'Lead Details', icon: (c) => <DocumentIcon size={17} color={c} /> },
@@ -669,7 +644,8 @@ export function CrmNewCommercialLeadScreen({
   commercialOnly?: boolean;
   /** The Lead Management app: "Existing lead" in the top bar - find a lead already there and open it. */
   onOpenExisting?: (leadId: string) => void;
-  onCreated?: (lead: Lead) => void;
+  /** After a new lead is saved: where to go next (awaited, so the form stays "saving" until then). */
+  onCreated?: (lead: Lead) => void | Promise<void>;
   /** The Lead Management app: its own residential form for the Residential tab. */
   onResidential?: () => void;
   /** The sales manager: choose which sales executive the new lead goes to (`myId` is "Myself"). */
@@ -723,11 +699,6 @@ export function CrmNewCommercialLeadScreen({
     setContacts(list => list.map((c, i) => (i === index ? { ...c, [key]: value } : c)));
     setContactErrors(list => list.map((e, i) => (i === index && e?.[key] ? { ...e, [key]: undefined } : e)));
   };
-  // Hot / Warm / Cold: asked first on a new lead, of those who may set it (the server refuses others).
-  // (not for an existing customer: it is a customer already)
-  const askTemperature = !editLead && !customer && TEMPERATURE_ROLES.includes(user?.role ?? '');
-  // Cold: the basics are enough - segment, contact, (optional) competitor and a photo; no lead details.
-  const isCold = askTemperature && values.temperature === 'COLD';
   // Industry Type "Residential": the residential details continue on this page (its own save).
   const isResidential = !editLead && values.industryType === RESIDENTIAL;
   // Not editable here: a commercial lead's status follows its pipeline (Convert / Mark as Lost). Saved unchanged.
@@ -806,6 +777,35 @@ export function CrmNewCommercialLeadScreen({
   const [assignTo, setAssignTo] = useState<string | null>(assign ? String(assign.myId) : null);
   // Service Requested: the Quotation Master's services (a lead saves their ids).
   const quoteServices = useQuoteServices();
+  // Pricing Master: a segment's default services, the site type and the sq ft its prices need.
+  const pricing = usePricingMaster();
+  const manpowerOn = manpowerPicked(values); // a site type choice: one monthly price for everything, no sq ft
+  const pricedServices = (quoteServices.services ?? []).filter(s => values.services.includes(s.id) && !!pricing?.rates[s.id]);
+  const firstEmptyArea = pricedServices.find(s => !(Number(values.serviceAreas[s.id]) > 0))?.id;
+  /** The site type, or Manpower. Changing it clears what the other one asked for, so it is never saved by mistake. */
+  function pickSite(code: string) {
+    setField('siteType', code);
+    if (code === MANPOWER_SITE) setField('serviceAreas', {});
+    else setField('manpower', '');
+    setErrors(prev => ({ ...prev, serviceAreas: undefined, manpower: undefined }));
+  }
+  /** One service's sq ft. The boxes still empty stay red after a failed save, until they are filled too. */
+  function setArea(id: string, text: string) {
+    const areas = { ...latest.current.serviceAreas, [id]: text.replace(/\D/g, '').slice(0, 9) };
+    const problem = errors.serviceAreas;
+    setField('serviceAreas', areas);
+    if (problem && pricedServices.some(s => !(Number(areas[s.id]) > 0))) setErrors(prev => ({ ...prev, serviceAreas: problem }));
+  }
+  /** The segment - and its default services ticked for them (they can still change them). */
+  function pickSegment(code: IndustryType) {
+    setField('industryType', code);
+    const tick = (p: PricingMaster) => {
+      const defaults = p.segmentServices[code] ?? [];
+      if (defaults.length && latest.current.industryType === code) setField('services', defaults);
+    };
+    if (pricing) tick(pricing);
+    else loadPricingMaster().then(tick).catch(() => {}); // not read yet (slow network)
+  }
   const servicesLabel = (ids: CommercialService[]) =>
     ids.map(id => quoteServices.services?.find(s => s.id === id)?.name).filter(Boolean).join(', ');
   useEffect(() => {
@@ -836,8 +836,8 @@ export function CrmNewCommercialLeadScreen({
   };
   const scrollY = useRef(0);
   const FIELD_ORDER: (CommercialErrorKey | 'contacts')[] = [
-    'temperature', 'industryType', 'companyName', 'address', 'pincode', 'customerName', 'designationOther',
-    'phone', 'alternatePhone', 'email', 'gstNumber', 'contacts', 'source', 'sourceOther', 'services', 'competitorEnd', 'photos',
+    'industryType', 'companyName', 'address', 'pincode', 'customerName', 'designationOther',
+    'phone', 'alternatePhone', 'email', 'gstNumber', 'contacts', 'expectedClosingDate', 'source', 'sourceOther', 'services', 'siteType', 'manpower', 'serviceAreas', 'competitorEnd', 'photos',
   ];
   /** Scrolls to the first field with a problem, a little below the top bar. */
   const scrollToFirstError = (found: CommercialLeadFormErrors, contactProblem = false) => {
@@ -1128,7 +1128,7 @@ export function CrmNewCommercialLeadScreen({
     const next = !sameAsMine;
     setSameAsMine(next);
     sameRef.current = next;
-    // Unticked, the pincode is optional: an old "Enter the pincode" message no longer applies.
+    // Unticked, the boxes are empty again: an old pincode message no longer applies.
     if (!next) setErrors(prev => (prev.pincode ? { ...prev, pincode: undefined } : prev));
     // Ticked: the fetched address and its pincode. Unticked: empty boxes for the lead's own.
     pinAuto.current = true;
@@ -1175,7 +1175,6 @@ export function CrmNewCommercialLeadScreen({
     const message = validateCommercialLead(
       latest.current,
       hasLocationRef.current && useMineRef.current,
-      { pincodeOptional: !useMineRef.current },
     )[key];
     setErrors(prev =>
       prev[key] === message ? prev : { ...prev, [key]: message },
@@ -1218,15 +1217,16 @@ export function CrmNewCommercialLeadScreen({
   /** Every check for the details step: the form's own, then each extra contact's. */
   function checkAll(hasPlace: boolean) {
     const found = validateCommercialLead(values, hasPlace && useMine, {
-      askTemperature,
-      basic: isCold,
       noSource: !!customer,
       competitorName: customer ? '' : competitor.name,
       competitorEnd: competitor.contractEnd,
-      // A lead address typed by hand needs no pincode (one given must still be 6 digits).
-      pincodeOptional: !useMine,
-      // Every new lead needs a photo, Cold ones too. An older lead without one can still be edited.
+      // Every new lead needs a photo. An older lead without one can still be edited.
       photoCount: editing ? undefined : photos.length,
+      // A new lead (not an existing customer) says when it should close: Hot / Warm / Cold comes from it.
+      closingFrom: editing || customer ? undefined : todayYmd(),
+      // ...and its site type and sq ft, or the manpower. Older leads do not have them: not asked on an edit.
+      site: editing || !pricing ? undefined : { hasTypes: pricing.siteTypes.length > 0, areaFor: pricedServices.map(s => s.id) },
+      manpowerAsked: !!pricing,
     });
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) =>
@@ -1289,18 +1289,18 @@ export function CrmNewCommercialLeadScreen({
       execLocation: myAddress.trim(),
       // "Existing > Customer": the lead is for this customer (its conversion reuses the company).
       ...(customer ? { customerCompanyId: customer.companyId, existingCustomer: true } : {}),
-      // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
-      source: isCold || customer ? 'other' : (sourceToSave(values.source as string, leadSources.sources) as LeadSource),
+      // An existing customer is not asked the source; the server needs one, so it is saved as "other".
+      source: customer ? 'other' : (sourceToSave(values.source as string, leadSources.sources) as LeadSource),
       // Referred By is asked only for a referral.
-      referenceBy: !isCold && !customer && values.source === 'referral' ? values.referenceBy.trim() : '',
-      servicesRequested: isCold ? [] : (values.services as CommercialService[]),
+      referenceBy: !customer && values.source === 'referral' ? values.referenceBy.trim() : '',
+      servicesRequested: values.services as CommercialService[],
       // The approximate quote is no longer asked (as on the web): a new lead saves 0, an edit keeps its own.
       amount: editing && Number.isFinite(amountNumber) && amountNumber >= 0 ? amountNumber : 0,
       pincode: values.pincode.trim(),
       // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
       notes: composeRemarks(
-        isCold ? '' : values.notes,
-        !isCold && !customer && values.source === 'other' ? values.sourceOther : '',
+        values.notes,
+        !customer && values.source === 'other' ? values.sourceOther : '',
         contacts.map(c => ({ ...c, phone: normalizePhone(c.phone), alternatePhone: normalizePhone(c.alternatePhone) })),
       ),
       // A commercial lead has no house type / plan and no payment; these stay empty / unused.
@@ -1313,6 +1313,17 @@ export function CrmNewCommercialLeadScreen({
       leadStatus,
       assignTo: assign && !editing && assignTo ? Number(assignTo) : undefined,
       leadDate: askLeadDate && leadDate < today ? leadDate : undefined,
+      expectedClosingDate: editing || customer ? undefined : values.expectedClosingDate,
+      // An edit of a lead whose saved ones are not known here leaves them as they are.
+      ...(editLead && editLead.serviceAreas === undefined
+        ? {}
+        : {
+            siteType: manpowerOn ? '' : values.siteType,
+            manpower: manpowerOn ? Number(values.manpower) : null,
+            serviceAreas: manpowerOn ? {} : Object.fromEntries(
+              values.services.filter(id => Number(values.serviceAreas[id]) > 0).map(id => [id, Number(values.serviceAreas[id])]),
+            ),
+          }),
       // an existing customer has no competitor
       competitorName: customer ? '' : competitor.name.trim(),
       competitorAmount: customer || !competitor.amount ? null : Number(competitor.amount),
@@ -1357,19 +1368,8 @@ export function CrmNewCommercialLeadScreen({
       // Saved (on the server, or on this phone to send later): the draft has done its job.
       submitted.current = true;
       clearCommercialDraft(scope);
-      // Hot / Warm / Cold is set by its own request once the lead exists on the server.
-      if (askTemperature && values.temperature) {
-        const label = TEMPERATURE_LABEL[values.temperature];
-        if (saved.pendingSync) {
-          showNotice(`Saved on this phone - mark it ${label} on the lead once it is sent`, 'warning');
-        } else {
-          await setLeadTemperature(saved.id, values.temperature).catch(() =>
-            showNotice(`Lead saved, but ${label} did not go through - mark it on the lead`, 'warning'),
-          );
-        }
-      }
       if (onCreated) {
-        onCreated(saved);
+        await onCreated(saved);
         return;
       }
       navigation.replace('CrmLeadSaved', { leadId: saved.id });
@@ -1409,67 +1409,22 @@ export function CrmNewCommercialLeadScreen({
 
   // Industry Type "Residential": the residential lead details carry on below the Segment card, on
   // this same page (no Residential / Commercial tabs). Picking another type brings the commercial
-  // details back as they were. Hot / Warm / Cold stays on top and is set once the lead is saved.
-  // Hot / Warm / Cold, first on the page - for a commercial and a residential lead alike.
-  const temperatureCard = askTemperature ? (
-    <View style={styles.tempWrap} ref={anchor('temperature')} collapsable={false}>
-      <View style={styles.tempRow} accessibilityRole="radiogroup">
-        {TEMPERATURES.map(t => {
-          const on = values.temperature === t;
-          const look = TEMP_LOOK[t];
-          return (
-            <Pressable
-              key={t}
-              onPress={() => setField('temperature', t)}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-              accessibilityLabel={TEMPERATURE_LABEL[t]}
-              testID={`commercial-temp-${t}`}
-              style={({ pressed }) => [styles.tempPill, on && styles.tempPillOn, on && { shadowColor: look.to }, pressed && styles.chipPressed]}
-            >
-              {on && <GradientFill from={look.from} to={look.to} />}
-              <View style={[styles.tempIcon, on ? styles.tempIconOn : { backgroundColor: `${look.to}1A` }]}>
-                <look.Icon size={15} color={on ? '#FFFFFF' : look.to} />
-              </View>
-              <Text style={[styles.tempPillText, on && styles.tempPillTextOn]}>{TEMPERATURE_LABEL[t]}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      {!!errors.temperature && <Text style={styles.fieldError}>{errors.temperature}</Text>}
-    </View>
-  ) : null;
-
-  /** A residential lead is saved by its own form: then its Hot / Warm / Cold, then where to go. */
+  // details back as they were.
+  /** A residential lead is saved by its own form: then where to go. */
   async function residentialSaved(leadId: string, note?: string) {
     submitted.current = true;
     clearCommercialDraft(scope);
-    if (askTemperature && values.temperature) {
-      const label = TEMPERATURE_LABEL[values.temperature];
-      await setLeadTemperature(leadId, values.temperature).catch(() =>
-        showNotice(`Lead saved, but ${label} did not go through - mark it on the lead`, 'warning'),
-      );
-    }
     // The Lead Management app has no "Saved" screen: it opens the new lead instead.
     if (onCreated) navigation.replace('CrmLeadDetail', { leadId });
     else navigation.replace('CrmLeadSaved', { leadId, note });
   }
 
-  /** Before the residential form saves: Hot / Warm / Cold must be picked (when it is asked). */
-  function residentialCheck() {
-    if (!askTemperature || values.temperature) return true;
-    setErrors(prev => ({ ...prev, temperature: 'Select Hot, Warm or Cold.' }));
-    return false;
-  }
-
   if (isResidential) {
     return (
       <CrmNewLeadScreen
-        beforeSave={residentialCheck}
         onSaved={residentialSaved}
         header={
           <>
-          {temperatureCard}
           <View style={styles.section}>
             <SectionHeader icon={<BriefcaseIcon size={20} color={theme.primary} />} title="Customer Info" />
             <SelectField
@@ -1481,7 +1436,7 @@ export function CrmNewCommercialLeadScreen({
               placeholder="Choose the segment"
               options={industryChoices}
               value={values.industryType}
-              onChange={value => setField('industryType', value)}
+              onChange={pickSegment}
             />
           </View>
           </>
@@ -1561,14 +1516,6 @@ export function CrmNewCommercialLeadScreen({
               </View>
             </View>
 
-            {askTemperature && (
-              <ReviewSection title="HOT / WARM / COLD" onEdit={() => editSection('temperature')}>
-                <ReviewRow first label="Lead is" value={values.temperature ? TEMPERATURE_LABEL[values.temperature] : ''}>
-                  {values.temperature ? <TemperatureChip value={values.temperature} /> : null}
-                </ReviewRow>
-              </ReviewSection>
-            )}
-
             <ReviewSection title="CUSTOMER INFO" onEdit={() => editSection('secBusiness')}>
               <ReviewRow
                 first
@@ -1614,10 +1561,7 @@ export function CrmNewCommercialLeadScreen({
               ))}
             </ReviewSection>
 
-            {(!isCold || (!!assign && !editing) || askLeadDate) && (
             <ReviewSection title="LEAD DETAILS" onEdit={() => editSection('secLeadDetails')}>
-              {!isCold && (
-                <>
                   {!customer && (
                     <ReviewRow
                       first
@@ -1635,19 +1579,31 @@ export function CrmNewCommercialLeadScreen({
                     label="Service Requested"
                     value={servicesLabel(values.services as CommercialService[])}
                   />
-                </>
+              {!manpowerOn && !!values.siteType && (
+                <ReviewRow label="Site Type" value={pricing?.siteTypes.find(x => x.code === values.siteType)?.name ?? values.siteType} />
               )}
-              {!!assign && !editing && <ReviewRow first={isCold} label="Assigned To" value={assignLabel} />}
+              {manpowerOn && <ReviewRow label="Manpower" value={values.manpower} />}
+              {!manpowerOn && pricedServices.some(s => Number(values.serviceAreas[s.id]) > 0) && (
+                <ReviewRow
+                  label="Area (sq ft)"
+                  value={pricedServices
+                    .filter(s => Number(values.serviceAreas[s.id]) > 0)
+                    .map(s => `${s.name}: ${Number(values.serviceAreas[s.id]).toLocaleString('en-IN')}`)
+                    .join('\n')}
+                />
+              )}
+              {!editing && !customer && !!values.expectedClosingDate && (
+                <ReviewRow label="Expected Closing Date" value={fmtDateShort(values.expectedClosingDate)} />
+              )}
+              {!!assign && !editing && <ReviewRow label="Assigned To" value={assignLabel} />}
               {askLeadDate && (
                 <ReviewRow
-                  first={isCold && !(assign && !editing)}
                   label="Lead Date"
                   value={`${fmtDateShort(leadDate)}${leadDate === today ? ' (today)' : ''}`}
                 />
               )}
-              {!isCold && <ReviewRow label="Remarks" value={values.notes.trim()} />}
+              <ReviewRow label="Remarks" value={values.notes.trim()} />
             </ReviewSection>
-            )}
 
             {!customer && (
             <ReviewSection title="COMPETITOR" onEdit={() => editSection('secCompetitor')}>
@@ -1699,8 +1655,6 @@ export function CrmNewCommercialLeadScreen({
               </View>
             )}
 
-            {temperatureCard}
-
             {!!customer && (
               <View style={styles.customerNote}>
                 <View style={styles.customerNoteIcon}>
@@ -1741,7 +1695,7 @@ export function CrmNewCommercialLeadScreen({
                 placeholder="Choose the segment"
                 options={industryChoices}
                 value={values.industryType as IndustryType | null}
-                onChange={value => setField('industryType', value)}
+                onChange={pickSegment}
                 error={errors.industryType}
               />
               </View>
@@ -1778,12 +1732,12 @@ export function CrmNewCommercialLeadScreen({
                   testID="commercial-address"
                 />
 
-                {/* The lead address's pincode (optional once the address is typed). */}
+                {/* The lead address's pincode (fills in from the address when it can; always needed). */}
                 <View ref={anchor('pincode')} collapsable={false}>
                 <CrmTextField
                   strongLabel
-                  label={useMine ? 'Pincode *' : 'Pincode'}
-                  placeholder={useMine ? '6-digit pincode' : '6-digit pincode (optional)'}
+                  label="Pincode *"
+                  placeholder="6-digit pincode"
                   hint={findingPin ? 'Finding the pincode for this address...' : undefined}
                   value={values.pincode}
                   onChangeText={text => setField('pincode', text.replace(/\D/g, '').slice(0, 6))}
@@ -2116,8 +2070,6 @@ export function CrmNewCommercialLeadScreen({
               )}
             </View>
 
-            {/* Cold: no lead details - only who gets it / the lead date, for the managers who choose those. */}
-            {(!isCold || (!!assign && !editing) || askLeadDate) && (
             <View style={styles.section} ref={anchor('secLeadDetails')} collapsable={false}>
               <SectionHeader
                 icon={<RupeeIcon size={20} color={theme.accent} />}
@@ -2165,8 +2117,15 @@ export function CrmNewCommercialLeadScreen({
                   />
                 </>
               )}
-              {!isCold && (
-              <>
+              {!customer && !editing && (
+                <View ref={anchor('expectedClosingDate')} collapsable={false}>
+                  <ClosingDateField
+                    value={values.expectedClosingDate}
+                    onChange={d => setField('expectedClosingDate', d)}
+                    error={errors.expectedClosingDate}
+                  />
+                </View>
+              )}
               {!customer && (
               <>
               <View ref={anchor('source')} collapsable={false}>
@@ -2256,6 +2215,76 @@ export function CrmNewCommercialLeadScreen({
                 )}
               </View>
 
+              {/* What the quotation's price is worked out from (Pricing Master) */}
+              {!!pricing && (
+                <>
+                  <View ref={anchor('siteType')} collapsable={false}>
+                    <Text style={styles.fieldLabel}>{editing || !pricing.siteTypes.length ? 'Site Type' : 'Site Type *'}</Text>
+                  </View>
+                  <View style={styles.chipsWrap}>
+                    <View style={styles.chips}>
+                      {[...pricing.siteTypes, { code: MANPOWER_SITE, name: 'Manpower' }].map(type => {
+                        const on = type.code === MANPOWER_SITE ? manpowerOn : values.siteType === type.code;
+                        return (
+                          <Pressable
+                            key={type.code}
+                            onPress={() => pickSite(on ? '' : type.code)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: on }}
+                            accessibilityLabel={type.name}
+                            style={({ pressed }) => [styles.chip, !!errors.siteType && styles.chipBad, on && styles.chipOn, pressed && styles.chipPressed]}
+                          >
+                            <View style={[styles.tick, on && styles.tickOn]}>
+                              {on && <CheckIcon size={12} color={theme.textOnPrimary} />}
+                            </View>
+                            <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={2}>
+                              {type.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {!!errors.siteType && <Text style={styles.fieldError}>{errors.siteType}</Text>}
+                  </View>
+                </>
+              )}
+              {!manpowerOn &&
+                pricedServices.map(service => {
+                  const empty = !(Number(values.serviceAreas[service.id]) > 0);
+                  return (
+                    <View key={service.id} ref={service.id === firstEmptyArea ? anchor('serviceAreas') : undefined} collapsable={false}>
+                      <CrmTextField
+                        strongLabel
+                        label={`${service.name} - area (sq ft)${editing ? '' : ' *'}`}
+                        placeholder="e.g. 5000"
+                        value={values.serviceAreas[service.id] ?? ''}
+                        onChangeText={text => setArea(service.id, text)}
+                        error={empty ? errors.serviceAreas : undefined}
+                        keyboardType="number-pad"
+                        testID={`commercial-area-${service.id}`}
+                      />
+                    </View>
+                  );
+                })}
+              {!!pricing && manpowerOn && (
+                <View ref={anchor('manpower')} collapsable={false}>
+                  <CrmTextField
+                    strongLabel
+                    label="Number of manpower *"
+                    placeholder="e.g. 2"
+                    value={values.manpower}
+                    onChangeText={text => {
+                      setField('siteType', MANPOWER_SITE);
+                      setField('manpower', text.replace(/\D/g, '').slice(0, 3));
+                    }}
+                    error={errors.manpower}
+                    icon={<UsersIcon size={18} color={theme.textMuted} />}
+                    keyboardType="number-pad"
+                    testID="commercial-manpower"
+                  />
+                </View>
+              )}
+
               <CrmTextField
                 strongLabel
                 label="Remarks"
@@ -2266,10 +2295,7 @@ export function CrmNewCommercialLeadScreen({
                 multiline
                 testID="commercial-notes"
               />
-              </>
-              )}
             </View>
-            )}
 
             {!customer && (
             <View style={styles.section} ref={anchor('secCompetitor')} collapsable={false}>
@@ -2374,7 +2400,7 @@ export function CrmNewCommercialLeadScreen({
             </View>
             )}
 
-            <View style={styles.section} ref={anchor('secPhotos')} collapsable={false}>
+            <View style={[styles.section, !!errors.photos && styles.sectionError]} ref={anchor('secPhotos')} collapsable={false}>
               <SectionHeader
                 icon={<CameraIcon size={20} color={theme.warning} />}
                 title={editing ? 'Photos' : 'Photos *'}
@@ -2398,6 +2424,7 @@ export function CrmNewCommercialLeadScreen({
                     photos={photos}
                     max={MAX_LEAD_PHOTOS - savedCount}
                     required={!editing}
+                    error={errors.photos}
                     onChange={next => {
                       setPhotoProblem(null);
                       setPhotos(next);
@@ -2405,7 +2432,6 @@ export function CrmNewCommercialLeadScreen({
                     }}
                     onProblem={setPhotoProblem}
                   />
-                  {!!errors.photos && <Text style={styles.fieldError}>{errors.photos}</Text>}
                 </View>
               )}
             </View>

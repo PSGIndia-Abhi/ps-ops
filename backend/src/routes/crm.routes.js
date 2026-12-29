@@ -15,12 +15,13 @@ const {
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, findLeadAssignee, assignmentFor,
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
-  leadTemperatures, temperatureFields, readPincode, saveLeadPincode, saveLeadExecLocation, readGstNumber, saveLeadGstNumber,
+  leadTemperatures, temperatureFields, readClosingDate, saveLeadClosingDate, readPincode, saveLeadPincode, saveLeadExecLocation, readGstNumber, saveLeadGstNumber,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const {
   readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readDistanceBand, readManpower, readInfestation, saveLeadDistanceManpower,
+  leadSiteTypes, leadServiceAreas, leadDistanceManpower,
 } = require("../utils/crmPricing");
 const { notifyUsers } = require("../services/notifications.service");
 
@@ -387,7 +388,15 @@ router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, r
       if (await isHiddenSalesOwnLead(pool, req, row)) return res.status(404).json({ error: "Lead not found" });
       const kinds = await contractTypesFor([row.id]);
       const temps = await leadTemperatures(pool, [row.id]); // Hot / Warm / Cold
-      return res.json({ ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id) });
+      // Pricing Master details from the lead form: the quotation starts from them.
+      const [siteTypes, areas, manpower] = await Promise.all([
+        leadSiteTypes(pool, [row.id]), leadServiceAreas(pool, [row.id]), leadDistanceManpower(pool, [row.id]),
+      ]);
+      return res.json({
+        ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id),
+        site_type: siteTypes.get(row.id) || null, service_areas: areas.get(row.id) || {},
+        manpower: manpower.get(row.id)?.manpower ?? null, infestation: manpower.get(row.id)?.infestation || null,
+      });
     } else if (!canViewAllLeads(req) && Number(row.created_by_user_id) !== Number(req.user.id)) {
       return res.status(404).json({ error: "Lead not found" });
     }
@@ -682,6 +691,9 @@ async function createCommercialLead(req, res, lead) {
   if (competitor.error) return res.status(400).json({ error: competitor.error });
   const leadDate = readLeadDate(req);
   if (leadDate.error) return res.status(leadDate.status).json({ error: leadDate.error });
+  // Expected closing date: the lead's Hot / Warm / Cold comes from it. Older app builds do not send it.
+  const closingDate = readClosingDate((req.body || {}).expected_closing_date);
+  if (closingDate === false) return res.status(400).json({ error: "The expected closing date must be today or later" });
 
   // A lead for a customer we already have ("Existing? > Customer"): linked to that company, so its
   // conversion uses it instead of adding a second one. Sales manager / MD / PA / admin only.
@@ -803,6 +815,12 @@ async function createCommercialLead(req, res, lead) {
       if (distance || manpower || infestation) await saveLeadDistanceManpower(conn, id, distance || undefined, manpower || undefined, infestation || undefined);
       if (execLocation) await saveLeadExecLocation(conn, id, execLocation);
       if (gstNumber) await saveLeadGstNumber(conn, id, gstNumber);
+      if (closingDate && !existingCustomer) {
+        await saveLeadClosingDate(conn, id, closingDate, { userId: req.user.id }).catch((err) => {
+          if (err?.code !== "ER_BAD_FIELD_ERROR") throw err; // not set up yet: the lead itself still saves
+          console.warn("crm_leads.expected_closing_date is missing - run migration 20261229_crm_lead_closing_date.sql");
+        });
+      }
       if (customerCompanyId) {
         await saveLeadCustomerCompany(conn, id, customerCompanyId);
         await logLeadHistory(conn, id, "CUSTOMER_LINKED", { note: `For existing customer ${customerCompanyId}`, changedBy: req.user.id });

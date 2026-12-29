@@ -7,6 +7,7 @@
 //   Manpower             the price of one dedicated manpower a month: with manpower on the lead the
 //                        monthly bill is manpower x this, whatever the services
 //   Infestation          how bad the pest problem is: % added to the price
+//   Hot / Warm / Cold    the days that make a lead Hot, Warm or Cold from its expected closing date
 //   Sales Team Discounts each sales executive's own discount limit (%)
 //   Site Types           Floor / Building / With garden - picked on the lead form, never printed
 // Termite is hidden on this page for now (SHOW_TERMITE): its services and slabs are not shown, but
@@ -16,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate } from "react-router-dom";
-import { FiCheck, FiPlayCircle, FiX, FiGrid, FiHome, FiPercent, FiPlus, FiSave, FiSliders, FiTag, FiTrash2, FiUsers } from "react-icons/fi";
+import { FiCheck, FiPlayCircle, FiX, FiGrid, FiHome, FiPercent, FiPlus, FiSave, FiSliders, FiSun, FiTag, FiTrash2, FiUsers } from "react-icons/fi";
 import {
   MdAccountBalance, MdApartment, MdBusiness, MdComputer, MdConstruction, MdFactory, MdFastfood, MdHotel,
   MdLocalCafe, MdLocalHospital, MdPestControl, MdRestaurant, MdSchool, MdStorefront, MdWarehouse,
@@ -25,7 +26,7 @@ import { GiAnt, GiBee, GiFly, GiGecko, GiInsectJaws, GiLongAntennaeBug, GiRat, G
 import { FaMosquito } from "react-icons/fa6";
 import { LEADS_HOME } from "./access";
 import { money } from "./format";
-import { calculatePricing, getPricingMaster, savePricingDiscountLimits, savePricingSegment, savePricingServiceRates, savePricingSettings } from "./leadsApi";
+import { calculatePricing, getPricingMaster, savePricingDiscountLimits, savePricingSegment, savePricingServiceRates, savePricingSettings, saveTemperatureDays } from "./leadsApi";
 import { useToast } from "./hooks";
 import { Alert, Badge, Button, Card, Empty, Note, SkeletonRows, Tabs } from "./ui";
 import { useViewer } from "./viewer";
@@ -580,6 +581,58 @@ function ManpowerTab({ data, reload }) {
   );
 }
 
+/* ------------------------------------------------------------ hot / warm / cold */
+
+function TemperatureTab({ data, reload }) {
+  const toast = useToast();
+  const saved = useMemo(() => asDraft(data.temperature || {}), [data.temperature]);
+  const [draft, setDraft] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setDraft(saved), [saved]);
+  if (!data.temperature) {
+    return (
+      <Card index={1} className="lm-detail">
+        <Empty title="Server needs an update" text="The backend running now is older than this screen. Restart it with the new code to set these days." icon={<FiSliders />} />
+      </Card>
+    );
+  }
+  const hot = Number(draft.hot_days) || 0;
+  const cold = Number(draft.cold_days) || 0;
+
+  async function save() {
+    if (busy) return;
+    if (hot < 1) return toast("Enter the Hot days.", true);
+    if (cold <= hot) return toast("The Cold days must be more than the Hot days.", true);
+    setBusy(true);
+    try {
+      await saveTemperatureDays({ hot_days: hot, cold_days: cold });
+      await reload();
+      toast("Hot / Warm / Cold days saved");
+    } catch (err) {
+      toast(err.message || "Could not save the days.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card
+      title="Hot / Warm / Cold"
+      sub="Worked out from the expected closing date on the lead form. A change applies to every open lead."
+      action={<SaveBar dirty={!same(saved, draft)} busy={busy} onSave={save} onDiscard={() => setDraft(saved)} />}
+      index={1}
+      className="lm-detail"
+    >
+      <Row label="Hot days" hint={`Closing within ${hot || "-"} days is Hot. A Hot lead not converted turns Warm after ${hot || "-"} days.`}>
+        <Num int unit="days" value={draft.hot_days} onChange={(v) => setDraft((d) => ({ ...d, hot_days: v }))} label="Hot days" />
+      </Row>
+      <Row label="Cold days" hint={`Closing in ${hot + 1} to ${cold || "-"} days is Warm; later is Cold, with no quotation. A lead not converted turns Cold after ${cold || "-"} days.`}>
+        <Num int unit="days" value={draft.cold_days} onChange={(v) => setDraft((d) => ({ ...d, cold_days: v }))} label="Cold days" />
+      </Row>
+    </Card>
+  );
+}
+
 /* ------------------------------------------------------------ termite (hidden while SHOW_TERMITE is off) */
 
 function TermiteTab({ data, reload }) {
@@ -781,12 +834,13 @@ export default function PricingMaster() {
     { key: "rates", label: "Price Table", icon: <FiTag />, count: priced },
     { key: "manpower", label: "Manpower", icon: <FiUsers /> },
     { key: "infestation", label: "Infestation", icon: <MdPestControl />, count: data?.settings.infestation_levels?.length },
+    { key: "temperature", label: "Hot / Warm / Cold", icon: <FiSun /> },
     { key: "discounts", label: "Sales Team Discounts", icon: <FiPercent />, count: data?.discount_limits?.length },
     { key: "sites", label: "Site Types", icon: <FiHome />, count: data?.settings.site_types?.length },
     ...(SHOW_TERMITE ? [{ key: "termite", label: "Termite", icon: <GiInsectJaws /> }] : []),
   ];
   const shown = tab;
-  const Tab = { rates: ServiceRatesTab, segments: SegmentsTab, manpower: ManpowerTab, termite: TermiteTab, sites: SiteTypesTab, discounts: DiscountsTab, infestation: InfestationTab }[shown];
+  const Tab = { rates: ServiceRatesTab, segments: SegmentsTab, manpower: ManpowerTab, termite: TermiteTab, sites: SiteTypesTab, discounts: DiscountsTab, infestation: InfestationTab, temperature: TemperatureTab }[shown];
 
   return (
     <>

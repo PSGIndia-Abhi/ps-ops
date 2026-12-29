@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, logLeadHistory, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
-  findLeadAssignee, isValidDate, discountLimitProblem, leadCustomerCompanyId, activeCompanyId, readGstNumber,
+  findLeadAssignee, isValidDate, discountLimitProblem, leadCustomerCompanyId, activeCompanyId, readGstNumber, leadTemperatures,
 } = require("../utils/crmLeadManagement");
 const { nextCompanyId } = require("../utils/crmCustomerCompany");
 const { notifyLead } = require("../utils/crmLeadNotifications");
@@ -125,6 +125,10 @@ async function precheckQuotationWrite(req, res, next) {
       if (!canManageLead(req, lead)) throw new HttpError(403, "You cannot create a quotation for this lead");
       if (TERMINAL_STAGES.includes(lead.pipeline_stage)) {
         throw new HttpError(400, `Cannot create a quotation for a lead that is ${lead.pipeline_stage}`);
+      }
+      // Cold: closing too far away, or not closed in time. A new closing date opens it again.
+      if ((await leadTemperatures(pool, [lead.id])).get(lead.id)?.lead_temperature === "COLD") {
+        throw new HttpError(409, "This lead is Cold. Give a nearer expected closing date first, then make the quotation.");
       }
     }
     req.lead = lead;
