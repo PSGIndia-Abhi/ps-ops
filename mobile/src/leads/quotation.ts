@@ -185,6 +185,7 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     sentAt: data.sent_at ? str(data.sent_at) : null,
     hasPdf: !!data.pdf_object_key,
     contractType: content.contractType ?? null,
+    revised: !!content.revised,
     clientName: content.customer.name,
     fileName: proposalFileName(content.customer.name),
     hasContent: true,

@@ -802,7 +802,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (phoneProblem(values.phone)) found.phone = phoneProblem(values.phone);
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
+    if (!email) found.email = "Enter the email address.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
     if (!provider && gstProblem(values.gstNumber)) found.gstNumber = gstProblem(values.gstNumber);
     if (provider) {
       if (!values.address.trim()) found.address = "Enter the address.";
@@ -1091,8 +1092,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         <Field label="Alternate Phone" error={errors.altPhone}>
           <input className={cls("altPhone")} value={values.altPhone} onChange={set("altPhone")} inputMode="numeric" placeholder="Optional" />
         </Field>
-        <Field label="Email" error={errors.email}>
-          <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" />
+        <Field label="Email" required error={errors.email}>
+          <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com" />
         </Field>
         {!provider && (
           <Field label="GST Number" error={errors.gstNumber}>
@@ -1704,7 +1705,8 @@ export function EditLeadModal({ lead, onClose }) {
     if (phoneProblem(values.phone)) found.phone = phoneProblem(values.phone);
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
+    if (!email) found.email = "Enter the email address.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
     if (gstProblem(values.gstNumber)) found.gstNumber = gstProblem(values.gstNumber);
     if (!values.address.trim()) found.address = "Enter the address.";
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
@@ -1802,8 +1804,8 @@ export function EditLeadModal({ lead, onClose }) {
           <Field label="Alternate Phone" error={errors.altPhone}>
             <input className={cls("altPhone")} value={values.altPhone} onChange={set("altPhone")} inputMode="numeric" placeholder="Optional" />
           </Field>
-          <Field label="Email" error={errors.email}>
-            <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" maxLength={150} />
+          <Field label="Email" required error={errors.email}>
+            <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com" maxLength={150} />
           </Field>
           <Field label="GST Number" error={errors.gstNumber}>
             <input className={cls("gstNumber")} value={values.gstNumber} onChange={set("gstNumber")} placeholder="15-character GST number (optional)" autoCapitalize="characters" autoComplete="off" spellCheck={false} />

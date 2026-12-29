@@ -1392,6 +1392,7 @@ const toQuotation = (row) => ({
   // Built with Create Quotation (its details are saved), so it can be edited or duplicated.
   hasContent: !!row.has_content,
   contractType: row.contract_type || null, // "ONE_TIME" | "AMC", chosen when saved
+  revised: !!row.revised, // a revised quotation (made with Revise or Edit)
   createdBy: row.created_by === null || row.created_by === undefined ? "" : String(row.created_by),
   // When it was last emailed to the client (from the lead's history), and by whom; null if never.
   emailedAt: wall(row.last_emailed_at),

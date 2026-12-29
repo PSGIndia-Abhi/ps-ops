@@ -1910,8 +1910,8 @@ export function CrmNewCommercialLeadScreen({
               <CrmTextField
                 strongLabel
                 ref={emailRef}
-                label="Email"
-                placeholder="name@company.com (optional)"
+                label="Email *"
+                placeholder="name@company.com"
                 value={values.email}
                 onChangeText={text => setField('email', text)}
                 onBlur={() => checkField('email')}
