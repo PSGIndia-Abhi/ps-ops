@@ -727,6 +727,13 @@
     &.on::after { transform: scaleX(1); }
   }
   /* Pricing Master segment chips: icon, name, how many services it ticks. */
+  .lm-qp { display: inline-flex; align-items: center; gap: 12px; padding: 5px 5px 5px 14px; background: #fff; border: 1px solid var(--lm-border); border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); flex-wrap: wrap; }
+  .lm-qp-label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: #64748b; white-space: nowrap; svg { width: 15px; height: 15px; color: var(--lm-primary); } }
+  .lm-qp-seg { display: inline-flex; gap: 2px; padding: 3px; background: #f1f5f9; border-radius: 10px; }
+  .lm-qp-seg button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: #64748b; cursor: pointer; white-space: nowrap; transition: background .2s, color .2s, box-shadow .2s;
+    svg { width: 14px; height: 14px; }
+    &:hover:not(.on) { color: var(--lm-text); background: rgba(255, 255, 255, .7); }
+    &.on { background: var(--lm-primary); color: #fff; box-shadow: 0 2px 6px rgba(37, 99, 235, .3); cursor: default; } }
   .lm-seg-chip { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 10px; border: 1px solid var(--lm-border); border-radius: 14px; background: #fff; font: inherit; font-weight: 600; color: var(--lm-text); cursor: pointer; transition: border-color .2s, background .2s, box-shadow .2s; }
   .lm-seg-chip:hover { border-color: #c7d2fe; }
   .lm-seg-chip.on { border-color: var(--lm-primary); background: var(--lm-primary-soft); color: var(--lm-primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
@@ -1348,6 +1355,8 @@
   .lm-qs-name small { font-size: 12.5px; color: var(--lm-muted); }
   .lm-qs-actions { display: flex; gap: 6px; flex-shrink: 0; }
   .lm-qs-price { display: grid; grid-template-columns: minmax(180px, 1fr) 150px 20px 150px 20px 170px; gap: 12px; align-items: end; }
+  .lm-qs-price.with-area { grid-template-columns: minmax(170px, 1fr) 150px 140px 20px 150px 20px 170px; }
+  .lm-qs-chips { margin-top: 10px; }
   .lm-qs-price .lm-select, .lm-qs-price .lm-input { width: 100%; height: 44px; }
   .lm-qs-op { height: 44px; display: grid; place-items: center; font-size: 18px; font-weight: 600; color: var(--lm-muted); }
   .lm-qs-unit { display: flex; align-items: center; width: 100%; min-width: 0; box-sizing: border-box; height: 44px; border: 1px solid var(--lm-border); border-radius: 12px; background: #fff; padding: 0 12px; gap: 6px; transition: border-color .2s, box-shadow .2s; }
@@ -1382,7 +1391,7 @@
   .lm-qs-unit em { font-style: normal; font-size: 12.5px; color: var(--lm-muted); white-space: nowrap; }
   .lm-qs-total { font-weight: 700; }
   @media (max-width: 860px) {
-    .lm-qs-price { grid-template-columns: 1fr 1fr; }
+    .lm-qs-price, .lm-qs-price.with-area { grid-template-columns: 1fr 1fr; }
     .lm-qs-plan { grid-column: 1 / -1; }
     .lm-qs-op { display: none; }
   }

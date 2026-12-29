@@ -162,6 +162,7 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
   // Priced: the Frequency is the plan's own number when it has one (termite: always 1); else typed.
   const fixedVisits = locked && (calcRow.termite || Number(plan?.visits_per_month) > 0);
   const inManpower = !!calcRow?.manpower; // with manpower: no price of its own
+  const withArea = !!calcRow && !inManpower;
   const per = plan ? { MONTHLY: "/ month", YEARLY: "/ year", ONE_TIME: "one-time" }[plan.billing] : "";
   const periodWord = plan?.billing === "YEARLY" ? "a year" : plan?.billing === "ONE_TIME" ? "in all" : "a month";
   return (
@@ -181,7 +182,7 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
       </div>
 
       {/* Plan, then the price as a sum: Frequency x Rate = Price - every box the same height, one line of label each. */}
-      <div className="lm-qs-price">
+      <div className={`lm-qs-price${withArea ? " with-area" : ""}`}>
         <label className="lm-field lm-qs-plan">
           <span className="lm-label">Plan <i>*</i></span>
           <select
@@ -197,6 +198,22 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
             ))}
           </select>
         </label>
+        {/* Pricing Master: the area that the calculator prices this service from (none with manpower). */}
+        {withArea && (
+          <label className="lm-field">
+            <span className="lm-label">Area <i>*</i></span>
+            <span className={`lm-qs-unit${tried && !(Number(calcRow.area) > 0) ? " bad" : ""}`}>
+              <input
+                inputMode="numeric"
+                value={calcRow.area}
+                onChange={(e) => calcRow.onChange({ area: e.target.value.replace(/\D/g, "").slice(0, 9) })}
+                placeholder="e.g. 5000"
+                aria-label={`${service.name} area in sq ft`}
+              />
+              <em>sq ft</em>
+            </span>
+          </label>
+        )}
         {inManpower ? (
           <div className="lm-in-manpower">In the manpower price</div>
         ) : (
@@ -248,24 +265,10 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
           </>
         )}
       </div>
-      {/* Pricing Master: the area that the calculator prices this service from (none with manpower). */}
-      {calcRow && !inManpower && (
-        <div style={{ display: "flex", gap: 16, alignItems: "end", flexWrap: "wrap", marginTop: 12 }}>
-          <label className="lm-field" style={{ minWidth: 180 }}>
-            <span className="lm-label">Area (sq ft) <i>*</i></span>
-            <span className={`lm-qs-unit${tried && !(Number(calcRow.area) > 0) ? " bad" : ""}`}>
-              <input
-                inputMode="numeric"
-                value={calcRow.area}
-                onChange={(e) => calcRow.onChange({ area: e.target.value.replace(/\D/g, "").slice(0, 9) })}
-                placeholder="e.g. 5000"
-                aria-label={`${service.name} area in sq ft`}
-              />
-              <em>sq ft</em>
-            </span>
-          </label>
-          {!calcRow.termite && calcRow.line && <PriceLine line={calcRow.line} />}
-          {!calcRow.termite && !calcRow.line && Number(calcRow.area) > 0 && <span className="lm-hint" style={{ paddingBottom: 14 }}>Calculating...</span>}
+      {/* Pricing Master: how the price was worked out, as small chips under the row. */}
+      {calcRow && !inManpower && !calcRow.termite && (calcRow.line || Number(calcRow.area) > 0) && (
+        <div className="lm-qs-chips">
+          {calcRow.line ? <PriceLine line={calcRow.line} /> : <span className="lm-hint">Calculating...</span>}
         </div>
       )}
       {/* Shown under the whole row so the fields above stay aligned. */}
@@ -485,7 +488,7 @@ function PriceLine({ line: l }) {
   if (l.price_column) tags.push(l.price_column);
   tags.push(`${inr(l.price_per_visit)} x ${l.visits} visit${l.visits === 1 ? "" : "s"}`);
   return (
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", paddingBottom: 10 }}>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       {tags.map((t) => (
         <span key={t} style={{ fontSize: 12.5, padding: "4px 10px", borderRadius: 999, background: "#f1f5f9", color: "#475569" }}>{t}</span>
       ))}

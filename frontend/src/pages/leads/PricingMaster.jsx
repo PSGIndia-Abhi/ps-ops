@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate } from "react-router-dom";
-import { FiCheck, FiPlayCircle, FiX, FiGrid, FiHome, FiPercent, FiPlus, FiSave, FiSliders, FiTag, FiTrash2, FiUsers } from "react-icons/fi";
+import { FiCheck, FiEdit3, FiPlayCircle, FiX, FiGrid, FiHome, FiPercent, FiPlus, FiSave, FiSliders, FiTag, FiTrash2, FiUsers } from "react-icons/fi";
 import {
   MdAccountBalance, MdApartment, MdBusiness, MdComputer, MdConstruction, MdFactory, MdFastfood, MdHotel,
   MdLocalCafe, MdLocalHospital, MdPestControl, MdRestaurant, MdSchool, MdStorefront, MdWarehouse,
@@ -690,8 +690,8 @@ function DiscountsTab({ data, reload }) {
 /* ------------------------------------------------------------ quotation pricing switch */
 
 const PRICING_MODES = [
-  { key: "MANUAL", label: "Manual", text: "Sales type the plan, rate and price on every quotation, as before. The lead form has no site type, manpower or sq ft." },
-  { key: "MASTER", label: "Pricing Master", text: "Prices come from this Price Table and Manpower: rate and price are filled in and locked. The lead form asks for site type, manpower and sq ft." },
+  { key: "MANUAL", label: "Manual", icon: <FiEdit3 />, text: "Sales type the plan, rate and price on every quotation, as before. The lead form has no site type, manpower or sq ft." },
+  { key: "MASTER", label: "Pricing Master", icon: <FiTag />, text: "Prices come from this Price Table and Manpower: rate and price are filled in and locked. The lead form asks for site type, manpower and sq ft." },
 ];
 
 /** How everyone's new quotations are priced: Manual (as before) or by the Pricing Master. Asks first. */
@@ -716,12 +716,12 @@ function QuotationPricingSwitch({ settings, reload }) {
     }
   }
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-      <span className="lm-label" style={{ margin: 0 }}>Quotation pricing</span>
-      <div className="lm-seg" role="radiogroup" aria-label="Quotation pricing">
+    <div className="lm-qp">
+      <span className="lm-qp-label"><FiSliders /> Quotation pricing</span>
+      <div className="lm-qp-seg" role="radiogroup" aria-label="Quotation pricing">
         {PRICING_MODES.map((m) => (
           <button key={m.key} type="button" role="radio" aria-checked={current === m.key} className={current === m.key ? "on" : ""} onClick={() => current !== m.key && setAsking(m.key)}>
-            {m.label}
+            {m.icon}{m.label}
           </button>
         ))}
       </div>
