@@ -31,6 +31,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { industryLabel, useIndustryTypes } from '../../crm/industryTypes';
 import { leadMapUrl, whatsappUrl } from '../../crm/leadHelpers';
+import { usePricingMaster } from '../../crm/pricing';
 import { pincodeIn } from '../../crm/validation';
 import { leadSourceLabel } from '../../crm/leadSources';
 import { useLeads } from '../../crm/LeadsContext';
@@ -1121,6 +1122,19 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
   const hasPoint = typeof crm.latitude === 'number' && typeof crm.longitude === 'number';
   const industry = industryLabel(crm.industryType);
   const services = (crm.serviceNames ?? []).join(', ');
+  const pricing = usePricingMaster();
+  const siteType = crm.siteType ? pricing?.siteTypes.find((t) => t.code === crm.siteType)?.name || crm.siteType : '';
+  const manpower = Number(crm.manpower) > 0 ? String(crm.manpower) : '';
+  // One line per service, with its name when the names line up with the ids.
+  const ids: string[] = crm.servicesRequested ?? [];
+  const names = crm.serviceNames ?? [];
+  const areas = Object.entries(crm.serviceAreas ?? {})
+    .filter(([, area]) => Number(area) > 0)
+    .map(([id, area]) => {
+      const name = names.length === ids.length ? names[ids.indexOf(id)] : undefined;
+      return `${name ? `${name}: ` : ''}${Number(area).toLocaleString('en-IN')} sq ft`;
+    })
+    .join('\n');
   // A source from outside this app's own list (e.g. "Lead Provider") is shown as stored.
   const source = leadSourceLabel(crm.source);
   const competitor = !!(crm.competitorName || crm.competitorAmount || crm.competitorContractEnd || crm.competitorNotes);
@@ -1139,6 +1153,10 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
     ...(crm.gstNumber ? [{ key: 'gst', icon: <BriefcaseIcon size={16} color={c} />, label: 'GST number', value: crm.gstNumber }] : []),
     { key: 'industry', icon: <BriefcaseIcon size={16} color={c} />, label: 'Industry', value: industry, empty: !industry },
     { key: 'services', icon: <BriefcaseIcon size={16} color={c} />, label: 'Services', value: services, empty: !services },
+    // From the lead form: the site type with the sq ft of each service, or the manpower ("Not added" when neither).
+    ...(siteType ? [{ key: 'site', icon: <PinIcon size={16} color={c} />, label: 'Site type', value: siteType }] : []),
+    ...(areas || !manpower ? [{ key: 'area', icon: <BriefcaseIcon size={16} color={c} />, label: 'Area (sq ft)', value: areas, empty: !areas }] : []),
+    ...(manpower || !areas ? [{ key: 'manpower', icon: <UsersIcon size={16} color={c} />, label: 'Manpower needed', value: manpower, empty: !manpower }] : []),
     { key: 'source', icon: <TagIcon size={16} color={c} />, label: 'Source', value: source, empty: !source },
     ...(crm.referenceBy ? [{ key: 'ref', icon: <UsersIcon size={16} color={c} />, label: 'Referred by', value: crm.referenceBy }] : []),
     ...(crm.createdByName ? [{ key: 'by', icon: <PersonIcon size={16} color={c} />, label: 'Added by', value: crm.createdByName }] : []),
