@@ -259,8 +259,11 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
       alive = false;
     };
   }, []);
+  // Site type, manpower and sq ft only while quotations are priced by the Pricing Master (its
+  // switch); on Manual the form is as before.
+  const pricingOn = pricing?.settings?.quotation_pricing === "MASTER";
   // The ticked services that have a Price Table row: they get a sq ft box.
-  const pricedIds = new Set((pricing?.services || []).filter((s) => s.rate).map((s) => s.id));
+  const pricedIds = new Set(pricingOn ? (pricing?.services || []).filter((s) => s.rate).map((s) => s.id) : []);
   const priced = (services || []).filter((s) => values.services.includes(s.id) && pricedIds.has(s.id));
   // Manpower: one monthly price for every service, so the site type and sq ft are not needed (greyed out).
   const manpowerOn = Number(values.manpower) > 0;
@@ -313,7 +316,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
       {!hideServices && (
         <>
           {/* Site & Pricing: everything the quotation's price is worked out from, in the Pricing Master's order. */}
-          <h3 className="lm-form-title" style={{ gridColumn: "1 / -1", margin: "10px 0 -4px" }}><FiSliders /> Site &amp; Pricing</h3>
+          {pricingOn && <h3 className="lm-form-title" style={{ gridColumn: "1 / -1", margin: "10px 0 -4px" }}><FiSliders /> Site &amp; Pricing</h3>}
           <Field label="Services Requested" required={required} error={errors.services} wide>
             {loadError ? (
               <Note tone="warn">{loadError}</Note>
@@ -331,7 +334,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
             )}
           </Field>
           {/* Site type, with dedicated manpower to its right (manpower = one monthly price for every service). */}
-          {values.industry !== RESIDENTIAL && pricing?.settings && (
+          {values.industry !== RESIDENTIAL && pricingOn && (
             <>
               {pricing.settings.site_types?.length > 0 && (
                 <Field label="Site Type">

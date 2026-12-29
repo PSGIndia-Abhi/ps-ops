@@ -26,7 +26,7 @@ import { LEADS_HOME } from "./access";
 import { money } from "./format";
 import { calculatePricing, getPricingMaster, savePricingDiscountLimits, savePricingSegment, savePricingServiceRates, savePricingSettings } from "./leadsApi";
 import { useToast } from "./hooks";
-import { Alert, Badge, Button, Card, Empty, Note, SkeletonRows, Tabs } from "./ui";
+import { Alert, Badge, Button, Card, Empty, Modal, Note, SkeletonRows, Tabs } from "./ui";
 import { useViewer } from "./viewer";
 
 /* ------------------------------------------------------------ helpers */
@@ -687,6 +687,63 @@ function DiscountsTab({ data, reload }) {
   );
 }
 
+/* ------------------------------------------------------------ quotation pricing switch */
+
+const PRICING_MODES = [
+  { key: "MANUAL", label: "Manual", text: "Sales type the plan, rate and price on every quotation, as before. The lead form has no site type, manpower or sq ft." },
+  { key: "MASTER", label: "Pricing Master", text: "Prices come from this Price Table and Manpower: rate and price are filled in and locked. The lead form asks for site type, manpower and sq ft." },
+];
+
+/** How everyone's new quotations are priced: Manual (as before) or by the Pricing Master. Asks first. */
+function QuotationPricingSwitch({ settings, reload }) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(null); // the mode being switched to
+  const [busy, setBusy] = useState(false);
+  if (settings?.quotation_pricing === undefined) return null; // an older server: no switch
+  const current = settings.quotation_pricing === "MASTER" ? "MASTER" : "MANUAL";
+  const next = PRICING_MODES.find((m) => m.key === asking);
+  async function confirm() {
+    setBusy(true);
+    try {
+      await savePricingSettings({ ...settings, quotation_pricing: asking });
+      await reload();
+      toast(`Quotation pricing: ${next.label}`);
+      setAsking(null);
+    } catch (err) {
+      toast(err.message || "Could not change the quotation pricing.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+      <span className="lm-label" style={{ margin: 0 }}>Quotation pricing</span>
+      <div className="lm-seg" role="radiogroup" aria-label="Quotation pricing">
+        {PRICING_MODES.map((m) => (
+          <button key={m.key} type="button" role="radio" aria-checked={current === m.key} className={current === m.key ? "on" : ""} onClick={() => current !== m.key && setAsking(m.key)}>
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {next && (
+        <Modal
+          title={`Switch to ${next.label}?`}
+          onClose={() => !busy && setAsking(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setAsking(null)} disabled={busy}>Cancel</Button>
+              <Button onClick={confirm} busy={busy}>Switch to {next.label}</Button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, lineHeight: 1.55 }}>{next.text}</p>
+          <p style={{ margin: "10px 0 0", lineHeight: 1.55, color: "var(--lm-muted)" }}>For everyone, on new quotations and edits. Quotations already sent keep their prices.</p>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------ page */
 
 export default function PricingMaster() {
@@ -731,6 +788,7 @@ export default function PricingMaster() {
         <div>
           <h1>Pricing Master</h1>
         </div>
+        {data && <QuotationPricingSwitch settings={data.settings} reload={reload} />}
       </div>
 
       <Card index={0} flush>

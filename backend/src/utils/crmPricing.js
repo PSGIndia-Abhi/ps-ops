@@ -24,6 +24,9 @@ class PricingInputError extends Error {
 
 // Used for any setting the saved row lacks.
 const DEFAULT_SETTINGS = Object.freeze({
+  // How everyone prices a new quotation: "MANUAL" = as before the Pricing Master (plan, rate and
+  // price typed); "MASTER" = the Pricing Master fills them in. Manual until a manager switches it on.
+  quotation_pricing: "MANUAL",
   gst_pct: 18,
   // The price of one dedicated manpower a month: with manpower the monthly bill is manpower x this.
   manpower_month: 80000,
@@ -99,6 +102,7 @@ function normalizeSettings(input) {
   unique(siteTypes, "site types");
 
   const out = {
+    quotation_pricing: s.quotation_pricing === "MASTER" ? "MASTER" : "MANUAL",
     gst_pct: pct(s.gst_pct, "GST"),
     manpower_month: money(s.manpower_month, "price of one manpower a month"),
     price_columns: columns,
@@ -108,6 +112,9 @@ function normalizeSettings(input) {
   };
   return out;
 }
+
+/** True when quotations are priced by the Pricing Master (the switch is on). */
+const pricingMasterOn = (settings) => settings?.quotation_pricing === "MASTER";
 
 /** The saved settings, filled in from the defaults where a key is missing (older keys left out). */
 async function loadPricingSettings(db) {
@@ -400,6 +407,6 @@ async function leadManpower(executor, leadIds) {
 module.exports = {
   readManpower, saveLeadManpower, leadManpower,
   readSiteType, saveLeadSiteType, leadSiteTypes, readServiceAreas, saveLeadServiceAreas, leadServiceAreas,
-  DEFAULT_SETTINGS, PricingInputError, normalizeSettings, loadPricingSettings, loadServiceRates, discountLimitPct, calculatePrice,
+  DEFAULT_SETTINGS, pricingMasterOn, PricingInputError, normalizeSettings, loadPricingSettings, loadServiceRates, discountLimitPct, calculatePrice,
   servicePriceTable, priceColumnLabel,
 };

@@ -608,7 +608,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const [previewUrl, setPreviewUrl] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [missing, setMissing] = useState([]); // services on the old quotation no longer in the master
-  // Pricing Master (null = not set up / not readable: every price is typed, as before).
+  // Pricing Master (null = switched to Manual, not set up or not readable: every price is typed, as before).
   const [pricing, setPricing] = useState(null);
   const [calcIn, setCalcIn] = useState({ technicians: "", lines: {} }); // lines: serviceId -> { area }
   const [calc, setCalc] = useState(null); // the server's result for calcKey
@@ -618,8 +618,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   useEffect(() => {
     let alive = true;
     Promise.all([getActiveQuoteMaster(), from ? getQuotationContent(lead.id, from.id) : null, getPricingMaster().catch(() => null)])
-      .then(([m, content, pm]) => {
+      .then(([m, content, raw]) => {
         if (!alive) return;
+        // Switched to Manual in the Pricing Master (or an older server): every price is typed, as before.
+        const pm = raw?.settings?.quotation_pricing === "MASTER" ? raw : null;
         setPricing(pm);
         const rateOf = (id) => pm?.services?.find((x) => x.id === id)?.rate || null;
         // A new quotation starts from the lead form's sq ft and manpower.
