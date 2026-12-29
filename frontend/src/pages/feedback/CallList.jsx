@@ -57,7 +57,7 @@ function PeriodFilter({ mode, ahead, month, from, to, onChange }) {
       <Segmented
         label="Period"
         options={[
-          { value: "today", label: "Due today" },
+          { value: "today", label: "Today's calls" },
           { value: "month", label: "By month" },
           { value: "range", label: "Date range" },
           { value: "all", label: "All" },

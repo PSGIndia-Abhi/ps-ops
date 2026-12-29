@@ -50,7 +50,8 @@ export const listCompletedSites = (params) => feedbackRequest(`/calls/completed$
 /** Every completed call of one site, with answers and tickets (same params as listCalls). */
 export const getCompletedSite = (siteId, params) => feedbackRequest(`/calls/completed/${encodeURIComponent(siteId)}${query(params)}`);
 /** Take a call from the list (its id). */
-export const takeCall = (requestId) => feedbackRequest("/calls", send("POST", { request_id: requestId }));
+// Opens a call; it is taken (given to this collector) only when the first status is saved on it.
+export const takeCall = (requestId) => feedbackRequest("/calls", send("POST", { request_id: requestId, take_on_save: true }));
 export const getCall = (id) => feedbackRequest(`/calls/${id}`);
 export const getSiteDetails = (siteId, month, requestId) => feedbackRequest(`/sites/${encodeURIComponent(siteId)}/details${query({ month, request_id: requestId })}`);
 /* ---- requests for the right number (Requests) ---- */
@@ -329,8 +330,9 @@ export function suggestedPriority(answers) {
 
 /* ---- history ---- */
 const HISTORY = {
-  OPENED: ["Call taken", "muted"],
+  OPENED: ["Opened", "muted"],
   ASSIGNED: ["Collector set", "muted"],
+  CALLS_SKIPPED: ["Calls skipped", "warn"],
   CALL_ATTEMPT: ["Call", "warn"],
   FEEDBACK_SAVED: ["Feedback saved", "ok"],
   TICKET_RAISED: ["Ticket raised", "danger"],
@@ -460,7 +462,7 @@ export function callStages(info, tickets = []) {
   if (!info) {
     return markCurrent(
       [
-        { key: "taken", label: "Taken", sub: "Not taken yet", state: "todo" },
+        { key: "taken", label: "Opened", sub: "Not opened yet", state: "todo" },
         { key: "reached", label: "Customer reached", state: "todo" },
         { key: "feedback", label: "Feedback received", state: "todo" },
         { key: "ticket", label: "Ticket", sub: "Only if there's an issue", state: "todo" },
@@ -475,7 +477,9 @@ export function callStages(info, tickets = []) {
   const reached = info.answered_at || info.feedback_at;
   const firstTicket = tickets[0];
   const steps = [
-    { key: "taken", label: "Taken", sub: formatDay(info.taken_at), state: "done" },
+    info.taken_at
+      ? { key: "taken", label: "Opened", sub: formatDay(info.taken_at), state: "done" }
+      : { key: "taken", label: "Opened", sub: finished ? "Not opened" : "Not opened yet", state: finished ? "skipped" : "todo" },
     reached
       ? { key: "reached", label: "Customer reached", sub: formatDay(earliest([info.answered_at, info.feedback_at])), state: "done" }
       : info.form_sent_at
@@ -499,7 +503,8 @@ export function callStagesFromCall(call) {
   return callStages(
     {
       status: call.status,
-      taken_at: call.created_at,
+      // Opened: when someone first opened the call (older calls: when it was taken).
+      taken_at: (call.history || []).filter((h) => h.event === "OPENED" || h.event === "ASSIGNED").map((h) => h.created_at).sort()[0] || (call.collector ? call.created_at : null),
       answered_at: earliest(call.call_attempts.filter((a) => a.outcome === "ANSWERED").map((a) => a.called_at)),
       form_sent_at: earliest(call.form_links.map((l) => l.created_at)),
       feedback_at: earliest(call.submissions.map((s) => s.submitted_at)),

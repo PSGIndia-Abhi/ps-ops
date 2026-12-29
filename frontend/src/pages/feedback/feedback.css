@@ -827,6 +827,20 @@ button.fb-dept-tag { padding: 6px 14px; cursor: pointer; gap: 8px; }
 .fb-tp-name { font-size: 15px; font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-tp-meta { font-size: 13px; color: var(--fb-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-tp-empty { padding: 10px; font-size: 13px; color: var(--fb-muted); }
+/* A customer with several outlets: its head row, then the outlets indented under it with a tree line. */
+.fb-tp-group.is-multi { border-bottom: 1px solid #f1f5f9; }
+.fb-tp-group.is-multi .fb-tp-opt { border-bottom: 0; }
+.fb-tp-head { padding-bottom: 6px; }
+.fb-tp-head.is-static { cursor: default; padding-left: 48px; }
+.fb-tp-head.is-static:hover { background: transparent; }
+.fb-tp-count { margin-left: auto; flex: none; padding: 2px 10px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: 12px; font-weight: 600; }
+.fb-tp-head.is-on .fb-tp-count { background: #dbeafe; color: #1e40af; }
+.fb-tp-subs { position: relative; margin: 0 0 8px 24px; }
+.fb-tp-subs::before { content: ""; position: absolute; left: 0; top: 0; bottom: 22px; border-left: 2px solid #e2e8f0; }
+.fb-tp-sub { position: relative; padding: 8px 16px 8px 30px; border-radius: 10px; }
+.fb-tp-sub::before { content: ""; position: absolute; left: 0; top: 50%; width: 18px; border-top: 2px solid #e2e8f0; }
+.fb-tp-sub .fb-tp-name { font-size: 14px; font-weight: 500; }
+.fb-tp-sub .fb-tp-meta { font-size: 12px; }
 @media (max-width: 720px) { .fb-sched-grid, .fb-sched-grid.is-3, .fb-sched-modes { grid-template-columns: 1fr; } .fb-sched-presets { margin-left: 0; } }
 
 /* Tickets inside another panel (Task Management › Tickets) */
@@ -881,6 +895,10 @@ button.fb-dept-tag { padding: 6px 14px; cursor: pointer; gap: 8px; }
 .fb-ended-who b { font-size: 14px; color: #0f172a; }
 .fb-ended-who span, .fb-ended-rule span + span { font-size: 12px; color: var(--fb-muted); }
 .fb-ended-rule { display: flex; flex-direction: column; flex: 2 1 220px; font-size: 13px; color: #334155; }
+.fb-ended-last { display: flex; flex-direction: column; flex: 0 0 110px; padding-left: 14px; border-left: 1px solid #ffedd5; }
+.fb-ended-last span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--fb-muted); }
+.fb-ended-last b { font-size: 14px; color: #0f172a; }
+.fb-ended-last em { font-size: 13px; font-style: normal; color: var(--fb-muted); }
 .fb-ended-actions { display: flex; gap: 8px; margin-left: auto; }
 .fb-ended-chip { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #c2410c; background: #ffedd5; }
 

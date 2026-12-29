@@ -43,12 +43,14 @@ async function loadEntries({ from, to }) {
   const [rows] = await pool.query(
     `SELECT fs.id, fs.source, fs.submitted_at, fs.started_at, fs.spoke_with_name, fs.other_feedback, fs.has_issue,
             fs.collected_by_user_id, u.name AS collected_by,
-            COALESCE(NULLIF(c.display_name, ''), c.name) AS customer, s.name AS site,
+            COALESCE(NULLIF(c.display_name, ''), c.name, TRIM(g.name)) AS customer,
+            IF(r.site_id IS NULL AND r.group_id IS NOT NULL, 'Group head', s.name) AS site,
             DATE_FORMAT(r.period_month, '%Y-%m-%d') AS period_month
        FROM feedback_submissions fs
        JOIN feedback_requests r ON r.id = fs.request_id
        LEFT JOIN companies c ON c.id = r.company_id
        LEFT JOIN sites s ON s.id = r.site_id
+       LEFT JOIN group_name g ON g.id = r.group_id
        LEFT JOIN users u ON u.id = fs.collected_by_user_id
       WHERE fs.submitted_at >= ? AND fs.submitted_at < DATE_ADD(?, INTERVAL 1 DAY)
       ORDER BY fs.submitted_at DESC, fs.id DESC`,

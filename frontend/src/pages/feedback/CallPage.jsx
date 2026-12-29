@@ -218,7 +218,9 @@ export default function CallPage() {
   const wrongLock = lastOutcome === "WRONG_NUMBER";
   const attemptChanged = false; // nothing waits for a Save button any more
   const mine = call?.collector?.id === userId;
-  const canWork = Boolean(call) && call.status !== "DONE" && (mine || can("FEEDBACK_MANAGE"));
+  // Nobody has taken the call yet: any collector can work on it (the first status saved takes it).
+  const free = Boolean(call) && !call.collector;
+  const canWork = Boolean(call) && call.status !== "DONE" && (mine || can("FEEDBACK_MANAGE") || (free && can("FEEDBACK_COLLECT")));
   // The site has no phone number saved: the collector can ask the service coordinator for one.
   const siteHasNoNumber = Boolean(call) && !(call.contacts || []).some((c) => c.phone?.trim());
   const canRaiseLater = Boolean(call?.submissions?.length) && (mine || can("FEEDBACK_MANAGE"));
@@ -594,13 +596,13 @@ export default function CallPage() {
         }
         sub={
           <>
-            Site: {call.site.name}
+            {call.group ? <>Group head · all sites of {call.group.name}</> : <>Site: {call.site.name}</>}
             {call.site.city ? `, ${call.site.city}` : ""} · {call.visits.length} service{call.visits.length === 1 ? "" : "s"} {call.period_start ? periodText(call.period_start, call.period_end) : `in ${monthLabel(call.month)}`}
             {call.due_date && ` · due ${formatDay(call.due_date)}`}
             {call.collector && (
               <>
                 {" "}
-                · Taken by <b>{mine ? "you" : call.collector.name}</b>
+                · Collector <b>{mine ? "you" : call.collector.name}</b>
               </>
             )}
           </>
@@ -625,7 +627,7 @@ export default function CallPage() {
           <ErrorBox error={error} />
         </div>
       )}
-      {call.status !== "DONE" && !mine && !can("FEEDBACK_MANAGE") && (
+      {call.status !== "DONE" && !mine && !free && !can("FEEDBACK_MANAGE") && (
         <div className="fb-alert fb-alert-info" style={{ marginBottom: 16 }}>
           <span>{call.collector?.name || "Another collector"} is calling this site. You can look, but only they can work on it.</span>
         </div>
@@ -802,6 +804,10 @@ export default function CallPage() {
                       unsaved={attemptChanged}
                       saveResult={saveAttempt}
                       lastCallAt={savedAttempt?.called_at}
+                      onCloseFeedback={() => {
+                        setFinishNote("");
+                        setModal("close-wrong");
+                      }}
                       onChanged={(text) => {
                         setAskNumber(false);
                         flash(text, "ok");
@@ -1137,8 +1143,9 @@ export default function CallPage() {
                     <span className="fb-visit-line">
                       <b>{formatDay(v.date)}</b> · Job {v.job_code}
                     </span>
-                    <span className="fb-visit-sub" title={`${v.service}${v.technicians ? ` · ${v.technicians}` : ""}`}>
+                    <span className="fb-visit-sub" title={`${v.service}${v.site_name ? ` · ${v.site_name}` : ""}${v.technicians ? ` · ${v.technicians}` : ""}`}>
                       {v.service}
+                      {v.site_name ? ` · ${v.site_name}` : ""}
                       {v.technicians ? ` · ${v.technicians}` : ""}
                     </span>
                   </span>
@@ -1408,6 +1415,33 @@ export default function CallPage() {
           <label className="fb-field" htmlFor="fb-finish-note">
             Why is the call finished without feedback?
             <textarea id="fb-finish-note" className="fb-textarea" rows={3} maxLength={500} placeholder="e.g. Called 4 times and sent the form, no reply." value={finishNote} onChange={(e) => setFinishNote(e.target.value)} />
+          </label>
+        </Modal>
+      )}
+
+      {modal === "close-wrong" && (
+        <Modal
+          title="Close the feedback"
+          onClose={() => setModal(null)}
+          footer={
+            <>
+              <button type="button" className="fb-btn" onClick={() => setModal(null)}>
+                Cancel
+              </button>
+              <button type="button" className="fb-btn fb-btn-danger" disabled={saving || !finishNote.trim()} onClick={() => finish(`Wrong number - ${finishNote.trim()}`)}>
+                {saving ? "Closing…" : "Close the feedback"}
+              </button>
+            </>
+          }
+        >
+          <p className="fb-small fb-muted" style={{ marginTop: 0 }}>
+            The number was wrong. The call is finished without feedback{call.number_requests?.some((q) => q.status === "OPEN") ? " and the request for the number is cancelled" : ""}.
+          </p>
+          <label className="fb-field" htmlFor="fb-close-wrong-note">
+            <span>
+              Reason <span className="fb-req">*</span>
+            </span>
+            <textarea id="fb-close-wrong-note" className="fb-textarea" rows={3} maxLength={480} placeholder="e.g. Customer has no contact person now / the outlet is closed." value={finishNote} onChange={(e) => setFinishNote(e.target.value)} />
           </label>
         </Modal>
       )}

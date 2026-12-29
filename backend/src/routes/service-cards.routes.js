@@ -377,6 +377,34 @@ const ADMIN_FROM = `
   JOIN companies co ON co.is_active = 1 AND co.id = c.company_id
   JOIN users u ON u.id = c.technician_id`;
 
+// GET /admin/months -> { months: ["2026-12", ..., "2026-02"] } newest first: the months the Month
+// filter offers, from the first month with service data (a completed visit, or a card) up to this month.
+router.get("/admin/months", sc.need(VIEW), async (req, res) => {
+  try {
+    const [[{ first }]] = await pool.query(
+      `SELECT DATE_FORMAT(LEAST(
+                COALESCE((SELECT MIN(${sc.VISIT_DATE}) ${sc.SERVED_FROM} WHERE v.status IN (?, ?) AND COALESCE(j.is_archived, 0) = 0 AND ${sc.VISIT_DATE} >= '2000-01-01'), '9999-12-31'),
+                COALESCE((SELECT MIN(period_month) FROM service_cards), '9999-12-31')), '%Y-%m') AS first`,
+      [...sc.servedParams("2000-01-01", "2000-01-01").slice(0, 2)]
+    );
+    const [[{ now }]] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m') AS now");
+    const months = [];
+    if (first && first !== "9999-12") {
+      let [y, m] = now.split("-").map(Number);
+      for (let i = 0; i < 240; i += 1) {
+        const ym = `${y}-${String(m).padStart(2, "0")}`;
+        if (ym < first) break;
+        months.push(ym);
+        m -= 1;
+        if (!m) [y, m] = [y - 1, 12];
+      }
+    }
+    res.json({ months: months.length ? months : [now] });
+  } catch (err) {
+    sc.sendError(res, err, "list the months");
+  }
+});
+
 // GET /admin/count -> cards waiting for approval (the admin sidebar badge).
 router.get("/admin/count", sc.need(VIEW), async (req, res) => {
   try {

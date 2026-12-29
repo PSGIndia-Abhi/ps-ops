@@ -160,7 +160,7 @@ export function longDay(iso: string): string {
 
 /** "November 2026" or "1 Nov 2026 – 3 Nov 2026". */
 export function periodLabel(p: Period): string {
-  if (p.mode === 'today') return 'Due today';
+  if (p.mode === 'today') return "Today's calls";
   if (p.mode === 'all') return 'All calls';
   if (p.mode === 'upcoming') return (p.ahead || 1) === 1 ? `Due tomorrow · ${longDay(dayAhead(1))}` : `Due ${longDay(dayAhead(p.ahead || 1))}`;
   return p.mode === 'month' ? monthLabel(p.month) : `${longDay(p.from)} – ${longDay(p.to)}`;
