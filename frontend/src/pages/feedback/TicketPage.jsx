@@ -300,7 +300,11 @@ export default function TicketPage() {
       const { visits } = await getRevisitOptions(ticket.id);
       const visit = visits.find((v) => jobIds.has(String(v.job_id)));
       if (!visit) {
-        setRevisitError(`That visit was booked for another site, not ${ticket.site.name}, so it isn't linked. Book it again with a ${ticket.site.name} contact.`);
+        setRevisitError(
+          ticket.group
+            ? `That visit was booked for a site outside ${ticket.group.name}, so it isn't linked. Book it again at one of the group's sites.`
+            : `That visit was booked for another site, not ${ticket.site.name}, so it isn't linked. Book it again with a ${ticket.site.name} contact.`
+        );
         return;
       }
       const fresh = await getTicket(ticket.id);
@@ -796,16 +800,19 @@ export default function TicketPage() {
                     <span className="fb-field-hint">
                       {ticket.revisit
                         ? `Booked: ${revisitText(ticket.revisit)}`
-                        : `Tick the services, then book the visit for ${ticket.site.name}. It is linked to this ticket, which shows "Work done" once the visit is completed.`}
+                        : ticket.group
+                          ? `A group head ticket: tick the services, then book the visit at the ${ticket.group.name} site that needs it. It is linked to this ticket, which shows "Work done" once the visit is completed.`
+                          : `Tick the services, then book the visit for ${ticket.site.name}. It is linked to this ticket, which shows "Work done" once the visit is completed.`}
                     </span>
                     <ServicePicker picked={services} onChange={setServices} />
                     {revisitError && <ErrorBox error={revisitError} />}
                     <div>
                       <BookVisitButton
                         onBooked={linkBooking}
-                        contactId={ticket.contacts[0]?.id}
-                        siteId={ticket.site.id}
-                        siteContacts={ticket.contacts}
+                        // a group head ticket: not one site - the visit is booked at the group's site that needs it
+                        contactId={ticket.group ? undefined : ticket.contacts[0]?.id}
+                        siteId={ticket.group ? undefined : ticket.site.id}
+                        siteContacts={ticket.group ? undefined : ticket.contacts}
                         services={services}
                         label={ticket.revisit ? "Book another visit" : "Book a visit"}
                         className={`fb-btn ${ticket.revisit ? "" : "fb-btn-primary"}`}

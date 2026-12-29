@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { FiCheck, FiPhoneOff, FiSend, FiX } from "react-icons/fi";
+import { FiCheck, FiPhoneOff, FiSend, FiX, FiXCircle } from "react-icons/fi";
 import { cancelNumberRequest, formatDateTime, formatDay, listNumberRequests, resolveNumberRequest, sendNumberRequest } from "./feedbackApi";
 import { useFeedbackAccess } from "./feedbackContext";
 import { Card, CallStatusChip, Chip, Empty, ErrorBox, Loading, Modal, PageHead, Segmented, Toast } from "./ui";
@@ -275,7 +275,9 @@ export default function NumberRequests() {
  */
 // noNumber: the site has no phone number saved - ask for one before any call (no result needed).
 // requestPicked: "Request number" picked on the call - ask for a (different) number; not a call result.
-export function WrongNumberRequest({ call, canWork, wrongPicked, unsaved, saveResult, lastCallAt, onChanged, noNumber: siteHasNoNumber = false, requestPicked = false }) {
+// onCloseFeedback: on a wrong number, the other way out - close the call's feedback with a reason
+// (instead of asking for the right number, or while waiting for it).
+export function WrongNumberRequest({ call, canWork, wrongPicked, unsaved, saveResult, lastCallAt, onChanged, onCloseFeedback, noNumber: siteHasNoNumber = false, requestPicked = false }) {
   const asking = siteHasNoNumber || requestPicked; // a number request, without a wrong number
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -306,6 +308,14 @@ export function WrongNumberRequest({ call, canWork, wrongPicked, unsaved, saveRe
       setSaving(false);
     }
   }
+  // Close the feedback: the wrong number is saved first (if just picked), then the reason is asked.
+  async function closeFeedback() {
+    setError("");
+    if (!asking && unsaved && !(await saveResult())) return;
+    onCloseFeedback?.();
+  }
+  const canClose = Boolean(onCloseFeedback) && canWork;
+
   async function cancel() {
     setSaving(true);
     setError("");
@@ -336,9 +346,16 @@ export function WrongNumberRequest({ call, canWork, wrongPicked, unsaved, saveRe
             )}
           </span>
           {canWork && (
-            <button type="button" className="fb-btn fb-btn-sm" onClick={cancel} disabled={saving}>
-              Cancel request
-            </button>
+            <span className="fb-row" style={{ gap: 8 }}>
+              <button type="button" className="fb-btn fb-btn-sm" onClick={cancel} disabled={saving}>
+                Cancel request
+              </button>
+              {canClose && !noNumber(open) && (
+                <button type="button" className="fb-btn fb-btn-sm fb-btn-danger-outline" onClick={closeFeedback} disabled={saving}>
+                  <FiXCircle aria-hidden="true" /> Close feedback
+                </button>
+              )}
+            </span>
           )}
         </div>
       ) : canSend ? (
@@ -350,13 +367,21 @@ export function WrongNumberRequest({ call, canWork, wrongPicked, unsaved, saveRe
           ) : requestPicked ? (
             <span className="fb-small">Ask the service coordinator for a different number. The call comes back to you when they add it.</span>
           ) : (
-            <span className="fb-small">Ask the service coordinator for the right number. The call comes back to you when they add it.</span>
+            <span className="fb-small">
+              Ask the service coordinator for the right number. The call comes back to you when they add it.
+              {canClose ? " Or close the feedback with the reason." : ""}
+            </span>
           )}
           <div className="fb-row" style={{ gap: 8 }}>
             <input className="fb-input" style={{ flex: "1 1 220px" }} maxLength={500} placeholder={asking ? "Note (optional), e.g. Need the site manager's number" : "Note (optional), e.g. The number belongs to someone else"} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note for the coordinator" />
             <button type="button" className="fb-btn fb-btn-primary" onClick={send} disabled={saving}>
               <FiSend aria-hidden="true" /> {saving ? "Sending…" : unsaved && !asking ? "Save & send request" : "Send request"}
             </button>
+            {canClose && !asking && (
+              <button type="button" className="fb-btn fb-btn-danger-outline" onClick={closeFeedback} disabled={saving}>
+                <FiXCircle aria-hidden="true" /> Close feedback
+              </button>
+            )}
           </div>
         </div>
       ) : null}

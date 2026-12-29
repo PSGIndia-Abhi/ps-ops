@@ -92,7 +92,10 @@ function ruleText(r) {
 function scheduleRow(r) {
   return {
     id: r.id,
-    customer: { id: r.company_id, name: r.company_name },
+    // A group head schedule (group set) has no customer: customer carries the group's name so lists
+    // that show customer.name show the group.
+    group: r.group_id ? { id: r.group_id, name: (r.group_name || "").trim() } : null,
+    customer: r.group_id ? { id: null, name: (r.group_name || "").trim() } : { id: r.company_id, name: r.company_name },
     site: r.site_id ? { id: r.site_id, name: r.site_name, city: r.site_city } : null,
     mode: r.mode,
     every_days: r.every_days,
@@ -125,7 +128,7 @@ function scheduleRow(r) {
 async function listSchedules() {
   const [rows] = await pool.query(
     `SELECT fs.*, DATE_FORMAT(fs.start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(fs.end_date, '%Y-%m-%d') AS end_date,
-            co.name AS company_name, s.name AS site_name, s.city AS site_city, u.name AS updated_by_name,
+            co.name AS company_name, g.name AS group_name, s.name AS site_name, s.city AS site_city, u.name AS updated_by_name,
             (fs.end_date IS NOT NULL AND fs.end_date < CURDATE()) AS ended,
             (SELECT COUNT(*) FROM feedback_requests r WHERE r.schedule_id = fs.id) AS calls_made,
             (SELECT DATE_FORMAT(MAX(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id) AS last_due_date,
@@ -134,10 +137,12 @@ async function listSchedules() {
             ${startedCallSql("fs.id")} AS started_call,
             ${lockedCallSql("fs.id")} AS locked_call
      FROM feedback_schedules fs
-     JOIN companies co ON co.is_active = 1 AND co.id = fs.company_id
+     LEFT JOIN companies co ON co.id = fs.company_id
+     LEFT JOIN group_name g ON g.id = fs.group_id
      LEFT JOIN sites s ON s.id = fs.site_id
      LEFT JOIN users u ON u.id = COALESCE(fs.updated_by, fs.created_by)
-     ORDER BY fs.is_active DESC, co.name, fs.site_id IS NOT NULL, s.name`
+     WHERE (fs.group_id IS NOT NULL AND g.id IS NOT NULL) OR (fs.group_id IS NULL AND co.is_active = 1)
+     ORDER BY fs.is_active DESC, COALESCE(co.name, g.name), fs.site_id IS NOT NULL, s.name`
   );
   return rows.map(scheduleRow);
 }
@@ -145,19 +150,26 @@ async function listSchedules() {
 // GET /schedules/options - customers with their sites, and the service names, for the form.
 async function scheduleOptions() {
   const [rows] = await pool.query(
-    `SELECT co.id AS company_id, co.name AS company_name, s.id AS site_id, s.name AS site_name, s.city AS site_city
+    `SELECT co.id AS company_id, co.name AS company_name, g.id AS group_id, g.name AS group_name,
+            s.id AS site_id, s.name AS site_name, s.city AS site_city
      FROM companies co JOIN sites s ON s.is_active = 1 AND s.company_id = co.id
+     LEFT JOIN group_name g ON g.id = co.group_id
      ORDER BY co.name, s.name`
   );
   const customers = new Map();
   for (const r of rows) {
-    if (!customers.has(r.company_id)) customers.set(r.company_id, { id: r.company_id, name: r.company_name, sites: [] });
+    // group: the customer's group (Admin > Groups), shown as the heading over its customers when scheduling
+    if (!customers.has(r.company_id)) {
+      customers.set(r.company_id, { id: r.company_id, name: r.company_name, group: r.group_name ? r.group_name.trim() : null, group_id: r.group_id || null, sites: [] });
+    }
     customers.get(r.company_id).sites.push({ id: r.site_id, name: r.site_name, city: r.site_city });
   }
   const [services] = await pool.query(
     `SELECT DISTINCT ${SERVICE_NAME} AS name FROM jobs j WHERE ${SERVICE_NAME} IS NOT NULL AND ${SERVICE_NAME} <> '' ORDER BY name`
   );
-  return { customers: [...customers.values()], services: services.map((s) => s.name) };
+  // The customer groups, for group head schedules (one call for the group).
+  const [groups] = await pool.query("SELECT id, TRIM(name) AS name FROM group_name WHERE is_active = 1 ORDER BY name");
+  return { customers: [...customers.values()], groups, services: services.map((s) => s.name) };
 }
 
 function wholeNumber(value, label, { min = 1, max = 365, required = false } = {}) {
@@ -170,8 +182,15 @@ function wholeNumber(value, label, { min = 1, max = 365, required = false } = {}
   return n;
 }
 
-// Who a schedule is for: a customer (all its sites, site_id null) or one of its sites.
+// Who a schedule is for: a customer (all its sites, site_id null), one of its sites, or a customer
+// group's head (group_id; no customer or site - one call for the group).
 async function cleanTarget(conn, t) {
+  const groupId = typeof t?.group_id === "string" ? t.group_id.trim() : "";
+  if (groupId) {
+    const [[group]] = await conn.query("SELECT id FROM group_name WHERE id = ?", [groupId]);
+    if (!group) throw new HttpError(400, "Group not found");
+    return { company_id: null, site_id: null, group_id: groupId };
+  }
   const companyId = typeof t?.company_id === "string" ? t.company_id.trim() : "";
   if (!companyId) throw new HttpError(400, "Choose the customer");
   const [[company]] = await conn.query("SELECT id, name FROM companies WHERE id = ?", [companyId]);
@@ -181,7 +200,7 @@ async function cleanTarget(conn, t) {
     const [[site]] = await conn.query("SELECT id FROM sites WHERE id = ? AND company_id = ?", [siteId, companyId]);
     if (!site) throw new HttpError(400, `That site is not one of ${company.name}'s sites`);
   }
-  return { company_id: companyId, site_id: siteId };
+  return { company_id: companyId, site_id: siteId, group_id: null };
 }
 
 // The rule fields from a request body, checked.
@@ -228,6 +247,15 @@ function cleanRules(body) {
 // One switched-on rule per way of calling (mode), per customer (all sites) and per site.
 async function checkOneRule(conn, s, exceptId) {
   if (!s.is_active) return;
+  if (s.group_id) {
+    const [[same]] = await conn.query(
+      `SELECT fs.id, g.name FROM feedback_schedules fs JOIN group_name g ON g.id = fs.group_id
+       WHERE fs.is_active = 1 AND fs.group_id = ? AND fs.mode = ? ${exceptId ? "AND fs.id <> ?" : ""} LIMIT 1`,
+      [s.group_id, s.mode, ...(exceptId ? [exceptId] : [])]
+    );
+    if (same) throw new HttpError(409, `${String(same.name).trim()} (group head) already has a schedule of this kind (${ruleText(s).toLowerCase()}) - edit that one`);
+    return;
+  }
   const [[other]] = await conn.query(
     `SELECT id FROM feedback_schedules WHERE is_active = 1 AND company_id = ? AND ${s.site_id ? "site_id = ?" : "site_id IS NULL"} AND mode = ? ${exceptId ? "AND id <> ?" : ""} LIMIT 1`,
     [s.company_id, ...(s.site_id ? [s.site_id] : []), s.mode, ...(exceptId ? [exceptId] : [])]
@@ -259,23 +287,24 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
   }
   if (!due || (s.end_date && due > s.end_date)) return;
   const callDay = workDay(due);
-  // The new period: no later than the day before the new due date.
+  // The new period: the frequency's days before the new due date (every 1 day, due 30 Dec: 29 Dec).
   const periodFrom = addDays(due, -(s.every_days || 30));
   const [calls] = await conn.query(
     `SELECT r.id, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date
      FROM feedback_requests r
-     WHERE r.schedule_id = ? AND r.company_id = ? AND (? IS NULL OR r.site_id = ?)
-       AND r.due_date <> ? AND r.status <> 'DONE' AND NOT ${CALL_STARTED}
-       AND NOT EXISTS (SELECT 1 FROM feedback_requests o WHERE o.site_id = r.site_id AND o.due_date = ?)
+     WHERE r.schedule_id = ? AND r.due_date <> ? AND r.status <> 'DONE' AND NOT ${CALL_STARTED}
+       AND NOT EXISTS (SELECT 1 FROM feedback_requests o
+                       WHERE o.due_date = ? AND (o.site_id = r.site_id OR o.group_id = r.group_id))
      ORDER BY r.due_date DESC
      FOR UPDATE`,
-    [scheduleId, s.company_id, s.site_id, s.site_id, callDay, callDay]
+    [scheduleId, callDay, callDay]
   );
   for (const c of calls) {
     // IGNORE: a site has one call per day, so a second old call of the same site keeps its date
     const [moved] = await conn.query(
+      // the period follows the frequency: its days up to the day before the new due date
       `UPDATE IGNORE feedback_requests SET due_date = ?, period_end = ?, period_month = ?,
-              period_start = LEAST(period_start, ?), row_version = row_version + 1 WHERE id = ?`,
+              period_start = ?, row_version = row_version + 1 WHERE id = ?`,
       [callDay, due, `${callDay.slice(0, 7)}-01`, periodFrom, c.id]
     );
     if (!moved.affectedRows) continue;
@@ -292,16 +321,16 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
 // with all their sites, and single sites, picked together). Older form: body.company_id / site_id.
 // A change (PUT) has one target.
 async function saveSchedule(req, id, body) {
-  const raw = Array.isArray(body?.targets) && body.targets.length ? body.targets : [{ company_id: body?.company_id, site_id: body?.site_id }];
+  const raw = Array.isArray(body?.targets) && body.targets.length ? body.targets : [{ company_id: body?.company_id, site_id: body?.site_id, group_id: body?.group_id }];
   if (raw.length > 200) throw new HttpError(400, "Pick at most 200 customers and sites at once");
-  if (id && raw.length > 1) throw new HttpError(400, "A schedule is for one customer or one site - add the others as new schedules");
+  if (id && raw.length > 1) throw new HttpError(400, "A schedule is for one customer, site or group - add the others as new schedules");
   await inTransaction(async (conn) => {
     const rules = cleanRules(body);
     const targets = [];
     const seen = new Set();
     for (const t of raw) {
       const target = await cleanTarget(conn, t);
-      const key = `${target.company_id}|${target.site_id || ""}`;
+      const key = target.group_id ? `g:${target.group_id}` : `${target.company_id}|${target.site_id || ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
       targets.push(target);
@@ -347,15 +376,31 @@ async function deleteSchedule(id) {
 
 /* ------------------------------------------------------------ making the calls */
 
-// The site's services from `from` up to today, oldest first (the rule's services only).
-async function siteServices(siteId, from, rule) {
+// Who gets the calls, as a key: a site id, or "g:" + group id for a group head (one call for the
+// group, about all its customers' sites - feedback_requests.group_id, no customer or site).
+const isGroupKey = (key) => String(key).startsWith("g:");
+const groupOfKey = (key) => String(key).slice(2);
+// SQL for "the calls of this key": [condition on feedback_requests (alias r or none), param].
+const keyCalls = (key, alias = "") => (isGroupKey(key)
+  ? [`${alias}group_id = ? AND ${alias}site_id IS NULL`, groupOfKey(key)]
+  : [`${alias}site_id = ?`, key]);
+// The sites a key's services come from: the site, or every site of the group's customers.
+async function keySites(key) {
+  if (!isGroupKey(key)) return [key];
+  const [rows] = await pool.query("SELECT s.id FROM sites s JOIN companies co ON co.id = s.company_id WHERE co.group_id = ?", [groupOfKey(key)]);
+  return rows.length ? rows.map((x) => x.id) : ["-"];
+}
+
+// The site's (or a group head's sites') services from `from` up to today, oldest first (the rule's
+// services only).
+async function siteServices(key, from, rule) {
   const [rows] = await pool.query(
     `SELECT DATE_FORMAT(${VISIT_DATE}, '%Y-%m-%d') AS d, ${SERVICE_NAME} AS service
      FROM job_visits v JOIN jobs j ON j.id = v.job_id
-     WHERE j.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED'
+     WHERE j.company_id IN (?) AND COALESCE(v.status, '') <> 'CANCELED'
        AND ${VISIT_DATE} >= ? AND ${VISIT_DATE} < CURDATE() + INTERVAL 1 DAY
      ORDER BY ${VISIT_DATE}, v.id`,
-    [siteId, from]
+    [await keySites(key), from]
   );
   const only = new Set(jsonList(rule.service_types).map((x) => x.toLowerCase()));
   return rows.filter((r) => !only.size || only.has(String(r.service || "").toLowerCase()));
@@ -407,15 +452,16 @@ function monthDaysCall(days, until, covered, ruleStart) {
   return { due, start };
 }
 
-// The call a site should have now under its rule, or null.
+// The call a site (or a group head: key "g:" + group) should have now under its rule, or null.
 async function dueCallFor(siteId, rule, today) {
+  const [where, param] = keyCalls(siteId);
   const [[last]] = await pool.query(
     // covered: where the last call's services stop - its period, but no later than the day it was
     // done (services after that weren't asked about; e.g. an old monthly call done on the 3rd).
     `SELECT status,
             DATE_FORMAT(IF(done_at IS NULL, period_end, LEAST(period_end, DATE(done_at) + INTERVAL 1 DAY)), '%Y-%m-%d') AS covered
-     FROM feedback_requests WHERE site_id = ? ORDER BY due_date DESC LIMIT 1`,
-    [siteId]
+     FROM feedback_requests WHERE ${where} ORDER BY due_date DESC LIMIT 1`,
+    [param]
   );
   if (last && last.status !== "DONE") return null; // the last call isn't done yet
   const until = rule.end_date && rule.end_date < today ? rule.end_date : today;
@@ -442,12 +488,13 @@ async function dueCallFor(siteId, rule, today) {
   return null;
 }
 
-// Each site's rules: its own (one per way of calling), else its customer's.
+// Each site's rules: its own (one per way of calling), else its customer's. A group head's rules
+// are under "g:" + group id (companyId null).
 // site id -> { rules, companyId, own }.
 async function rulesBySite(rules) {
   const bySite = new Map();
   const customerRules = new Map();
-  for (const r of rules.filter((x) => !x.site_id)) customerRules.set(r.company_id, [...(customerRules.get(r.company_id) || []), r]);
+  for (const r of rules.filter((x) => !x.site_id && x.company_id)) customerRules.set(r.company_id, [...(customerRules.get(r.company_id) || []), r]);
   if (customerRules.size) {
     const [sites] = await pool.query("SELECT id, company_id FROM sites WHERE is_active = 1 AND company_id IN (?)", [[...customerRules.keys()]]);
     for (const s of sites) bySite.set(s.id, { rules: customerRules.get(s.company_id), companyId: s.company_id, own: false });
@@ -456,14 +503,21 @@ async function rulesBySite(rules) {
     const cur = bySite.get(r.site_id);
     bySite.set(r.site_id, { rules: cur?.own ? [...cur.rules, r] : [r], companyId: r.company_id, own: true });
   }
+  for (const r of rules.filter((x) => x.group_id && !x.site_id && !x.company_id)) {
+    const key = `g:${r.group_id}`;
+    bySite.set(key, { rules: [...(bySite.get(key)?.rules || []), r], companyId: null, own: true });
+  }
   return bySite;
 }
+
+// A new call's owner columns for a key: [company_id, site_id, group_id].
+const ownerOfKey = (key, companyId) => (isGroupKey(key) ? [null, null, groupOfKey(key)] : [companyId, key, null]);
 
 // Adds the calls that are due today (or were due and not made yet). Returns how many it added.
 async function generateDueCalls() {
   const [[{ today }]] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today");
   const [rules] = await pool.query(
-    `SELECT id, company_id, site_id, mode, every_days, first_services, then_every_days, month_days, service_types,
+    `SELECT id, company_id, site_id, group_id, mode, every_days, first_services, then_every_days, month_days, service_types,
             DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date
      FROM feedback_schedules WHERE is_active = 1 AND start_date <= ?`,
     [today]
@@ -484,28 +538,51 @@ async function generateDueCalls() {
     const id = crypto.randomUUID();
     const callDay = workDay(call.due); // a Sunday call is made on the Monday (its period still ends on the Sunday)
     const [result] = await pool.query(
-      `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
-      [id, `${callDay.slice(0, 7)}-01`, callDay, call.start, call.due, rule.id, companyId, siteId]
+      `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, group_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
+      [id, `${callDay.slice(0, 7)}-01`, callDay, call.start, call.due, rule.id, ...ownerOfKey(siteId, companyId)]
     );
     if (!result.affectedRows) continue;
     added += 1;
     await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${callDay} - ${ruleText(rule)}${sundayNote(call.due)}` });
+    const skipped = await skippedCallsNote(siteId, rule, id, call.due);
+    if (skipped) await addHistory(pool, { requestId: id, event: "CALLS_SKIPPED", note: skipped });
   }
   return added;
 }
 
+// The rule's call days between the site's last call and this new one: no call was made on them
+// because the last call was still open then (calls never pile up). A note for the new call's
+// history, or null. ("Every 1 day": the 29 Dec call done on 31 Dec - 30 Dec was skipped.)
+async function skippedCallsNote(siteId, rule, newId, due) {
+  const [where, param] = keyCalls(siteId);
+  const [[last]] = await pool.query(
+    `SELECT DATE_FORMAT(period_end, '%Y-%m-%d') AS day, DATE_FORMAT(due_date, '%Y-%m-%d') AS due_date, DATE_FORMAT(done_at, '%Y-%m-%d') AS done_day
+     FROM feedback_requests WHERE ${where} AND id <> ? AND due_date < ? ORDER BY due_date DESC LIMIT 1`,
+    [param, newId, due]
+  );
+  if (!last?.day) return null;
+  const days = [];
+  for (let d = addDays(last.day, 1), i = 0; d < due && i < 62; d = addDays(d, 1), i += 1) {
+    if (await ruleCallsOn(siteId, rule, d)) days.push(d);
+  }
+  if (!days.length) return null;
+  const shown = days.length > 5 ? `${days.slice(0, 5).map(dayText).join(", ")} and ${days.length - 5} more` : days.map(dayText).join(", ");
+  return `Call${days.length === 1 ? "" : "s"} for ${shown} skipped - the earlier call (due ${dayText(last.due_date)}) was still open${last.done_day ? ` until ${dayText(last.done_day)}` : ""}`;
+}
+
 /* ------------------------------------------------------------ upcoming calls (forecast) */
 
-// The site's services (booked ones too) from `from` up to and including `until`, oldest first.
+// The site's (or a group head's sites') services (booked ones too) from `from` up to and including
+// `until`, oldest first.
 async function bookedServices(siteId, from, until, rule) {
   const [rows] = await pool.query(
     `SELECT DATE_FORMAT(${VISIT_DATE}, '%Y-%m-%d') AS d, ${SERVICE_NAME} AS service
      FROM job_visits v JOIN jobs j ON j.id = v.job_id
-     WHERE j.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED'
+     WHERE j.company_id IN (?) AND COALESCE(v.status, '') <> 'CANCELED'
        AND ${VISIT_DATE} >= ? AND ${VISIT_DATE} < ? + INTERVAL 1 DAY
      ORDER BY ${VISIT_DATE}, v.id`,
-    [siteId, from, until]
+    [await keySites(siteId), from, until]
   );
   const only = new Set(jsonList(rule.service_types).map((x) => x.toLowerCase()));
   return rows.filter((r) => !only.size || only.has(String(r.service || "").toLowerCase()));
@@ -561,7 +638,7 @@ function aheadDays(value) {
 // [{ siteId, companyId, rule, start, waiting }]; onlySite limits it to one site.
 async function forecastCalls(day, onlySite = null) {
   const [rules] = await pool.query(
-    `SELECT id, company_id, site_id, mode, every_days, first_services, then_every_days, month_days, service_types,
+    `SELECT id, company_id, site_id, group_id, mode, every_days, first_services, then_every_days, month_days, service_types,
             DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date
      FROM feedback_schedules WHERE is_active = 1 AND start_date <= ? AND (end_date IS NULL OR end_date >= ?)`,
     [day, day]
@@ -583,16 +660,30 @@ async function forecastCalls(day, onlySite = null) {
 
   // Each site's latest call: none on that day yet (else it is a real call on the list), and
   // whether one is still open.
-  const ids = due.map((d) => d.siteId);
-  const [last] = await pool.query(
-    `SELECT r.site_id, r.status, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date,
-            DATE_FORMAT(IF(r.done_at IS NULL, r.period_end, LEAST(r.period_end, DATE(r.done_at) + INTERVAL 1 DAY)), '%Y-%m-%d') AS covered
-     FROM feedback_requests r
-     JOIN (SELECT site_id, MAX(due_date) AS d FROM feedback_requests WHERE site_id IN (?) GROUP BY site_id) m
-       ON m.site_id = r.site_id AND m.d = r.due_date`,
-    [ids]
-  );
-  const lastBySite = new Map(last.map((l) => [l.site_id, l]));
+  const ids = due.map((d) => d.siteId).filter((k) => !isGroupKey(k));
+  const groups = due.map((d) => d.siteId).filter(isGroupKey).map(groupOfKey);
+  const [last] = ids.length
+    ? await pool.query(
+        `SELECT r.site_id, r.status, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date,
+                DATE_FORMAT(IF(r.done_at IS NULL, r.period_end, LEAST(r.period_end, DATE(r.done_at) + INTERVAL 1 DAY)), '%Y-%m-%d') AS covered
+         FROM feedback_requests r
+         JOIN (SELECT site_id, MAX(due_date) AS d FROM feedback_requests WHERE site_id IN (?) GROUP BY site_id) m
+           ON m.site_id = r.site_id AND m.d = r.due_date`,
+        [ids]
+      )
+    : [[]];
+  // A group head's latest call (key "g:" + group).
+  const [lastHead] = groups.length
+    ? await pool.query(
+        `SELECT CONCAT('g:', r.group_id) AS site_id, r.status, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date,
+                DATE_FORMAT(IF(r.done_at IS NULL, r.period_end, LEAST(r.period_end, DATE(r.done_at) + INTERVAL 1 DAY)), '%Y-%m-%d') AS covered
+         FROM feedback_requests r
+         JOIN (SELECT group_id, MAX(due_date) AS d FROM feedback_requests WHERE site_id IS NULL AND group_id IN (?) GROUP BY group_id) m
+           ON m.group_id = r.group_id AND m.d = r.due_date AND r.site_id IS NULL`,
+        [groups]
+      )
+    : [[]];
+  const lastBySite = new Map([...last, ...lastHead].map((l) => [l.site_id, l]));
   return due
     .filter((d) => !(lastBySite.get(d.siteId)?.due_date >= day))
     .map((d) => {
@@ -623,12 +714,24 @@ async function upcomingCallList(req) {
   if (!forecast.length) return list;
 
   // Each site's names and its services in the period so far (up to today), else its last earlier one.
-  const [sites] = await pool.query(
-    `SELECT s.id, s.name, s.city, co.id AS company_id, co.name AS company_name
-     FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id WHERE s.id IN (?)`,
-    [forecast.map((f) => f.siteId)]
-  );
-  const siteById = new Map(sites.map((s) => [s.id, s]));
+  // A group head (key "g:" + group): the group as the customer, "Group head" as the site.
+  const siteKeys = forecast.map((f) => f.siteId).filter((k) => !isGroupKey(k));
+  const groupKeys = forecast.map((f) => f.siteId).filter(isGroupKey).map(groupOfKey);
+  const [sites] = siteKeys.length
+    ? await pool.query(
+        `SELECT s.id, s.name, s.city, co.id AS company_id, co.name AS company_name
+         FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id WHERE s.id IN (?)`,
+        [siteKeys]
+      )
+    : [[]];
+  const [heads] = groupKeys.length
+    ? await pool.query(
+        `SELECT CONCAT('g:', id) AS id, 'Group head' AS name, NULL AS city, NULL AS company_id, TRIM(name) AS company_name, id AS group_id
+         FROM group_name WHERE id IN (?)`,
+        [groupKeys]
+      )
+    : [[]];
+  const siteById = new Map([...sites, ...heads].map((s) => [s.id, s]));
   const q = typeof query.q === "string" ? query.q.trim().toLowerCase() : "";
   forecast = forecast.filter((f) => {
     const s = siteById.get(f.siteId);
@@ -642,18 +745,18 @@ async function upcomingCallList(req) {
       `SELECT COUNT(DISTINCT v.id) AS n, DATE_FORMAT(MAX(${VISIT_DATE}), '%Y-%m-%d') AS last_date,
               GROUP_CONCAT(DISTINCT ${SERVICE_NAME} SEPARATOR ', ') AS services
        FROM job_visits v JOIN jobs j ON j.id = v.job_id
-       WHERE j.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED'
+       WHERE j.company_id IN (?) AND COALESCE(v.status, '') <> 'CANCELED'
          AND ${VISIT_DATE} >= ? AND ${VISIT_DATE} < LEAST(?, CURDATE() + INTERVAL 1 DAY)`,
-      [f.siteId, f.start, day]
+      [await keySites(f.siteId), f.start, day]
     );
     let earlier = null;
     if (!Number(v.n)) {
       [[earlier]] = await pool.query(
         `SELECT DATE_FORMAT(${VISIT_DATE}, '%Y-%m-%d') AS date, ${SERVICE_NAME} AS service
          FROM job_visits v JOIN jobs j ON j.id = v.job_id
-         WHERE j.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED' AND ${VISIT_DATE} < ?
+         WHERE j.company_id IN (?) AND COALESCE(v.status, '') <> 'CANCELED' AND ${VISIT_DATE} < ?
          ORDER BY ${VISIT_DATE} DESC, v.id DESC LIMIT 1`,
-        [f.siteId, f.start]
+        [await keySites(f.siteId), f.start]
       );
     }
     rows.push({
@@ -667,6 +770,7 @@ async function upcomingCallList(req) {
       overdue: false,
       status: "TO_CALL",
       result: null,
+      group: s.group_id ? { id: s.group_id, name: s.company_name } : null,
       customer: { id: s.company_id, name: s.company_name },
       site: { id: s.id, name: s.name, city: s.city },
       visit_count: Number(v.n || 0),
@@ -697,7 +801,8 @@ async function takeUpcomingCall(req, body) {
   if (!siteId) throw new HttpError(400, "Choose the call");
   const [[{ day }]] = await pool.query("SELECT DATE_FORMAT(CURDATE() + INTERVAL ? DAY, '%Y-%m-%d') AS day", [days]);
 
-  const [[made]] = await pool.query("SELECT id FROM feedback_requests WHERE site_id = ? AND due_date = ?", [siteId, day]);
+  const [where, param] = keyCalls(siteId);
+  const [[made]] = await pool.query(`SELECT id FROM feedback_requests WHERE ${where} AND due_date = ?`, [param, day]);
   let id = made?.id;
   if (!id) {
     const [f] = await forecastCalls(day, siteId);
@@ -705,17 +810,17 @@ async function takeUpcomingCall(req, body) {
     if (f.waiting) throw new HttpError(409, `This site's earlier call (due ${f.waiting.due_date}) is still open - finish it first`);
     id = crypto.randomUUID();
     const [result] = await pool.query(
-      `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
-      [id, `${day.slice(0, 7)}-01`, day, f.start, f.ruleDay, f.rule.id, f.companyId, siteId]
+      `INSERT IGNORE INTO feedback_requests (id, period_month, due_date, period_start, period_end, schedule_id, company_id, site_id, group_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'TO_CALL')`,
+      [id, `${day.slice(0, 7)}-01`, day, f.start, f.ruleDay, f.rule.id, ...ownerOfKey(siteId, f.companyId)]
     );
     if (result.affectedRows) {
       await addHistory(pool, { requestId: id, event: "SCHEDULED", to: "TO_CALL", note: `Due ${day} - ${ruleText(f.rule)} (taken early)${sundayNote(f.ruleDay)}`, userId: req.user.id });
     } else {
-      [[{ id }]] = await pool.query("SELECT id FROM feedback_requests WHERE site_id = ? AND due_date = ?", [siteId, day]);
+      [[{ id }]] = await pool.query(`SELECT id FROM feedback_requests WHERE ${where} AND due_date = ?`, [param, day]);
     }
   }
-  return inTransaction((conn) => openCall(conn, req, { request_id: id }));
+  return inTransaction((conn) => openCall(conn, req, { request_id: id }, { assign: true }));
 }
 
 // The same, at most every few minutes (the call list asks each time it opens).

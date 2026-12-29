@@ -28,7 +28,7 @@ const MODES = [
 ];
 
 const EMPTY = {
-  targets: [], // [{ company_id, site_id }] - site_id null = all the customer's sites
+  targets: [], // [{ company_id, site_id }] - site_id null = all the customer's sites; [{ group_id }] = a group's head
   modes: ["EVERY_N_DAYS"], // one or more ways of calling - each becomes its own schedule
   every_days: "7",
   month_days: [1],
@@ -43,10 +43,13 @@ const EMPTY = {
   is_active: true,
 };
 
+// Who a schedule is for, as a picker target: a group's head, a customer (all sites) or one site.
+const targetOf = (s) => (s.group ? { group_id: s.group.id } : { company_id: s.customer.id, site_id: s.site?.id || null });
+
 function formOf(s) {
   if (!s) return { ...EMPTY, start_date: todayIso() };
   return {
-    targets: [{ company_id: s.customer.id, site_id: s.site?.id || null }],
+    targets: [targetOf(s)],
     modes: [s.mode],
     every_days: String(s.every_days || 7),
     month_days: s.month_days?.length ? s.month_days : [1],
@@ -69,11 +72,38 @@ const addDaysIso = (iso, n) => {
 };
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 
-// Scheduling an ended schedule again: the same rule for the same length of time, from the day after
-// it ended (or today, if that is later).
+// Does a "days of the month" rule call on this day? A day past the month's end is its last day.
+function onMonthDayIso(iso, days) {
+  const d = Number(iso.slice(8, 10));
+  const last = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)), 0)).getUTCDate();
+  return (days || []).some((x) => Math.min(Number(x), last) === d);
+}
+
+// The next call of an ended schedule by its old frequency, never before today: the last call + every
+// N days (moved on by N days at a time while it is in the past), or the next of its days of the month
+// after the last call. null when it can't be worked out (no call yet, or "after each service").
+function nextCallByFrequency(s) {
+  const today = todayIso();
+  if (!s.last_due_date) return null;
+  if (s.mode === "EVERY_N_DAYS" && Number(s.every_days) > 0) {
+    const n = Number(s.every_days);
+    let d = addDaysIso(s.last_due_date, n);
+    while (d < today) d = addDaysIso(d, n);
+    return d;
+  }
+  if (s.mode === "MONTH_DAYS" && s.month_days?.length) {
+    let d = [addDaysIso(s.last_due_date, 1), today].sort().at(-1);
+    for (let i = 0; i < 62; i += 1, d = addDaysIso(d, 1)) if (onMonthDayIso(d, s.month_days)) return d;
+  }
+  return null;
+}
+
+// Scheduling an ended schedule again: the same rule for the same length of time, starting on the next
+// call by the old frequency (last call + its frequency); else the day after it ended, or today if later.
+// Both dates can be changed in the form.
 function renewForm(s) {
   const f = formOf(s);
-  const from = [addDaysIso(s.end_date, 1), todayIso()].sort().at(-1);
+  const from = nextCallByFrequency(s) || [addDaysIso(s.end_date, 1), todayIso()].sort().at(-1);
   return { ...f, start_date: from, end_date: addDaysIso(from, Math.max(1, daysBetween(s.start_date, s.end_date))), is_active: true };
 }
 
@@ -131,7 +161,7 @@ function previewText(f, mode) {
  */
 // taken: customers / sites that already have a schedule ([{ company_id, site_id }]); they show greyed
 // out and cannot be picked again - their schedule is changed with Edit in the list below.
-function TargetPicker({ customers, value, onChange, single, taken = [], onDone, inline = false }) {
+function TargetPicker({ customers, groups = [], value, onChange, single, taken = [], onDone, inline = false }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const box = useRef(null);
@@ -148,11 +178,15 @@ function TargetPicker({ customers, value, onChange, single, taken = [], onDone, 
   }, [open]);
 
   const byId = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
-  const has = (cid, sid) => value.some((t) => t.company_id === cid && (t.site_id || null) === (sid || null));
+  const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
+  const has = (cid, sid) => value.some((t) => !t.group_id && t.company_id === cid && (t.site_id || null) === (sid || null));
   const wholeCustomer = (cid) => has(cid, null);
+  const groupOn = (gid) => value.some((t) => t.group_id === gid);
 
   // Already scheduled: the whole customer, or single sites of it.
-  const takenWhole = useMemo(() => new Set(taken.filter((t) => !t.site_id).map((t) => t.company_id)), [taken]);
+  const takenWhole = useMemo(() => new Set(taken.filter((t) => !t.group_id && !t.site_id).map((t) => t.company_id)), [taken]);
+  // Groups whose head already has a schedule.
+  const takenGroups = useMemo(() => new Set(taken.filter((t) => t.group_id).map((t) => t.group_id)), [taken]);
   const takenSites = useMemo(() => new Set(taken.filter((t) => t.site_id).map((t) => t.site_id)), [taken]);
   // The "all sites" row is blocked when the customer, or any of its sites, already has a schedule
   // (a whole-customer schedule would call those sites twice).
@@ -163,7 +197,8 @@ function TargetPicker({ customers, value, onChange, single, taken = [], onDone, 
     if (!t) return customers.map((c) => ({ c, sites: c.sites }));
     return customers
       .map((c) => {
-        const nameHit = c.name.toLowerCase().includes(t);
+        // a hit on the customer's group lists all its customers, with all their sites
+        const nameHit = c.name.toLowerCase().includes(t) || (c.group || "").toLowerCase().includes(t);
         const sites = nameHit ? c.sites : c.sites.filter((st) => `${st.name} ${st.city || ""}`.toLowerCase().includes(t));
         return nameHit || sites.length ? { c, sites } : null;
       })
@@ -189,12 +224,52 @@ function TargetPicker({ customers, value, onChange, single, taken = [], onDone, 
     [matches, takenWhole, takenSites]
   );
 
+  // The list by group: a group is one entry (its head, then its customers under it), a customer in no
+  // group is its own entry. Entries A-Z by the group's or the customer's name; customers keep their
+  // A-Z order. A group is listed when its name or one of its customers matches the search, also when
+  // all its customers are scheduled (its head can still be).
+  const entries = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    const byGroup = new Map();
+    const out = [];
+    const groupEntry = (gid, name) => {
+      if (!byGroup.has(gid)) {
+        const e = { key: `g:${gid}`, name, gid, group: name, items: [] };
+        byGroup.set(gid, e);
+        out.push(e);
+      }
+      return byGroup.get(gid);
+    };
+    for (const item of visible) {
+      // By the group's id; by its name when the id is not there (then the head can't be picked).
+      const gid = item.c.group_id && groupById.has(item.c.group_id) ? item.c.group_id : item.c.group ? `name:${item.c.group}` : null;
+      if (gid) groupEntry(gid, groupById.get(gid)?.name || item.c.group).items.push(item);
+      else out.push({ key: item.c.id, name: item.c.name, item });
+    }
+    for (const g of groups) {
+      if (!t || g.name.toLowerCase().includes(t) || matches.some(({ c }) => c.group_id === g.id)) groupEntry(g.id, g.name);
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }, [visible, groups, groupById, matches, q]);
+
   // After a pick the list closes, so the rest of the form is reachable at once;
   // clicking the field opens it again to add more.
   function closeList() {
     setOpen(false);
     setQ("");
     inputRef.current?.blur();
+  }
+
+  // The group's head: one call for the group (not its customers - those are ticked on their own).
+  function toggleGroup(gid, { fromList = true } = {}) {
+    const on = groupOn(gid);
+    if (single) {
+      onChange(on ? [] : [{ group_id: gid }]);
+      closeList();
+      return;
+    }
+    onChange(on ? value.filter((t) => t.group_id !== gid) : [...value, { group_id: gid }]);
+    if (fromList && !onDone) closeList();
   }
 
   function toggle(cid, sid, { fromList = true } = {}) {
@@ -215,7 +290,132 @@ function TargetPicker({ customers, value, onChange, single, taken = [], onDone, 
     if (fromList && !onDone) closeList();
   }
 
+  // One customer in the list: a one-site customer is one row; a customer with several outlets is
+  // its head row (tick = all its outlets) with the outlets indented below.
+  function renderCustomer({ c, sites, showAll }) {
+    const whole = wholeCustomer(c.id);
+    // A one-site customer is just its customer row.
+    if (c.sites.length <= 1) {
+      return (
+        <div key={c.id} className="fb-tp-group">
+          <label className={`fb-tp-opt ${whole ? "is-on" : ""}`}>
+            <input type={single ? "radio" : "checkbox"} checked={whole} onChange={() => toggle(c.id, null)} />
+            <span className="fb-tp-text">
+              <span className="fb-tp-name">{c.name}</span>
+              <span className="fb-tp-meta">{[c.sites[0]?.name, c.sites[0]?.city].filter(Boolean).join(" · ") || "All sites"}</span>
+            </span>
+          </label>
+        </div>
+      );
+    }
+    // Several outlets: the customer once as the group's head (tick = all its outlets), its outlets indented below.
+    const count = (
+      <span className="fb-tp-count">
+        {showAll ? c.sites.length : sites.length} outlet{(showAll ? c.sites.length : sites.length) === 1 ? "" : "s"}
+        {showAll ? "" : " left"}
+      </span>
+    );
+    return (
+      <div key={c.id} className="fb-tp-group is-multi">
+        {showAll ? (
+          <label className={`fb-tp-opt fb-tp-head ${whole ? "is-on" : ""}`}>
+            <input type={single ? "radio" : "checkbox"} checked={whole} onChange={() => toggle(c.id, null)} />
+            <span className="fb-tp-text">
+              <span className="fb-tp-name">{c.name}</span>
+              <span className="fb-tp-meta">Select all outlets</span>
+            </span>
+            {count}
+          </label>
+        ) : (
+          <div className="fb-tp-opt fb-tp-head is-static">
+            <span className="fb-tp-text">
+              <span className="fb-tp-name">{c.name}</span>
+              <span className="fb-tp-meta">Some outlets already have a schedule</span>
+            </span>
+            {count}
+          </div>
+        )}
+        <div className="fb-tp-subs">
+          {sites.map((st) => {
+            const on = whole || has(c.id, st.id);
+            return (
+              <label key={st.id} className={`fb-tp-opt fb-tp-sub ${on ? "is-on" : ""} ${whole ? "is-disabled" : ""}`}>
+                <input type={single ? "radio" : "checkbox"} checked={on} disabled={whole} onChange={() => toggle(c.id, st.id)} />
+                <span className="fb-tp-text">
+                  <span className="fb-tp-name">{st.name || st.id}</span>
+                  {st.city && <span className="fb-tp-meta">{st.city}</span>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // A group: its name as the head row (tick = a schedule for the group's head: one call for the
+  // group), its customers indented below by customer name (tick = that customer's own schedule).
+  // Ticking both makes both. A customer with some outlets already scheduled cannot be picked whole:
+  // its free outlets are listed instead.
+  function renderGroup({ key, gid, group, items }) {
+    const on = groupOn(gid);
+    const count = <span className="fb-tp-count">{items.length} customer{items.length === 1 ? "" : "s"}</span>;
+    return (
+      <div key={key} className="fb-tp-group is-multi">
+        {takenGroups.has(gid) || !groupById.has(gid) ? (
+          <div className="fb-tp-opt fb-tp-head is-static">
+            <span className="fb-tp-text">
+              <span className="fb-tp-name">{group}</span>
+              <span className="fb-tp-meta">{groupById.has(gid) ? "Group head already has a schedule" : "Group"}</span>
+            </span>
+            {count}
+          </div>
+        ) : (
+          <label className={`fb-tp-opt fb-tp-head ${on ? "is-on" : ""}`}>
+            <input type={single ? "radio" : "checkbox"} checked={on} onChange={() => toggleGroup(gid)} />
+            <span className="fb-tp-text">
+              <span className="fb-tp-name">{group}</span>
+              <span className="fb-tp-meta">Group head · one call for the group</span>
+            </span>
+            {count}
+          </label>
+        )}
+        <div className="fb-tp-subs">
+          {items.flatMap(({ c, sites, showAll }) => {
+            if (showAll) {
+              const on = wholeCustomer(c.id);
+              return [
+                <label key={c.id} className={`fb-tp-opt fb-tp-sub ${on ? "is-on" : ""}`}>
+                  <input type={single ? "radio" : "checkbox"} checked={on} onChange={() => toggle(c.id, null)} />
+                  <span className="fb-tp-text">
+                    <span className="fb-tp-name">{c.name}</span>
+                    <span className="fb-tp-meta">
+                      {c.sites.length > 1 ? `All ${c.sites.length} outlets` : [c.sites[0]?.name, c.sites[0]?.city].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                </label>,
+              ];
+            }
+            return sites.map((st) => {
+              const on = has(c.id, st.id);
+              return (
+                <label key={st.id} className={`fb-tp-opt fb-tp-sub ${on ? "is-on" : ""}`}>
+                  <input type={single ? "radio" : "checkbox"} checked={on} onChange={() => toggle(c.id, st.id)} />
+                  <span className="fb-tp-text">
+                    <span className="fb-tp-name">{c.name}</span>
+                    <span className="fb-tp-meta">{[st.name, st.city].filter(Boolean).join(" · ")}</span>
+                  </span>
+                </label>
+              );
+            });
+          })}
+        </div>
+      </div>
+    );
+  }
+
   const label = (t) => {
+    if (t.group_id) return { main: groupById.get(t.group_id)?.name || "Group", sub: "Group head" };
     const c = byId.get(t.company_id);
     if (!t.site_id) return { main: c?.name || t.company_id, sub: `All ${c?.sites.length || ""} sites`.replace("  ", " ") };
     const st = c?.sites.find((x) => x.id === t.site_id);
@@ -230,10 +430,10 @@ function TargetPicker({ customers, value, onChange, single, taken = [], onDone, 
         {value.map((t) => {
           const l = label(t);
           return (
-            <span key={`${t.company_id}|${t.site_id || ""}`} className="fb-tp-tag">
+            <span key={t.group_id ? `g:${t.group_id}` : `${t.company_id}|${t.site_id || ""}`} className="fb-tp-tag">
               <b>{l.main}</b>
               <small>{l.sub}</small>
-              <button type="button" aria-label={`Remove ${l.main}`} onClick={(e) => { e.stopPropagation(); toggle(t.company_id, t.site_id, { fromList: false }); }}>
+              <button type="button" aria-label={`Remove ${l.main}`} onClick={(e) => { e.stopPropagation(); if (t.group_id) toggleGroup(t.group_id, { fromList: false }); else toggle(t.company_id, t.site_id, { fromList: false }); }}>
                 <FiX />
               </button>
             </span>
@@ -252,41 +452,10 @@ function TargetPicker({ customers, value, onChange, single, taken = [], onDone, 
       </div>
       {(open || inline) && (
         <div className="fb-tp-menu" role="group" aria-label="Customers and sites">
-          {!visible.length && (
+          {!entries.length && (
             <div className="fb-tp-empty">{q.trim() ? `No customer or site to schedule matches “${q}”.` : "Every customer and site already has a call schedule."}</div>
           )}
-          {visible.map(({ c, sites, showAll }) => {
-            const whole = wholeCustomer(c.id);
-            // A one-site customer is just its customer row.
-            const siteRows = c.sites.length > 1 ? sites : [];
-            return (
-              <div key={c.id} className="fb-tp-group">
-                {showAll && (
-                  <label className={`fb-tp-opt ${whole ? "is-on" : ""}`}>
-                    <input type={single ? "radio" : "checkbox"} checked={whole} onChange={() => toggle(c.id, null)} />
-                    <span className="fb-tp-text">
-                      <span className="fb-tp-name">{c.name}</span>
-                      <span className="fb-tp-meta">
-                        {c.sites.length > 1 ? `All ${c.sites.length} sites` : [c.sites[0]?.name, c.sites[0]?.city].filter(Boolean).join(" · ") || "All sites"}
-                      </span>
-                    </span>
-                  </label>
-                )}
-                {siteRows.map((st) => {
-                  const on = whole || has(c.id, st.id);
-                  return (
-                    <label key={st.id} className={`fb-tp-opt ${on ? "is-on" : ""} ${whole ? "is-disabled" : ""}`}>
-                      <input type={single ? "radio" : "checkbox"} checked={on} disabled={whole} onChange={() => toggle(c.id, st.id)} />
-                      <span className="fb-tp-text">
-                        <span className="fb-tp-name">{c.name}</span>
-                        <span className="fb-tp-meta">{[st.name, st.city].filter(Boolean).join(" · ")}</span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            );
-          })}
+          {entries.map((e) => (e.group ? renderGroup(e) : renderCustomer(e.item)))}
           {/* OK: closes the list so the next fields (how often, from when) can be filled in */}
           <div className="fb-tp-foot">
             <span>{value.length ? `${value.length} selected` : "Nothing selected yet"}</span>
@@ -304,7 +473,7 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
   // targets: a new schedule started from "Not scheduled" (the customer / sites already picked)
   const [f, setF] = useState(() => (renew ? renewForm(schedule) : { ...formOf(schedule), ...(targets && !schedule ? { targets } : {}) }));
   const taken = useMemo(
-    () => schedules.filter((s) => s.id !== schedule?.id).map((s) => ({ company_id: s.customer.id, site_id: s.site?.id || null })),
+    () => schedules.filter((s) => s.id !== schedule?.id).map(targetOf),
     [schedules, schedule]
   );
   const [saving, setSaving] = useState(false);
@@ -358,7 +527,7 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
               <small>{schedule ? "One customer (all sites) or one site" : "Pick a customer for all its sites, or single sites. Each gets its own schedule."}</small>
             </span>
           </div>
-          <TargetPicker customers={options.customers} value={f.targets} onChange={(targets) => setF((x) => ({ ...x, targets }))} single={Boolean(schedule)} taken={taken}
+          <TargetPicker customers={options.customers} groups={options.groups || []} value={f.targets} onChange={(targets) => setF((x) => ({ ...x, targets }))} single={Boolean(schedule)} taken={taken}
             onDone={schedule ? undefined : () => setPicked(true)} inline={!schedule && !showRest} />
         </section>
 
@@ -508,7 +677,12 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
             </span>
             <input id="fb-sc-start" type="date" className="fb-input" value={f.start_date} onChange={set("start_date")} disabled={Boolean(schedule?.locked_call) && !renew} />
             {/* The start date can be changed only until the first call is acted on; the calls after it follow it. */}
-            {schedule?.locked_call && !renew ? (
+            {renew && schedule?.last_due_date ? (
+              <small className="fb-sched-date-note">
+                Last call {formatDay(schedule.last_due_date)}
+                {nextCallByFrequency(schedule) ? ` · next call by the old frequency: ${formatDay(nextCallByFrequency(schedule))}` : ""}. You can change it.
+              </small>
+            ) : schedule?.locked_call && !renew ? (
               <small className="fb-sched-date-note is-lock">
                 Locked: the first call (due {formatDay(schedule.locked_call.due_date)}) is already {schedule.locked_call.done ? "done" : schedule.locked_call.by ? `taken by ${schedule.locked_call.by}` : "started"}.
               </small>
@@ -619,13 +793,17 @@ export function EndedSchedules({ schedules: given, onChanged }) {
               <div key={x.id} className="fb-ended-item">
                 <div className="fb-ended-who">
                   <b>{x.customer.name}</b>
-                  <span>{x.site ? [x.site.name, x.site.city].filter(Boolean).join(" · ") : "All sites"}</span>
+                  <span>{x.group ? "Group head" : x.site ? [x.site.name, x.site.city].filter(Boolean).join(" · ") : "All sites"}</span>
                 </div>
                 <div className="fb-ended-rule">
                   <span>{x.text}</span>
                   <span>
                     {formatDay(x.start_date)} – {formatDay(x.end_date)} · {x.calls_made} call{x.calls_made === 1 ? "" : "s"} made
                   </span>
+                </div>
+                <div className="fb-ended-last">
+                  <span>Last call</span>
+                  {x.last_due_date ? <b>{formatDay(x.last_due_date)}</b> : <em>No calls</em>}
                 </div>
                 <div className="fb-ended-actions">
                   <button type="button" className="fb-btn fb-btn-sm fb-btn-primary" onClick={() => startRenew(x)} disabled={busy === x.id}>
@@ -876,7 +1054,7 @@ export default function ScheduleMaster() {
                   <tr key={s.id} className={s.is_active ? "" : "fb-row-off"}>
                     {pageNot.length > 0 && <td className="fb-check-col" />}
                     <td>
-                      <WhoCell customer={s.customer} site={s.site} allSites="All sites" />
+                      <WhoCell customer={s.customer} site={s.site} allSites={s.group ? "Group head" : "All sites"} />
                     </td>
                     <td className="fb-small" style={{ maxWidth: 320 }}>
                       <span className="cs-rule"><FiRepeat aria-hidden="true" /> {s.text}</span>

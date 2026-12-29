@@ -135,7 +135,7 @@ export function FeedbackCallsScreen() {
               caption="Show"
               value={basePeriod.mode}
               options={[
-                { value: 'today', label: 'Due today' },
+                { value: 'today', label: "Today's calls" },
                 { value: 'month', label: 'By month' },
                 { value: 'range', label: 'By dates' },
                 { value: 'all', label: 'All calls' },

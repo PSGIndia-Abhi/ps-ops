@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const { pool } = require("../../db");
-const { HttpError, inTransaction, addHistory, hasAnyPerm, saveSiteContact, tenDigitPhone } = require("./feedback.service");
+const { HttpError, inTransaction, addHistory, hasAnyPerm, tenDigitPhone, callContacts, callContact, saveCallContact, callOwner, takeCallIfFree } = require("./feedback.service");
 
 // ---------------------------------------------------------------------------
 // Customer Feedback - requests for the right number (Feedback Desk > Requests).
@@ -26,15 +26,18 @@ const text = (value, label, max) => {
 const person = (id, name) => (id ? { id: Number(id), name: name || null } : null);
 
 const SELECT = `
-  SELECT q.*, co.name AS company_name, s.name AS site_name, s.city AS site_city,
+  SELECT q.*, co.name AS company_name, s.name AS site_name, s.city AS site_city, g.name AS group_name,
          DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date, r.status AS call_status,
          rb.name AS requested_by_name, xb.name AS resolved_by_name
   FROM feedback_number_requests q
   JOIN feedback_requests r ON r.id = q.request_id
-  JOIN companies co ON co.is_active = 1 AND co.id = q.company_id
-  JOIN sites s ON s.is_active = 1 AND s.id = q.site_id
+  LEFT JOIN companies co ON co.is_active = 1 AND co.id = q.company_id
+  LEFT JOIN sites s ON s.is_active = 1 AND s.id = q.site_id
+  LEFT JOIN group_name g ON g.id = q.group_id
   JOIN users rb ON rb.id = q.requested_by
   LEFT JOIN users xb ON xb.id = q.resolved_by`;
+// A request's customer and site (inactive ones leave the list), or its group (a group head call's).
+const LIVE = "(IF(q.site_id IS NULL, q.group_id IS NOT NULL AND g.id IS NOT NULL, s.id IS NOT NULL AND co.id IS NOT NULL))";
 
 function row(q) {
   return {
@@ -42,8 +45,7 @@ function row(q) {
     call_id: q.request_id,
     call_status: q.call_status,
     due_date: q.due_date,
-    customer: { id: q.company_id, name: q.company_name },
-    site: { id: q.site_id, name: q.site_name, city: q.site_city },
+    ...callOwner(q),
     wrong: { contact_id: q.contact_id, name: q.wrong_name, phone: q.wrong_phone },
     // NUMBER_REQUESTED: asked for a number ("Request number", or the site had none) - no wrong
     // number with it (a wrong-number request has the number that was called).
@@ -62,7 +64,7 @@ function row(q) {
 // GET /number-requests?status=OPEN|DONE|CANCELLED (none = all) - a handler sees every request, a
 // collector the ones they sent. Open first, newest first.
 async function listNumberRequests(req) {
-  const where = [];
+  const where = [LIVE];
   const params = [];
   if (!isHandler(req)) { where.push("q.requested_by = ?"); params.push(req.user.id); }
   const status = String(req.query?.status || "").toUpperCase();
@@ -81,9 +83,12 @@ async function listNumberRequests(req) {
      FROM feedback_number_requests q ${isHandler(req) ? "" : "WHERE q.requested_by = ?"}`,
     isHandler(req) ? [] : [req.user.id]
   );
-  // Open ones: the site's saved contacts, to help find the right number.
-  const openSites = [...new Set(rows.filter((q) => q.status === "OPEN").map((q) => q.site_id))];
+  // Open ones: the site's saved contacts (a group head's: the group's), to help find the right number.
+  const openSites = [...new Set(rows.filter((q) => q.status === "OPEN" && q.site_id).map((q) => q.site_id))];
   const contacts = new Map();
+  for (const groupId of new Set(rows.filter((q) => q.status === "OPEN" && !q.site_id && q.group_id).map((q) => q.group_id))) {
+    contacts.set(`g:${groupId}`, (await callContacts(pool, { site_id: null, group_id: groupId })).map((c) => ({ id: c.id, name: c.name, phone: c.phone, role: c.role })));
+  }
   if (openSites.length) {
     const [list] = await pool.query(
       "SELECT id, company_id AS site_id, name, phone, role FROM contacts WHERE company_id IN (?) AND COALESCE(is_active, 1) = 1 ORDER BY is_primary DESC, name",
@@ -95,7 +100,7 @@ async function listNumberRequests(req) {
     }
   }
   return {
-    requests: rows.map((q) => ({ ...row(q), site_contacts: q.status === "OPEN" ? contacts.get(q.site_id) || [] : undefined })),
+    requests: rows.map((q) => ({ ...row(q), site_contacts: q.status === "OPEN" ? contacts.get(q.site_id || `g:${q.group_id}`) || [] : undefined })),
     counts: { OPEN: Number(counts.open), DONE: Number(counts.done), ALL: Number(counts.total) },
     can_resolve: isHandler(req),
   };
@@ -113,17 +118,16 @@ async function callNumberRequests(callId) {
 // (default: the last number called).
 async function sendNumberRequest(req, callId, body) {
   return inTransaction(async (conn) => {
-    const [[r]] = await conn.query("SELECT id, site_id, company_id, status, collector_user_id FROM feedback_requests WHERE id = ? FOR UPDATE", [callId]);
+    const [[r]] = await conn.query("SELECT id, site_id, company_id, group_id, status, collector_user_id FROM feedback_requests WHERE id = ? FOR UPDATE", [callId]);
     if (!r) throw new HttpError(404, "Feedback call not found");
+    if (r.status !== "DONE") await takeCallIfFree(conn, req, r);
     if (Number(r.collector_user_id) !== Number(req.user.id) && !hasAnyPerm(req, ["FEEDBACK_MANAGE"])) {
       throw new HttpError(403, "Only the collector of this call can ask for the right number");
     }
     // A number request (no wrong number): the collector asked for one (reason REQUEST, "Request
     // number" on the call), or the site has no number saved at all.
-    const [[{ n: savedNumbers }]] = await conn.query(
-      "SELECT COUNT(*) AS n FROM contacts WHERE company_id = ? AND COALESCE(is_active, 1) = 1 AND TRIM(COALESCE(phone, '')) <> ''",
-      [r.site_id]
-    );
+    // (a group head call: the group head's saved numbers)
+    const savedNumbers = (await callContacts(conn, r)).filter((c) => String(c.phone || "").trim()).length;
     const noNumber = body?.reason === "REQUEST" || (r.status !== "WRONG_NUMBER" && !Number(savedNumbers));
     if (!noNumber && r.status !== "WRONG_NUMBER") throw new HttpError(400, "Ask for the right number after a call reaches a wrong number");
     if (r.status === "DONE") throw new HttpError(400, "This call is already completed");
@@ -135,8 +139,8 @@ async function sendNumberRequest(req, callId, body) {
     if (noNumber) {
       wrong = null;
     } else if (body?.contact_id) {
-      [[wrong]] = await conn.query("SELECT id AS contact_id, name, phone FROM contacts WHERE id = ? AND company_id = ?", [String(body.contact_id), r.site_id]);
-      if (!wrong) throw new HttpError(400, "That contact does not belong to this site");
+      const c = await callContact(conn, r, String(body.contact_id));
+      wrong = { contact_id: c.id, name: c.name, phone: c.phone };
     } else {
       [[wrong]] = await conn.query(
         "SELECT contact_id, contact_name AS name, phone FROM feedback_call_attempts WHERE request_id = ? AND outcome = 'WRONG_NUMBER' ORDER BY called_at DESC, id DESC LIMIT 1",
@@ -146,14 +150,14 @@ async function sendNumberRequest(req, callId, body) {
     const note = text(body?.note, "note", 500);
     const id = crypto.randomUUID();
     await conn.query(
-      `INSERT INTO feedback_number_requests (id, request_id, company_id, site_id, contact_id, wrong_name, wrong_phone, note, requested_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, r.id, r.company_id, r.site_id, wrong?.contact_id || null, wrong?.name || null, wrong?.phone || null, note, req.user.id]
+      `INSERT INTO feedback_number_requests (id, request_id, company_id, site_id, group_id, contact_id, wrong_name, wrong_phone, note, requested_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, r.id, r.company_id, r.site_id, r.site_id ? null : r.group_id, wrong?.contact_id || null, wrong?.name || null, wrong?.phone || null, note, req.user.id]
     );
     await addHistory(conn, {
       requestId: r.id, event: "NUMBER_REQUESTED",
       note: noNumber
-        ? `Asked the service coordinator for a number${Number(savedNumbers) ? "" : " - no number saved for the site"}${note ? ` - ${note}` : ""}`
+        ? `Asked the service coordinator for a number${Number(savedNumbers) ? "" : ` - no number saved for the ${r.site_id ? "site" : "group head"}`}${note ? ` - ${note}` : ""}`
         : `Asked the service coordinator for the right number${wrong?.phone ? ` (wrong: ${[wrong.name, wrong.phone].filter(Boolean).join(", ")})` : ""}${note ? ` - ${note}` : ""}`,
       userId: req.user.id,
     });
@@ -178,7 +182,8 @@ async function resolveNumberRequest(req, id, body) {
     if (q.wrong_phone && String(q.wrong_phone).replace(/\D/g, "").slice(-10) === phone) {
       throw new HttpError(400, "That is the wrong number itself - enter the right one");
     }
-    const contactId = (await saveSiteContact(conn, q.site_id, name, phone)).id;
+    // the site's contact - or, for a group head call, the group head's
+    const contactId = (await saveCallContact(conn, { site_id: q.site_id, group_id: q.group_id }, name, phone)).id;
     await conn.query(
       `UPDATE feedback_number_requests SET status = 'DONE', resolved_by = ?, resolved_at = NOW(), new_contact_id = ?, new_name = ?, new_phone = ?, resolve_note = ?
        WHERE id = ?`,

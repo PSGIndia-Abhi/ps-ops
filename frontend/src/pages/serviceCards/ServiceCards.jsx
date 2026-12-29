@@ -274,6 +274,15 @@ export default function ServiceCards() {
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
+  // The Month filter: from the first month with service data up to this month (last 12 if it fails).
+  const [months, setMonths] = useState(() => recentMonths());
+  useEffect(() => {
+    apiFetch("/api/service-cards/admin/months")
+      .then(safeJson)
+      .then((d) => Array.isArray(d?.months) && d.months.length && setMonths(d.months))
+      .catch(() => {});
+  }, []);
+
   // Filter lists (best effort: the page still works without them).
   useEffect(() => {
     apiFetch("/api/companies").then(safeJson).then((rows) => Array.isArray(rows) && setCompanies(rows)).catch(() => {});
@@ -473,7 +482,7 @@ export default function ServiceCards() {
           value={MONTH_TABS.includes(tab) ? missingMonth : month}
           options={[
             ...(MONTH_TABS.includes(tab) ? [] : [{ value: "", label: "All months" }]),
-            ...recentMonths().map((m) => ({ value: m, label: monthLabel(m) })),
+            ...months.map((m) => ({ value: m, label: monthLabel(m) })),
           ]}
           onChange={setMonth}
         />
