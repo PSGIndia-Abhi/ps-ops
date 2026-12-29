@@ -47,7 +47,7 @@ function isoDate(value, label) {
  * Checks and tidies the web form's body. Throws AgreementInputError (a 400) with a readable
  * message. Shape:
  * {
- *   customer: { name, shortName, industryWord, address, representative, representativeDesignation },
+ *   customer: { name, shortName, industryWord, address, representative, representativeDesignation, email?, mobile? },
  *   signatory: { name, designation },          // who signs for BestServe
  *   customerSignatory: { name, designation, date },  // the customer's side (optional - blank = by hand)
  *   termStart, termEnd, signingDate,           // YYYY-MM-DD
@@ -67,6 +67,9 @@ function normalizeAgreementContent(body) {
     address: text(c.address, "customer address", 400, { required: true, min: 5 }),
     representative: text(c.representative, "customer representative", 120, { required: true }),
     representativeDesignation: text(c.representativeDesignation, "representative's designation", 80),
+    // For the Notice clause; left blank (a line to fill by hand) when not known.
+    email: text(c.email, "customer email", 200),
+    mobile: text(c.mobile, "customer mobile", 40),
   };
   const s = b.signatory || {};
   const signatory = {
@@ -170,6 +173,9 @@ const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty"];
 const numberWord = (n) => (n < 20 ? SMALL[n] : `${TENS[Math.floor(n / 10)]}${n % 10 ? `-${SMALL[n % 10]}` : ""}`);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 /** 12 -> "One year", 24 -> "Two years", 6 -> "Six months" */
+// "Rupees Sixteen Thousand Only" (the agreement's order; the quotation keeps "Sixteen Thousand Rupees Only").
+const rupeesInWords = (n) => amountInWords(n).replace(/^(.+?) Rupees( and .+?)? Only$/, "Rupees $1$2 Only");
+const BLANK = "______________________"; // a line to fill in by hand
 const periodWords = (months) =>
   months % 12 === 0 ? `${cap(numberWord(months / 12))} year${months === 12 ? "" : "s"}` : `${cap(numberWord(months))} month${months === 1 ? "" : "s"}`;
 
@@ -234,6 +240,13 @@ function agreementBlocks(a, meta) {
     { t: "item", no: "1.3", text: `“**Pest Management Services**” shall mean and include the maintenance services agreed to be rendered by the ${B} to the ${S} in terms hereof.` },
     { t: "item", no: "1.4", text: "“**Month**” shall mean the calendar month of the year." },
     { t: "item", no: "1.5", text: `“**Term**” shall mean the tenure of this Agreement commencing from **${start}** and ending on **${end}**.` },
+    {
+      t: "item",
+      no: "1.6",
+      text:
+        (IND && IND !== S ? `“**${IND}**” shall mean the ${S}, and ` : "") +
+        `“**Service Provider**” shall mean the ${B}, wherever ${IND && IND !== S ? "those words are" : "that word is"} used in this Agreement.`,
+    },
 
     { t: "heading", no: "2", title: "Agreement" },
     {
@@ -248,9 +261,11 @@ function agreementBlocks(a, meta) {
     },
 
     { t: "heading", no: "3", title: `Pest Management Services and Scope thereof for ${a.customer.name}` },
-    { t: "item", no: "3.1", text: `The Pest Management Services will cover and provide **${a.pestsCovered}** and as detailed in **Annexure-1** of this Agreement. The cost for such services shall be borne by the ${B}.` },
+    { t: "item", no: "3.1", text: `The Pest Management Services will cover and provide **${a.pestsCovered}** and as detailed in **Annexure-1** of this Agreement. The ${B} shall bear the cost of the materials and labour used for these services, which is included in the Charges.` },
     { t: "item", no: "3.2", text: `The ${B} shall ensure to provide **${a.frequencySummary}**.` },
-    { t: "item", no: "3.3", text: `In case any additional service is requested by the ${S} to the ${B}, the same may be provided at an additional cost.` },
+    { t: "item", no: "3.3", text: `In case any additional service is requested by the ${S} to the ${B}, the same may be provided at an additional cost agreed in writing before the work is done, and shall be invoiced and paid in accordance with Clause 4.` },
+    { t: "item", no: "3.4", text: `After each visit the ${B} shall submit a service report to the ${S}’s representative at the premises for signature. A visit shall be treated as satisfactorily completed if the report is signed, or if no written complaint is received within 3 (three) days after the report is submitted.` },
+    { t: "item", no: "3.5", text: `If a scheduled visit cannot be carried out because the ${S} does not give access or the premises are not ready, the ${B} shall offer one alternative date in the same Month. If that visit is also not possible for the same reason, the visit shall be treated as completed and the Charges shall remain payable in full.` },
 
     { t: "heading", no: "4", title: "Charges" },
     {
@@ -258,22 +273,33 @@ function agreementBlocks(a, meta) {
       no: "4.1",
       text:
         `In consideration of the ${B} providing Pest Management Services for the ${a.servicesPhrase}, the ${S} shall pay ` +
-        `**${rs(a.monthlyCharge)} (${amountInWords(a.monthlyCharge)})** per month as charges (“**Charges**”) for a term of ` +
-        `${periodWords(a.months).toLowerCase()}, **Total ${rs(a.total)} (${amountInWords(a.total)})**. All taxes are extra as applicable. ` +
+        `**${rs(a.monthlyCharge)} (${rupeesInWords(a.monthlyCharge)})** per month as charges (“**Charges**”) for a term of ` +
+        `${periodWords(a.months).toLowerCase()}, **Total ${rs(a.total)} (${rupeesInWords(a.total)})**. All taxes are extra as applicable. ` +
         `Supporting documents will be submitted by the ${B} along with the bill.`,
     },
-    { t: "item", no: "4.2", text: "The payment of Charges would be subject to deduction of income tax and other taxes and cesses as may be required to be made under any other applicable law." },
+    { t: "item", no: "4.2", text: `The payment of Charges would be subject to deduction of income tax and other taxes and cesses as may be required to be made under any other applicable law. The ${S} shall deposit the tax so deducted and give the ${B} the tax deduction certificate within the time allowed by law. No other deduction, set-off or withholding shall be made from the Charges, except for an amount disputed under Clause 4.4.` },
+    { t: "item", no: "4.3", text: `The ${B} shall raise its invoice at the end of each Month. The ${S} shall pay each invoice in full, by bank transfer, within 15 (fifteen) days from the invoice date (“**Due Date**”).` },
+    { t: "item", no: "4.4", text: `Any objection to an invoice shall be sent to the ${B} in writing, with reasons, within 7 (seven) days after the invoice is received, failing which the invoice shall be treated as accepted. The undisputed part of the invoice shall still be paid by the Due Date.` },
+    { t: "item", no: "4.5", text: "Any amount not paid by the Due Date shall carry interest at 18% (eighteen per cent) per annum from the day after the Due Date until payment, or at the rate payable under the Micro, Small and Medium Enterprises Development Act, 2006 (“**MSMED Act**”), where that Act applies and its rate is higher." },
+    { t: "item", no: "4.6", text: `If any undisputed amount remains unpaid for more than 15 (fifteen) days after the Due Date, the ${B} may suspend the services by giving 7 (seven) days’ written notice, until all overdue amounts and interest are paid. Such suspension shall not be a breach of this Agreement, no Charges shall accrue for the period of suspension, and the ${B} shall not be liable for any pest activity or loss arising during that period.` },
+    { t: "item", no: "4.7", text: `The ${S} shall reimburse the reasonable costs, including legal fees, incurred by the ${B} in recovering overdue amounts.` },
+    { t: "item", no: "4.8", text: "On each renewal of this Agreement the Charges shall increase by 10% (ten per cent), unless the Parties agree a different rate in writing." },
 
     { t: "heading", no: "5", title: `Obligations of the ${B}` },
     { t: "item", no: "5.1", text: `The ${B} is ready to sign a Non-Disclosure Agreement with the ${IND} to ensure that the Confidentiality clause shall be strictly adhered to. For security reasons, the personnel duly authorised by the ${B} to render services at the premises of the ${S} are also ready to sign a Non-Disclosure Agreement.` },
     { t: "item", no: "5.2", text: `The ${B} shall ensure that the personnel deputed by the ${B} are well trained and will not cause unnecessary hindrance to the ${S} or its employees.` },
+    { t: "item", no: "5.3", text: `The ${S} acknowledges that pest management controls and reduces pest activity but cannot guarantee its complete elimination. If pest activity covered by this Agreement is reported between scheduled visits, the ${B} shall carry out a re-treatment within 3 (three) working days at no extra cost.` },
 
     { t: "heading", no: "6", title: `Obligations of the ${S}` },
-    { t: "para", indent: 1, text: `The ${S} shall ensure that during the contracted period, they will not engage any other person or agency who is not authorised by the ${B} to attend to the Pest Management related tasks.` },
+    { t: "item", no: "6.1", text: `The ${S} shall ensure that during the contracted period, they will not engage any other person or agency who is not authorised by the ${B} to attend to the Pest Management related tasks.` },
+    { t: "item", no: "6.2", text: `The ${S} shall give the ${B}’s personnel safe access to all treatment areas at the agreed times and shall nominate a representative to be present and to sign the service report.` },
+    { t: "item", no: "6.3", text: `Before each treatment the ${S} shall remove or cover all food, utensils and food-contact surfaces, and after treatment it shall follow the safety, re-entry and cleaning instructions given by the ${B}.` },
+    { t: "item", no: "6.4", text: `The ${S} shall maintain proper hygiene and waste disposal, and shall carry out the repairs and proofing recommended by the ${B} in writing. The ${B} shall not be responsible for pest activity or loss to the extent caused by a failure to comply with this Clause 6.` },
 
     { t: "heading", no: "7", title: "Confidentiality" },
     { t: "item", no: "7.1", text: `The ${B} undertakes and agrees that any information or data which the ${B} or its personnel may have access to during the term of this Agreement whilst providing services to the ${S} (“**Confidential Information**”), which has been furnished to the ${B} by the ${S}, will be kept confidential.` },
-    { t: "item", no: "7.2", text: `The ${B} shall implement reasonable procedures to prohibit the disclosure, unauthorised duplication, misuse or non-disclosure of the Confidential Information to any third party.` },
+    { t: "item", no: "7.2", text: `The ${B} shall implement reasonable procedures to prohibit the disclosure, unauthorised duplication or misuse of the Confidential Information to any third party.` },
+    { t: "item", no: "7.3", text: `Clause 7 shall not apply to information that is publicly available or that must be disclosed by law, and shall not prevent the ${B} from producing this Agreement, its invoices, service reports and related correspondence to its professional advisers or to any court, arbitrator or authority in order to recover its dues.` },
 
     { t: "heading", no: "8", title: "Force Majeure" },
     {
@@ -285,7 +311,7 @@ function agreementBlocks(a, meta) {
         "government, including state and local governments having jurisdiction over either of the Parties, or of any department, agency, " +
         "commission, court, bureau, corporation or other instrumentality of any one or more of said governments, or of any civil or military " +
         "authority; national emergencies; acts of terrorism, insurrections, riots, wars, or strikes, lockouts, work stoppages or other labour " +
-        "disputes or difficulties.",
+        "disputes or difficulties. This Clause shall not excuse or delay the payment of any amount due for services already rendered.",
     },
 
     { t: "heading", no: "9", title: "Right to Audit" },
@@ -297,15 +323,31 @@ function agreementBlocks(a, meta) {
         `of service of the ${B}, the ${B}’s representatives and any other identified individuals in respect of the information held by them on ` +
         `the ${S} data, the ${S} client’s data, performance data, equipment provided etc., to ensure that the ${B} is maintaining adequate ` +
         `controls and security measures, that the ${B}’s billings to the ${S} are correct, and that reports relating to the Service ` +
-        `Provider’s performance are accurate. If found guilty of misconduct, the ${IND} is authorised to take legal action.`,
+        `Provider’s performance are accurate. Any audit shall be carried out during working hours after at least 7 (seven) days’ written ` +
+        "notice, not more than once in six months, and shall be limited to records relating to the services under this Agreement. If an " +
+        `audit finds a shortcoming, the ${S} shall inform the ${B} in writing and allow it 15 (fifteen) days to respond and correct it ` +
+        "before taking any legal action. A pending audit shall not delay payment of any invoice.",
     },
 
     { t: "heading", no: "10", title: "Renewal and Termination" },
-    { t: "item", no: "10.1", text: `This Agreement shall remain in force for the entire tenure of the Term. The Agreement shall automatically renew at the end of the initial Term and any subsequent term for a renewal period of one year, unless the ${S} has provided the ${B} a written termination notice of its intention not to renew the Agreement.` },
-    { t: "item", no: "10.2", text: "Either Party to this Agreement shall be entitled to terminate this Agreement before the expiry of the Term by giving one calendar month’s notice to the other Party without assigning any reasons." },
+    { t: "item", no: "10.1", text: `This Agreement shall remain in force for the entire tenure of the Term. The Agreement shall automatically renew at the end of the initial Term and any subsequent term for a renewal period of one year, unless either Party has given the other Party written notice of its intention not to renew, at least 30 (thirty) days before the end of the current term.` },
+    { t: "item", no: "10.2", text: "Either Party to this Agreement shall be entitled to terminate this Agreement before the expiry of the Term by giving one calendar month’s written notice to the other Party without assigning any reasons." },
+    { t: "item", no: "10.3", text: `If any undisputed amount remains unpaid for more than 30 (thirty) days after the Due Date, the ${B} may terminate this Agreement by giving 7 (seven) days’ written notice, unless all overdue amounts and interest are paid within that notice period.` },
+    { t: "item", no: "10.4", text: `On expiry or termination for any reason, the ${S} shall, within 7 (seven) days, pay all Charges up to the date on which the Agreement ends, including the notice period, together with all overdue amounts and interest, and shall allow the ${B} to collect its equipment and materials from the premises.` },
 
     { t: "heading", no: "11", title: "Arbitration" },
-    { t: "para", indent: 1, text: "All disputes or differences whatsoever arising between the Parties out of or relating to the construction, meaning and operation or effect of this contract or the breach thereof shall be settled by arbitration in accordance with the Rules of Arbitration of the Indian Council of Arbitration, and the award made in pursuance thereof shall be binding on both the Parties." },
+    {
+      t: "para",
+      indent: 1,
+      text:
+        "The Parties shall first try to resolve any dispute through discussion within 15 (fifteen) days after one Party notifies the other in " +
+        "writing. If it is not so resolved, all disputes or differences whatsoever arising between the Parties out of or relating to the " +
+        "construction, meaning and operation or effect of this contract or the breach thereof shall be settled by arbitration by a sole " +
+        "arbitrator appointed jointly by the Parties, under the Arbitration and Conciliation Act, 1996. The seat and venue shall be Bengaluru, " +
+        "the language shall be English, and the award made in pursuance thereof shall be binding on both the Parties. Nothing in this Clause " +
+        `shall prevent the ${B} from making a claim for delayed payment before the Micro and Small Enterprises Facilitation Council under ` +
+        "the MSMED Act, where that Act applies.",
+    },
 
     { t: "heading", no: "12", title: "Jurisdiction" },
     { t: "para", indent: 1, text: "Subject to the arbitration herein above, this Agreement shall be construed in accordance with the laws of India and be subject to the exclusive jurisdiction of the competent Courts in the city of Bangalore, in the State of Karnataka, India. All disputes arising between the Parties in relation to this Agreement shall be subject to the jurisdiction of the courts at Bangalore, Karnataka." },
@@ -314,16 +356,25 @@ function agreementBlocks(a, meta) {
     { t: "sub", no: "13.1", title: "Waiver and Amendment" },
     { t: "para", indent: 2, text: "No modification, amendment or waiver of any provision of this Agreement shall be effective unless in writing and signed by both the Parties. No failure or delay by either Party in exercising any right, power or remedy under this Agreement, except as specifically provided herein, shall operate as a waiver of any such right, power or remedy." },
     { t: "sub", no: "13.2", title: "Notice" },
-    { t: "para", indent: 2, text: "All notices or other communications required or permitted to be delivered or given hereunder shall be in writing and shall be delivered by hand or sent by mail, prepaid telex, or by registered, certified or express mail, or reputable courier service, and shall be deemed delivered or given when so delivered by hand, facsimile, telex or cable, or if mailed, 3 (three) business days after mailing and 2 (two) business days in the case of express mail or courier service, at the addresses specified below:" },
+    { t: "para", indent: 2, text: "All notices or other communications required or permitted to be delivered or given hereunder shall be in writing and shall be delivered by hand or sent by mail, prepaid telex, or by registered, certified or express mail, or reputable courier service, and shall be deemed delivered or given when so delivered by hand, facsimile, telex or cable, or if mailed, 3 (three) business days after mailing and 2 (two) business days in the case of express mail or courier service, at the addresses specified below. A notice or invoice may also be sent by email to the email addresses given below, and shall be deemed delivered on the next business day after it is sent, provided no delivery failure message is received." },
+    {
+      t: "para",
+      indent: 2,
+      text: `**${a.customer.name}**: ${a.customer.address}. Email: ${a.customer.email || BLANK}. Mobile: ${a.customer.mobile || BLANK}.`,
+    },
     { t: "address" },
     { t: "sub", no: "13.3", title: "Assignment" },
     { t: "para", indent: 2, text: `The ${B} shall not assign or otherwise transfer any of its rights or obligations under this Agreement without the prior written consent of the ${S}.` },
     { t: "sub", no: "13.4", title: "Taxes" },
-    { t: "para", indent: 2, text: `Each Party agrees to pay, and to indemnify and hold the other Party harmless from, any taxes, duty or cesses not based on each Party’s net income, including any penalties and interest, as well as any costs associated with the collection or withholding thereof, and all governmental permit fees, licence fees and similar fees levied upon the provision by the ${B} of the Pest Management Services.` },
+    { t: "para", indent: 2, text: `Each Party agrees to pay, and to indemnify and hold the other Party harmless from, any taxes, duty or cesses not based on each Party’s net income, including any penalties and interest, as well as any costs associated with the collection or withholding thereof, and all governmental permit fees, licence fees and similar fees levied upon the provision by the ${B} of the Pest Management Services. For clarity, GST on the Charges shall be paid by the ${S} in addition to the Charges.` },
     { t: "sub", no: "13.5", title: "Severability" },
     { t: "para", indent: 2, text: `In the event that any provision contained in this Agreement, or the application of any such provision to either the ${B} or the ${IND}, is held to be contrary to any law or otherwise unenforceable, such provision shall be amended by the Parties in writing so as to best accomplish the objectives of the original provision to the fullest extent allowed by law, and the remaining provisions of this Agreement will remain in full force and effect.` },
     { t: "sub", no: "13.6", title: "No Third Party Beneficiaries" },
     { t: "para", indent: 2, text: "This Agreement inures to the benefit of both the Parties only and no third party shall have any rights hereunder." },
+    { t: "sub", no: "13.7", title: "Limitation of Liability" },
+    { t: "para", indent: 2, text: `Neither Party shall be liable to the other for any indirect or consequential loss, including loss of profit, business or reputation. The ${B}’s total liability under this Agreement in any period of twelve months shall not exceed three Months’ Charges. These limits shall not apply to death or bodily injury, fraud, wilful misconduct or gross negligence, or to any liability that cannot be limited by law, and shall not reduce the ${S}’s obligation to pay the Charges and interest.` },
+    { t: "sub", no: "13.8", title: "Survival" },
+    { t: "para", indent: 2, text: "Clauses 4, 7, 10.4, 11, 12 and 13 shall continue to apply after this Agreement expires or is terminated." },
 
     { t: "signatures", withDate: true, intro: "IN WITNESS WHEREOF THE PARTIES HAVE EXECUTED THIS AGREEMENT ON THE DATE, MONTH AND YEAR MENTIONED BELOW" },
     { t: "annexure" },

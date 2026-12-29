@@ -268,6 +268,9 @@ async function buildPrefill(lead, userId, quotationId = null) {
         industryWord: await agreementWordFor(lead.industry_type),
         address: content?.customer?.address || lead.location || "",
         representative,
+        // For the Notice clause (editable on the form).
+        email: splitEmails(lead.customer_email).join(", ").slice(0, 200),
+        mobile: String(lead.phone || "").trim().slice(0, 40),
       },
       signatory: await signatoryFor(userId),
       customerSignatory: { name: rep ? rep[1] : representative, designation: rep ? rep[2] : "", date: toIso(start) },
@@ -662,6 +665,7 @@ async function sendAgreementForAcceptedQuotation(quotationId) {
   const { content: draft } = await buildPrefill(lead, q.created_by, q.id);
   draft.customer.representative = q.accepted_name || draft.customer.representative;
   draft.customer.representativeDesignation = q.accepted_designation || "";
+  draft.customer.email = to.join(", ").slice(0, 200); // the address the customer confirmed
   // Who accepted signs for the customer; the date goes in when they accept the agreement.
   draft.customerSignatory = { name: q.accepted_name || "", designation: q.accepted_designation || "", date: "" };
   let content;

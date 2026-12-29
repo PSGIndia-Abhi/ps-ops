@@ -582,6 +582,12 @@ function AgreementBuilder({ lead, from, mode = "new", replaces, onClose, onSaved
           <Field label="Customer address" required wide>
             <textarea className="lm-textarea" style={{ minHeight: 64 }} value={form.customer.address} maxLength={400} onChange={(e) => setCustomer({ address: e.target.value })} />
           </Field>
+          <Field label="Customer email (for notices)" hint="Left blank, a line prints to fill by hand">
+            <input className="lm-input" type="email" value={form.customer.email || ""} maxLength={200} onChange={(e) => setCustomer({ email: e.target.value })} placeholder="name@company.com" />
+          </Field>
+          <Field label="Customer mobile (for notices)">
+            <input className="lm-input" inputMode="tel" value={form.customer.mobile || ""} maxLength={40} onChange={(e) => setCustomer({ mobile: e.target.value })} placeholder="10-digit mobile" />
+          </Field>
           <Field label="Signs for BestServe" required>
             <select
               className="lm-select"
