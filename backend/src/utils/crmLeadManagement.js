@@ -413,17 +413,85 @@ function readClosingDate(value) {
   return isValidDate(v) && v >= today && daysBetween(today, v) <= 1830 ? v : false;
 }
 
+// ---- Hot / Warm / Cold audit (migration 20261229b_crm_lead_temperature_audit.sql) ----
+// One row per change. The changes a lead makes by itself are worked out, not stored on the lead, so
+// they are written here by the nightly job (jobs/leadTemperature.cron.js), or just before the next
+// change by hand if that comes first.
+
+/** Adds one audit row. Nothing before the migration is run; an automatic change already there is kept. */
+async function addTemperatureAudit(conn, leadId, row) {
+  try {
+    await conn.query(
+      `INSERT INTO crm_lead_temperature_audit
+         (lead_id, previous_temperature, new_temperature, previous_closing_date, new_closing_date,
+          change_type, change_reason, changed_by, changed_on, cycle_start)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE id = id`,
+      [leadId, row.from || null, row.to || null, row.closingFrom || null, row.closingTo || null,
+        row.type, row.reason || null, row.by ?? null, row.on, row.cycleStart || null]
+    );
+  } catch (err) {
+    if (err?.code !== "ER_NO_SUCH_TABLE") throw err;
+  }
+}
+
+/** The automatic changes a lead has made up to today, oldest first: [{ from, to, type, reason, on }]. */
+function dueTemperatureChanges(picked, pickedOn, days, today = istTodayYmd()) {
+  if (!pickedOn) return [];
+  const { warmOn, coldOn } = temperatureToday(picked, pickedOn, days, today);
+  const out = [];
+  if (warmOn && today >= warmOn) {
+    out.push({ from: "HOT", to: "WARM", type: "AUTO_HOT_TO_WARM", reason: `Not converted in ${days.hot_days} days`, on: `${warmOn} 00:00:00` });
+  }
+  if (coldOn && today >= coldOn) {
+    out.push({ from: "WARM", to: "COLD", type: "AUTO_WARM_TO_COLD", reason: `Not converted in ${days.cold_days} days`, on: `${coldOn} 00:00:00` });
+  }
+  return out;
+}
+
+/**
+ * Locks an open lead and writes the automatic changes it has made so far (each only once). Returns
+ * what it shows now: { temperature, closingDate }. Call it inside a transaction, before changing the lead.
+ */
+async function syncTemperatureAudit(conn, leadId) {
+  const [[lead]] = await conn.query(
+    `SELECT pipeline_stage, lead_status, lead_temperature, DATE_FORMAT(temperature_set_at, '%Y-%m-%d %H:%i:%s') AS set_at
+       FROM crm_leads WHERE id = ? FOR UPDATE`,
+    [leadId]
+  );
+  if (!lead || TEMPERATURE_CLOSED_STAGES.includes(lead.pipeline_stage) || lead.lead_status === "converted") {
+    return { temperature: null, closingDate: null };
+  }
+  const days = await loadTemperatureDays(conn);
+  const closingDate = (await leadClosingDates(conn, [leadId])).get(leadId) || null;
+  const pickedOn = lead.set_at ? lead.set_at.slice(0, 10) : null;
+  const today = istTodayYmd();
+  for (const change of dueTemperatureChanges(lead.lead_temperature, pickedOn, days, today)) {
+    await addTemperatureAudit(conn, leadId, { ...change, closingFrom: closingDate, closingTo: closingDate, cycleStart: lead.set_at });
+  }
+  return { temperature: temperatureToday(lead.lead_temperature, pickedOn, days, today).temperature, closingDate };
+}
+
 /**
  * Saves a lead's expected closing date, starts its Hot / Warm / Cold again from today and notes both
- * in the lead's history. `before` = what it showed until now (HOT / WARM / COLD / null).
- * Returns the new one. Call it inside the caller's transaction.
+ * in the lead's history and the temperature audit. `before` = what it showed until now (HOT / WARM /
+ * COLD / null). Returns the new one. Call it inside the caller's transaction.
  */
 async function saveLeadClosingDate(conn, leadId, closingDate, { userId, before = null } = {}) {
   const next = temperatureForClosing(closingDate, await loadTemperatureDays(conn));
+  const was = await syncTemperatureAudit(conn, leadId);
+  const now = istNowSql();
   await conn.query(
     "UPDATE crm_leads SET expected_closing_date = ?, lead_temperature = ?, temperature_set_by = ?, temperature_set_at = ? WHERE id = ?",
-    [closingDate, next, userId, istNowSql(), leadId]
+    [closingDate, next, userId, now, leadId]
   );
+  const reopened = was.temperature === "COLD" && next !== "COLD";
+  await addTemperatureAudit(conn, leadId, {
+    from: was.temperature, to: next, closingFrom: was.closingDate, closingTo: closingDate,
+    type: reopened ? "MANUAL_REACTIVATION" : "CLOSING_DATE_SET",
+    reason: reopened ? "Opened again with a new closing date" : was.closingDate ? "Closing date changed" : "Closing date given",
+    by: userId, on: now,
+  });
   const pretty = new Date(`${closingDate}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
   await logLeadHistory(conn, leadId, "CLOSING_DATE_SET", { note: `Expected closing date ${pretty}`, changedBy: userId });
   await logLeadHistory(conn, leadId, "TEMPERATURE_SET", {
@@ -692,6 +760,7 @@ module.exports = {
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   loadTemperatureDays, temperatureForClosing, temperatureToday, readClosingDate, saveLeadClosingDate,
   TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays,
+  addTemperatureAudit, dueTemperatureChanges, syncTemperatureAudit,
   loadIndustryTypes, isAllowedIndustryType, RESIDENCE_INDUSTRY, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
   uuid, isValidDate, logLeadHistory, nextLeadNumber, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead,
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, PIPELINE_STAGES,

@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiCheckCircle, FiClock, FiFileText, FiHelpCircle, FiSun, FiX } from "react-icons/fi";
 import { dayLabel } from "./format";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, getPricingMaster, needsAgreement, needsQuotation, setLeadTemperature } from "./leadsApi";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, getPricingMaster, getTemperatureHistory, needsAgreement, needsQuotation, setLeadTemperature } from "./leadsApi";
 import { useToast } from "./hooks";
+import { Card } from "./ui";
 
 const Flame = () => (
   <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
@@ -42,6 +43,60 @@ export function TemperatureChip({ value }) {
       {ICON[value]}
       {TEMPERATURE_LABEL[value]}
     </span>
+  );
+}
+
+/**
+ * "Temperature History" on the lead page: every Hot / Warm / Cold change, by a person or by itself.
+ * Nothing while there is none. `refreshKey` changes when the lead's history grows, which reloads it.
+ */
+export function TemperatureHistory({ leadId, refreshKey }) {
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    getTemperatureHistory(leadId)
+      .then((list) => alive && (setRows(list), setError("")))
+      .catch((err) => alive && setError(err.message || "Could not load the temperature history."));
+    return () => {
+      alive = false;
+    };
+  }, [leadId, refreshKey]);
+  if (!error && rows.length === 0) return null;
+  return (
+    <Card flush index={1} className="lm-detail" title="Temperature History">
+      {error ? (
+        <div className="lm-card-body muted">{error}</div>
+      ) : (
+        <div className="lm-table-wrap">
+          <table className="lm-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Changed by</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>{day(r.on)}</td>
+                  <td>{r.from ? <TemperatureChip value={r.from} /> : "-"}</td>
+                  <td>{r.to ? <TemperatureChip value={r.to} /> : "Cleared"}</td>
+                  <td>{r.by}</td>
+                  <td>
+                    {r.reason}
+                    {r.closingChanged && r.closingDate ? ` (closing ${day(r.closingDate)})` : ""}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 

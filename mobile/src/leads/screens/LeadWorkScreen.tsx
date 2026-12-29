@@ -47,7 +47,7 @@ import * as api from '../api';
 import type { LeadRootStackParamList, LeadStackParamList } from '../navigation';
 import { SiteVisitsCard } from '../SiteVisitsCard';
 import { ClosingDateField } from '../../crm/ui/ClosingDateField';
-import { needsQuotation, TEMPERATURE_LABEL } from '../Temperature';
+import { TEMPERATURE_LABEL } from '../Temperature';
 import { actionLabel, isCold, isConvertedStage, isOwnLead, isTerminal, leadActions, STAGE_META, type LeadAction } from '../stage';
 import type { PipelineLead, PipelineStage, TimelineEntry } from '../types';
 import { errorMessage, GradientFill, meetingWhen, personTone, useLoad, useMe, LeadButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
@@ -429,12 +429,10 @@ function Reach({ icon, label, onPress }: { icon: React.ReactNode; label: string;
 function ClosingDateCard({
   lead,
   canChange,
-  onQuote,
   onSaved,
 }: {
   lead: PipelineLead;
   canChange: boolean;
-  onQuote?: () => void;
   onSaved: (message: string) => void;
 }) {
   const { styles } = useCrmStyles(factory);
@@ -482,11 +480,6 @@ function ClosingDateCard({
           </Pressable>
         )}
       </View>
-      {cold && (
-        <Text style={styles.rowHint}>
-          This lead is Cold, so no quotation can be made.{canChange ? ' When the customer is ready, give a new closing date to open it again.' : ''}
-        </Text>
-      )}
       {open && (
         <View>
           <ClosingDateField
@@ -503,7 +496,6 @@ function ClosingDateCard({
           </View>
         </View>
       )}
-      {!open && !!onQuote && <LeadButton label="Make quotation" onPress={onQuote} />}
     </View>
   );
 }
@@ -922,7 +914,6 @@ export function LeadWorkScreen() {
           <ClosingDateCard
             lead={lead}
             canChange={manager || isOwnLead(lead, myId)}
-            onQuote={actions.includes('quote') && needsQuotation(lead) ? () => onAction('quote', lead) : undefined}
             onSaved={(message) => {
               setNotice(message);
               reload();
