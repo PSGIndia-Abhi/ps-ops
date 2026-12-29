@@ -9,6 +9,9 @@ const {
   isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode, readGstNumber, saveLeadGstNumber,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql,
 } = require("../utils/crmLeadManagement");
+const {
+  readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readDistanceBand, readManpower, readInfestation, saveLeadDistanceManpower,
+} = require("../utils/crmPricing");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const { notifyUsers } = require("../services/notifications.service");
 
@@ -519,6 +522,19 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
     // GST number: likewise.
     const gstNumber = body.gst_number !== undefined ? readGstNumber(body.gst_number) : undefined;
     if (gstNumber === false) throw new HttpError(400, "Enter a correct 15-character GST number, or leave it empty");
+    // Site type (Floor / Building / With garden): changed only when sent.
+    const siteType = await readSiteType(pool, body.site_type);
+    if (siteType === false) throw new HttpError(400, "Choose a site type from the list");
+    // Sq ft per requested service: changed only when sent; kept for the lead's services only.
+    const serviceAreas = readServiceAreas(body.service_areas, services ? String(services).split(",").filter(Boolean) : []);
+    if (serviceAreas === false) throw new HttpError(400, "Enter a valid sq ft for each service");
+    // Distance from the office and dedicated manpower: changed only when sent.
+    const distance = await readDistanceBand(pool, body.distance_band);
+    if (distance === false) throw new HttpError(400, "Choose the distance from the list");
+    const manpower = readManpower(body.manpower);
+    if (manpower === false) throw new HttpError(400, "Enter a valid number of manpower");
+    const infestation = await readInfestation(pool, body.infestation);
+    if (infestation === false) throw new HttpError(400, "Choose the infestation level from the list");
 
     await inTransaction(async (conn) => {
       if (competitor.present) {
@@ -526,6 +542,9 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
       }
       if (pincode !== undefined) await saveLeadPincode(conn, lead.id, pincode);
       if (gstNumber !== undefined) await saveLeadGstNumber(conn, lead.id, gstNumber);
+      if (siteType !== undefined) await saveLeadSiteType(conn, lead.id, siteType);
+      if (serviceAreas !== undefined) await saveLeadServiceAreas(conn, lead.id, serviceAreas);
+      await saveLeadDistanceManpower(conn, lead.id, distance, manpower, infestation);
       const [upd] = await conn.query(
         `UPDATE crm_leads SET company_name=?, customer_name=?, phone=?, alternate_phone=?, customer_email=?,
                 location=?, notes=?, amount=?, lead_source=?, contact_designation=?, reference_by=?,

@@ -35,6 +35,16 @@ const subscribe = (fn) => {
 const snapshot = () => state;
 
 /** { ready, error, me, leads, meetings, activities, providers } - re-renders when any of them change. */
+/** The lead form's sq ft per service, for the ticked services only: {id: sq ft}, or null when none. */
+function serviceAreasBody(input) {
+  const out = {};
+  for (const id of input.services || []) {
+    const n = Number(input.serviceAreas?.[id]);
+    if (n > 0) out[id] = Math.round(n);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function useLeadData() {
   return useSyncExternalStore(subscribe, snapshot);
 }
@@ -116,6 +126,10 @@ function toLead(row, closingNote) {
     competitorEnd: row.competitor_contract_end ? String(row.competitor_contract_end).slice(0, 10) : "",
     competitorNotes: row.competitor_notes || "",
     industry: row.industry_type || "",
+    siteType: row.site_type || "", // Floor / Building / With garden (Pricing Master), "" = not picked
+    serviceAreas: row.service_areas && typeof row.service_areas === "object" ? row.service_areas : {}, // service id -> sq ft (lead form)
+    manpower: row.manpower === null || row.manpower === undefined ? "" : String(row.manpower), // dedicated manpower, "" = not given
+    infestation: row.infestation || "", // infestation level (Pricing Master code), "" = not picked
     services: Array.isArray(row.services_requested) ? row.services_requested : [], // Quotation Master service ids
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
@@ -690,6 +704,27 @@ export const updateQuotePlan = (id, body) => request(`/api/crm/quote-plans/${id}
 /** PUT /quote-settings - `{ max_discount }`: the most a sales executive may give as a discount, in rupees (null = no limit). */
 export const saveQuoteSettings = (body) => request("/api/crm/quote-settings", { method: "PUT", body });
 
+// ---- pricing master (sales manager / admin edit; everyone who works leads reads) ---------
+
+/**
+ * GET /pricing-master - { settings (the Rate Card), services: [{ id, name, is_active, rate|null }],
+ * segments: [{ id, code, name, services: [{ service_id }] }], my_discount_limit_pct,
+ * discount_limits (managers only) }.
+ */
+export const getPricingMaster = () => request("/api/crm/pricing-master");
+/** PUT /pricing-master/settings - the whole Rate Card; the server checks every number. */
+export const savePricingSettings = (settings) => request("/api/crm/pricing-master/settings", { method: "PUT", body: { settings } });
+/** PUT /pricing-master/service-rates - `[{ service_id, slab_prices, plan_id, is_termite }]`, replacing all. */
+/** PUT the services' sq ft price tables; priceColumns (optional) changes the sq ft columns in the same save. */
+export const savePricingServiceRates = (rates, priceColumns) =>
+  request("/api/crm/pricing-master/service-rates", { method: "PUT", body: { rates, ...(priceColumns ? { price_columns: priceColumns } : {}) } });
+/** PUT /pricing-master/segments/{id} - `[{ service_id }]`: the segment's default services, in order. */
+export const savePricingSegment = (id, services) => request(`/api/crm/pricing-master/segments/${id}`, { method: "PUT", body: { services } });
+/** PUT /pricing-master/discount-limits - `[{ user_id, max_discount_pct }]` (null = back to the default). */
+export const savePricingDiscountLimits = (limits) => request("/api/crm/pricing-master/discount-limits", { method: "PUT", body: { limits } });
+/** POST /pricing/calculate - `{ technicians, discount_pct, lines: [{ service_id, area, visits, clubbed }] }`. */
+export const calculatePricing = (body) => request("/api/crm/pricing/calculate", { method: "POST", body });
+
 /** POST /quote-clauses - `{ kind: VALUE_ADDED|TERMS, text, is_default }`. */
 export const addQuoteClause = (body) => request("/api/crm/quote-clauses", { method: "POST", body });
 /** PATCH /quote-clauses/{id} - any of text, is_default, sort_order, is_active. */
@@ -780,6 +815,10 @@ export async function submitLead(input, actor) {
         ...(input.customerCompanyId && input.existingCustomer ? { existing_customer: true } : {}),
         industry_type: input.industry || null,
         services_requested: input.services || [],
+        ...(input.siteType ? { site_type: input.siteType } : {}),
+        ...(serviceAreasBody(input) ? { service_areas: serviceAreasBody(input) } : {}),
+        ...(Number(input.manpower) > 0 ? { manpower: Number(input.manpower) } : {}),
+        ...(input.infestation ? { infestation: input.infestation } : {}),
         // Sales manager: who the lead goes to (a sales executive, or themselves).
         assign_to: input.assignTo || undefined,
         // MD / PA / sales manager / admin: an earlier lead date (not sent = today).
@@ -1099,6 +1138,10 @@ export async function updateLead(leadId, input) {
         industry_type: input.industry || null,
         services_requested: input.services || [],
         // The lead form's newer fields: sent only when the form has them.
+        ...(input.siteType !== undefined ? { site_type: input.siteType || null } : {}),
+        ...(input.serviceAreas !== undefined ? { service_areas: serviceAreasBody(input) } : {}),
+        ...(input.manpower !== undefined ? { manpower: input.manpower === "" ? null : Number(input.manpower) } : {}),
+        ...(input.infestation !== undefined ? { infestation: input.infestation || null } : {}),
         ...(input.designation !== undefined ? { contact_designation: input.designation.trim() } : {}),
         ...(input.gstNumber !== undefined ? { gst_number: input.gstNumber } : {}),
         ...(input.referenceBy !== undefined ? { reference_by: input.referenceBy.trim() } : {}),

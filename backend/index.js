@@ -60,6 +60,7 @@ const crmLeadReportsRoutes = require("./src/routes/crm-lead-reports.routes");
 const crmLeadMobileRoutes = require("./src/routes/crm-lead-mobile.routes");
 const crmLeadWorkspaceRoutes = require("./src/routes/crm-lead-workspace.routes");
 const crmQuoteMasterRoutes = require("./src/routes/crm-quote-master.routes");
+const crmPricingRoutes = require("./src/routes/crm-pricing.routes");
 const crmPublicRoutes = require("./src/routes/crm.public.routes");
 const workTasksRoutes = require("./src/routes/work-tasks.routes");
 const employeeFeedbackRoutes = require("./src/routes/employee-feedback.routes");
@@ -164,6 +165,7 @@ app.use("/api/crm", crmLeadReportsRoutes);
 app.use("/api/crm", crmLeadMobileRoutes);
 app.use("/api/crm", crmLeadWorkspaceRoutes);
 app.use("/api/crm", crmQuoteMasterRoutes);
+app.use("/api/crm", crmPricingRoutes); // Pricing Master: the rate card that prices a quotation
 app.use("/api/public", crmPublicRoutes);
 // Images inside the quotation email (utils/quotationEmail.js): public, so the client's mail app can load them.
 app.use("/api/public/email-assets", express.static(require("path").join(__dirname, "assets", "email"), { maxAge: "7d", index: false }));

@@ -40,6 +40,7 @@ import {
   MeetingChangeModal,
   ProviderUpdateModal,
   ScheduleMeetingModal,
+  InfestationName, SiteTypeName,
   VisitModal,
 } from "./dialogs";
 import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
@@ -621,7 +622,16 @@ function DetailsPanel({ lead, provider, onCall }) {
         <Info label="Source of lead">{lead.source || "Not added"}</Info>
         {!!lead.referenceBy && <Info label="Referred by">{lead.referenceBy}</Info>}
         <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
-        <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
+        {!!lead.siteType && <Info label="Site type"><SiteTypeName code={lead.siteType} /></Info>}
+        {!!lead.infestation && <Info label="Infestation"><InfestationName code={lead.infestation} /></Info>}
+        {Number(lead.manpower) > 0 && <Info label="Manpower needed">{lead.manpower}</Info>}
+        <Info label="Services">
+          {/* With the sq ft typed on the lead form, when the names line up with the ids. */}
+          {(lead.serviceNames.length === lead.services.length
+            ? lead.serviceNames.map((n, i) => (lead.serviceAreas[lead.services[i]] ? `${n} (${Number(lead.serviceAreas[lead.services[i]]).toLocaleString("en-IN")} sq ft)` : n))
+            : lead.serviceNames
+          ).join(", ") || "Not added"}
+        </Info>
         <Info label="Address">{lead.address}</Info>
         {!!lead.execAddress && lead.execAddress !== lead.address && (
           <Info label="Executive location">{lead.execAddress}</Info>

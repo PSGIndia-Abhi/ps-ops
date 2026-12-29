@@ -109,6 +109,7 @@ import IndustryTypes from "./pages/leads/IndustryTypes";
 import ContactDesignations from "./pages/leads/ContactDesignations";
 import MySignature from "./pages/leads/MySignature";
 import QuoteMaster from "./pages/leads/QuoteMaster";
+import PricingMaster from "./pages/leads/PricingMaster";
 import TeamVisits from "./pages/leads/TeamVisits";
 import FieldTracking from "./pages/leads/FieldTracking";
 import LeadReminders from "./pages/leads/Reminders";
@@ -474,6 +475,7 @@ const router = createBrowserRouter([
       // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
       { path: "my-report", element: <SalesReport mine /> },
       { path: "quote-master", element: <QuoteMaster /> },
+      { path: "pricing-master", element: <PricingMaster /> },
       // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
       {
         path: "tickets",
