@@ -152,6 +152,7 @@ import FeedbackTemplatesSettings from "./pages/feedback/TemplatesSettings";
 import PublicFeedbackForm from "./pages/feedback/PublicFeedbackForm";
 import PublicQuotationAccept from "./pages/leads/PublicQuotationAccept";
 import PublicQuotationMoreInfo from "./pages/leads/PublicQuotationMoreInfo";
+import PublicAgreementAccept, { PublicAgreementMoreInfo } from "./pages/leads/PublicAgreement";
 import FeedbackGate from "./pages/feedback/FeedbackGate";
 import { FEEDBACK_HOME } from "./pages/feedback/access";
 // Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/
@@ -634,6 +635,16 @@ const router = createBrowserRouter([
   {
     path: "/quotation/more-info/:id",
     element: <PublicQuotationMoreInfo />,
+  },
+  // The customer's "Accept agreement" / "Need more info" pages from the service agreement email (sent by
+  // itself once they accept the quotation online) - no login, the signed link is the key.
+  {
+    path: "/agreement/accept/:id",
+    element: <PublicAgreementAccept />,
+  },
+  {
+    path: "/agreement/more-info/:id",
+    element: <PublicAgreementMoreInfo />,
   },
 
   {

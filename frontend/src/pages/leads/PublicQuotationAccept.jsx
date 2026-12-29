@@ -1,7 +1,8 @@
 // The customer's "Accept quotation" page, opened from the Accept button in the quotation PDF or
 // email: /quotation/accept/<quotationId>?s=<signature>. No login - the signature in the link is the
-// key (backend utils/quotationAccept.js). Shows the quotation's summary; the customer types their
-// name and accepts. Accepting is recorded on the quotation and the sales team is told.
+// key (backend utils/quotationAccept.js). Shows the quotation's summary; the customer checks their
+// name, designation and email (filled in from the lead) and accepts. Accepting is recorded on the
+// quotation, the sales team is told, and the service agreement is emailed to that address.
 
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
@@ -63,6 +64,7 @@ export default function PublicQuotationAccept() {
   const [loadError, setLoadError] = useState("");
   const [name, setName] = useState("");
   const [designation, setDesignation] = useState("");
+  const [email, setEmail] = useState("");
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,7 +74,14 @@ export default function PublicQuotationAccept() {
     document.title = "Accept quotation - Bestserve";
     let alive = true;
     call(id, sig)
-      .then((d) => alive && setQ(d))
+      .then((d) => {
+        if (!alive) return;
+        setQ(d);
+        // Filled in from the lead; the customer can change any of it.
+        setName(d.prefill?.name || "");
+        setDesignation(d.prefill?.designation || "");
+        setEmail(d.prefill?.email || "");
+      })
       .catch((err) => alive && setLoadError(err.message));
     return () => {
       alive = false;
@@ -83,11 +92,14 @@ export default function PublicQuotationAccept() {
     e.preventDefault();
     if (busy) return;
     if (name.trim().length < 2) return setError("Please enter your name.");
+    const emails = email.split(/[,;\s]+/).filter(Boolean);
+    if (!emails.length) return setError("Please enter your email address - we send the service agreement there.");
+    if (emails.some((x) => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x))) return setError("Please check the email address.");
     if (!agree) return setError("Please tick the box to confirm you accept the quotation.");
     setError("");
     setBusy(true);
     try {
-      const d = await call(id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), designation: designation.trim() }) });
+      const d = await call(id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), designation: designation.trim(), email: emails.join(", ") }) });
       setQ(d);
       setJustAccepted(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -199,7 +211,13 @@ export default function PublicQuotationAccept() {
               Accepted by <b>{q.accepted_name}</b>
               {q.accepted_designation ? ` (${q.accepted_designation})` : ""} on {dateTime(q.accepted_at)}.
             </p>
-            <p>Our team will call you shortly to schedule the first service.</p>
+            {justAccepted && q.accepted_email ? (
+              <p>
+                We are emailing your <b>service agreement</b> to <b>{q.accepted_email}</b>. Please review it and accept it online from that email.
+              </p>
+            ) : (
+              <p>Our team will call you shortly to schedule the first service.</p>
+            )}
             {(q.contact?.name || q.contact?.phone) && (
               <p className="qa-person">
                 Your contact: <b>{q.contact.name}</b>
@@ -242,6 +260,13 @@ export default function PublicQuotationAccept() {
             <label className="qa-field">
               <span>Designation</span>
               <input value={designation} onChange={(e) => setDesignation(e.target.value)} maxLength={120} autoComplete="organization-title" placeholder="e.g. Facility Manager (optional)" />
+            </label>
+            <label className="qa-field">
+              <span>
+                Email <i>*</i>
+              </span>
+              <input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} autoComplete="email" placeholder="name@company.com" />
+              <small className="qa-help">We will email your service agreement here.</small>
             </label>
             <label className={`qa-agree ${agree ? "on" : ""}`}>
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />

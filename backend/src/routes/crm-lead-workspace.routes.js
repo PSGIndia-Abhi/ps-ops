@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   hasPerm, resolveVisibleUserIds, salesOwnLeadFilter, LEAD_ASSIGNEE_ROLES, loadQuoteServices, quoteServiceNames,
-  leadTemperatures, temperatureFields, leadPincodes, leadExecLocations, leadsAwaitingAgreement,
+  leadTemperatures, temperatureFields, leadPincodes, leadExecLocations, leadsAwaitingAgreement, leadAgreementStatuses,
 } = require("../utils/crmLeadManagement");
 const { leadSiteTypes, leadServiceAreas, leadManpower } = require("../utils/crmPricing");
 
@@ -83,7 +83,7 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       params
     );
     const leadIds = leadRows.map((l) => l.id);
-    const [temps, pincodes, execLocations, awaitingAgreement, siteTypes, serviceAreas, manpowers] = await Promise.all([
+    const [temps, pincodes, execLocations, awaitingAgreement, siteTypes, serviceAreas, manpowers, agreementStatuses] = await Promise.all([
       leadTemperatures(pool, leadIds), // Hot / Warm / Cold
       leadPincodes(pool, leadIds),
       leadExecLocations(pool, leadIds), // where the sales executive was when they added it
@@ -91,6 +91,7 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       leadSiteTypes(pool, leadIds), // Floor / Building / With garden (Pricing Master)
       leadServiceAreas(pool, leadIds), // sq ft per requested service (Pricing Master)
       leadManpower(pool, leadIds), // dedicated manpower (Pricing Master)
+      leadAgreementStatuses(pool, leadIds), // online service agreement: SENT / INFO / ACCEPTED
     ]);
 
     let meetings = [];
@@ -167,6 +168,7 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       contract_type: l.contract_type || null,
       converted_on: l.converted_on || null,
       agreement_pending: awaitingAgreement.has(l.id),
+      agreement_status: agreementStatuses.get(l.id) || null,
       ...temperatureFields(temps, l.id),
       created_at: l.created_at,
       updated_at: l.updated_at,

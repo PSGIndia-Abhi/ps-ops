@@ -18,6 +18,8 @@ const { quotationAcceptUrl, verifyAcceptLink, quotationInfoUrl, verifyInfoLink }
 const { Readable } = require("stream");
 const { calculatePrice, discountLimitPct, loadPricingSettings, loadServiceRates, pricingMasterOn, PricingInputError } = require("../utils/crmPricing");
 const { sendQuotationEmail } = require("../utils/mailer");
+// The service agreement made and emailed by itself once a quotation is accepted online.
+const { sendAgreementForAcceptedQuotation } = require("./crm-lead-agreements.routes");
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -715,9 +717,9 @@ async function loadAcceptable(quotationId) {
   const [[row]] = await pool.query(
     `SELECT q.id, q.lead_id, q.quotation_number, q.total_amount, q.status, q.created_by,
             DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
-            DATE_FORMAT(q.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at, q.accepted_name, q.accepted_designation,
+            DATE_FORMAT(q.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at, q.accepted_name, q.accepted_designation, q.accepted_email,
             DATE_FORMAT(q.info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at,
-            l.company_name, l.customer_name, d.content
+            l.company_name, l.customer_name, l.contact_designation, d.content
        FROM crm_lead_quotations q
        JOIN crm_leads l ON l.id = q.lead_id
        LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
@@ -741,6 +743,22 @@ async function loadAcceptable(quotationId) {
   return { row, content, state, validUntilYmd };
 }
 
+/**
+ * What the Accept page starts from: the customer's name and designation (the quotation's "Represented
+ * by", e.g. "Ramesh (Facility Manager)", else the lead's contact) and the email the agreement goes to
+ * (where the quotation was emailed, else the lead's email). All editable on the page.
+ */
+async function acceptPrefill({ row, content }) {
+  const attention = String(content?.customer?.attention || "").trim();
+  const rep = /^(.+?)\s*\((.+)\)\s*$/.exec(attention);
+  const { to } = await quotationConfirmationRecipients(row);
+  return {
+    name: rep ? rep[1] : attention || row.customer_name || "",
+    designation: rep ? rep[2] : row.contact_designation || "",
+    email: to.join(", "),
+  };
+}
+
 function acceptSummary({ row, content, state, validUntilYmd }) {
   const totals = content?.totals || {};
   return {
@@ -758,14 +776,15 @@ function acceptSummary({ row, content, state, validUntilYmd }) {
     accepted_at: row.accepted_at,
     accepted_name: row.accepted_name,
     accepted_designation: row.accepted_designation,
+    accepted_email: row.accepted_email || null,
     info_requested_at: row.info_requested_at || null,
     contact: { name: content?.preparedBy?.name || "", phone: content?.preparedBy?.phone || "" },
   };
 }
 
 /**
- * Who a quotation's confirmation emails go to: the address(es) the quotation was last emailed to, else
- * the lead's email; the person who made the quotation in CC. `to` is empty when there is no address.
+ * Who a quotation's confirmation emails go to: the address(es) the customer confirmed on the Accept
+ * page, else where the quotation was last emailed, else the lead's email; the person who made the quotation in CC. `to` is empty when there is no address.
  */
 async function quotationConfirmationRecipients(row) {
   const [[sent]] = await pool.query(
@@ -779,7 +798,9 @@ async function quotationConfirmationRecipients(row) {
     ? String(sent.note).slice(`${row.quotation_number} emailed to `.length).replace(/\s*\(CC [^)]*\)\s*$/, "")
     : "";
   const split = (v) => String(v || "").split(/[,;\s]+/).map((e) => e.trim()).filter((e) => EMAIL_RE.test(e));
-  const to = [...new Set((split(fromNote).length ? split(fromNote) : split(lead?.customer_email)).map((e) => e.toLowerCase()))];
+  // The address the customer confirmed on the Accept page comes first.
+  const picked = split(row.accepted_email).length ? split(row.accepted_email) : split(fromNote).length ? split(fromNote) : split(lead?.customer_email);
+  const to = [...new Set(picked.map((e) => e.toLowerCase()))];
   const [[maker]] = await pool.query("SELECT email FROM users WHERE id = ?", [row.created_by]);
   const makerEmail = String(maker?.email || "").trim();
   const cc = EMAIL_RE.test(makerEmail) && !to.includes(makerEmail.toLowerCase()) ? [makerEmail] : [];
@@ -878,7 +899,7 @@ router.get("/public/quotations/:quotationId/accept", async (req, res) => {
     const q = await loadAcceptable(req.params.quotationId);
     if (!q) return res.status(404).json({ error: "This quotation is no longer available." });
     res.setHeader("Cache-Control", "private, no-store");
-    res.json(acceptSummary(q));
+    res.json({ ...acceptSummary(q), ...(q.state === "OPEN" ? { prefill: await acceptPrefill(q) } : {}) });
   } catch (err) {
     console.error("Public quotation accept (load) failed:", err);
     res.status(500).json({ error: "The quotation could not be opened. Please try again." });
@@ -892,9 +913,15 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     }
     const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
     const designation = typeof req.body?.designation === "string" ? req.body.designation.trim().replace(/\s+/g, " ") : "";
+    // Where the service agreement is sent (one address, or several separated by commas).
+    const emails = [...new Set(String(req.body?.email || "").split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
     if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
     if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
     if (designation.length > 120) return res.status(400).json({ error: "The designation is too long." });
+    if (!emails.length) return res.status(400).json({ error: "Please enter your email address." });
+    const badEmail = emails.find((e) => !EMAIL_RE.test(e));
+    if (badEmail) return res.status(400).json({ error: `"${badEmail}" is not a valid email address.` });
+    if (emails.length > 5 || emails.join(", ").length > 320) return res.status(400).json({ error: "Please enter at most 5 email addresses." });
 
     const q = await loadAcceptable(req.params.quotationId);
     if (!q) return res.status(404).json({ error: "This quotation is no longer available." });
@@ -906,9 +933,9 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     const accepted = await inTransaction(async (conn) => {
       const [upd] = await conn.query(
         `UPDATE crm_lead_quotations
-            SET accepted_at = NOW(), accepted_name = ?, accepted_designation = ?, accepted_ip = ?, responded_at = NOW()
+            SET accepted_at = NOW(), accepted_name = ?, accepted_designation = ?, accepted_ip = ?, accepted_email = ?, responded_at = NOW()
           WHERE id = ? AND accepted_at IS NULL AND status <> 'CANCELLED'`,
-        [name, designation || null, ip, q.row.id]
+        [name, designation || null, ip, emails.join(", "), q.row.id]
       );
       if (!upd.affectedRows) return false;
       await logLeadHistory(conn, q.row.lead_id, "QUOTATION_ACCEPTED", {
@@ -919,10 +946,20 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     });
     if (accepted) {
       notifyLead(q.row.lead_id, "QUOTATION_ACCEPTED", { extra: { reason: q.row.quotation_number, name, salesId: q.row.created_by } });
-      // The customer's confirmation email - in the background, so the page does not wait for it and
-      // a mail problem never undoes the acceptance. Only on the first acceptance (accepting again
-      // changes nothing above), so it is sent once.
-      emailAcceptanceConfirmation(q.row.id).catch((err) => console.error("Quotation acceptance email failed:", err?.message || err));
+      // The service agreement, made from this quotation and emailed to the address they confirmed - in
+      // the background, so the page does not wait for it and a mail problem never undoes the
+      // acceptance. Only on the first acceptance (accepting again changes nothing above), so it is sent
+      // once. When no agreement can be made (one already stands, details missing), the plain
+      // acceptance confirmation goes instead.
+      (async () => {
+        let sent = false;
+        try {
+          sent = await sendAgreementForAcceptedQuotation(q.row.id);
+        } catch (err) {
+          console.error("Automatic agreement failed:", err?.message || err);
+        }
+        if (!sent) await emailAcceptanceConfirmation(q.row.id);
+      })().catch((err) => console.error("Quotation acceptance email failed:", err?.message || err));
     }
     res.json(acceptSummary(await loadAcceptable(req.params.quotationId)));
   } catch (err) {

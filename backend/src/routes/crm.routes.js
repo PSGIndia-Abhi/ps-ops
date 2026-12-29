@@ -16,7 +16,7 @@ const {
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
   leadTemperatures, temperatureFields, readPincode, saveLeadPincode, saveLeadExecLocation,
-  canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement,
+  canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement, leadAgreementStatuses,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const {
@@ -276,7 +276,8 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
       const quoted = await latestQuotedFor(rows.map((r) => r.id));
       const temps = await leadTemperatures(pool, rows.map((r) => r.id)); // Hot / Warm / Cold
       const awaiting = await leadsAwaitingAgreement(pool, rows.map((r) => r.id)); // quotation accepted, no agreement yet
-      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, agreement_pending: awaiting.has(r.id), ...temperatureFields(temps, r.id) })));
+      const agreements = await leadAgreementStatuses(pool, rows.map((r) => r.id)); // online agreement: SENT / INFO / ACCEPTED
+      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, agreement_pending: awaiting.has(r.id), agreement_status: agreements.get(r.id) || null, ...temperatureFields(temps, r.id) })));
     }
 
     const where = [];

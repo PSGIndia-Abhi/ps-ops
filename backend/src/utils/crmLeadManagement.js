@@ -522,6 +522,34 @@ async function leadsAwaitingAgreement(executor, leadIds) {
     throw err;
   }
 }
+/**
+ * Where each lead's online service agreement stands - its newest agreement that still stands:
+ * "ACCEPTED" (the customer accepted it online), "INFO" (they asked for more information) or "SENT"
+ * (emailed for online acceptance, no answer yet). A Map of lead id -> status; leads with none are
+ * left out. Read-only; before the online-acceptance columns exist it is simply empty.
+ */
+async function leadAgreementStatuses(executor, leadIds) {
+  if (!leadIds.length) return new Map();
+  try {
+    const [rows] = await executor.query(
+      `SELECT a.lead_id, a.accepted_at, a.info_requested_at, a.sent_to
+         FROM crm_lead_agreements a
+        WHERE a.lead_id IN (?) AND a.status <> 'CANCELLED'
+        ORDER BY a.created_at DESC`,
+      [leadIds]
+    );
+    const out = new Map();
+    for (const r of rows) {
+      if (out.has(r.lead_id)) continue; // the newest one only
+      const status = r.accepted_at ? "ACCEPTED" : r.info_requested_at ? "INFO" : r.sent_to ? "SENT" : null;
+      if (status) out.set(r.lead_id, status);
+    }
+    return out;
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || err?.code === "ER_NO_SUCH_TABLE") return new Map();
+    throw err;
+  }
+}
 async function leadPincodes(executor, leadIds) {
   if (!leadIds.length) return new Map();
   try {
@@ -605,7 +633,7 @@ const notExistingCustomerSql = (alias = "l") =>
 
 module.exports = {
   notExistingCustomerSql,
-  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
+  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, leadAgreementStatuses, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,

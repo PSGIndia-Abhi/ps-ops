@@ -256,7 +256,7 @@ function downloadButton(href) {
  * send their question); see utils/quotationAccept.js. Not shown once it is accepted. Side by side on
  * a laptop; on a phone each button takes the full width, one under the other.
  */
-function acceptBlock(href, infoHref = null) {
+function acceptBlock(href, infoHref = null, { title = "Happy with the proposal?", acceptLabel = "Accept Quotation" } = {}) {
   const button = (url, label, solid) =>
     box(
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
@@ -265,10 +265,10 @@ function acceptBlock(href, infoHref = null) {
 </td></tr></table>`,
       "padding:6px;"
     );
-  const buttons = [button(href, "Accept Quotation", true), ...(infoHref ? [button(infoHref, "Need More Info", false)] : [])];
+  const buttons = [button(href, acceptLabel, true), ...(infoHref ? [button(infoHref, "Need More Info", false)] : [])];
   // a gap above it (margins on table cells are not reliable in email apps)
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:16px;line-height:16px;font-size:1px;">&nbsp;</td></tr></table>` + box(
-    `<div style="font-size:17px;line-height:1.4;font-weight:bold;color:#0E2A47;text-align:center;padding-bottom:10px;">Happy with the proposal?</div>
+    `<div style="font-size:17px;line-height:1.4;font-weight:bold;color:#0E2A47;text-align:center;padding-bottom:10px;">${title}</div>
 ${fluid(buttons, 240, { valign: "middle" })}`,
     "padding:18px 14px 14px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:14px;",
     ' bgcolor="#F0FDF4"'
@@ -498,47 +498,69 @@ function verifyAgreementLink(agreementId, kind, e, s) {
 
 /**
  * The service agreement email: the same design as the quotation email, with its own wording.
- * `signed`: the customer's signed copy is attached (for their records), else the agreement to sign.
+ *   stage "review"   - sent by itself once the customer accepted the quotation online: the agreement
+ *                      to review, with ACCEPT AGREEMENT / NEED MORE INFO (acceptUrl / infoUrl)
+ *   stage "accepted" - the final copy, after the customer accepted the agreement online
+ *   signed: true     - the customer's signed copy, for their records
+ *   otherwise        - sent by hand from the lead: the agreement to sign and send back
  */
-function buildAgreementEmail({ agreementId, clientName, fileName, sender, signed = false }) {
+function buildAgreementEmail({ agreementId, clientName, fileName, sender, signed = false, stage = null, acceptUrl = null, infoUrl = null, acceptedName = "", acceptedAt = "" }) {
   const kind = signed ? "signed" : "agreement";
   const url = agreementId ? agreementDownloadUrl(agreementId, kind) : null;
   const client = String(clientName || "").trim();
-  const what = signed ? "Signed Service Agreement" : "Service Agreement";
+  const review = !signed && stage === "review";
+  const accepted = !signed && stage === "accepted";
+  const what = signed ? "Signed Service Agreement" : accepted ? "Service Agreement Accepted" : "Service Agreement";
   const subject = `${what}${client ? ` - ${client}` : ""} - Bestserve Pest Management Pvt. Ltd.`;
   const forClient = client ? ` for <strong>${esc(client)}</strong>` : "";
-  const greeting = `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>
-<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
-<p style="margin:0 0 14px;">Thank you for choosing us for your pest management needs.</p>`;
-  const intro = signed
-    ? `${greeting}
-<p style="margin:0;">Please find attached the <strong>signed service agreement</strong>${forClient} for your records. You can also download it below.</p>`
-    : `${greeting}
-<p style="margin:0 0 14px;">Please find attached the <strong>service agreement</strong>${forClient}. You can also download it below.</p>
-<p style="margin:0;">Kindly review it, sign with your company seal, and share the signed copy with us by replying to this email, so that we can begin the services as scheduled.</p>`;
+  const dear = `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>`;
+  const when = istDateTime(acceptedAt);
+  const lines = review
+    ? [
+        "Thank you for accepting our quotation. We are glad to have you with us.",
+        `Please find attached the <strong>service agreement</strong>${forClient}, prepared from the quotation you accepted. You can also download it below.`,
+        "Kindly review it and accept it online with the button below, so that we can schedule your first service.",
+      ]
+    : accepted
+      ? [
+          `Thank you for accepting the <strong>service agreement</strong>${forClient}${acceptedName ? ` (accepted online by <strong>${esc(acceptedName)}</strong>${when ? ` on ${esc(when)}` : ""})` : ""}.`,
+          "Please find attached the final copy for your records. You can also download it below.",
+          "Our team will call you shortly to schedule the first service.",
+        ]
+      : signed
+        ? ["Thank you for choosing us for your pest management needs.", `Please find attached the <strong>signed service agreement</strong>${forClient} for your records. You can also download it below.`]
+        : [
+            "Thank you for choosing us for your pest management needs.",
+            `Please find attached the <strong>service agreement</strong>${forClient}. You can also download it below.`,
+            "Kindly review it, sign with your company seal, and share the signed copy with us by replying to this email, so that we can begin the services as scheduled.",
+          ];
+  const intro = dear + lines.map((l, i) => `<p style="margin:0${i < lines.length - 1 ? " 0 14px" : ""};">${l}</p>`).join("\n");
 
   const html = renderEmail({
     subject,
-    preheader: signed
-      ? "Your signed service agreement with Bestserve Pest Management Pvt. Ltd. is attached."
-      : "Your service agreement from Bestserve Pest Management Pvt. Ltd. is attached.",
+    preheader: review
+      ? "Your service agreement from Bestserve Pest Management Pvt. Ltd. is ready to accept."
+      : accepted
+        ? "Your service agreement with Bestserve Pest Management Pvt. Ltd. is accepted - your copy is attached."
+        : signed
+          ? "Your signed service agreement with Bestserve Pest Management Pvt. Ltd. is attached."
+          : "Your service agreement from Bestserve Pest Management Pvt. Ltd. is attached.",
     intro,
-    main: fileCard({ fileName, href: url, label: signed ? "SIGNED AGREEMENT" : "YOUR SERVICE AGREEMENT" }),
+    main:
+      fileCard({ fileName, href: url, label: signed ? "SIGNED AGREEMENT" : accepted ? "YOUR AGREEMENT - FINAL COPY" : "YOUR SERVICE AGREEMENT" }) +
+      (review && acceptUrl ? acceptBlock(acceptUrl, infoUrl, { title: "Happy with the agreement?", acceptLabel: "Accept Agreement" }) : ""),
     closing: "Looking forward to a long association.",
     sender,
   });
 
+  const plain = (h) => h.replace(/<[^>]+>/g, "");
   const text = [
     "Dear Sir/Madam,",
     "",
-    "Greetings from Bestserve Pest Management Pvt. Ltd.",
-    "Thank you for choosing us for your pest management needs.",
-    "",
-    signed
-      ? `Please find attached the signed service agreement${client ? ` for ${client}` : ""} for your records.`
-      : `Please find attached the service agreement${client ? ` for ${client}` : ""}.`,
-    ...(signed ? [] : ["Kindly review it, sign with your company seal, and share the signed copy with us by replying to this email, so that we can begin the services as scheduled."]),
-    ...(url ? [`Download the agreement: ${url}`] : []),
+    ...lines.map(plain),
+    ...(url ? ["", `Download the agreement: ${url}`] : []),
+    ...(review && acceptUrl ? [`Happy with the agreement? Accept it online: ${acceptUrl}`] : []),
+    ...(review && acceptUrl && infoUrl ? [`Have a question? Ask for more information: ${infoUrl}`] : []),
     "",
     ...ABOUT_TEXT,
     "",

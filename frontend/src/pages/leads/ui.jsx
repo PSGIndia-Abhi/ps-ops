@@ -51,11 +51,23 @@ const PROVIDER_LABEL = {
   LOST: "Lost",
 };
 
-/** `accepted`: the customer accepted a quotation online - shown in place of an open stage (the stage itself is not changed). */
-export function StageBadge({ stage, accepted }) {
+const AGREEMENT_BADGE = {
+  ACCEPTED: { tone: "success", label: "Agreement accepted" },
+  INFO: { tone: "warn", label: "Agreement: more info asked" },
+  SENT: { tone: "info", label: "Agreement sent" },
+};
+
+/**
+ * `accepted`: the customer accepted a quotation online; `agreement`: where the online service
+ * agreement stands (SENT / INFO / ACCEPTED). Shown in place of an open stage (the stage itself is not
+ * changed); the agreement goes before the quotation.
+ */
+export function StageBadge({ stage, accepted, agreement }) {
   const s = stageOf(stage);
   const provider = useContext(ViewerContext)?.persona === "lead_provider";
-  if (accepted && !provider && !["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"].includes(stage)) return <Badge tone="success">Quotation accepted</Badge>;
+  const open = !provider && !["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"].includes(stage);
+  if (open && AGREEMENT_BADGE[agreement]) return <Badge tone={AGREEMENT_BADGE[agreement].tone}>{AGREEMENT_BADGE[agreement].label}</Badge>;
+  if (accepted && open) return <Badge tone="success">Quotation accepted</Badge>;
   return <Badge tone={s.tone}>{(provider && PROVIDER_LABEL[stage]) || s.label}</Badge>;
 }
 

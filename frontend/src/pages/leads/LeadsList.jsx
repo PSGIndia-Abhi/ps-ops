@@ -79,7 +79,7 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               {!provider && (
                 <td>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} />
+                    <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} agreement={lead.agreementStatus} />
                     <TemperatureChip value={lead.temperature} />
                     <NeedsQuotationChip lead={lead} />
                     <SendAgreementChip lead={lead} />

@@ -618,6 +618,16 @@ function draw(doc, a, meta) {
         console.error("Agreement signature could not be drawn:", err?.message || err);
       }
     }
+    // The customer's side, once they accepted the agreement online (content.acceptance, set by the
+    // public Accept Agreement page): who accepted it and when, in place of a seal.
+    const ok = a.acceptance;
+    if (ok?.name) {
+      const x = L + half + 12;
+      const w = half - 24;
+      font("XB", 9.4, "#15803d").text("ACCEPTED ONLINE", x, ry + 24, { width: w, characterSpacing: 0.8, lineBreak: false });
+      font("B", 9.2, C.ink).text(`${ok.name}${ok.designation ? ` (${ok.designation})` : ""}`, x, ry + 40, { width: w, lineBreak: false, ellipsis: true });
+      font("R", 8.4, C.muted).text(ok.at_text || "", x, ry + 54, { width: w, lineBreak: false, ellipsis: true });
+    }
     ry += sealH;
     doc.rect(L, top, W, ry - top).lineWidth(0.9).strokeColor("#c5ccd8").stroke();
     doc.moveTo(L + half, top).lineTo(L + half, ry).lineWidth(0.9).strokeColor("#c5ccd8").stroke();

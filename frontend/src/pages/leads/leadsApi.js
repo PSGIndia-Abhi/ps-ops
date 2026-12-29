@@ -133,6 +133,9 @@ function toLead(row, closingNote) {
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
     convertedOn: row.converted_on || null, // "YYYY-MM-DD" - the day it became a customer
     agreementPending: row.agreement_pending === true, // quotation accepted, no agreement yet
+    // The online service agreement: "SENT" (waiting for the customer), "INFO" (they asked for more
+    // information) or "ACCEPTED" (they accepted it online); null = none sent online.
+    agreementStatus: ["SENT", "INFO", "ACCEPTED"].includes(row.agreement_status) ? row.agreement_status : null,
     // Hot / Warm / Cold today (null = not set): what was picked, cooled by the days since.
     temperature: TEMPERATURE_KEYS.includes(row.lead_temperature) ? row.lead_temperature : null,
     temperaturePicked: row.temperature_picked || null, // what was picked (may since have cooled)
@@ -279,7 +282,24 @@ function toActivity(row) {
       // Saved as "AG-2026-000001 emailed to a@x.com (CC ...)" or "AG-2026-000001 signed copy emailed to ...".
       const [head, ...rest] = note.split(" emailed to ");
       const signedCopy = head.endsWith(" signed copy");
-      return { ...base, type: "AGREEMENT", text: `${signedCopy ? "Signed agreement" : "Agreement"} ${head.replace(/ signed copy$/, "")} emailed to the customer${who}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
+      const finalCopy = head.endsWith(" final copy");
+      const number = head.replace(/ (signed|final) copy$/, "");
+      // Emailed by itself (no person): sent for online acceptance, or the final copy once accepted.
+      const how = row.changed_by_name ? who : finalCopy ? "" : " for online acceptance";
+      return { ...base, type: "AGREEMENT", text: `${signedCopy ? "Signed agreement" : finalCopy ? "Final agreement" : "Agreement"} ${number} emailed to the customer${how}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
+    }
+    case "AGREEMENT_ACCEPTED": {
+      // Saved as "AG-2026-000001 accepted online by Name (Designation), service from 2027-01-05".
+      const [number, ...rest] = note.split(" accepted online by ");
+      return { ...base, type: "WON", text: `Agreement ${number} accepted by the customer`, note: rest.length ? `Accepted online by ${rest.join(" accepted online by ")}` : "" };
+    }
+    case "AGREEMENT_INFO_REQUESTED": {
+      // Saved as "AG-2026-000001 more info asked by Name: their question".
+      const [number, ...rest] = note.split(" more info asked by ");
+      const asked = rest.join(" more info asked by ");
+      const cut = asked.indexOf(": ");
+      const by = cut >= 0 ? asked.slice(0, cut) : asked;
+      return { ...base, type: "STATUS", text: `Customer asked about agreement ${number}${by ? ` (${by})` : ""}`, note: cut >= 0 ? asked.slice(cut + 2) : "" };
     }
     case "AGREEMENT_SIGNED":
       return { ...base, type: "AGREEMENT", text: `Signed agreement ${note.split(":")[0]} uploaded${who}` };
@@ -1446,6 +1466,15 @@ const toAgreement = (r) => ({
   termEnd: r.term_end,
   hasPdf: !!r.has_pdf,
   hasSigned: !!r.has_signed,
+  // Sent for online acceptance (when the customer accepted the quotation): who accepted it and when,
+  // or their last "Need more info" question. null / "" when not.
+  online: !!r.sent_to,
+  acceptedAt: wall(r.accepted_at),
+  acceptedName: r.accepted_name || "",
+  acceptedDesignation: r.accepted_designation || "",
+  infoRequestedAt: wall(r.info_requested_at),
+  infoRequestName: r.info_request_name || "",
+  infoRequestMessage: r.info_request_message || "",
   signedAt: wall(r.signed_uploaded_at),
   signedBy: r.signed_uploaded_by_name || "",
   createdBy: r.created_by_name || "",
