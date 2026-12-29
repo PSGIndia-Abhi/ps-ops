@@ -199,7 +199,7 @@ function readDraft(key, fixedSource) {
 
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
-  industry: "", services: [], siteType: "", serviceAreas: {}, manpower: "", infestation: "",
+  industry: "", services: [], siteType: "", serviceAreas: {}, manpower: "",
   designation: "", designationOther: "", sourceOther: "", referenceBy: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
@@ -238,12 +238,6 @@ function usePricing() {
     };
   }, []);
   return pricing;
-}
-
-/** A lead's infestation level as its Pricing Master name (the code until the master is read). */
-export function InfestationName({ code }) {
-  const pricing = usePricing();
-  return pricing?.settings?.infestation_levels?.find((x) => x.code === code)?.name || code;
 }
 
 /** A lead's site type as its Pricing Master name (the code itself until the master is read). */
@@ -1142,7 +1136,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
           </Field>
         )}
-        {/* Site & Pricing: services, site type, manpower and the sq ft of each service. Infestation is picked on the quotation. */}
+        {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
         {!provider && !isCold && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required onTouched={clear} servicesOnly />}
         {/* Competitor last: optional, so it sits at the bottom. */}
         {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
@@ -1649,7 +1643,6 @@ export function EditLeadModal({ lead, onClose }) {
     siteType: lead.siteType || "",
     serviceAreas: lead.serviceAreas || {},
     manpower: lead.manpower || "",
-    infestation: lead.infestation || "",
   });
   const [contacts, setContacts] = useState(initial.contacts);
   const [contactErrors, setContactErrors] = useState([]);
@@ -1808,7 +1801,7 @@ export function EditLeadModal({ lead, onClose }) {
           <Field label="Remarks" wide>
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Enter text" />
           </Field>
-          {/* Site & Pricing: services, site type, manpower and the sq ft of each service. Infestation is picked on the quotation. */}
+          {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
           <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
           {/* Competitor last: optional, so it sits at the bottom. */}
           <CompetitorFields values={values} set={set} errors={errors} />

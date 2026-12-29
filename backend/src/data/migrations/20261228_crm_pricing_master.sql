@@ -2,8 +2,8 @@
 -- sq ft Price Table instead of being typed.
 --
 --   crm_pricing_settings        one row, as JSON: the sq ft columns, GST, the price of one manpower
---                               a month, infestation levels (% on the price), site types and the
---                               termite slabs. Edited from Leads > Pricing Master.
+--                               a month, site types and the termite slabs. Edited from Leads >
+--                               Pricing Master.
 --   crm_pricing_service_rates   per Quotation Master service: the price per visit for each sq ft
 --                               column (slab_prices), its plan (plan_id: Weekly Once...) and whether
 --                               it is termite (a one-time price per sq ft instead).
@@ -16,10 +16,10 @@
 --   crm_leads.service_areas     the sq ft per requested service, typed on the lead form
 --                               ({"<service id>": 5000, ...}); the quotation starts from it.
 --   crm_leads.manpower          dedicated manpower asked for on the lead form (0 = none).
---   crm_leads.infestation       how bad the pest problem is (a code from infestation_levels).
 --
 -- New tables and new NULL columns only; no existing row is changed. Safe to re-run: it also takes
--- out the columns an earlier draft of this file added (Excel base figures, segment visits, distance).
+-- out the columns an earlier draft of this file added (Excel base figures, segment visits,
+-- distance, infestation).
 -- Run it BEFORE deploying the backend that uses it.
 
 CREATE TABLE IF NOT EXISTS `crm_pricing_settings` (
@@ -42,11 +42,6 @@ INSERT IGNORE INTO `crm_pricing_settings` (`id`, `settings`) VALUES (1, '{
     { "above": 200000, "rate": 8 }
   ],
   "termite_min_bill": 12000,
-  "infestation_levels": [
-    { "code": "low", "name": "Low / Normal", "extra_pct": 0 },
-    { "code": "medium", "name": "Medium", "extra_pct": 25 },
-    { "code": "high", "name": "High", "extra_pct": 50 }
-  ],
   "site_types": [
     { "code": "floor", "name": "Floor" },
     { "code": "building", "name": "Building" },
@@ -126,7 +121,7 @@ CREATE TABLE IF NOT EXISTS `crm_sales_discount_limits` (
   CONSTRAINT `fk_csdl_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- The lead form's site type, sq ft per service, dedicated manpower and infestation level.
+-- The lead form's site type, sq ft per service and dedicated manpower.
 SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_leads' AND COLUMN_NAME = 'site_type');
 SET @sql := IF(@has_col = 0, 'ALTER TABLE `crm_leads` ADD COLUMN `site_type` VARCHAR(30) NULL', 'SELECT 1');
@@ -142,12 +137,12 @@ SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
 SET @sql := IF(@has_col = 0, 'ALTER TABLE `crm_leads` ADD COLUMN `manpower` INT NULL', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- An earlier draft kept the distance from the office and the infestation level on the lead: no longer asked.
 SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_leads' AND COLUMN_NAME = 'infestation');
-SET @sql := IF(@has_col = 0, 'ALTER TABLE `crm_leads` ADD COLUMN `infestation` VARCHAR(30) NULL', 'SELECT 1');
+SET @sql := IF(@has_col = 1, 'ALTER TABLE `crm_leads` DROP COLUMN `infestation`', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
--- An earlier draft kept the distance from the office on the lead: no longer asked.
 SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_leads' AND COLUMN_NAME = 'distance_band');
 SET @sql := IF(@has_col = 1, 'ALTER TABLE `crm_leads` DROP COLUMN `distance_band`', 'SELECT 1');

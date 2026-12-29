@@ -6,7 +6,6 @@
 //                        price x the plan's services, billed as the plan is. "Try a price" shows it.
 //   Manpower             the price of one dedicated manpower a month: with manpower on the lead the
 //                        monthly bill is manpower x this, whatever the services
-//   Infestation          how bad the pest problem is: % added to the price
 //   Sales Team Discounts each sales executive's own discount limit (%)
 //   Site Types           Floor / Building / With garden - picked on the lead form, never printed
 // Termite is hidden on this page for now (SHOW_TERMITE): its services and slabs are not shown, but
@@ -133,7 +132,7 @@ function SaveBar({ dirty, busy, onSave, onDiscard, count }) {
 }
 
 /**
- * The settings being edited (Manpower, Infestation and Site Types all change them; each
+ * The settings being edited (Manpower and Site Types change them; each
  * tab saves the whole card). Returns [draft, set(path, value), helpers].
  */
 function useSettingsDraft(settings, reload) {
@@ -357,8 +356,6 @@ function TryPrice({ data, onClose }) {
   const [serviceId, setServiceId] = useState(priced[0]?.id || "");
   const [area, setArea] = useState("5000");
   const plans = data.plans || [];
-  const levels = data.settings.infestation_levels || [];
-  const [infestation, setInfestation] = useState(levels[0]?.code || "");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const service = priced.find((s) => s.id === serviceId);
@@ -373,7 +370,7 @@ function TryPrice({ data, onClose }) {
     if (!ready) return undefined;
     let alive = true;
     const t = setTimeout(() => {
-      calculatePricing({ technicians: 0, discount_pct: 0, infestation: infestation || undefined, lines: [{ service_id: serviceId, area: Number(area), visits: termite ? 1 : visits, billing }] })
+      calculatePricing({ technicians: 0, discount_pct: 0, lines: [{ service_id: serviceId, area: Number(area), visits: termite ? 1 : visits, billing }] })
         .then((r) => alive && (setResult(r), setError("")))
         .catch((err) => alive && (setResult(null), setError(err.message || "Could not work out the price.")));
     }, 350);
@@ -381,7 +378,7 @@ function TryPrice({ data, onClose }) {
       alive = false;
       clearTimeout(t);
     };
-  }, [ready, serviceId, area, visits, billing, termite, infestation]);
+  }, [ready, serviceId, area, visits, billing, termite]);
 
   const line = ready ? result?.lines?.[0] : null;
   const box = { background: "#f7f9fc", border: "1px solid #e6ebf2", borderRadius: 12, padding: "12px 14px" };
@@ -415,14 +412,6 @@ function TryPrice({ data, onClose }) {
           <label className="lm-field">
             <span className="lm-label">Plan</span>
             <span className="lm-input" style={{ display: "flex", alignItems: "center", background: "#f7f9fc" }}>{plan ? planLabel(plan) : "Monthly Once (1x)"}</span>
-          </label>
-        )}
-        {levels.length > 0 && (
-          <label className="lm-field">
-            <span className="lm-label">Infestation</span>
-            <select className="lm-input" value={infestation} onChange={(e) => setInfestation(e.target.value)}>
-              {levels.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
-            </select>
           </label>
         )}
       </div>
@@ -614,57 +603,6 @@ function TermiteTab({ data, reload }) {
   );
 }
 
-/* ------------------------------------------------------------ infestation */
-
-/** How bad the pest problem is (picked on the lead form): the % added to the Price Table price. */
-function InfestationTab({ data, reload }) {
-  const s = useSettingsDraft(data.settings, reload);
-  const levels = s.draft.infestation_levels || [];
-  if (!data.settings.infestation_levels) {
-    return (
-      <Card index={1} className="lm-detail">
-        <Empty title="Server needs an update" text="The backend running now is older than this screen. Restart it with the new code to set infestation levels." icon={<FiSliders />} />
-      </Card>
-    );
-  }
-  return (
-    <Card
-      title="Infestation"
-      sub="How bad the pest problem is at the site. Picked on the lead form; the % is added to the Price Table price."
-      action={<SaveBar dirty={s.dirty} busy={s.busy} onSave={s.save} onDiscard={s.discard} />}
-      index={1}
-      flush
-      className="lm-detail"
-    >
-      <div style={{ height: 14 }} />
-      <div className="lm-table-wrap">
-        <table className="lm-table" style={{ tableLayout: "fixed", minWidth: 560 }}>
-          <colgroup>
-            <col />
-            <col style={{ width: 220 }} />
-            <col style={{ width: 70 }} />
-          </colgroup>
-          <thead>
-            <tr><th>Level</th><th>Extra on price</th><th aria-label="Remove" /></tr>
-          </thead>
-          <tbody>
-            {levels.map((x, i) => (
-              <tr key={i} style={{ cursor: "default" }}>
-                <td><input className="lm-input" style={{ height: 44 }} value={x.name} maxLength={40} onChange={(e) => s.setItem("infestation_levels", i, "name", e.target.value)} placeholder="e.g. Very high" aria-label={`Level ${i + 1}`} /></td>
-                <td><Num unit="%" value={x.extra_pct} onChange={(v) => s.setItem("infestation_levels", i, "extra_pct", v)} label={`${x.name} extra %`} width="100%" /></td>
-                <td>{levels.length > 1 && <Button size="sm" variant="ghost" icon={<FiTrash2 />} onClick={() => s.remove("infestation_levels", i)} aria-label={`Remove ${x.name}`} />}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div style={{ padding: "12px 20px 18px" }}>
-        <Button size="sm" variant="ghost" icon={<FiPlus />} onClick={() => s.add("infestation_levels", { code: "", name: "", extra_pct: "" })}>Add level</Button>
-      </div>
-    </Card>
-  );
-}
-
 /* ------------------------------------------------------------ site types */
 
 function SiteTypesTab({ data, reload }) {
@@ -780,13 +718,12 @@ export default function PricingMaster() {
     { key: "segments", label: "Segments", icon: <FiGrid /> },
     { key: "rates", label: "Price Table", icon: <FiTag />, count: priced },
     { key: "manpower", label: "Manpower", icon: <FiUsers /> },
-    { key: "infestation", label: "Infestation", icon: <MdPestControl />, count: data?.settings.infestation_levels?.length },
     { key: "discounts", label: "Sales Team Discounts", icon: <FiPercent />, count: data?.discount_limits?.length },
     { key: "sites", label: "Site Types", icon: <FiHome />, count: data?.settings.site_types?.length },
     ...(SHOW_TERMITE ? [{ key: "termite", label: "Termite", icon: <GiInsectJaws /> }] : []),
   ];
   const shown = tab;
-  const Tab = { rates: ServiceRatesTab, segments: SegmentsTab, manpower: ManpowerTab, termite: TermiteTab, sites: SiteTypesTab, discounts: DiscountsTab, infestation: InfestationTab }[shown];
+  const Tab = { rates: ServiceRatesTab, segments: SegmentsTab, manpower: ManpowerTab, termite: TermiteTab, sites: SiteTypesTab, discounts: DiscountsTab }[shown];
 
   return (
     <>

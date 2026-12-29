@@ -128,7 +128,6 @@ function toLead(row, closingNote) {
     siteType: row.site_type || "", // Floor / Building / With garden (Pricing Master), "" = not picked
     serviceAreas: row.service_areas && typeof row.service_areas === "object" ? row.service_areas : {}, // service id -> sq ft (lead form)
     manpower: row.manpower === null || row.manpower === undefined ? "" : String(row.manpower), // dedicated manpower, "" = not given
-    infestation: row.infestation || "", // infestation level (Pricing Master code), "" = not picked
     services: Array.isArray(row.services_requested) ? row.services_requested : [], // Quotation Master service ids
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
@@ -816,7 +815,6 @@ export async function submitLead(input, actor) {
         ...(input.siteType ? { site_type: input.siteType } : {}),
         ...(serviceAreasBody(input) ? { service_areas: serviceAreasBody(input) } : {}),
         ...(Number(input.manpower) > 0 ? { manpower: Number(input.manpower) } : {}),
-        ...(input.infestation ? { infestation: input.infestation } : {}),
         // Sales manager: who the lead goes to (a sales executive, or themselves).
         assign_to: input.assignTo || undefined,
         // MD / PA / sales manager / admin: an earlier lead date (not sent = today).
@@ -1139,7 +1137,6 @@ export async function updateLead(leadId, input) {
         ...(input.siteType !== undefined ? { site_type: input.siteType || null } : {}),
         ...(input.serviceAreas !== undefined ? { service_areas: serviceAreasBody(input) } : {}),
         ...(input.manpower !== undefined ? { manpower: input.manpower === "" ? null : Number(input.manpower) } : {}),
-        ...(input.infestation !== undefined ? { infestation: input.infestation || null } : {}),
         ...(input.designation !== undefined ? { contact_designation: input.designation.trim() } : {}),
         ...(input.referenceBy !== undefined ? { reference_by: input.referenceBy.trim() } : {}),
         ...(input.source ? { lead_source: input.source } : {}),

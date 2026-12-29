@@ -277,7 +277,7 @@ async function readContent(req) {
 }
 
 // The Pricing Master calculation behind the prices (optional; older builders send none): the inputs
-// - dedicated manpower, the infestation level and, per priced service, its area, number of services and billing -
+// - dedicated manpower and, per priced service, its area, number of services and billing -
 // worked out again here, so what is kept is the server's own result and approval level (Sales /
 // Sales manager / MD) for the person saving it. Kept with the quotation, never printed.
 async function readCalculator(req, content) {
@@ -296,7 +296,7 @@ async function readCalculator(req, content) {
       rates: await loadServiceRates(pool),
       services,
       salesLimitPct: await discountLimitPct(pool, req.user.id, settings),
-      input: { technicians: c.technicians ?? 0, infestation: c.infestation || undefined, discount_pct: discountPct, lines: c.lines },
+      input: { technicians: c.technicians ?? 0, discount_pct: discountPct, lines: c.lines },
     });
   } catch (err) {
     if (err instanceof PricingInputError) throw new HttpError(400, `Price calculator: ${err.message}`);
@@ -305,8 +305,6 @@ async function readCalculator(req, content) {
   return {
     technicians: result.technicians,
     manpower_month: result.manpower_month,
-    infestation: result.infestation_level,
-    infestation_name: result.infestation_name,
     discount_pct: discountPct,
     lines: result.lines.map((l) => ({
       service_id: l.service_id, name: l.name, area: l.area, visits: l.visits, billing: l.billing, is_termite: l.is_termite,

@@ -7,7 +7,7 @@
 // PUT  /api/crm/pricing-master/service-rates       { rates: [{ service_id, slab_prices, plan_id, is_termite }] }
 // PUT  /api/crm/pricing-master/segments/:id        { services: [{ service_id }] }
 // PUT  /api/crm/pricing-master/discount-limits     { limits: [{ user_id, max_discount_pct | null }] }
-// POST /api/crm/pricing/calculate                  { technicians, infestation, discount_pct, lines: [{ service_id, area, visits, billing }] }
+// POST /api/crm/pricing/calculate                  { technicians, discount_pct, lines: [{ service_id, area, visits, billing }] }
 //
 // Lead managers = MANAGE_LEADS (sales manager, MD, PA) and admin, the same people who keep the
 // Quotation Master. The quotation PDF is not changed by any of this.
@@ -289,7 +289,7 @@ router.put("/pricing-master/discount-limits", auth, async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /api/crm/pricing/calculate { technicians, infestation, discount_pct, lines: [{ service_id, area, visits, billing }] }
+// POST /api/crm/pricing/calculate { technicians, discount_pct, lines: [{ service_id, area, visits, billing }] }
 // The price, line by line and in total, with the approval level for the person asking.
 // ---------------------------------------------------------------------------
 router.post("/pricing/calculate", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
