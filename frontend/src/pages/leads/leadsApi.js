@@ -35,11 +35,20 @@ const subscribe = (fn) => {
 const snapshot = () => state;
 
 /** { ready, error, me, leads, meetings, activities, providers } - re-renders when any of them change. */
-/** The lead form's sq ft per service, for the ticked services only: {id: sq ft}, or null when none. */
+// The sq ft is typed once for the whole site and saved for each service: {service id: sq ft}.
+/** The site's sq ft ("" when none). An older lead with a different one per service: the largest. */
+export function siteArea(areas) {
+  const n = Math.max(0, ...Object.values(areas || {}).map((a) => Number(a) || 0));
+  return n > 0 ? String(n) : "";
+}
+/** One service's sq ft: its own (an older lead), else the site's. */
+export const serviceArea = (areas, id) => (Number(areas?.[id]) > 0 ? String(areas[id]) : siteArea(areas));
+
+/** The lead form's sq ft for each ticked service: {id: sq ft}, or null when none. */
 function serviceAreasBody(input) {
   const out = {};
   for (const id of input.services || []) {
-    const n = Number(input.serviceAreas?.[id]);
+    const n = Number(serviceArea(input.serviceAreas, id));
     if (n > 0) out[id] = Math.round(n);
   }
   return Object.keys(out).length ? out : null;

@@ -1363,8 +1363,6 @@
   .lm-qs-name small { font-size: 12.5px; color: var(--lm-muted); }
   .lm-qs-actions { display: flex; gap: 6px; flex-shrink: 0; }
   .lm-qs-price { display: grid; grid-template-columns: minmax(180px, 1fr) 150px 20px 150px 20px 170px; gap: 12px; align-items: end; }
-  .lm-qs-price.with-area { grid-template-columns: minmax(170px, 1fr) 150px 140px 20px 150px 20px 170px; }
-  .lm-qs-chips { margin-top: 10px; }
   .lm-qs-price .lm-select, .lm-qs-price .lm-input { width: 100%; height: 44px; }
   .lm-qs-op { height: 44px; display: grid; place-items: center; font-size: 18px; font-weight: 600; color: var(--lm-muted); }
   .lm-qs-unit { display: flex; align-items: center; width: 100%; min-width: 0; box-sizing: border-box; height: 44px; border: 1px solid var(--lm-border); border-radius: 12px; background: #fff; padding: 0 12px; gap: 6px; transition: border-color .2s, box-shadow .2s; }
@@ -1399,7 +1397,7 @@
   .lm-qs-unit em { font-style: normal; font-size: 12.5px; color: var(--lm-muted); white-space: nowrap; }
   .lm-qs-total { font-weight: 700; }
   @media (max-width: 860px) {
-    .lm-qs-price, .lm-qs-price.with-area { grid-template-columns: 1fr 1fr; }
+    .lm-qs-price { grid-template-columns: 1fr 1fr; }
     .lm-qs-plan { grid-column: 1 / -1; }
     .lm-qs-op { display: none; }
   }

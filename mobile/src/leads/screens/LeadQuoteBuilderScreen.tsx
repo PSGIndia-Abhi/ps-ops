@@ -13,6 +13,7 @@ import { formatINR } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
+import { areaOf, areasFor, siteArea } from '../../crm/validation';
 import { calculatePrice, loadPricingMaster, type CalcInput, type CalcResult, type PricingMaster, type ServiceRate } from '../../crm/pricing';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
 import { SelectField } from '../../crm/ui/SelectField';
@@ -541,7 +542,7 @@ function Builder({
   const infestation = infestLevels.some((x) => x.code === calcIn.infestation) ? calcIn.infestation : infestLevels[0]?.code ?? '';
   const calcLines = calcIds.map((id) => ({
     service_id: id,
-    area: Number(calcIn.areas[id]) || 0,
+    area: Number(areaOf(calcIn.areas, id)) || 0,
     visits: Number(picks[id]?.visits) || 0,
     billing: planById.get(picks[id]?.planId)?.billing || 'MONTHLY',
   }));
@@ -551,10 +552,12 @@ function Builder({
   const manpowerOnly = !!result && result.technicians > 0;
   // Manpower changes the month's bill from the services' sum to manpower x its price.
   const calcAdjust = result ? result.monthly.billing - result.monthly.services_total : 0;
-  const setArea = (id: string, text: string) => {
-    const area = text.replace(/\D/g, '').slice(0, 9);
-    setCalcIn((c) => ({ ...c, areas: { ...c.areas, [id]: area } }));
-    if (!area) updatePick(id, { rate: '', price: '' }); // no price until a new area is typed
+  // The site's area, typed once: every service gets it.
+  const setArea = (text: string) => {
+    const areas = areasFor(text, order);
+    setCalcIn((c) => ({ ...c, areas }));
+    // Cleared: no calculated price until a new area is typed.
+    if (!siteArea(areas)) setPicks((all) => Object.fromEntries(Object.entries(all).map(([id, p]) => [id, rateFor(id) ? { ...p, rate: '', price: '' } : p])));
   };
   // The picked services' prices added up (each on its plan), and how they are billed (the one billing
   // they share, else monthly) - the package price until it is typed in (as on the web).
@@ -741,7 +744,7 @@ function Builder({
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
       const rate = rateFor(id);
       if (rate?.isTermite && plan.billing !== 'ONE_TIME') return { problem: `${s.name} is priced as a one-time termite job: pick a one-time plan.` };
-      if (rate && !manpowerOn && !(Number(calcIn.areas[id]) > 0)) return { problem: `${s.name}: enter the area (sq ft).` };
+      if (rate && !manpowerOn && !siteArea(calcIn.areas)) return { problem: 'Site details: enter the area (sq ft).' };
       if ((rate || manpowerOn) && calc.error) return { problem: `Price calculator: ${calc.error}` };
       if ((rate || manpowerOn) && (calcPending || !result)) return { problem: 'The price is still being worked out - try again in a moment.' };
       // With manpower no service has a price of its own (it is in the manpower price).
@@ -966,6 +969,18 @@ function Builder({
                     onChange={(v) => setCalcIn((c) => ({ ...c, infestation: v }))}
                   />
                 )}
+                {pricedIds.length > 0 && !manpowerOn && (
+                  <CrmTextField
+                    label="Area (sq ft) *"
+                    value={siteArea(calcIn.areas)}
+                    onChangeText={setArea}
+                    keyboardType="number-pad"
+                    placeholder="e.g. 5000"
+                    hint="Every service is priced from it (Pricing Master)"
+                    error={tried && !siteArea(calcIn.areas) ? 'Enter the area' : null}
+                    testID="quote-area"
+                  />
+                )}
                 <CrmTextField
                   label="Manpower"
                   value={calcIn.technicians}
@@ -1018,19 +1033,6 @@ function Builder({
                     onChange={(v) => choosePlan(s, v)}
                     error={tried && !plan ? 'Choose a plan' : null}
                   />
-                  {/* Pricing Master: the area its price is worked out from */}
-                  {!!rate && !manpowerOn && (
-                    <CrmTextField
-                      label="Area (sq ft) *"
-                      value={calcIn.areas[id] ?? ''}
-                      onChangeText={(v) => setArea(id, v)}
-                      keyboardType="number-pad"
-                      placeholder="e.g. 5000"
-                      hint="The price is filled in from the Pricing Master"
-                      error={tried && !(Number(calcIn.areas[id]) > 0) ? 'Enter the area' : null}
-                      testID={`quote-area-${id}`}
-                    />
-                  )}
                   {manpowerOn ? (
                     <Text style={[styles.muted, styles.siteTitle]}>In the manpower price.</Text>
                   ) : (

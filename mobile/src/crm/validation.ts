@@ -186,6 +186,21 @@ export const MANPOWER_SITE = '__manpower__';
 export const manpowerPicked = (v: Pick<CommercialLeadFormValues, 'siteType' | 'manpower'>): boolean =>
   v.siteType === MANPOWER_SITE || (!v.siteType && Number(v.manpower) > 0);
 
+// The sq ft is typed once for the whole site and saved for each service: { service id: sq ft }.
+type Areas = Record<string, string | number> | null | undefined;
+/** The site's sq ft ("" when none). An older lead with a different one per service: the largest. */
+export const siteArea = (areas: Areas): string => {
+  const n = Math.max(0, ...Object.values(areas ?? {}).map(a => Number(a) || 0));
+  return n > 0 ? String(n) : '';
+};
+/** One service's sq ft: its own (an older lead), else the site's. */
+export const areaOf = (areas: Areas, id: string): string => (Number(areas?.[id]) > 0 ? String(areas?.[id]) : siteArea(areas));
+/** What was typed as the site's sq ft, for each of these services. */
+export const areasFor = (text: string, ids: string[]): Record<string, string> => {
+  const n = Number(text.replace(/\D/g, '').slice(0, 9));
+  return n > 0 ? Object.fromEntries(ids.map(id => [id, String(n)])) : {};
+};
+
 /**
  * Required: industry type, company, contact person, phone, pincode, source and at least one
  * service - plus where the business is: the phone's location (`hasLocation`) or, when that could not
@@ -205,7 +220,7 @@ export function validateCommercialLead(
     /** A new lead: today, 'YYYY-MM-DD' - the closing date is needed, today or later. Not given: not checked. */
     closingFrom?: string;
     /**
-     * A new lead: whether a site type is asked, and the ticked services that need their sq ft. Both are
+     * A new lead: whether a site type is asked, and the ticked services priced by the site's sq ft. Both are
      * needed unless Manpower is chosen. Not given (an edit, or no Pricing Master): not checked.
      */
     site?: { hasTypes: boolean; areaFor: string[] };
@@ -263,7 +278,7 @@ export function validateCommercialLead(
     if (extra.manpowerAsked && !(Number(values.manpower) > 0)) errors.manpower = 'Enter the number of manpower.';
   } else if (extra.site) {
     if (extra.site.hasTypes && !values.siteType) errors.siteType = 'Choose the site type.';
-    if (extra.site.areaFor.some((id) => !(Number(values.serviceAreas[id]) > 0))) errors.serviceAreas = 'Enter the area (sq ft).';
+    if (extra.site.areaFor.length > 0 && !siteArea(values.serviceAreas)) errors.serviceAreas = 'Enter the area (sq ft).';
   }
   if (extra.closingFrom) {
     if (!values.expectedClosingDate) errors.expectedClosingDate = 'Pick the expected closing date.';

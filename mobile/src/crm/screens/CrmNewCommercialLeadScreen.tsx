@@ -90,7 +90,10 @@ import {
   cleanGst,
   pincodeIn,
   MANPOWER_SITE,
+  areaOf,
+  areasFor,
   manpowerPicked,
+  siteArea,
   validateCommercialLead,
   validateExtraContact,
   type CommercialErrorKey,
@@ -781,7 +784,6 @@ export function CrmNewCommercialLeadScreen({
   const pricing = usePricingMaster();
   const manpowerOn = manpowerPicked(values); // a site type choice: one monthly price for everything, no sq ft
   const pricedServices = (quoteServices.services ?? []).filter(s => values.services.includes(s.id) && !!pricing?.rates[s.id]);
-  const firstEmptyArea = pricedServices.find(s => !(Number(values.serviceAreas[s.id]) > 0))?.id;
   /** The site type, or Manpower. Changing it clears what the other one asked for, so it is never saved by mistake. */
   function pickSite(code: string) {
     setField('siteType', code);
@@ -789,12 +791,9 @@ export function CrmNewCommercialLeadScreen({
     else setField('manpower', '');
     setErrors(prev => ({ ...prev, serviceAreas: undefined, manpower: undefined }));
   }
-  /** One service's sq ft. The boxes still empty stay red after a failed save, until they are filled too. */
-  function setArea(id: string, text: string) {
-    const areas = { ...latest.current.serviceAreas, [id]: text.replace(/\D/g, '').slice(0, 9) };
-    const problem = errors.serviceAreas;
-    setField('serviceAreas', areas);
-    if (problem && pricedServices.some(s => !(Number(areas[s.id]) > 0))) setErrors(prev => ({ ...prev, serviceAreas: problem }));
+  /** The site's sq ft, typed once: every ticked service gets it (one ticked later too, see areaOf). */
+  function setArea(text: string) {
+    setField('serviceAreas', areasFor(text, latest.current.services));
   }
   /** The segment - and its default services ticked for them (they can still change them). */
   function pickSegment(code: IndustryType) {
@@ -1321,7 +1320,7 @@ export function CrmNewCommercialLeadScreen({
             siteType: manpowerOn ? '' : values.siteType,
             manpower: manpowerOn ? Number(values.manpower) : null,
             serviceAreas: manpowerOn ? {} : Object.fromEntries(
-              values.services.filter(id => Number(values.serviceAreas[id]) > 0).map(id => [id, Number(values.serviceAreas[id])]),
+              values.services.map(id => [id, Number(areaOf(values.serviceAreas, id))] as const).filter(([, area]) => area > 0),
             ),
           }),
       // an existing customer has no competitor
@@ -1583,14 +1582,8 @@ export function CrmNewCommercialLeadScreen({
                 <ReviewRow label="Site Type" value={pricing?.siteTypes.find(x => x.code === values.siteType)?.name ?? values.siteType} />
               )}
               {manpowerOn && <ReviewRow label="Manpower" value={values.manpower} />}
-              {!manpowerOn && pricedServices.some(s => Number(values.serviceAreas[s.id]) > 0) && (
-                <ReviewRow
-                  label="Area (sq ft)"
-                  value={pricedServices
-                    .filter(s => Number(values.serviceAreas[s.id]) > 0)
-                    .map(s => `${s.name}: ${Number(values.serviceAreas[s.id]).toLocaleString('en-IN')}`)
-                    .join('\n')}
-                />
+              {!manpowerOn && pricedServices.length > 0 && !!siteArea(values.serviceAreas) && (
+                <ReviewRow label="Area (sq ft)" value={Number(siteArea(values.serviceAreas)).toLocaleString('en-IN')} />
               )}
               {!editing && !customer && !!values.expectedClosingDate && (
                 <ReviewRow label="Expected Closing Date" value={fmtDateShort(values.expectedClosingDate)} />
@@ -2248,24 +2241,21 @@ export function CrmNewCommercialLeadScreen({
                   </View>
                 </>
               )}
-              {!manpowerOn &&
-                pricedServices.map(service => {
-                  const empty = !(Number(values.serviceAreas[service.id]) > 0);
-                  return (
-                    <View key={service.id} ref={service.id === firstEmptyArea ? anchor('serviceAreas') : undefined} collapsable={false}>
-                      <CrmTextField
-                        strongLabel
-                        label={`${service.name} - area (sq ft)${editing ? '' : ' *'}`}
-                        placeholder="e.g. 5000"
-                        value={values.serviceAreas[service.id] ?? ''}
-                        onChangeText={text => setArea(service.id, text)}
-                        error={empty ? errors.serviceAreas : undefined}
-                        keyboardType="number-pad"
-                        testID={`commercial-area-${service.id}`}
-                      />
-                    </View>
-                  );
-                })}
+              {/* One sq ft for the whole site: every service is priced from it. */}
+              {!manpowerOn && pricedServices.length > 0 && (
+                <View ref={anchor('serviceAreas')} collapsable={false}>
+                  <CrmTextField
+                    strongLabel
+                    label={`Area (sq ft)${editing ? '' : ' *'}`}
+                    placeholder="e.g. 5000"
+                    value={siteArea(values.serviceAreas)}
+                    onChangeText={setArea}
+                    error={errors.serviceAreas}
+                    keyboardType="number-pad"
+                    testID="commercial-area"
+                  />
+                </View>
+              )}
               {!!pricing?.on && manpowerOn && (
                 <View ref={anchor('manpower')} collapsable={false}>
                   <CrmTextField

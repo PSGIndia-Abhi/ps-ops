@@ -436,8 +436,9 @@ describe('commercial lead form: designation, sources, contacts', () => {
     expect(validateCommercialLead({ ...base, gstNumber: '29AAFCB0465J1ZM' }, true).gstNumber).toBeDefined();
   });
 
-  it('leaves the email optional, but checks one that is typed', () => {
-    expect(validateCommercialLead({ ...base, email: '' }, true).email).toBeUndefined();
+  it('needs the email, and checks the one that is typed', () => {
+    expect(validateCommercialLead({ ...base, email: '' }, true).email).toBeDefined();
+    expect(validateCommercialLead(base, true).email).toBeUndefined();
     expect(validateCommercialLead({ ...base, email: 'name@' }, true).email).toBeDefined();
   });
 
