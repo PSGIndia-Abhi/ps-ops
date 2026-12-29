@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FiCheckSquare, FiChevronRight, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
 import { AddLeadModal, CallVerifyModal, ScheduleMeetingModal } from "./dialogs";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsAgreement, needsQuotation, providerName, providerSources, useLeadData, userName } from "./leadsApi";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsAgreement, needsQuotation, providerName, useLeadData, userName } from "./leadsApi";
 import { NeedsQuotationChip, SendAgreementChip, TemperatureChip } from "./temperature";
 
 /** The list's order: Hot leads first, then Warm, then Cold, then leads without one (as the chip shows). */
@@ -13,6 +13,7 @@ import { compactMoney, dayLabel, nextAction } from "./format";
 import { useLoaded, usePaged } from "./hooks";
 import { Button, Card, Empty, Pager, SkeletonRows, StageBadge, Tabs } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
+import FilterSelect from "../../components/FilterSelect";
 
 const QUEUE = ["NEW", "TO_CALL", "NEED_MORE_INFO"];
 
@@ -57,6 +58,8 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
             <th>Phone</th>
             {full && <th>Source</th>}
             {!provider && <th>Status</th>}
+            {full && <th>Stage</th>}
+            {full && <th>Action</th>}
             {full && showConverted && <th>Converted On</th>}
             {full && <th>Next Action</th>}
             {full && <th>Deal Value</th>}
@@ -78,12 +81,21 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               {/* The provider never sees how their lead is progressing. */}
               {!provider && (
                 <td>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} />
-                    <TemperatureChip value={lead.temperature} />
-                    <NeedsQuotationChip lead={lead} />
-                    <SendAgreementChip lead={lead} />
-                  </span>
+                  <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} />
+                </td>
+              )}
+              {/* Stage: Hot / Warm / Cold. Action: what the lead needs now (send the quotation / the agreement). */}
+              {full && <td>{lead.temperature ? <TemperatureChip value={lead.temperature} /> : <span className="muted">-</span>}</td>}
+              {full && (
+                <td>
+                  {needsQuotation(lead) || needsAgreement(lead) ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <NeedsQuotationChip lead={lead} />
+                      <SendAgreementChip lead={lead} />
+                    </span>
+                  ) : (
+                    <span className="muted">-</span>
+                  )}
                 </td>
               )}
               {full && showConverted && <td className="num muted">{lead.convertedOn ? dayLabel(`${lead.convertedOn}T12:00:00`) : "-"}</td>}
@@ -153,15 +165,15 @@ export default function LeadsList() {
   // Pre-set when opened from a card on the sales manager's dashboard with a person picked (?sales=<id>).
   const [salesPerson, setSalesPerson] = useState(params.get("sales") || "");
   const [created, setCreated] = useState("");
-  // Hot / Warm / Cold ("" = any, "NONE" = not marked, "NEEDS_QUOTE" = Hot with no quotation yet).
+  // Hot / Warm / Cold ("" = all).
   const [temperature, setTemperature] = useState("");
   const [adding, setAdding] = useState(false);
   const [calling, setCalling] = useState(null);
   const [scheduling, setScheduling] = useState(null);
 
   const mine = useMemo(() => visibleLeads(leads, viewer), [leads, viewer]);
-  // The master list plus any source an older lead still carries (an old code, or a source since switched off).
-  const sourceOptions = useMemo(() => [...new Set([...providerSources(), ...mine.map((l) => l.source).filter(Boolean)])].sort(), [mine]);
+  // Only the sources the leads here actually have (not the whole master list).
+  const sourceOptions = useMemo(() => [...new Set(mine.map((l) => l.source).filter(Boolean))].sort(), [mine]);
   const tabs = useMemo(() => tabsFor(persona, mine).map((t) => ({ ...t, count: mine.filter(t.match).length })), [persona, mine]);
   const active = tabs.find((t) => t.key === tab) || tabs[0];
   const manager = persona === "sales_manager";
@@ -189,7 +201,7 @@ export default function LeadsList() {
       .filter((l) => !telecaller || String(l.telecallerId) === telecaller)
       .filter((l) => !salesPerson || String(l.salesId) === salesPerson)
       .filter((l) => createdIn(created, l.createdAt))
-      .filter((l) => !temperature || (temperature === "NONE" ? !l.temperature : temperature === "NEEDS_QUOTE" ? needsQuotation(l) : l.temperature === temperature))
+      .filter((l) => !temperature || l.temperature === temperature)
       .filter((l) => !q || [l.company, l.contact, l.phone, l.number, l.area, l.pincode].some((v) => String(v).toLowerCase().includes(q)))
       // Hot first, then Warm, then Cold, then leads without one; newest first within each.
       .sort((a, b) => tempRank(a) - tempRank(b) || new Date(b.createdAt) - new Date(a.createdAt));
@@ -248,62 +260,59 @@ export default function LeadsList() {
             />
           </label>
           {staff && (
-            <select className="lm-select" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Filter by source">
-              <option value="">All sources</option>
-              {sourceOptions.map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          )}
-          {staff && (
-            <select
-              className="lm-select"
-              value={temperature}
-              onChange={(e) => {
-                setTemperature(e.target.value);
+            <FilterSelect
+              label="Source"
+              value={source}
+              onChange={(v) => {
+                setSource(v);
                 paged.onPage(1);
               }}
-              aria-label="Filter by hot, warm or cold"
-            >
-              <option value="">Hot / Warm / Cold: all</option>
-              {TEMPERATURE_KEYS.map((k) => (
-                <option key={k} value={k}>
-                  {TEMPERATURE_LABEL[k]}
-                </option>
-              ))}
-              <option value="NEEDS_QUOTE">Hot - quotation not sent</option>
-              <option value="NONE">Not marked</option>
-            </select>
+              options={[{ value: "", label: "All sources" }, ...sourceOptions.map((s) => ({ value: s, label: s }))]}
+              searchable={sourceOptions.length > 8}
+              searchPlaceholder="Search sources…"
+            />
+          )}
+          {staff && (
+            <FilterSelect
+              label="Stage"
+              value={temperature}
+              onChange={(v) => {
+                setTemperature(v);
+                paged.onPage(1);
+              }}
+              options={[{ value: "", label: "All" }, ...TEMPERATURE_KEYS.map((k) => ({ value: k, label: TEMPERATURE_LABEL[k] }))]}
+            />
           )}
           {manager && (
             <>
               {[
-                ["Filter by who created the lead", "Created by anyone", creator, setCreator, people.creators],
-                ["Filter by telecaller", "Any telecaller", telecaller, setTelecaller, people.telecallers],
-                ["Filter by sales executive", "Any sales executive", salesPerson, setSalesPerson, people.sales],
+                ["Created by", "Anyone", creator, setCreator, people.creators],
+                ["Telecaller", "Any", telecaller, setTelecaller, people.telecallers],
+                ["Sales", "Any", salesPerson, setSalesPerson, people.sales],
               ].map(([label, all, value, set, options]) => (
-                <select key={label} className="lm-select" value={value} onChange={(e) => {
-                    set(e.target.value);
+                <FilterSelect
+                  key={label}
+                  label={label}
+                  value={value}
+                  onChange={(v) => {
+                    set(v);
                     paged.onPage(1);
-                  }} aria-label={label}>
-                  <option value="">{all}</option>
-                  {options.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  }}
+                  options={[{ value: "", label: all }, ...options.map((p) => ({ value: String(p.id), label: p.name }))]}
+                  searchable={options.length > 8}
+                  searchPlaceholder="Search names…"
+                />
               ))}
-              <select className="lm-select" value={created} onChange={(e) => {
-                  setCreated(e.target.value);
+              <FilterSelect
+                label="Created"
+                value={created}
+                onChange={(v) => {
+                  setCreated(v);
                   paged.onPage(1);
-                }} aria-label="Filter by date created">
-                {CREATED_RANGES.map((r) => (
-                  <option key={r.key} value={r.key}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
+                }}
+                options={CREATED_RANGES.map((r) => ({ value: r.key, label: r.label }))}
+                className="align-right"
+              />
             </>
           )}
           {filtered && (

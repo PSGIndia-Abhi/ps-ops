@@ -1,4 +1,5 @@
 const express = require("express");
+const { closingDateSaved } = require("../jobs/leadClosingDate.cron");
 const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
@@ -859,6 +860,7 @@ router.post("/leads/:id/closing-date", auth, requirePermission("CRM_VIEW_LEAD"),
       if (err?.code === "ER_BAD_FIELD_ERROR") throw new HttpError(503, "The closing date is not set up on the server yet (run 20261229_crm_lead_closing_date.sql)");
       throw err;
     }
+    await closingDateSaved(lead.id); // a date for today / tomorrow given after the 9:30 run: told now
     res.json(temperatureFields(await leadTemperatures(pool, [lead.id]), lead.id));
   } catch (err) {
     sendError(res, err, "Failed to save the closing date");

@@ -73,6 +73,9 @@ const NOTE_ICON = {
   LEAD_TURNS_COLD_TOMORROW: <FiTrendingUp />,
   LEAD_TURNED_WARM: <FiTrendingUp />,
   LEAD_TURNED_COLD: <FiTrendingUp />,
+  // Expected closing date (jobs/leadClosingDate.cron.js)
+  LEAD_CLOSING_TOMORROW: <FiCalendar />,
+  LEAD_CLOSING_TODAY: <FiCalendar />,
 };
 const NOTE_TONE = {
   LEAD_NEW: "info",
@@ -95,6 +98,8 @@ const NOTE_TONE = {
   LEAD_TURNS_COLD_TOMORROW: "warn",
   LEAD_TURNED_WARM: "warn",
   LEAD_TURNED_COLD: "danger",
+  LEAD_CLOSING_TOMORROW: "info",
+  LEAD_CLOSING_TODAY: "warn",
 };
 
 const COLLAPSE_KEY = "lm.sideCollapsed";
