@@ -121,6 +121,8 @@ export interface Quotation {
   hasPdf: boolean;
   /** One-time or AMC, chosen when it was saved (null for older / uploaded ones). */
   contractType: 'ONE_TIME' | 'AMC' | null;
+  /** A revised quotation (made with Revise or Edit; REVISED QUOTATION on the PDF). */
+  revised: boolean;
   /** The name on the quotation (else the lead's). */
   clientName: string;
   /** What its PDF is shown and saved as: CLIENTNAME_PROPOSAL_YEAR.pdf. */

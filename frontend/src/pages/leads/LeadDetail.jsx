@@ -161,10 +161,10 @@ function Journey({ lead, timeline, showWho }) {
 
 /**
  * A lead's quotations: what has been sent, each one's PDF, and the button to create another.
- * A standing quotation made with Create Quotation can be duplicated (a new one from its details)
+ * A standing quotation made with Create Quotation can be revised (a new, revised quotation from its details)
  * or edited (a new one that replaces it - the old one stays, marked Cancelled).
  */
-function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = canCancel, onCancel, refreshKey }) {
+function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = canCancel, refreshKey }) {
   const toast = useToast();
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
@@ -262,7 +262,15 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                 <td>
                   <strong style={q.status === "CANCELLED" ? { textDecoration: "line-through" } : undefined}>{q.clientName || lead.company || lead.contact}</strong>
                 </td>
-                <td>{q.contractType === "AMC" ? <Badge tone="info">AMC</Badge> : q.contractType === "ONE_TIME" ? <Badge tone="teal">One-time</Badge> : <span className="muted">-</span>}</td>
+                <td>
+                  {q.contractType === "AMC" ? <Badge tone="info">AMC</Badge> : q.contractType === "ONE_TIME" ? <Badge tone="teal">One-time</Badge> : <span className="muted">-</span>}
+                  {q.revised && (
+                    <>
+                      {" "}
+                      <Badge tone="warn">Revised</Badge>
+                    </>
+                  )}
+                </td>
                 <td className="num">{money(q.total)}</td>
                 <td className="muted">{dateTime(q.sentAt)}</td>
                 <td>
@@ -342,12 +350,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                     )}
                     {q.status !== "CANCELLED" && q.hasContent && canAdd && (
                       <Button size="sm" variant="ghost" icon={<FiCopy />} onClick={() => onReopen(q, "duplicate")}>
-                        Duplicate
-                      </Button>
-                    )}
-                    {q.status !== "CANCELLED" && canCancel?.(q) && (
-                      <Button size="sm" variant="danger" icon={<FiXCircle />} onClick={() => onCancel(q)}>
-                        Cancel
+                        Revise
                       </Button>
                     )}
                   </span>
