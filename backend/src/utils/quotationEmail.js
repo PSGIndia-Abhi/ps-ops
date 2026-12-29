@@ -79,13 +79,13 @@ const toSite = (html) => `<a href="${SITE_URL}" target="_blank" style="text-deco
  * number for all). `rtl`: the first block shows on the right on a wide screen but on top on a phone.
  * Text inside a block must set its own font-size (the wrapper sets 0 to remove gaps between blocks).
  */
-function fluid(blocks, widths, { align = "center", valign = "top", rtl = false } = {}) {
+function fluid(blocks, widths, { align = "center", valign = "top", rtl = false, cls = "", width = "100%" } = {}) {
   const widthOf = (i) => (Array.isArray(widths) ? widths[i] : widths);
   const cells = blocks
     .map(
       (html, i) =>
         `<!--[if mso]><td width="${widthOf(i)}" valign="${valign}"><![endif]-->` +
-        `<div${rtl ? ' dir="ltr"' : ""} style="display:inline-block;width:100%;max-width:${widthOf(i)}px;vertical-align:${valign};">${html}</div>` +
+        `<div${rtl ? ' dir="ltr"' : ""}${cls ? ` class="${cls}"` : ""} style="display:inline-block;width:${width};max-width:${widthOf(i)}px;vertical-align:${valign};">${html}</div>` +
         `<!--[if mso]></td><![endif]-->`
     )
     .join("");
@@ -102,46 +102,21 @@ function fluid(blocks, widths, { align = "center", valign = "top", rtl = false }
 const box = (html, style = "", attrs = "") =>
   `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td${attrs} style="${style}">${html}</td></tr></table>`;
 
-/** The client logos: 8 to a row on a laptop, 3 on a phone. */
+/** The client logos: 8 to a row on a laptop; on a phone each tile takes a quarter of the width, so 4 a row. */
 function clientGrid() {
   return fluid(
     CLIENTS.map(([file, name]) =>
       box(
         box(
-          toSite(`<img src="${ASSET_BASE}/clients/${file}.png" alt="${esc(name)}" width="66" style="display:block;width:66px;max-width:100%;height:auto;max-height:34px;border:0;outline:none;text-decoration:none;margin:0 auto;">`),
+          toSite(`<img src="${ASSET_BASE}/clients/${file}.png" alt="${esc(name)}" class="cl-logo" width="66" style="display:block;width:66px;max-width:100%;height:auto;max-height:34px;border:0;outline:none;text-decoration:none;margin:0 auto;">`),
           "height:50px;border:1px solid #E6EBF2;border-radius:10px;background:#FFFFFF;padding:6px;",
-          ' align="center" valign="middle" height="50"'
+          ' class="cl-box" align="center" valign="middle" height="50"'
         ),
         "padding:4px;"
       )
     ),
-    86
-  );
-}
-
-/**
- * The banner: the logo and tagline on a navy band, then the photo and the headline - side by side
- * on a laptop (headline left, photo right), stacked on a phone (photo on top).
- */
-function hero() {
-  const band =
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#0F2A4A" style="background:#0F2A4A;"><tr>` +
-    `<td width="46%" valign="middle" style="padding:16px 12px 16px 20px;">${toSite(`<img src="${ASSET_BASE}/logo-tile.png" alt="Bestserve Pest Management Pvt. Ltd." width="240" style="display:block;width:100%;max-width:240px;height:auto;border:0;">`)}</td>` +
-    `<td valign="middle" style="padding:16px 20px 16px 0;"><div style="border-left:1px solid #6F83A0;padding-left:14px;font-size:15px;line-height:1.45;color:#FFFFFF;">Integrated Pest Management for a Safer, Healthier Environment</div></td>` +
-    `</tr></table>` +
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="6" bgcolor="#D92D20" style="height:6px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</td></tr></table>`;
-  const photo = toSite(`<img src="${ASSET_BASE}/hero-photo.jpg" alt="A Bestserve technician in protective gear" width="378" style="display:block;width:100%;max-width:378px;height:auto;border:0;">`);
-  const headline = box(
-    `<div style="font-size:28px;line-height:1.15;font-weight:800;color:#0E2A47;">Protecting India&#39;s leading businesses <span style="color:#D92D20;">from pests</span></div>` +
-      `<div style="width:60px;height:4px;background:#D92D20;border-radius:2px;margin:16px 0 14px;font-size:0;line-height:0;">&nbsp;</div>` +
-      `<div style="font-size:15px;line-height:1.5;color:#2B3440;">Professionally managed integrated pest management for every kind of facility.</div>`,
-    "padding:24px 24px 26px;text-align:left;"
-  );
-  return (
-    band +
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F3F6FA" style="background:#F3F6FA;"><tr><td style="padding:0;">` +
-    fluid([photo, headline], 378, { rtl: true, valign: "middle" }) +
-    `</td></tr></table>`
+    86,
+    { cls: "cl-tile", width: "25%" }
   );
 }
 
@@ -149,18 +124,18 @@ function hero() {
 function statsCard() {
   const stat = (icon, num, label, first) =>
     `<td width="33.33%" align="center" valign="top" style="padding:4px 6px;${first ? "" : "border-left:1px solid #3D5878;"}">` +
-    `<img src="${ASSET_BASE}/icons/${icon}.png" alt="" width="30" height="30" style="display:block;width:30px;height:30px;border:0;margin:0 auto 6px;">` +
-    `<div style="font-size:28px;line-height:1.1;font-weight:800;color:#FFFFFF;">${num}</div>` +
-    `<div style="font-size:13px;line-height:1.35;color:#C9D8E6;padding-top:4px;">${label}</div></td>`;
+    `<img src="${ASSET_BASE}/icons/${icon}.png" alt="" class="st-icon" width="30" height="30" style="display:block;width:30px;height:30px;border:0;margin:0 auto 6px;">` +
+    `<div class="st-num" style="font-size:28px;line-height:1.1;font-weight:800;color:#FFFFFF;">${num}</div>` +
+    `<div class="st-label" style="font-size:13px;line-height:1.35;color:#C9D8E6;padding-top:4px;">${label}</div></td>`;
   const title = box(
-    `Trusted by India&#39;s leading <span style="color:#FF6B5E;">businesses</span>`,
+    `<span class="st-title">Trusted by India&#39;s leading <span style="color:#FF6B5E;">businesses</span></span>`,
     "padding:10px 12px;font-size:21px;line-height:1.3;font-weight:800;color:#FFFFFF;text-align:center;"
   );
   const figures =
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
     stat("stat-years", "14+", "Years experience", true) +
     stat("stat-clients", "400+", "Corporate clients") +
-    stat("stat-industries", "7", "Industries served") +
+    stat("stat-technicians", "100+", "Technicians") +
     `</tr></table>`;
   return box(fluid([title, figures], [250, 420], { valign: "middle" }), "padding:18px 14px;background:#13325A;border-radius:16px;", ' bgcolor="#13325A"');
 }
@@ -170,40 +145,6 @@ const uniqueRef = () => `${Date.now().toString(36)}${crypto.randomBytes(3).toStr
 
 // The registered office, as printed on the quotation PDF (utils/crmQuotationDocument.js).
 const OFFICE_ADDRESS = "#372/2, Lokesh Building, Hogebandi Garden, DLF New Town, Begur, Bengaluru - 560068";
-
-// "Industries we serve": icon file (assets/email/icons) and label.
-const INDUSTRIES = [
-  ["ind-health", "Healthcare"],
-  ["ind-hospitality", "Hospitality"],
-  ["ind-food", "Food Processing"],
-  ["ind-aviation", "Aviation"],
-  ["ind-retail", "Retail"],
-  ["ind-manufacturing", "Manufacturing"],
-];
-
-/** The industries: 6 in a row on a laptop, 3 to a row on a phone. */
-function industryGrid() {
-  return fluid(
-    INDUSTRIES.map(([file, label]) =>
-      box(
-        toSite(`<img src="${ASSET_BASE}/icons/${file}.png" alt="" width="34" height="34" style="display:block;width:34px;height:34px;border:0;margin:0 auto;">`) +
-          `<div style="font-size:13px;color:#2B3440;padding-top:8px;line-height:1.3;">${label}</div>`,
-        "padding:8px 2px;",
-        ' align="center" valign="top"'
-      )
-    ),
-    92
-  );
-}
-
-/** One contact item in the signature: a small icon and its text. */
-function contact(icon, html) {
-  return box(
-    `<img src="${ASSET_BASE}/icons/${icon}.png" alt="" width="16" height="16" style="display:inline-block;width:16px;height:16px;border:0;vertical-align:-3px;margin-right:8px;">${html}`,
-    "padding:5px 10px 5px 0;font-size:13.5px;line-height:1.45;color:#1B2430;text-align:left;",
-    ' valign="top"'
-  );
-}
 
 // The certifications in the left half of the certificates & clients card.
 const CERTS = [
@@ -220,7 +161,7 @@ function certGrid() {
     CERTS.map(([file, title, sub]) => {
       const img =
         file === "envu"
-          ? `<img src="${ASSET_BASE}/icons/envu.png" alt="Envu" width="78" style="display:block;width:78px;height:auto;border:0;margin:19px auto;">`
+          ? `<img src="${ASSET_BASE}/icons/envu.png" alt="Envu" width="78" style="display:block;width:78px;max-width:100%;height:auto;border:0;margin:19px auto;">`
           : `<img src="${ASSET_BASE}/icons/${file}.png" alt="${esc(title)}" width="58" height="58" style="display:block;width:58px;height:58px;border:0;margin:0 auto;">`;
       return box(
         `${toSite(img)}<div style="font-size:12px;font-weight:bold;color:#0E2A47;padding-top:8px;line-height:1.3;">${title}</div>` +
@@ -229,7 +170,8 @@ function certGrid() {
         ' align="center" valign="top"'
       );
     }),
-    92
+    92,
+    { width: "33.33%" }
   );
 }
 
@@ -309,24 +251,27 @@ function downloadButton(href) {
 }
 
 /**
- * "Happy with the proposal?" with two buttons, as in the PDF: a green Accept (the public page where the
- * customer accepts the quotation online) and a red Need More Info (the public page where they send
- * their question) - see utils/quotationAccept.js. Not shown once it is accepted. The buttons sit side
- * by side and wrap one under the other on a narrow phone.
+ * "Happy with the proposal?" with two buttons: Accept Quotation (solid navy - the public page where
+ * the customer accepts the quotation online) and Need More Info (navy outline - the page where they
+ * send their question); see utils/quotationAccept.js. Not shown once it is accepted. Side by side on
+ * a laptop; on a phone each button takes the full width, one under the other.
  */
 function acceptBlock(href, infoHref = null) {
-  const button = (url, label, bg) =>
-    `<a href="${esc(url)}" target="_blank" style="display:inline-block;margin:5px 6px;padding:13px 26px;font-size:15px;line-height:20px;font-weight:bold;color:#FFFFFF;background:${bg};text-decoration:none;border-radius:10px;white-space:nowrap;">${label}</a>`;
+  const button = (url, label, solid) =>
+    box(
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td align="center" bgcolor="${solid ? "#16A34A" : "#FFFFFF"}" style="background:${solid ? "#16A34A" : "#FFFFFF"};border:1.5px solid ${solid ? "#16A34A" : "#CBD5E1"};border-radius:10px;">
+<a href="${esc(url)}" target="_blank" style="display:block;padding:13px 18px;font-size:15px;line-height:20px;font-weight:bold;color:${solid ? "#FFFFFF" : "#334155"};text-decoration:none;border-radius:10px;text-align:center;white-space:nowrap;">${label}</a>
+</td></tr></table>`,
+      "padding:6px;"
+    );
+  const buttons = [button(href, "Accept Quotation", true), ...(infoHref ? [button(infoHref, "Need More Info", false)] : [])];
   // a gap above it (margins on table cells are not reliable in email apps)
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:16px;line-height:16px;font-size:1px;">&nbsp;</td></tr></table>` + box(
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:18px 18px 6px;text-align:center;">
-<div style="font-size:17px;line-height:1.4;font-weight:bold;color:#0E2A47;">Happy with the proposal?</div>
-<div style="font-size:14px;line-height:1.5;color:#5B6472;padding-top:4px;">Accept it online in one click - our team will call you to schedule the first service.${infoHref ? " Have a question? Tap Need More Info and we will call you." : ""}</div>
-</td></tr><tr><td align="center" style="padding:8px 12px 14px;font-size:0;line-height:0;">
-${button(href, "&#10003;&nbsp; Accept Quotation", "#16A34A")}${infoHref ? button(infoHref, "&#63;&nbsp; Need More Info", "#DC2626") : ""}
-</td></tr></table>`,
-    "background:#F0FAF3;border:1.5px solid #B7E4C7;border-radius:14px;",
-    ' bgcolor="#F0FAF3"'
+    `<div style="font-size:17px;line-height:1.4;font-weight:bold;color:#0E2A47;text-align:center;padding-bottom:10px;">Happy with the proposal?</div>
+${fluid(buttons, 240, { valign: "middle" })}`,
+    "padding:18px 14px 14px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:14px;",
+    ' bgcolor="#F0FDF4"'
   );
 }
 
@@ -339,10 +284,52 @@ function profileButton(href) {
 </tr></table>`;
 }
 
+/** One contact line in the blue signature band: a white icon and white text. */
+function bandContact(icon, html) {
+  return box(
+    `<img src="${ASSET_BASE}/icons/${icon}-white.png" alt="" width="16" height="16" style="display:inline-block;width:16px;height:16px;border:0;vertical-align:-3px;margin-right:8px;">${html}`,
+    "padding:5px 10px 5px 0;font-size:13.5px;line-height:1.45;color:#FFFFFF;text-align:left;",
+    ' valign="top"'
+  );
+}
+
 /**
- * The designed email every client email uses: logo header, the greeting and body (`intro`), the
- * attached file(s) (`main`), about us, certificates and clients, the closing line, the sender's
- * signature and the company footer. `intro` and `main` are ready HTML; the rest is plain text.
+ * The closing line and the sender's signature on a navy band: closing, "Best Regards,", name,
+ * designation and company, then the phone, email, website and office address in white.
+ */
+function signatureBand({ closing, name, designation, phone }) {
+  const white = "color:#FFFFFF;text-decoration:none;";
+  const phones = phone
+    ? `<a href="${esc(telHref(phone))}" style="${white}">${esc(phone)}</a>`
+    : COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="${white}">${p}</a>`).join(" / ");
+  return box(
+    `<div style="font-size:15.5px;line-height:1.6;color:#DCE6F2;">${esc(closing)}<br>Best Regards,</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px;"><tr>
+<td style="border-left:3px solid #D92D20;padding:2px 0 2px 14px;line-height:1.45;">
+${name ? `<div style="font-size:19px;font-weight:bold;color:#FFFFFF;">${esc(name)}</div>` : ""}
+${designation ? `<div style="font-size:14px;font-weight:bold;color:#8CC4F0;">${esc(designation)}</div>` : ""}
+<div style="font-size:14px;font-weight:bold;color:#FFFFFF;">Bestserve Pest Management Pvt. Ltd.</div>
+</td>
+</tr></table>
+<div style="height:1px;background:#2E4A6E;margin:16px 0 10px;font-size:0;line-height:0;">&nbsp;</div>
+${fluid(
+  [
+    bandContact("sig-phone", phones),
+    bandContact("sig-mail", `<a href="mailto:${COMPANY_EMAIL}" style="${white}">${COMPANY_EMAIL}</a>`),
+    bandContact("sig-web", `<a href="https://${WEBSITE}" style="${white}">${WEBSITE}</a>`),
+  ],
+  [250, 240, 220],
+  { align: "left" }
+)}${bandContact("sig-pin", `<span style="color:#DCE6F2;">${esc(OFFICE_ADDRESS)}</span>`)}`,
+    "padding:22px 22px 18px;background:#0E2A47;border-radius:16px;",
+    ' bgcolor="#0E2A47"'
+  );
+}
+
+/**
+ * The designed email every client email uses, in this order: the greeting and body
+ * (`intro`), the attached file(s) (`main`), "Trusted by", our clients, certifications, and a navy
+ * band with the closing line and the sender's signature. `intro` and `main` are ready HTML.
  */
 function renderEmail({ subject, preheader, intro, main, closing, sender }) {
   const name = sender?.name?.trim() || "";
@@ -358,6 +345,15 @@ function renderEmail({ subject, preheader, intro, main, closing, sender }) {
 <style>
   body { margin:0; padding:0; }
   a { color:#0070A8; }
+  @media only screen and (max-width:480px) {
+    .cl-tile { max-width:25% !important; }
+    .cl-box { height:40px !important; padding:3px !important; }
+    .cl-logo { width:50px !important; max-height:28px !important; }
+    .st-icon { width:22px !important; height:22px !important; margin-bottom:4px !important; }
+    .st-num { font-size:21px !important; }
+    .st-label { font-size:11px !important; }
+    .st-title { font-size:18px !important; }
+  }
 </style>
 </head>
 <body style="margin:0;padding:0;background:#F1F3F6;">
@@ -366,10 +362,6 @@ function renderEmail({ subject, preheader, intro, main, closing, sender }) {
 <tr><td align="center" style="padding:16px 6px;">
 <!--[if mso]><table role="presentation" width="760" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="width:100%;max-width:760px;margin:0 auto;background:#FFFFFF;border:1px solid #E3E6EB;border-radius:12px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;color:#1B2430;">
-
-<tr><td style="padding:0;">
-${hero()}
-</td></tr>
 
 <tr><td style="padding:28px 20px 6px;font-size:16px;line-height:1.7;color:#2B3440;">
 ${intro}
@@ -383,21 +375,9 @@ ${main}
 ${statsCard()}
 </td></tr>
 
-<tr><td style="padding:26px 20px 0;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td valign="middle"><div style="height:2px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</div></td>
-<td width="1" align="center" valign="middle" style="padding:0 14px;white-space:nowrap;font-size:19px;font-weight:bold;color:#0E2A47;">Industries we serve</td>
-<td valign="middle"><div style="height:2px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</div></td>
-</tr></table>
-<div style="padding-top:10px;">${industryGrid()}</div>
-</td></tr>
-
-<tr><td style="padding:24px 20px 6px;">
+<tr><td style="padding:24px 20px 0;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F8FC" style="background:#F5F8FC;border:1px solid #E3EAF3;border-radius:16px;">
 <tr><td style="padding:20px 12px;">
-<div style="font-size:17px;font-weight:bold;color:#0E2A47;padding:0 6px 12px;">Certified &amp; Accredited</div>
-${certGrid()}
-<div style="height:1px;background:#D7E0EC;margin:18px 6px;font-size:0;line-height:0;">&nbsp;</div>
 <div style="font-size:17px;font-weight:bold;color:#0E2A47;padding:0 6px 10px;">Our Valued Clients</div>
 ${clientGrid()}
 <div style="font-size:12px;color:#5B6472;text-align:center;padding:10px 0 0;">&hellip;and 400+ more organisations across South India</div>
@@ -405,50 +385,19 @@ ${clientGrid()}
 </table>
 </td></tr>
 
-<tr><td style="padding:26px 20px 0;font-size:16px;line-height:1.6;color:#2B3440;">
-<p style="margin:0 0 4px;">${esc(closing)}</p>
-<p style="margin:0;">Best Regards,</p>
+<tr><td style="padding:20px 20px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F8FC" style="background:#F5F8FC;border:1px solid #E3EAF3;border-radius:16px;">
+<tr><td style="padding:20px 12px;">
+<div style="font-size:17px;font-weight:bold;color:#0E2A47;padding:0 6px 12px;">Certified &amp; Accredited</div>
+${certGrid()}
+</td></tr>
+</table>
 </td></tr>
 
-<tr><td style="padding:14px 20px 26px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="border-left:3px solid #D92D20;padding:2px 0 2px 14px;line-height:1.45;">
-${name ? `<div style="font-size:18px;font-weight:bold;color:#0E2A47;">${esc(name)}</div>` : ""}
-${designation ? `<div style="font-size:14px;font-weight:bold;color:#0B6FB8;">${esc(designation)}</div>` : ""}
-<div style="font-size:14px;font-weight:bold;color:#1B2430;">Bestserve Pest Management Pvt. Ltd.</div>
-</td>
-</tr></table>
-<div style="padding-top:12px;">${fluid(
-    [
-      contact("sig-phone", phone ? `<a href="${esc(telHref(phone))}" style="color:#1B2430;text-decoration:none;">${esc(phone)}</a>` : COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#1B2430;text-decoration:none;">${p}</a>`).join(" / ")),
-      contact("sig-mail", `<a href="mailto:${COMPANY_EMAIL}" style="color:#1B2430;text-decoration:none;">${COMPANY_EMAIL}</a>`),
-      contact("sig-web", `<a href="https://${WEBSITE}" style="color:#1B2430;text-decoration:none;">${WEBSITE}</a>`),
-    ],
-    [250, 240, 220],
-    { align: "left" }
-  )}${contact("sig-pin", esc(OFFICE_ADDRESS))}</div>
+<tr><td style="padding:24px 20px 4px;">
+${signatureBand({ closing, name, designation, phone })}
 </td></tr>
 
-<tr><td bgcolor="#0E2A47" style="background:#0E2A47;padding:8px 20px;">
-${fluid(
-    [
-      `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="130" valign="middle" style="padding:12px 14px 12px 0;">${toSite(`<img src="${ASSET_BASE}/logo-tile.png" alt="Bestserve" width="130" style="display:block;width:130px;height:auto;border:0;">`)}</td>
-<td valign="middle" style="border-left:1px solid #4A6384;padding:2px 0 2px 14px;color:#FFFFFF;font-size:14px;line-height:1.5;text-align:left;">
-<div style="font-weight:bold;">Bestserve Pest Management Pvt. Ltd.</div>
-<div style="color:#C9D8E6;font-size:13px;">Bengaluru, India</div>
-</td>
-</tr></table>`,
-      box(
-        `<div style="color:#C9D8E6;">Call us 24/7</div><div style="font-weight:bold;">${COMPANY_PHONES.map((p) => `<a href="${telHref(p)}" style="color:#FFFFFF;text-decoration:none;">${p}</a>`).join(" / ")}</div>`,
-        "padding:10px 0 12px;color:#FFFFFF;font-size:13px;line-height:1.6;text-align:left;"
-      ),
-    ],
-    [460, 240],
-    { align: "left", valign: "middle" }
-  )}
-</td></tr>
-<tr><td height="5" bgcolor="#D92D20" style="height:5px;background:#D92D20;font-size:0;line-height:0;">&nbsp;</td></tr>
 <tr><td align="center" style="padding:16px 20px;font-size:12px;line-height:1.6;color:#6B7480;">
 This email and its attachments are intended for the addressee only.
 <span style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">Ref ${uniqueRef()}</span>
@@ -480,6 +429,10 @@ function textSignature(sender) {
   ];
 }
 
+// The quotation email's opening line, after "Dear Sir/Madam,".
+const THANK_YOU =
+  "Thank you for choosing to move forward with Bestserve. We have prepared the service plan below around your premises and requirements. Our focus is simple: dependable service, responsible treatment and clear reporting after every visit.";
+
 const ABOUT_TEXT = [
   "About us: 14+ years of experience, 400+ corporate clients, integrated pest management (IPM) for healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing.",
   "Certified: ISO 9001:2015, ISO 14001:2015, ISO 45001:2018. Member, Indian Pest Control Association. Envu Pest Expert Alliance 2026.",
@@ -499,7 +452,7 @@ function buildQuotationEmail({ quotationId, clientName, fileName, sender, accept
     subject,
     preheader: "Your pest control proposal from Bestserve Pest Management Pvt. Ltd. is attached.",
     intro: `<p style="margin:0 0 14px;font-size:18px;font-weight:bold;color:#0E2A47;">Dear Sir/Madam,</p>
-<p style="margin:0 0 14px;">Greetings from <strong style="color:#0E2A47;">Bestserve Pest Management Pvt. Ltd.</strong></p>
+<p style="margin:0 0 14px;">${esc(THANK_YOU)}</p>
 <p style="margin:0;">Please find attached our <strong>pest control proposal</strong>${forClient}. You can also download it, along with our <strong>company profile</strong>, below.</p>`,
     main: `${quotationCard({ fileName, href: quotationUrl })}
 ${acceptUrl ? acceptBlock(acceptUrl, infoUrl) : ""}
@@ -511,7 +464,7 @@ ${profileButton(PROFILE_DOWNLOAD_URL)}`,
   const text = [
     "Dear Sir/Madam,",
     "",
-    "Greetings from Bestserve Pest Management Pvt. Ltd.",
+    THANK_YOU,
     "",
     `Please find attached our pest control proposal${client ? ` for ${client}` : ""}.`,
     ...(quotationUrl ? [`Download the quotation: ${quotationUrl}`] : []),
