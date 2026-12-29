@@ -1,5 +1,7 @@
+const fs = require("fs");
 const path = require("path");
 const PDFDocument = require("pdfkit");
+const { CLIENTS } = require("./quotationEmail");
 
 // ---------------------------------------------------------------------------
 // Quotations built from the quotation master: checking what the builder sent
@@ -12,43 +14,30 @@ const COMPANY = {
   name: "Bestserve Pest Management Pvt. Ltd.",
   addressLines: ["#372/2, Lokesh Building, Hogebandi Garden, DLF New Town", "Begur, Bangalore - 560068"],
   contact: "+91 90366 66601 / 02  |  info@bestserve.in  |  www.bestserve.in",
-  cin: "U24100KA2012PTC064496",
   regdOffice: "#372/2, Lokesh Building, Begur, Bangalore - 560068",
   email: "info@bestserve.in",
+  gstin: "29AAFCB0465J1ZK", // the same as on the invoices (brigadeInvoiceDocument.js)
+  cin: "U24100KA2012PTC064496",
 };
 const SIGNATORY = { name: "Prashanth Shetty", title: "Authorised Signatory", phone: "+91 96204 27000" };
 
-// The title on the quotation, by the proposal type picked in the builder.
-const PROPOSAL_TYPES = ["PEST", "GENERAL"];
-const PROPOSAL_TITLE = { PEST: "Proposal for Pest Control Services", GENERAL: "Proposal for General Services" };
-
-// Page 1 of every quotation: the welcome page. Change the wording here (and in the Word copy,
-// frontend/src/pages/leads/quotationWord.js - keep the two alike).
+// The page's wording, from the "BestServe Welcome Quote" format. Change it here (and in the Word
+// copies, frontend/src/pages/leads/quotationWord.js and mobile/src/leads/quotationWord.ts - keep the three alike).
 const WELCOME = {
-  title: "Welcome to Bestserve",
-  tagline: "Here To Complete Rather Than Compete",
-  intro:
-    "Thank you for considering us. We are a professionally managed pest control company that keeps commercial premises clean, safe and pest-free - with integrated pest management (IPM) planned around each site and each client.",
+  headline: "YOUR PREMISES. OUR COMMITMENT.",
+  // by the proposal type picked in the builder (PEST / GENERAL)
+  subline: { PEST: "A customised pest-management plan is ready for your review.", GENERAL: "A customised service plan is ready for your review." },
+  letter:
+    "Thank you for choosing to move forward with Bestserve. We have prepared the service plan below around your premises and requirements. Our focus is simple: dependable service, responsible treatment and clear reporting after every visit.",
   // [figure, what it is]
   stats: [
     ["14+", "Years of experience"],
     ["400+", "Corporate clients"],
     ["100+", "Trained technicians"],
+    ["20 Lakh+", "Services"],
   ],
-  pillars: [
-    {
-      title: "Our values",
-      items: ["Safety first for people, food and the environment", "Honest advice and transparent pricing", "On time, every visit", "Respect for your premises"],
-    },
-    {
-      title: "Our mission",
-      items: ["Pest-free premises, all year round", "Prevention, not only treatment", "Eco-friendly methods wherever possible", "A partner our clients trust"],
-    },
-    {
-      title: "Our assurance",
-      items: ["Trained, certified technicians", "Approved chemicals, used as per guidelines", "A service report after every visit", "Quick response to every complaint"],
-    },
-  ],
+  deliver: ["Trained technicians", "Approved chemicals used as per guidelines", "Service report after every visit", "Responsive support"],
+  nextStep: "Choose an option below. Our team will connect with you to confirm the next step and schedule the first service.",
   appTitle: "Download the BestServe app",
   appText: "Your services, reports and documents - all in one place.",
   // What the customer app (client-app) offers.
@@ -63,11 +52,22 @@ const WELCOME = {
   // The customer app on Google Play (com.bestserve.client)
   appUrl: "https://play.google.com/store/apps/details?id=com.bestserve.client",
 };
+const PROPOSAL_TYPES = ["PEST", "GENERAL"];
 const LOGO = path.join(__dirname, "../../assets/quotation-logo.png"); // transparent background
 const LOGO_RATIO = 800 / 314; // the logo's width : height
+// The logo's tagline ("Here To Complete Rather Than Compete") in slanted serif letters that are easier to
+// read than the picture's handwriting, as outlines, so it is sharp at any size or zoom.
+const TAGLINE = (() => {
+  const svg = fs.readFileSync(path.join(__dirname, "../../assets/quotation-tagline.svg"), "utf8");
+  return { width: Number(/viewBox="0 0 ([\d.]+)/.exec(svg)[1]), path: / d="([^"]+)"/.exec(svg)[1] };
+})();
 // Google's official "Get it on Google Play" badge (trimmed of its padding), linked to WELCOME.appUrl.
 const PLAY_BADGE = path.join(__dirname, "../../assets/google-play-badge.png");
 const PLAY_BADGE_RATIO = 564 / 168;
+// The clients' logos - the same files and order as the quotation email's.
+const CLIENT_LOGOS = CLIENTS.map(([file]) => path.join(__dirname, "../../assets/email/clients", `${file}.png`));
+// White icons for the figures (the quotation email's); the last two (technicians, services) are drawn.
+const STAT_ICONS = ["stat-years", "stat-clients", null, null].map((f) => (f ? path.join(__dirname, "../../assets/email/icons", `${f}.png`) : null));
 
 class QuotationInputError extends Error {}
 
@@ -353,17 +353,18 @@ function rupeesInWords(value) {
 }
 function amountInWords(value) {
   const paise = Math.round((Number(value) - Math.floor(Number(value))) * 100);
-  return `Rupees ${rupeesInWords(value)}${paise ? ` and ${twoDigits(paise)} Paise` : ""} Only`;
+  return `${rupeesInWords(value)} Rupees${paise ? ` and ${twoDigits(paise)} Paise` : ""} Only`;
 }
 
 // ---- drawing -----------------------------------------------------------------
 //
-// "Service proposal" layout, three parts:
-//   1. Cover letter - dark header band with the logo, a QUOTATION tag, Prepared for, the
-//      quotation's particulars, a large title and a short signed letter.
-//   2. Scope & charges - one card per service (treatment rows + its price), then a dark total card.
-//   3. Closing - value added / terms cards, our commitment, next steps, acceptance, and a contact
-//      band at the foot of the last page.
+// The "BestServe Welcome Quote" layout, top to bottom: a soft red / blue header that fades into the page
+// with the company's details and the logo, a QUOTATION tag and the date, the headline, the particulars
+// (to whom, number, valid until, contract), a short letter, four figures and the clients' logos
+// (page 1); then the customer's request, the service plan (one table + a package box for a package price;
+// one card per service + the price box for separate prices), what we will deliver, the LET'S GO AHEAD /
+// NEED MORE INFO buttons, the customer app with the Google Play badge, and a contact band at the foot of
+// the last page. The value added services and terms are kept with the quotation but not printed.
 // Set in Plus Jakarta Sans (assets/fonts, SIL Open Font License), which also prints the rupee sign.
 
 const FONT_DIR = path.join(__dirname, "../../assets/fonts");
@@ -377,15 +378,16 @@ const FONTS = {
 const C = {
   // body: near-black for easy reading (was #3b4252)
   navy: "#0f2340", ink: "#14213d", body: "#1f2937", muted: "#5b6472", line: "#e6e9ef",
-  card: "#f6f7f9", red: "#c8102e", blue: "#0a7fd6", sky: "#8cc8f5", onNavy: "#c9d3e3", pillSoft: "#e8eef7",
+  card: "#f6f7f9", red: "#c8102e", blue: "#0a7fd6", green: "#16a34a", sky: "#8cc8f5", onNavy: "#c9d3e3", pillSoft: "#e8eef7",
 };
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
 const L = 48;
 const R = PAGE_W - 48;
 const W = R - L;
+const PAGE_TOP = 115; // content starts here on every page, under the header
 const BOTTOM = PAGE_H - 54; // content stops here on ordinary pages
-const BAND_H = 92; // contact band at the foot of the last page
+const BAND_H = 62; // contact band at the foot of the last page
 
 const PER = { MONTHLY: " / month", YEARLY: " / year", ONE_TIME: "" };
 const PER_WORD = { MONTHLY: "per month", YEARLY: "per year", ONE_TIME: "one-time" };
@@ -400,7 +402,6 @@ const ROW_COLS = [
 const inr0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 const rupees = (n) => `₹${inr0.format(Number(n) || 0)}`;
 const pad2 = (n) => String(n).padStart(2, "0");
-const joinNames = (names) => (names.length <= 1 ? names[0] || "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 /**
  * Draws the quotation. `meta`: { number, date (Date), leadNumber, draft, preparedBy: { name, designation, phone } }.
@@ -445,18 +446,29 @@ function draw(doc, q, meta) {
   };
 
   // ---------------- page furniture
-  // A slim dark-blue band with the red / blue line under it, on every page after the first two.
-  function slimHeader() {
-    doc.rect(0, 0, PAGE_W, 44).fill(C.navy);
-    accentBar(44, 3);
-    font("B", 10, "#ffffff").text(COMPANY.name, L, 16, { lineBreak: false });
-    const tag = `QUOTATION  ·  ${q.customer.name.toUpperCase()}`.slice(0, 60);
-    font("B", 7.4, C.sky).text(tag, R - 300, 18, { width: 300, align: "right", characterSpacing: 1.3, lineBreak: false });
-    return 47;
+  // The header's background: a soft red glow from the top left and a blue one from the top right, both
+  // fading to white before they meet (plain colours, no transparency, so every viewer and printer shows it).
+  function glow(h) {
+    const meet = PAGE_W * 0.44;
+    [[0, meet, "#f7dbe0"], [PAGE_W, PAGE_W - meet, "#bbdbf4"]].forEach(([cx, r, color]) => {
+      doc.save();
+      doc.scale(1, h / r);
+      const g = doc.radialGradient(cx, 0, 0, cx, 0, r);
+      g.stop(0, color).stop(1, "#ffffff");
+      doc.rect(cx === 0 ? 0 : meet, 0, r, r).fill(g);
+      doc.restore();
+    });
+  }
+  // The line under the header, between the margins: red running into blue, round ends.
+  function headerLine(yy, h) {
+    const g = doc.linearGradient(L, yy, R, yy);
+    g.stop(0, C.red).stop(0.45, C.red).stop(0.75, C.blue).stop(1, C.blue);
+    doc.roundedRect(L, yy, W, h, h / 2).fill(g);
   }
   function newPage() {
     doc.addPage();
-    y = slimHeader() + 30;
+    bigHeader();
+    y = PAGE_TOP;
   }
   function ensure(h) {
     if (y + h > BOTTOM) {
@@ -473,105 +485,50 @@ function draw(doc, q, meta) {
     doc.text(str, x, y, { width, lineGap: gap });
     y += h + after;
   }
-  // Text with some phrases in bold (the company's name in the terms, the customer's name in "our commitment").
-  function richText(str, boldPatterns, x, yy, { size, color = C.body, width, gap = 2 }) {
-    const re = new RegExp(`(${boldPatterns.join("|")})`, "gi");
-    const parts = str.split(re).filter((p) => p !== "" && p !== undefined);
-    parts.forEach((p, idx) => {
-      const bold = new RegExp(`^(${boldPatterns.join("|")})$`, "i").test(p);
-      font(bold ? "B" : "R", size, bold ? C.ink : color);
-      const opts = { width, lineGap: gap, continued: idx < parts.length - 1 };
-      if (idx === 0) doc.text(p, x, yy, opts);
-      else doc.text(p, opts);
-    });
-  }
-  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const COMPANY_RE = "Bestserve Pest Management Pvt\\.? Ltd\\.?";
   function check(x, yy, color = C.blue) {
     doc.moveTo(x, yy + 4).lineTo(x + 3, yy + 7).lineTo(x + 8.5, yy + 0.5).lineWidth(1.5).strokeColor(color).stroke();
   }
 
-  // The tall dark-blue header band with the logo (on a white tile) and the company's details
-  // (the welcome page and the cover letter), the red / blue line under it.
+  // The header of every page: the company's details on the left, the logo on the right, and the red / blue
+  // line under them.
   function bigHeader() {
-    doc.rect(0, 0, PAGE_W, 112).fill(C.navy);
-    accentBar(112, 4);
-    const logoH = 44;
-    const logoW = logoH * LOGO_RATIO;
-    doc.roundedRect(L, 28, logoW + 26, logoH + 16, 12).fill("#ffffff");
-    doc.image(LOGO, L + 13, 36, { height: logoH });
-    font("B", 11, "#ffffff").text(COMPANY.name, R - 320, 28, { width: 320, align: "right" });
-    font("R", 7.8, C.onNavy);
-    doc.text(`CIN: ${COMPANY.cin}`, R - 320, 45, { width: 320, align: "right" });
-    doc.text(COMPANY.addressLines[0], R - 320, 57, { width: 320, align: "right" });
-    doc.text(COMPANY.addressLines[1], R - 320, 68, { width: 320, align: "right" });
-    doc.text(COMPANY.contact.replace(/\s*\|\s*/g, "  ·  "), R - 320, 81, { width: 320, align: "right" });
-  }
-
-  // ================= 0. welcome page =================
-  // Title and tagline, a short intro, three figures, values / mission / assurance side by side, and
-  // the customer app with the Google Play badge at the foot.
-  bigHeader();
-  y = 152;
-  font("XB", 27, C.ink).text(WELCOME.title, L, y, { width: W, lineBreak: false });
-  y += 37;
-  doc.rect(L, y + 1, 3, 13).fill(C.red);
-  font("SB", 11, C.blue).text(WELCOME.tagline, L + 11, y, { width: W - 11, lineBreak: false });
-  y += 26;
-  paragraph(WELCOME.intro, { size: 10.6, after: 24, gap: 4, width: W * 0.94 });
-
-  // the figures: three tiles in a row
-  {
-    const n = WELCOME.stats.length;
-    const gap = 12;
-    const tw = (W - gap * (n - 1)) / n;
-    const th = 64;
-    WELCOME.stats.forEach(([fig, label], i) => {
-      const x = L + i * (tw + gap);
-      doc.roundedRect(x, y, tw, th, 12).fillAndStroke(C.card, C.line);
-      doc.roundedRect(x + 16, y + 16, 3, 32, 1.5).fill(i === 1 ? C.blue : C.red);
-      font("XB", 22, C.navy).text(fig, x + 28, y + 13, { width: tw - 40, lineBreak: false });
-      font("SB", 9, C.muted).text(label, x + 28, y + 41, { width: tw - 40, lineBreak: false });
-    });
-    y += th + 30;
-  }
-
-  // values, mission and assurance: three cards side by side, each with a coloured line on top
-  {
-    const n = WELCOME.pillars.length;
-    const gap = 12;
-    const cw = (W - gap * (n - 1)) / n;
-    const textW = cw - 44;
-    font("R", 8.8);
-    const itemsH = (items) => items.reduce((s2, t) => s2 + doc.heightOfString(t, { width: textW, lineGap: 1.5 }) + 9, 0);
-    const ch = 50 + Math.max(...WELCOME.pillars.map((p) => itemsH(p.items))) + 10;
-    const tops = [C.red, C.blue, C.navy];
-    WELCOME.pillars.forEach((p, i) => {
-      const x = L + i * (cw + gap);
-      doc.roundedRect(x, y, cw, ch, 12).fillAndStroke("#ffffff", C.line);
-      doc.save();
-      doc.roundedRect(x, y, cw, ch, 12).clip();
-      doc.rect(x, y, cw, 4).fill(tops[i % tops.length]);
-      doc.restore();
-      font("XB", 12, C.ink).text(p.title, x + 16, y + 20, { width: cw - 32, lineBreak: false });
-      let iy = y + 46;
-      for (const t of p.items) {
-        check(x + 16, iy + 1.5);
-        font("R", 8.8, C.body).text(t, x + 30, iy, { width: textW, lineGap: 1.5 });
-        iy += doc.heightOfString(t, { width: textW, lineGap: 1.5 }) + 9;
-      }
-    });
-    y += ch + 14;
+    glow(230);
+    headerLine(87, 3);
+    // The puzzle and "BESTserve" from the logo picture (800 x 314; they fill its top left 780 x 252), without
+    // the picture's small tagline and the company name; the tagline is printed centred under them, a little narrower than the logo.
+    const logoW = 140;
+    const logoX = R - logoW;
+    const logoY = 17;
+    const k = logoW / 780;
+    doc.save();
+    doc.rect(logoX, logoY, logoW, 252 * k).rect(logoX + 272 * k, logoY + 198 * k, 428 * k, 34 * k).clip("even-odd");
+    doc.image(LOGO, logoX, logoY, { width: 800 * k });
+    doc.restore();
+    const tagW = 120;
+    const tagK = tagW / TAGLINE.width;
+    doc.save();
+    doc.translate(logoX + (logoW - tagW) / 2, logoY + 252 * k + 3.5).scale(tagK);
+    doc.path(TAGLINE.path).fill("#1d1c18");
+    doc.restore();
+    const cw = W - logoW - 20;
+    font("B", 12, C.navy).text(COMPANY.name, L, 18, { width: cw, lineBreak: false });
+    font("R", 8, "#3f4b60");
+    doc.text(COMPANY.addressLines[0], L, 37, { width: cw, lineBreak: false });
+    doc.text(COMPANY.addressLines[1], L, 49, { width: cw, lineBreak: false });
+    doc.text(COMPANY.contact.replace(/\s*\|\s*/g, "  ·  "), L, 61, { width: cw, lineBreak: false });
   }
 
   // the customer app: a bright blue card (a gradient, so it stands apart from the dark header) - what
-  // it does, the Google Play badge, and a phone on the right.
+  // it does, the Google Play badge, and a phone on the right. Drawn at the end of the last page.
   // The badge and the whole card open the app on Google Play.
-  {
-    const h = 160;
-    const top = Math.max(y + 10, BOTTOM - h); // sits at the foot of the page, above the page footer
+  const APP_H = 178;
+  const APP_GAP = 27; // the least above the card: room for the phone, which stands a little taller
+  const APP_FOOT = 10; // the least between the card and the contact band
+  function appCard() {
+    const h = APP_H;
+    const top = y;
     const phoneW = 88;
-    const phoneH = 170;
+    const phoneH = 188;
     const textW = W - phoneW - 70;
     const grad = doc.linearGradient(L, top, R, top + h);
     grad.stop(0, "#0a7fd6").stop(1, "#0b4fa3");
@@ -590,14 +547,14 @@ function draw(doc, q, meta) {
     const colW = textW / 2;
     WELCOME.appFeatures.forEach((t, i) => {
       const x = L + 24 + (i % 2) * colW;
-      const fy = top + 72 + Math.floor(i / 2) * 15;
+      const fy = top + 76 + Math.floor(i / 2) * 16;
       check(x, fy + 1.5, "#ffffff");
       font("SB", 8.3, "#ffffff").text(t, x + 14, fy, { width: colW - 18, lineBreak: false, ellipsis: true });
     });
     // Get it on Google Play
     const badgeH = 28;
     const badgeW = badgeH * PLAY_BADGE_RATIO;
-    const by2 = top + h - badgeH - 16;
+    const by2 = top + h - badgeH - 20;
     doc.image(PLAY_BADGE, L + 24, by2, { height: badgeH });
     font("R", 7.8, "#e3f0fc").text("Available for Android phones", L + 24 + badgeW + 12, by2 + 11, { lineBreak: false });
 
@@ -615,7 +572,7 @@ function draw(doc, q, meta) {
     doc.roundedRect(sx + 7, py + 55, sw * 0.3, 3.5, 1.75).fillOpacity(0.7).fill("#ffffff");
     doc.fillOpacity(1);
     for (let i = 0; i < 3; i += 1) {
-      const cy = py + 74 + i * 24;
+      const cy = py + 76 + i * 27;
       doc.roundedRect(sx, cy, sw, 19, 5).fill(C.card);
       doc.circle(sx + 8, cy + 9.5, 4).fill(i === 1 ? C.red : C.blue);
       doc.roundedRect(sx + 16, cy + 5, sw * 0.5, 3.5, 1.75).fill("#c3cad6");
@@ -630,12 +587,53 @@ function draw(doc, q, meta) {
     y = top + h;
   }
 
-  // ================= 1. cover letter =================
-  doc.addPage();
+  // ================= the quotation =================
+  // The order is described at the top of the drawing section.
   bigHeader();
 
+  // Page 1: tag and date, headline, the proposal's particulars, the letter, the four figures and the
+  // clients' logos; the service plan starts on page 2. The top is tight; the room
+  // left over goes to the lower half (letter, figures, space between the logo rows), so the page ends full.
+  // Who the quotation is for: "To," with the customer's name and address on the left, and the card
+  // with the particulars on the right. A long name or address gets smaller letters, so page 1 still fits.
+  const BOX_W = 206;
+  const BOX_H = 62;
+  const toW = W - BOX_W - 22;
+  const fitText = (fontName, str, from, to, gap, room) => {
+    let size = from;
+    let h;
+    while ((h = doc.font(fontName).fontSize(size).heightOfString(str, { width: toW, lineGap: gap })) > room && size > to) size -= 0.5;
+    return { size, h: Math.min(h, room) };
+  };
+  const toAddress = q.customer.address.replace(/[\s,]*\n\s*/g, ", ");
+  const toName = fitText("B", q.customer.name, 13, 8, 1, 36);
+  const toAddr = toAddress ? fitText("R", toAddress, 9.2, 7, 2, 80) : { size: 9.2, h: 0 };
+  const PROPOSAL_H = Math.max(BOX_H, 18 + toName.h + (toAddress ? 3 + toAddr.h : 0));
+  const LOGOS_PER_ROW = 6;
+  const LOGO_H = 26; // the logos keep this height; only the space between their rows grows
+  const LOGO_ROWS = Math.ceil(CLIENT_LOGOS.length / LOGOS_PER_ROW);
+  const topH = PAGE_TOP - 8 + 34 + 34 + 30 + PROPOSAL_H + 18; // where the letter starts
+  const lowerH = (size) => {
+    const dear = doc.font("B").fontSize(size + 0.1).heightOfString("Dear Sir / Madam,", { width: W, lineGap: 3 });
+    const letter = doc.font("R").fontSize(size).heightOfString(WELCOME.letter, { width: W, lineGap: 3.5 });
+    return dear + 8 + letter + 20 + 64 + 20 + 40 + LOGO_ROWS * 34 + 8;
+  };
+  const page1Room = (size) => BOTTOM - 6 - topH - lowerH(size);
+  const letterSize = [11.6, 11, 10.4].find((size) => page1Room(size) >= 0) || 10.4;
+  // The space above "To,", three gaps, the figures' tiles and the logo rows share what is left, each up to its own limit.
+  const TO_MAX = 28;
+  const GAP_MAX = 18;
+  const TILE_MAX = 16;
+  const ROW_MAX = 9;
+  const share = Math.max(0, Math.min(1, page1Room(letterSize) / (TO_MAX + 3 * GAP_MAX + TILE_MAX + LOGO_ROWS * ROW_MAX)));
+  const toMore = TO_MAX * share;
+  const gapMore = GAP_MAX * share;
+  const tileMore = TILE_MAX * share;
+  const LOGO_CELL_H = 34 + ROW_MAX * share;
+  const clientsH = 40 + LOGO_ROWS * LOGO_CELL_H + 8;
+
   // tag + date (a preview looks exactly like the saved quotation - no "draft" marking)
-  y = 146;
+  y = PAGE_TOP - 8;
   const tagText = q.revised ? "REVISED QUOTATION" : "QUOTATION";
   font("B", 8, "#ffffff");
   const tagW = doc.widthOfString(tagText, { characterSpacing: 1.8 }) + 30;
@@ -644,68 +642,119 @@ function draw(doc, q, meta) {
   // the date chosen in the builder (noon IST, so it prints as that day), else the day it is made
   const shownDate = q.quotationDate ? new Date(`${q.quotationDate}T12:00:00+05:30`) : meta.date;
   font("B", 10, C.ink).text(longDate(shownDate), R - 200, y + 5, { width: 200, align: "right", lineBreak: false });
+  y += 34;
 
-  // particulars, in a light card under the tag (a preview has no quotation number yet, so it is left out)
-  y += 36;
-  const particulars = [
-    ...(meta.draft ? [] : [["Quotation No", meta.number]]),
-    ["Valid Until", longDate(validUntil)],
-    ["Contract Period", contractPeriodLabel(q)],
-    ...(meta.leadNumber ? [["Reference", meta.leadNumber]] : []),
-  ];
-  doc.roundedRect(L, y, W, 48, 10).fillAndStroke(C.card, C.line);
-  const pw = (W - 36) / particulars.length;
-  particulars.forEach(([k, v], i) => {
-    const px = L + 18 + i * pw;
-    if (i > 0) doc.moveTo(px - 12, y + 11).lineTo(px - 12, y + 37).lineWidth(0.7).strokeColor(C.line).stroke();
-    font("B", 6.8, C.muted).text(k.toUpperCase(), px, y + 12, { characterSpacing: 1.1, lineBreak: false });
-    font("B", 9.6, C.ink).text(v, px, y + 25, { width: pw - 16, lineBreak: false });
-  });
-  y += 48 + 26;
+  // the headline, and the line under it
+  font("XB", 24, C.ink).text(WELCOME.headline, L, y, { width: W, lineBreak: false });
+  y += 34;
+  doc.rect(L, y + 1, 3, 13).fill(C.red);
+  font("SB", 11, C.blue).text(WELCOME.subline[q.proposalType] || WELCOME.subline.PEST, L + 11, y, { width: W - 11, lineBreak: false });
+  y += 30 + toMore;
 
-  // prepared for
-  eyebrow("Prepared for", L, y, C.muted);
-  y += 13;
-  font("XB", 17, C.ink).text(q.customer.name, L, y, { width: W });
-  y += doc.heightOfString(q.customer.name, { width: W }) + 3;
-  const forLines = [q.customer.address, q.customer.phone].filter(Boolean); // address and phone, each on its own line
-  for (const line of forLines) {
-    font("R", 9.6, C.muted).text(line, L, y, { width: W * 0.75 });
-    y += doc.heightOfString(line, { width: W * 0.75 }) + 1;
+  // who the quotation is for on the left ("To,", the company or customer name and its address, no
+  // box), the particulars stacked in a light card on the right (a preview has no quotation number yet)
+  {
+    font("SB", 9.6, C.muted).text("To,", L, y + 3, { lineBreak: false });
+    font("B", toName.size, C.ink).text(q.customer.name, L, y + 18, { width: toW, height: toName.h + 1, lineGap: 1, ellipsis: true });
+    if (toAddress) font("R", toAddr.size, C.body).text(toAddress, L, y + 21 + toName.h, { width: toW, height: toAddr.h + 1, lineGap: 2, ellipsis: true });
+
+    const bx = R - BOX_W;
+    const boxY = y + (PROPOSAL_H - BOX_H) / 2; // halfway down a long name and address
+    doc.roundedRect(bx, boxY, BOX_W, BOX_H, 9).fillAndStroke(C.card, C.line);
+    const particulars = [
+      ...(meta.draft ? [] : [["Quotation No", meta.number]]),
+      ["Valid Until", longDate(validUntil)],
+      ["Contract", contractPeriodLabel(q)],
+    ];
+    const rowH = 16;
+    const labelW = 74;
+    const px = bx + 14;
+    const valueW = BOX_W - 14 - labelW - 8;
+    const top = boxY + (BOX_H - particulars.length * rowH) / 2;
+    particulars.forEach(([k, v], i) => {
+      const ry = top + i * rowH;
+      font("B", 6.3, C.muted).text(k.toUpperCase(), px, ry + 4.4, { characterSpacing: 0.9, lineBreak: false });
+      let vs = 9;
+      while (vs > 6.4 && font("B", vs, C.ink).widthOfString(v) > valueW) vs -= 0.2;
+      font("B", vs, C.ink).text(v, px + labelW, ry + 2.4 + (9 - vs) * 0.6, { width: valueW + 2, height: 12, ellipsis: true });
+    });
   }
-  y += 16;
-  hLine(y);
+  y += PROPOSAL_H + 18 + gapMore;
 
-  // the proposal title in bold, then the services picked on a second line in regular weight
-  // (the subject is not printed)
-  y += 26;
-  const title = PROPOSAL_TITLE[q.proposalType] || PROPOSAL_TITLE.PEST;
-  font("XB", 22, C.ink).text(title, L, y, { width: W, lineBreak: false });
-  y += 32;
-  const forLine = `Proposal for ${joinNames(q.services.map((s) => s.name))}`;
-  font("R", 12, C.body).text(forLine, L, y, { width: W, lineGap: 2 });
-  y += doc.heightOfString(forLine, { width: W, lineGap: 2 }) + 22;
+  // the letter
+  paragraph("Dear Sir / Madam,", { fontName: "B", size: letterSize + 0.1, color: C.ink, after: 8 });
+  paragraph(WELCOME.letter, { size: letterSize, gap: 3.5, after: 20 + gapMore });
 
-  // letter
-  paragraph("Dear Sir / Madam,", { after: 10 });
-  paragraph("Thank you for your interest in our pest control services.", { after: 10 });
-  paragraph("We would be glad to serve your premises with an eco-friendly approach to pest control, creating a healthy environment for your staff and customers.", { after: 10 });
-  paragraph("Please find our proposal and treatment method on the following pages for your consideration. Feel free to contact us for any further information.", { after: 10 });
-  paragraph("We look forward to your favourable reply and to working together towards a pest-free environment.", { after: 18 });
-  paragraph("Yours faithfully,", { after: 8 });
-  // signed by the company only (no salesperson's name, designation or phone)
-  font("XB", 12, C.ink).text(COMPANY.name, L, y, { lineBreak: false });
-  y += 17;
+  // the figures: white tiles in a row, each with a coloured icon badge beside the figure, what it is under
+  // them, and a thin colour line at the foot
+  {
+    const n = WELCOME.stats.length;
+    const gap = 10;
+    const tw = (W - gap * (n - 1)) / n;
+    const th = 64 + tileMore;
+    const pad = 12;
+    const bs = 26; // the icon badge
+    const looks = [
+      ["#e0313f", C.red],
+      [C.blue, "#0b4fa3"],
+      [C.navy, "#1e3a68"],
+      [C.green, "#0f7a37"],
+    ];
+    // one size for all the figures: the largest at which the longest fits its tile
+    const figW = tw - pad - bs - 9 - pad;
+    let figSize = 18;
+    while (figSize > 10 && Math.max(...WELCOME.stats.map(([fig]) => font("XB", figSize).widthOfString(fig))) > figW) figSize -= 0.5;
+    WELCOME.stats.forEach(([fig, label], i) => {
+      const x = L + i * (tw + gap);
+      const [c1, c2] = looks[i % looks.length];
+      doc.roundedRect(x, y, tw, th, 12).fillAndStroke("#ffffff", C.line);
+      // the colour line at the foot, inside the rounded card
+      doc.save();
+      doc.roundedRect(x, y, tw, th, 12).clip();
+      doc.rect(x, y + th - 3, tw, 3).fill(c1);
+      doc.restore();
+      const bx = x + pad;
+      const by = y + 10 + tileMore * 0.35;
+      const g = doc.linearGradient(bx, by, bx + bs, by + bs);
+      g.stop(0, c1).stop(1, c2);
+      doc.roundedRect(bx, by, bs, bs, 8).fill(g);
+      if (STAT_ICONS[i]) doc.image(STAT_ICONS[i], bx + 6, by + 6, { width: bs - 12, height: bs - 12 });
+      else {
+        doc.save();
+        doc.translate(bx, by).scale(bs / 34);
+        doc.lineWidth(1.8).lineJoin("round").lineCap("round").strokeColor("#ffffff");
+        if (i === 2) {
+          // a shield with a tick (trained technicians)
+          doc.moveTo(17, 8).lineTo(25, 11).lineTo(25, 17).bezierCurveTo(25, 22, 21, 25, 17, 27).bezierCurveTo(13, 25, 9, 22, 9, 17).lineTo(9, 11).closePath().stroke();
+          doc.moveTo(13.4, 17.6).lineTo(16.2, 20.4).lineTo(21, 15).stroke();
+        } else {
+          // a clipboard with a tick (services done)
+          doc.roundedRect(9.5, 9.5, 15, 17.5, 2.5).stroke();
+          doc.roundedRect(13.5, 7, 7, 4.5, 1.5).fillAndStroke("#ffffff", "#ffffff");
+          doc.moveTo(13.4, 19).lineTo(16.2, 21.8).lineTo(21, 16.4).stroke();
+        }
+        doc.restore();
+      }
+      font("XB", figSize, C.navy).text(fig, bx + bs + 9, by + bs / 2 - figSize * 0.63, { lineBreak: false });
+      font("SB", 8.6, C.muted).text(label, bx, y + 42 + tileMore * 0.6, { width: tw - pad * 2, lineBreak: false, ellipsis: true });
+    });
+    y += th + 20 + gapMore;
+  }
 
-  // ================= 2. scope & charges =================
+  // the clients we serve: their logos, six to a row, in a white card - the end of page 1
+  {
+    const cellW = (W - 24) / LOGOS_PER_ROW;
+    ensure(clientsH);
+    doc.roundedRect(L, y, W, clientsH, 12).fillAndStroke("#ffffff", C.line);
+    eyebrow("Our valued clients", L + 16, y + 16);
+    CLIENT_LOGOS.forEach((file, i) => {
+      const cx = L + 12 + (i % LOGOS_PER_ROW) * cellW;
+      const cy = y + 38 + Math.floor(i / LOGOS_PER_ROW) * LOGO_CELL_H;
+      doc.image(file, cx + 13, cy + (LOGO_CELL_H - LOGO_H) / 2, { fit: [cellW - 26, LOGO_H], align: "center", valign: "center" });
+    });
+    y += clientsH;
+  }
   newPage();
-  eyebrow("Scope of work & charges", L, y);
-  y += 15;
-  // no count in the heading ("Services for your premises", not "2 services ...")
-  const heading = q.services.length === 1 ? q.services[0].name : "Services for your premises";
-  font("XB", 20, C.ink).text(heading, L, y, { width: W });
-  y += doc.heightOfString(heading, { width: W }) + 5;
-  paragraph(`Treatment plan and charges for ${q.customer.name}.`, { size: 10, color: C.muted, after: 18 });
 
   // the customer's specific request, in a light card above the services
   if (q.specificRequest) {
@@ -718,17 +767,28 @@ function draw(doc, q, meta) {
     y += reqH + 46 + 16;
   }
 
+  // ---- the service plan
+  // A package price (one price for everything): one table of all the services' treatments with the
+  // package box joined under it, as in the format. Separate prices per service, or the salesperson's
+  // own price table: the service cards and the price box as before.
+  const planTable = q.pricing.mode === "PACKAGE" && !q.priceTable;
+  if (!planTable) {
+    ensure(90);
+    eyebrow("Service plan", L, y);
+    y += 16;
+  }
+
   const inner = W - 32;
   const colX = [];
-  ROW_COLS.reduce((x, c) => (colX.push(x), x + c.f * inner), L + 16);
+  ROW_COLS.reduce((x, c) => (colX.push(x), x + c.f * inner), L + 19);
   const rowH = (r) => {
     font("SB", 9);
-    return Math.max(...ROW_COLS.map((c) => doc.heightOfString(r[c.key], { width: c.f * inner - 14, lineGap: 1 }))) + 14;
+    return Math.max(...ROW_COLS.map((c) => doc.heightOfString(r[c.key], { width: c.f * inner - 16, lineGap: 1 }))) + 17;
   };
   const HEAD_H = 60; // badge, service name, price, divider
   const LABELS_H = 22; // the table's heading row
 
-  q.services.forEach((s, si) => {
+  (planTable ? [] : q.services).forEach((s, si) => {
     const heights = s.rows.map(rowH);
     const whole = HEAD_H + LABELS_H + heights.reduce((a, b) => a + b, 0) + 14;
     // Keep a card together when it fits on a page; a very long one runs on with its column labels repeated.
@@ -743,7 +803,7 @@ function draw(doc, q, meta) {
       let j = i;
       while (j < s.rows.length && y + headH + LABELS_H + used + heights[j] + 14 <= BOTTOM) used += heights[j++];
       if (j === i) {
-        if (y > 120) {
+        if (y > PAGE_TOP) {
           newPage();
           continue;
         }
@@ -782,11 +842,11 @@ function draw(doc, q, meta) {
       let ry = tTop + LABELS_H;
       for (let k = i; k < j; k++) {
         hLine(ry, rule, 0.7, tx1, tx2);
-        ROW_COLS.forEach((c, ci) => font("SB", 9, C.ink).text(s.rows[k][c.key], colX[ci], ry + 7, { width: c.f * inner - 14, lineGap: 1 }));
+        ROW_COLS.forEach((c, ci) => font("SB", 9, C.ink).text(s.rows[k][c.key], colX[ci], ry + 8.5, { width: c.f * inner - 16, lineGap: 1 }));
         ry += heights[k];
       }
       for (let ci = 1; ci < ROW_COLS.length; ci++) {
-        doc.moveTo(colX[ci] - 7, tTop).lineTo(colX[ci] - 7, tBottom).lineWidth(0.7).strokeColor(rule).stroke();
+        doc.moveTo(colX[ci] - 9, tTop).lineTo(colX[ci] - 9, tBottom).lineWidth(0.7).strokeColor(rule).stroke();
       }
       doc.roundedRect(tx1, tTop, tx2 - tx1, tBottom - tTop, 6).lineWidth(0.8).strokeColor(rule).stroke();
 
@@ -918,7 +978,7 @@ function draw(doc, q, meta) {
 
     // A row too tall for one page is cut into pieces that each fit a page; its text carries on in the
     // next piece (lines kept whole where possible, else split between words).
-    const pageRoom = BOTTOM - (47 + 30) - HEAD_H - heightOf(rows[0]) - 14 - 18 - 6;
+    const pageRoom = BOTTOM - PAGE_TOP - HEAD_H - heightOf(rows[0]) - 14 - 18 - 6;
     const splitCell = (v, c, st) => {
       const fits = (s) => cellHeight(s, c, st) <= pageRoom;
       if (fits(v)) return [v];
@@ -975,7 +1035,7 @@ function draw(doc, q, meta) {
       if (j === i) {
         // Even on a fresh page it does not fit (should not happen after the split): draw it anyway
         // rather than turning pages forever.
-        if (y > 90) {
+        if (y > PAGE_TOP) {
           newPage();
           continue;
         }
@@ -1034,6 +1094,111 @@ function draw(doc, q, meta) {
     }
   }
 
+  // The amount in words, printed inside the price box; the package box grows when it takes two lines.
+  const main = q.totals.primaryBilling;
+  const discount = q.totals.discount || 0;
+  const final = q.totals.final ?? q.totals.primary;
+  const words = amountInWords(final); // the period and "per outlet" are printed next to the price
+  const split = L + W * 0.55; // the package box: navy on the left of this, blue on the right
+  const wordsH = (width) => {
+    font("SB", 8.4);
+    return doc.heightOfString(words, { width, lineGap: 1.5 });
+  };
+  const pkgBoxH = (discount > 0 ? 76 : 62) + wordsH(R - split - 36) + 12;
+
+  // the plan table (package quotes): a proper grid - Service | Defence area | Treatment method |
+  // Coverage area | Frequency - with a navy heading row and a row per treatment. Each service's name
+  // sits in one shaded cell down the left, spanning all its rows (numbered 01, 02...); column and row
+  // lines throughout, a darker line where the next service starts. A long table runs on with its
+  // heading again, and a service cut by the page shows its name again ("contd.").
+  if (planTable) {
+    const PCOLS = [
+      { label: "Service", f: 0.21 },
+      { label: "Defence area", f: 0.19 },
+      { label: "Treatment method", f: 0.21 },
+      { label: "Coverage area", f: 0.25 },
+      { label: "Frequency", f: 0.14 },
+    ];
+    const pX = [];
+    PCOLS.reduce((x, c) => (pX.push(x), x + c.f * W), L);
+    const colW = (ci) => PCOLS[ci].f * W;
+    const tw = (ci) => colW(ci) - 16; // text width inside a cell
+    const PHEAD = 26;
+    const GRID = "#dde2ea";
+    const GROUP = "#b9c2d0";
+    const TINT = "#f3f6fa";
+    const rows = q.services.flatMap((s, si) =>
+      s.rows.map((r, k) => ({ si, k, last: k === s.rows.length - 1, name: s.name, cells: [r.defense_area || "-", r.material_used, r.treatment_area, r.frequency] }))
+    );
+    const nameText = (row, contd) => `${row.name}${contd ? " (contd.)" : ""}`;
+    // the service cell's height: its number and name (only on the row that shows them)
+    const nameH = (row, contd) => {
+      font("B", 9, C.ink);
+      return 12 + doc.heightOfString(nameText(row, contd), { width: tw(0), lineGap: 1 });
+    };
+    const rowH = (row, showName, contd) => {
+      font("R", 8.8);
+      const cells = Math.max(...row.cells.map((c, ci) => doc.heightOfString(c, { width: tw(ci + 1), lineGap: 1.5 })));
+      return Math.max(cells, showName ? nameH(row, contd) : 0) + 16;
+    };
+    const head = () => {
+      doc.roundedRect(L, y, W, PHEAD, 7).fill(C.navy);
+      doc.rect(L, y + PHEAD / 2, W, PHEAD / 2).fill(C.navy);
+      PCOLS.forEach((c, ci) => {
+        if (ci > 0) doc.moveTo(pX[ci], y + 6).lineTo(pX[ci], y + PHEAD - 6).lineWidth(0.6).strokeColor("#2c4166").stroke();
+        font("B", 7, "#ffffff").text(c.label.toUpperCase(), pX[ci] + 8, y + 10, { width: colW(ci) - 12, characterSpacing: 0.8, lineBreak: false });
+      });
+      y += PHEAD;
+    };
+    // The heading, the table and the package box start on this page when they all fit, or when there
+    // is a fair amount of room (the table then runs on); else on the next. The last row stays with
+    // the package box.
+    const tableH = PHEAD + rows.reduce((sum, r) => sum + rowH(r, r.k === 0, false), 0);
+    const pkgH = pkgBoxH;
+    const room = BOTTOM - y;
+    if (16 + tableH + pkgH > room && room < 200) newPage();
+    eyebrow("Service plan", L, y);
+    y += 16;
+    head();
+    let onPage = true; // false right after a page break: the next row shows the service again
+    rows.forEach((row, ri) => {
+      let showName = row.k === 0;
+      let contd = false;
+      let h = rowH(row, showName, contd);
+      if (y + h + (ri === rows.length - 1 ? pkgH : 0) > BOTTOM) {
+        hLine(y, GROUP, 0.9); // close the table on this page
+        newPage();
+        head();
+        onPage = false;
+      }
+      if (!onPage && !showName) {
+        showName = true;
+        contd = true;
+        h = rowH(row, true, true);
+      }
+      onPage = true;
+      // the service cell (shaded) and the white treatment cells
+      doc.rect(L, y, colW(0), h).fill(TINT);
+      doc.rect(pX[1], y, W - colW(0), h).fill("#ffffff");
+      // lines: a darker one across where a service starts, a light one between its treatments (not
+      // through the service cell, which spans them)
+      if (row.k === 0 && ri > 0) hLine(y, GROUP, 0.9);
+      else if (row.k > 0 && !contd) hLine(y, GRID, 0.6, pX[1], R);
+      PCOLS.forEach((_, ci) => {
+        if (ci > 0) doc.moveTo(pX[ci], y).lineTo(pX[ci], y + h).lineWidth(0.6).strokeColor(ci === 1 ? GROUP : GRID).stroke();
+      });
+      doc.moveTo(L, y).lineTo(L, y + h).moveTo(R, y).lineTo(R, y + h).lineWidth(0.8).strokeColor(GROUP).stroke();
+      if (showName) {
+        font("B", 7, C.blue).text(pad2(row.si + 1), pX[0] + 8, y + 9, { lineBreak: false, characterSpacing: 0.6 });
+        font("B", 9, C.ink).text(nameText(row, contd), pX[0] + 8, y + 20, { width: tw(0), lineGap: 1 });
+      }
+      row.cells.forEach((c, ci) =>
+        font(ci === 0 ? "SB" : "R", 8.8, c === "-" ? C.muted : ci === 0 ? C.ink : C.body).text(c, pX[ci + 1] + 8, y + 9, { width: tw(ci + 1), lineGap: 1.5 })
+      );
+      y += h;
+    });
+  }
+
   // ---- the price: the earlier light box with a thin blue border, the amount in regular weight
   // (not bold) so it does not stand out too much. The special discount shows only when one is given.
   // package line (one price for everything) - a price table already says it
@@ -1045,7 +1210,6 @@ function draw(doc, q, meta) {
   const packageLine =
     q.pricing.mode === "PACKAGE" && !q.priceTable ? `${packageNote}${q.pricing.planLabel ? `  ·  ${q.pricing.planLabel}` : ""}` : "";
   const { monthly, yearly, oneTime } = q.totals;
-  const main = q.totals.primaryBilling;
   const others = [
     ...(monthly > 0 && main !== "MONTHLY" ? [`Monthly: ${rupees(monthly)} + GST`] : []),
     ...(yearly > 0 && main !== "YEARLY" ? [`AMC: ${rupees(yearly)} + GST / year`] : []),
@@ -1053,16 +1217,41 @@ function draw(doc, q, meta) {
   ];
   const totalLabel = { MONTHLY: "Combined monthly charges", YEARLY: "Combined yearly charges (AMC)", ONE_TIME: "Total charges" }[main];
   const countText = q.pricing.mode === "PACKAGE" ? "One package price for all services" : `${q.services.length} service${q.services.length > 1 ? "s" : ""}`;
-  const discount = q.totals.discount || 0;
-  const final = q.totals.final ?? q.totals.primary;
   const perWord = `${PER_WORD[main]}${q.perOutlet ? " + per outlet" : ""}`;
-  const words = `${amountInWords(final)}${main === "MONTHLY" ? " per month" : main === "YEARLY" ? " per year" : ""}${q.perOutlet ? " + per outlet" : ""}.`;
 
-  const cardH = (discount > 0 ? 100 : 76) + (others.length ? 12 : 0);
+  if (planTable) {
+    // the package box, joined under the table: the package on navy at the left, the price on blue at the right
+    const boxH = pkgBoxH;
+    if (y + boxH > BOTTOM) newPage();
+    doc.save();
+    doc.rect(L, y, W, boxH).clip();
+    doc.roundedRect(L, y - 12, W, boxH + 12, 8).clip();
+    doc.rect(L, y, split - L, boxH).fill(C.navy);
+    doc.rect(split, y, R - split, boxH).fill(C.blue);
+    doc.restore();
+    const pkgName = { MONTHLY: "One combined monthly package", YEARLY: "One combined yearly package (AMC)", ONE_TIME: "One combined package" }[main];
+    font("B", 8.4, "#ffffff").text(pkgName.toUpperCase(), L + 18, y + 20, { width: split - L - 36, characterSpacing: 1.2, lineBreak: false });
+    const pkgSub = [isDefaultDescription ? "All listed services included" : q.pricing.description, q.pricing.planLabel, q.perOutlet ? "Per outlet" : ""]
+      .filter(Boolean)
+      .join("  ·  ");
+    font("R", 9.6, C.onNavy).text(pkgSub, L + 18, y + 36, { width: split - L - 36, height: boxH - 42, lineGap: 1.5, ellipsis: true });
+    const aw = R - split - 36;
+    let ay = y + 13;
+    if (discount > 0) {
+      font("R", 8.4, "#dbeafe").text(`${rupees(q.totals.primary)}  -  ${rupees(discount)} special discount`, split + 18, ay, { width: aw, align: "right", lineBreak: false });
+      ay += 14;
+    }
+    font("XB", 22, "#ffffff").text(rupees(final), split + 18, ay, { width: aw, align: "right", lineBreak: false });
+    font("B", 8.4, "#e3f0fc").text(`+ GST${PER[main]}${q.perOutlet ? " / outlet" : ""}`, split + 18, ay + 31, { width: aw, align: "right", lineBreak: false });
+    font("SB", 8.4, "#ffffff").text(words, split + 18, ay + 48, { width: aw, align: "right", lineGap: 1.5 });
+    y += boxH + 12;
+  } else {
+  const wordsY = (discount > 0 ? 100 : 64) + (others.length ? 12 : 0); // the line above the words
+  const cardH = wordsY + 10 + wordsH(W - 44) + 12;
   font("R", 9);
   const packageH = packageLine ? doc.heightOfString(packageLine, { width: W, lineGap: 3 }) + 8 : 0;
-  // the note, the box and the line under it stay together on one page
-  ensure(packageH + cardH + 16 + 30);
+  // the note and the box stay together on one page
+  ensure(packageH + cardH + 16);
   if (packageLine) paragraph(packageLine, { fontName: "R", size: 9, color: C.muted, after: 8 });
   y += 4;
   doc.roundedRect(L, y, W, cardH, 14).lineWidth(1).fillAndStroke(C.card, C.blue);
@@ -1087,105 +1276,95 @@ function draw(doc, q, meta) {
     font("R", 9.8, C.ink).text(`${rupees(final)} + GST`, rx, y + 25, { width: rw, align: "right", lineBreak: false });
     font("R", 8.6, C.muted).text(perWord, rx, y + 40, { width: rw, align: "right", lineBreak: false });
   }
+  hLine(y + wordsY, C.line, 0.7, L + 22, R - 22);
+  font("SB", 8.4, C.ink).text(words, L + 22, y + wordsY + 10, { width: W - 44, align: "right", lineGap: 1.5 });
   y += cardH + 12;
-  paragraph(`All charges are exclusive of GST.  ${words}`, { size: 8.4, color: C.muted, after: 6 });
-
-  // ================= 3. closing =================
-  // value added + terms, side by side when both are there
-  const lists = [
-    ...(q.valueAdded.length ? [["Value added services", q.valueAdded]] : []),
-    ...(q.terms.length ? [["Terms & conditions", q.terms]] : []),
-  ];
-  if (lists.length) {
-    const gap = 14;
-    const colW = lists.length === 2 ? (W - gap) / 2 : W;
-    const listH = (items) => {
-      font("R", 9.2);
-      return items.reduce((s, t) => s + doc.heightOfString(t, { width: colW - 52, lineGap: 2 }) + 7, 0);
-    };
-    const boxH = Math.max(...lists.map(([, items]) => listH(items))) + 52;
-    y += 18;
-    if (boxH < BOTTOM - 140) ensure(boxH);
-    lists.forEach(([title, items], li) => {
-      const x = L + li * (colW + gap);
-      doc.roundedRect(x, y, colW, boxH, 12).fillAndStroke(C.card, C.line);
-      eyebrow(title, x + 20, y + 20);
-      let iy = y + 40;
-      for (const t of items) {
-        check(x + 20, iy + 2);
-        font("R", 9.2);
-        const h = doc.heightOfString(t, { width: colW - 52, lineGap: 2 });
-        richText(t, [COMPANY_RE], x + 36, iy, { size: 9.2, width: colW - 52 });
-        iy += h + 7;
-      }
-    });
-    y += boxH;
   }
 
-  // our commitment
-  const commitment =
-    `This quotation is customised for ${q.customer.name} and can be adjusted further to your requirements. ` +
-    "We do not work from standard rates or packages: our in-house team of experts shapes each service around the client's needs.";
-  font("R", 10);
-  const commitmentH = doc.heightOfString(commitment, { width: W, lineGap: 3 });
-  // Room for the Accept button.
-  const signGap = 60;
-  // "Our commitment" and "Acceptance" stay together, on the last page above the contact band.
-  const closingH = 28 + 15 + 28 + commitmentH + 6 + 22 + 22 + signGap + 40;
-  if (y + closingH > PAGE_H - BAND_H - 16) newPage();
-  const atTop = y < 120;
-  y += atTop ? 0 : 28;
-  eyebrow("Our commitment", L, y);
-  y += 15;
-  font("XB", 17, C.ink).text("A plan built around your premises", L, y, { lineBreak: false });
-  y += 28;
-  richText(commitment, [escapeRe(q.customer.name)], L, y, { size: 10, width: W, gap: 3 });
-  y += commitmentH + 6;
-
-  // acceptance: the Accept button on the right, a little below the heading. It opens the page where the
-  // customer accepts the quotation online (meta.acceptUrl); a preview shows it without a link.
-  y += 22;
-  hLine(y);
-  y += 22;
-  eyebrow("Acceptance", L, y);
+  // ---- what we will deliver: the ticks in two columns, each point on one line, in a light card
   {
-    // a standard-size button: plain label, no icon
-    const btnW = 132;
-    const btnH = 30;
-    const bx = R - btnW;
-    const by0 = y + 26; // below the heading, not level with it
-    doc.roundedRect(bx, by0, btnW, btnH, 6).fill("#16a34a");
-    font("SB", 9.8, "#ffffff").text("Accept Quotation", bx, by0 + btnH / 2 - 6, { width: btnW, align: "center", lineBreak: false });
-    if (meta.acceptUrl) doc.link(bx, by0, btnW, btnH, meta.acceptUrl);
+    const cols = 2;
+    const colW = (W - 40) / cols;
+    const rowsN = Math.ceil(WELCOME.deliver.length / cols);
+    const lineH = 18;
+    const h = 42 + rowsN * lineH + 10;
+    y += 12;
+    ensure(h);
+    doc.roundedRect(L, y, W, h, 12).fillAndStroke(C.card, C.line);
+    eyebrow("What we will deliver", L + 20, y + 18);
+    WELCOME.deliver.forEach((item, i) => {
+      const x = L + 20 + (i % cols) * colW;
+      const iy = y + 38 + Math.floor(i / cols) * lineH;
+      check(x, iy + 2);
+      font("SB", 9.4, C.ink).text(item, x + 15, iy, { width: colW - 24, lineBreak: false, ellipsis: true });
+    });
+    y += h;
   }
-  y += 80;
 
-  // the contact band needs the foot of the last page
-  if (y > PAGE_H - BAND_H - 16) newPage();
+  // ================= closing =================
+  // ---- your next step: the two buttons. LET'S GO AHEAD opens the online Accept page (meta.acceptUrl),
+  // NEED MORE INFO the page where the customer asks for more information (meta.infoUrl); a preview
+  // shows them without links.
+  {
+    font("R", 10);
+    const th = doc.heightOfString(WELCOME.nextStep, { width: W, lineGap: 3 });
+    const bh = 40;
+    // Straight under the price when they fit there; the customer app then follows, on this page or the
+    // last. The gap above is smaller when that is what keeps the buttons, or the app too, on this page.
+    const stepH = 15 + th + 14 + bh;
+    const appFits = (gap) => y + gap + stepH + APP_GAP + APP_H + APP_FOOT <= PAGE_H - BAND_H;
+    const tight = 14;
+    y += y + 26 + stepH > BOTTOM || (!appFits(26) && appFits(tight)) ? tight : 26;
+    ensure(stepH);
+    eyebrow("Your next step", L, y);
+    y += 15;
+    font("R", 10, C.body).text(WELCOME.nextStep, L, y, { width: W, lineGap: 3 });
+    y += th + 14;
+    const gap = 12;
+    const bw = (W - gap) / 2;
+    [["Let's go ahead", C.green, meta.acceptUrl], ["Need more info", C.red, meta.infoUrl]].forEach(([label, color, url], i) => {
+      const bx = L + i * (bw + gap);
+      doc.roundedRect(bx, y, bw, bh, 8).fill(color);
+      font("B", 10, "#ffffff").text(label.toUpperCase(), bx, y + bh / 2 - 6, { width: bw, align: "center", characterSpacing: 1.4, lineBreak: false });
+      if (url) doc.link(bx, y, bw, bh, url);
+    });
+    y += bh;
+  }
+
+  // ---- the customer app
+  const appRoom = PAGE_H - BAND_H - APP_FOOT - APP_H - y;
+  if (appRoom < APP_GAP) {
+    newPage();
+    y += APP_GAP;
+  } else {
+    y += Math.min(72, appRoom); // well clear of the buttons, less on a page that is nearly full
+  }
+  appCard();
 
   // ---------------- footers: a line on every page, the contact band on the last
   const range = doc.bufferedPageRange();
   const total = range.count;
   for (let i = 0; i < total; i++) {
     doc.switchToPage(range.start + i);
+    // the company's registration numbers, faint, beside the page number (not on the last page, which has the contact band)
+    const regLine = () =>
+      font("SB", 6.8, "#a9b2c1").text(`GSTIN: ${COMPANY.gstin}   ·   CIN: ${COMPANY.cin}`, L, PAGE_H - 33.5, { width: W, characterSpacing: 0.6, lineBreak: false });
     const pageNo = `${pad2(i + 1)} / ${pad2(total)}`;
     if (i < total - 1) {
-      font("R", 7.6, C.muted).text(`Bestserve Pest Management  ·  Quotation for ${q.customer.name}`, L, PAGE_H - 34, { width: W - 80, lineBreak: false });
+      regLine();
       font("B", 8, C.red).text(pageNo, R - 80, PAGE_H - 34, { width: 80, align: "right", lineBreak: false });
       continue;
     }
     const bandY = PAGE_H - BAND_H;
-    // the contact band: light grey with the red / blue line on top, dark text
+    // the contact band: light grey with the red / blue line on top, the page number on the same line
     doc.rect(0, bandY, PAGE_W, BAND_H).fill(C.card);
     accentBar(bandY, 3);
     [["Call", by.phone || "+91 90366 66601 / 02"], ["Email", COMPANY.email], ["Web", "www.bestserve.in"]].forEach(([k, v], ci) => {
       const x = L + ci * (W / 3);
-      eyebrow(k, x, bandY + 20, C.blue);
-      font("B", 10, C.ink).text(v, x, bandY + 33, { lineBreak: false });
+      eyebrow(k, x, bandY + 18, C.blue);
+      font("B", 10, C.ink).text(v, x, bandY + 31, { lineBreak: false });
     });
-    hLine(bandY + 56, C.line, 0.7, L, R);
-    font("R", 7.8, C.muted).text(`Looking forward to a pest-free partnership.  ·  CIN: ${COMPANY.cin}`, L, bandY + 66, { width: W - 80, lineBreak: false });
-    font("B", 8, C.red).text(pageNo, R - 80, bandY + 66, { width: 80, align: "right", lineBreak: false });
+    font("B", 8, C.red).text(pageNo, R - 60, bandY + 32.5, { width: 60, align: "right", lineBreak: false });
   }
 }
 

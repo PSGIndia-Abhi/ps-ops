@@ -261,7 +261,31 @@ export function AgreementsTab({ lead, refreshKey }) {
                     </td>
                     <td className="num">{money(a.monthly)} / month</td>
                     <td>
-                      {cancelled ? <Badge tone="neutral">Cancelled</Badge> : <Badge tone="info">Active</Badge>}
+                      {cancelled ? (
+                        <Badge tone="neutral">Cancelled</Badge>
+                      ) : a.acceptedAt ? (
+                        <Badge tone="success">Accepted online</Badge>
+                      ) : a.online && a.infoRequestedAt ? (
+                        <Badge tone="warn">More info asked</Badge>
+                      ) : a.online ? (
+                        <Badge tone="info">Waiting for customer</Badge>
+                      ) : (
+                        <Badge tone="info">Active</Badge>
+                      )}
+                      {/* Accepted on the online Accept Agreement page (button in its email). */}
+                      {!!a.acceptedAt && (
+                        <div className="muted" style={{ marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }}>
+                          By {a.acceptedName}
+                          {a.acceptedDesignation ? ` (${a.acceptedDesignation})` : ""} · {dateTime(a.acceptedAt)}
+                        </div>
+                      )}
+                      {/* The customer's question from NEED MORE INFO in the agreement email. */}
+                      {!a.acceptedAt && !cancelled && !!a.infoRequestedAt && (
+                        <div className="muted" style={{ marginTop: 6, fontSize: 12, maxWidth: 260, whiteSpace: "normal" }}>
+                          {a.infoRequestName} · {dateTime(a.infoRequestedAt)}
+                          {a.infoRequestMessage ? <div style={{ color: "var(--lm-text)", marginTop: 2 }}>&ldquo;{a.infoRequestMessage}&rdquo;</div> : null}
+                        </div>
+                      )}
                       {/* Emailed to the customer - from the lead's history, the same for everyone. */}
                       {!!a.emailedAt && (
                         <div className="muted" style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={a.emailedBy ? `Emailed by ${a.emailedBy}` : undefined}>
@@ -285,7 +309,7 @@ export function AgreementsTab({ lead, refreshKey }) {
                         >
                           Letterhead PDF
                         </Button>
-                        {canManage && !cancelled && !a.hasSigned && (
+                        {canManage && !cancelled && !a.hasSigned && !a.acceptedAt && (
                           <Button size="sm" variant="ghost" icon={<FiEdit2 />} onClick={() => setBuilding({ from: a, mode: "edit" })}>
                             Edit
                           </Button>
@@ -557,6 +581,12 @@ function AgreementBuilder({ lead, from, mode = "new", replaces, onClose, onSaved
           </Field>
           <Field label="Customer address" required wide>
             <textarea className="lm-textarea" style={{ minHeight: 64 }} value={form.customer.address} maxLength={400} onChange={(e) => setCustomer({ address: e.target.value })} />
+          </Field>
+          <Field label="Customer email (for notices)" hint="Left blank, a line prints to fill by hand">
+            <input className="lm-input" type="email" value={form.customer.email || ""} maxLength={200} onChange={(e) => setCustomer({ email: e.target.value })} placeholder="name@company.com" />
+          </Field>
+          <Field label="Customer mobile (for notices)">
+            <input className="lm-input" inputMode="tel" value={form.customer.mobile || ""} maxLength={40} onChange={(e) => setCustomer({ mobile: e.target.value })} placeholder="10-digit mobile" />
           </Field>
           <Field label="Signs for BestServe" required>
             <select

@@ -30,6 +30,7 @@ interface ApiLead {
   company_name?: string;
   industry_type?: IndustryType | null;
   contact_designation?: string;
+  gst_number?: string | null;
   services_requested?: CommercialService[];
   services_requested_names?: string[];
   latitude?: number | null;
@@ -53,6 +54,9 @@ interface ApiLead {
   location: string;
   pincode?: string | null;
   exec_location?: string | null;
+  site_type?: string | null;
+  manpower?: number | null;
+  service_areas?: Record<string, number> | null;
   lead_source: LeadSource | null;
   reference_by: string;
   notes: string;
@@ -78,6 +82,7 @@ function toLead(row: ApiLead): Lead {
     companyName: row.company_name ?? '',
     industryType: row.industry_type ?? null,
     designation: row.contact_designation ?? '',
+    gstNumber: row.gst_number ?? '',
     servicesRequested: row.services_requested ?? [],
     serviceNames: row.services_requested_names ?? [],
     competitorName: row.competitor_name ?? '',
@@ -100,6 +105,9 @@ function toLead(row: ApiLead): Lead {
     location: row.location,
     pincode: row.pincode ?? '',
     execLocation: row.exec_location ?? '',
+    siteType: row.site_type === undefined ? undefined : row.site_type ?? '',
+    manpower: row.manpower,
+    serviceAreas: row.service_areas === undefined ? undefined : row.service_areas ?? {},
     source: row.lead_source,
     referenceBy: row.reference_by ?? '',
     notes: row.notes,
@@ -156,6 +164,10 @@ function toApiBody(input: NewLeadInput) {
           ...(input.pincode !== undefined ? { pincode: input.pincode } : {}),
           // Likewise where the executive was: older saves without it leave the saved one alone.
           ...(input.execLocation !== undefined ? { exec_location: input.execLocation } : {}),
+          ...(input.gstNumber !== undefined ? { gst_number: input.gstNumber } : {}),
+          ...(input.siteType !== undefined ? { site_type: input.siteType || null } : {}),
+          ...(input.manpower !== undefined ? { manpower: input.manpower } : {}),
+          ...(input.serviceAreas !== undefined ? { service_areas: input.serviceAreas } : {}),
           // a lead for a customer we already have (new leads only): its conversion uses that company
           ...('customerCompanyId' in input && input.customerCompanyId ? { customer_company_id: input.customerCompanyId } : {}),
           ...('existingCustomer' in input && input.existingCustomer && input.customerCompanyId ? { existing_customer: true } : {}),
@@ -175,6 +187,7 @@ export async function createLead(input: NewLeadInput, clientRef?: string): Promi
     ...toApiBody(input),
     assign_to: input.assignTo || undefined,
     ...(input.leadDate ? { lead_date: input.leadDate } : {}),
+    ...(input.expectedClosingDate ? { expected_closing_date: input.expectedClosingDate } : {}),
   });
   return toLead(data);
 }

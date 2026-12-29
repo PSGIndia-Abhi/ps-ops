@@ -1,6 +1,6 @@
 import { industryLabel } from "./constants";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   FiAlertTriangle,
   FiArrowLeft,
@@ -40,14 +40,15 @@ import {
   MeetingChangeModal,
   ProviderUpdateModal,
   ScheduleMeetingModal,
+  ClosingDateField, SiteTypeName,
   VisitModal,
 } from "./dialogs";
-import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, useLeadData, userName } from "./leadsApi";
+import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, needsAgreement, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, siteArea, todayYmd, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
 import { useToast } from "./hooks";
-import { TemperatureBadge } from "./temperature";
+import { TemperatureBadge, TemperatureHistory } from "./temperature";
 import { dateTime, dayLabel, money, stageOf } from "./format";
 import { Alert, Badge, Button, Card, Empty, SkeletonRows, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
@@ -160,10 +161,10 @@ function Journey({ lead, timeline, showWho }) {
 
 /**
  * A lead's quotations: what has been sent, each one's PDF, and the button to create another.
- * A standing quotation made with Create Quotation can be duplicated (a new one from its details)
+ * A standing quotation made with Create Quotation can be revised (a new, revised quotation from its details)
  * or edited (a new one that replaces it - the old one stays, marked Cancelled).
  */
-function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = canCancel, onCancel, refreshKey }) {
+function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = canCancel, refreshKey }) {
   const toast = useToast();
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
@@ -261,7 +262,15 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                 <td>
                   <strong style={q.status === "CANCELLED" ? { textDecoration: "line-through" } : undefined}>{q.clientName || lead.company || lead.contact}</strong>
                 </td>
-                <td>{q.contractType === "AMC" ? <Badge tone="info">AMC</Badge> : q.contractType === "ONE_TIME" ? <Badge tone="teal">One-time</Badge> : <span className="muted">-</span>}</td>
+                <td>
+                  {q.contractType === "AMC" ? <Badge tone="info">AMC</Badge> : q.contractType === "ONE_TIME" ? <Badge tone="teal">One-time</Badge> : <span className="muted">-</span>}
+                  {q.revised && (
+                    <>
+                      {" "}
+                      <Badge tone="warn">Revised</Badge>
+                    </>
+                  )}
+                </td>
                 <td className="num">{money(q.total)}</td>
                 <td className="muted">{dateTime(q.sentAt)}</td>
                 <td>
@@ -292,6 +301,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                     <div className="muted" style={{ marginTop: 6, fontSize: 12, whiteSpace: "nowrap" }} title={q.acceptedDesignation || undefined}>
                       By {q.acceptedName}
                       {q.acceptedDesignation ? ` (${q.acceptedDesignation})` : ""} · {dateTime(q.acceptedAt)}
+                      {!!q.acceptedGst && <div style={{ marginTop: 3 }}>GST number: {q.acceptedGst}</div>}
                     </div>
                   )}
                   {/* Emailed to the client from the app - from the lead's history, the same for everyone. */}
@@ -340,12 +350,7 @@ function QuotationsTab({ lead, canAdd, onBuild, onReopen, canCancel, canEdit = c
                     )}
                     {q.status !== "CANCELLED" && q.hasContent && canAdd && (
                       <Button size="sm" variant="ghost" icon={<FiCopy />} onClick={() => onReopen(q, "duplicate")}>
-                        Duplicate
-                      </Button>
-                    )}
-                    {q.status !== "CANCELLED" && canCancel?.(q) && (
-                      <Button size="sm" variant="danger" icon={<FiXCircle />} onClick={() => onCancel(q)}>
-                        Cancel
+                        Revise
                       </Button>
                     )}
                   </span>
@@ -587,6 +592,68 @@ function Person({ id, empty }) {
   return name ? <Who name={name} size={28} /> : <span className="muted">{empty}</span>;
 }
 
+/**
+ * The expected closing date of an open lead, and the way back for a Cold one: a new date starts its
+ * Hot / Warm / Cold again, and near enough it can have a quotation.
+ */
+function ClosingDateCard({ lead, canChange }) {
+  const toast = useToast();
+  const cold = lead.temperature === "COLD";
+  const [editing, setEditing] = useState(false);
+  const [date, setDate] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const open = canChange && (cold || editing);
+  const pretty = lead.closingDate ? new Date(`${lead.closingDate}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "";
+
+  async function save() {
+    if (busy) return;
+    if (!date || date < todayYmd()) return setError(date ? "The closing date must be today or later." : "Pick the new closing date.");
+    setBusy(true);
+    try {
+      const now = await setLeadClosingDate(lead.id, date);
+      setEditing(false);
+      setDate("");
+      setError("");
+      toast(now === "COLD" ? "Closing date saved. It is still far away, so the lead stays Cold." : `The lead is ${now === "HOT" ? "Hot" : "Warm"} now - the quotation can be made.`);
+    } catch (err) {
+      setError(err.message || "Could not save the closing date.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card index={1} className="lm-detail">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <strong>Expected closing date: {pretty || "Not added"}</strong>
+        </div>
+        <span style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {canChange && !cold && !editing && <Button size="sm" variant="ghost" icon={<FiCalendar />} onClick={() => setEditing(true)}>{pretty ? "Change" : "Add"}</Button>}
+        </span>
+      </div>
+      {open && (
+        <div style={{ marginTop: 14, display: "grid", gap: 12, maxWidth: 420 }}>
+          <ClosingDateField value={date} error={error} onChange={(e) => (setDate(e.target.value), setError(""))} />
+          <span style={{ display: "flex", gap: 10 }}>
+            <Button size="sm" busy={busy} onClick={save}>Save closing date</Button>
+            {!cold && <Button size="sm" variant="ghost" disabled={busy} onClick={() => (setEditing(false), setError(""))}>Cancel</Button>}
+          </span>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** "500 sq ft" for the site; an older lead with a different one per service: "Cockroach: 500 sq ft, ...". */
+function areaText({ serviceAreas, services, serviceNames }) {
+  const show = (n) => `${Number(n).toLocaleString("en-IN")} sq ft`;
+  const typed = Object.entries(serviceAreas).filter(([, n]) => Number(n) > 0);
+  if (new Set(typed.map(([, n]) => Number(n))).size <= 1 || services.length !== serviceNames.length) return show(siteArea(serviceAreas));
+  return typed.map(([id, n]) => (services.includes(id) ? `${serviceNames[services.indexOf(id)]}: ${show(n)}` : show(n))).join(", ");
+}
+
 /** The Details tab: the lead's facts grouped the way people look for them. */
 function DetailsPanel({ lead, provider, onCall }) {
   return (
@@ -594,6 +661,7 @@ function DetailsPanel({ lead, provider, onCall }) {
       <InfoSection icon={<FiUser />} title="Contact">
         <Info label="Contact person">{lead.contact}</Info>
         {!!lead.designation && <Info label="Designation">{lead.designation}</Info>}
+        {!!lead.gstNumber && <Info label="GST number">{lead.gstNumber}</Info>}
         <Info label="Phone">
           {lead.phone ? (
             provider ? (
@@ -619,6 +687,9 @@ function DetailsPanel({ lead, provider, onCall }) {
         <Info label="Source of lead">{lead.source || "Not added"}</Info>
         {!!lead.referenceBy && <Info label="Referred by">{lead.referenceBy}</Info>}
         <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
+        {!!lead.siteType && <Info label="Site type"><SiteTypeName code={lead.siteType} /></Info>}
+        {Number(lead.manpower) > 0 && <Info label="Manpower needed">{lead.manpower}</Info>}
+        {!!siteArea(lead.serviceAreas) && <Info label="Area">{areaText(lead)}</Info>}
         <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
         <Info label="Address">{lead.address}</Info>
         {!!lead.execAddress && lead.execAddress !== lead.address && (
@@ -714,6 +785,7 @@ function LeadDetailSkeleton() {
 export default function LeadDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const viewer = useViewer();
   const { persona } = viewer;
   const { ready, leads, activities, meetings, me } = useLeadData();
@@ -764,6 +836,12 @@ export default function LeadDetail() {
   const isHead = persona === "sales_manager" || viewer.canPick;
   const headOnCustomer = isHead && lead.stage === "WON";
 
+  // Cold: no quotation until a nearer closing date is given (the server refuses it too).
+  const cold = !closed && lead.temperature === "COLD";
+  const canQuote = (canSell && canManage && !closed && !cold) || headOnCustomer;
+  // Straight from the lead form of a lead closing soon: its quotation opens by itself (it can be closed).
+  const mustQuote = !!location.state?.mustQuote && canQuote && needsQuotation(lead);
+
   // The provider sees only the lead's details: its activity would tell them its status.
   const events = provider ? [] : timeline;
 
@@ -773,7 +851,8 @@ export default function LeadDetail() {
         { key: "details", label: "Details" },
         { key: "quotations", label: "Quotations" },
         // A customer's service agreements - sales managers only (sales executives never see them).
-        ...(lead.stage === "WON" && seesAgreements ? [{ key: "agreements", label: "Agreements" }] : []),
+        // Also before it is won, once an agreement went out online (the customer accepted the quotation).
+        ...((lead.stage === "WON" || lead.agreementStatus) && seesAgreements ? [{ key: "agreements", label: "Agreements" }] : []),
         { key: "activity", label: "Activities", count: events.length },
         { key: "meetings", label: "Site Visits", count: leadMeetings.length },
       ];
@@ -799,7 +878,7 @@ export default function LeadDetail() {
           <div>
             {!provider && (
               <div className="lm-hero-badges">
-                <StageBadge stage={lead.stage} />
+                <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} agreement={lead.agreementStatus} />
                 {/* Hot / Warm / Cold: click for when it was marked and when it cooled; "?" for what they mean. */}
                 <TemperatureBadge lead={lead} history={timeline} />
               </div>
@@ -856,6 +935,8 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !provider && <ConversionCard lead={lead} isAdmin={viewer.canPick} canPerson={isHead} />}
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
+
+      {!provider && !closed && <ClosingDateCard lead={lead} canChange={canManage} />}
 
       {!provider && !closed && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
@@ -982,25 +1063,28 @@ export default function LeadDetail() {
           {tab === "quotations" && (
             <QuotationsTab
               lead={lead}
-              canAdd={(canSell && !closed) || headOnCustomer}
+              canAdd={(canSell && !closed && !cold) || headOnCustomer}
               onBuild={() => setDialog({ buildQuote: {} })}
               onReopen={(q, mode) => setDialog({ buildQuote: { from: q, mode } })}
               // The server's rule: whoever sent it, a lead manager or admin, while the lead is open.
               canCancel={(q) => !closed && (q.createdBy === myId || viewer.canPick || !!me?.canManage)}
               // Editing makes a revised quotation; on a customer only the heads of sales can.
-              canEdit={(q) => headOnCustomer || (!closed && (q.createdBy === myId || viewer.canPick || !!me?.canManage))}
+              canEdit={(q) => headOnCustomer || (!closed && !cold && (q.createdBy === myId || viewer.canPick || !!me?.canManage))}
               onCancel={(q) => setDialog({ cancelQuote: q })}
               refreshKey={timeline.length}
             />
           )}
 
-          {tab === "agreements" && lead.stage === "WON" && seesAgreements && <AgreementsTab lead={lead} refreshKey={timeline.length} />}
+          {tab === "agreements" && (lead.stage === "WON" || lead.agreementStatus) && seesAgreements && <AgreementsTab lead={lead} refreshKey={timeline.length} />}
         </div>
       </Card>
 
+      {!provider && <TemperatureHistory key={lead.id} leadId={lead.id} refreshKey={timeline.length} />}
+
       {dialog === "call" && <CallVerifyModal lead={lead} onClose={() => setDialog(null)} onScheduleMeeting={() => setDialog("meeting")} />}
       {dialog === "meeting" && <ScheduleMeetingModal lead={lead} onClose={() => setDialog(null)} />}
-      {dialog?.buildQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
+      {mustQuote && <QuotationBuilder key="must" lead={lead} onClose={() => navigate(location.pathname, { replace: true, state: null })} />}
+      {dialog?.buildQuote && !mustQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
       {dialog === "won" && <CloseLeadModal lead={lead} won onClose={() => setDialog(null)} />}
       {dialog === "lost" && <CloseLeadModal lead={lead} won={false} onClose={() => setDialog(null)} />}
       {dialog?.visit && <VisitModal meeting={dialog.visit} lead={lead} onClose={() => setDialog(null)} />}

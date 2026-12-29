@@ -321,25 +321,19 @@ async function resolveLeadServices(executor, list) {
   return { ids };
 }
 
-// ---- Hot / Warm / Cold (migration 20261118_lead_temperature.sql) ----------------------------
-// Picked by hand by the people who own leads (heads of sales on any lead they can see, a sales
-// executive on their own), then it cools down by itself when the lead is not converted. One
-// timeline, counted in working days (Monday to Saturday - Sundays do not count) from the day it was
-// picked (IST), that day being day 1 (picked on a Sunday: the Monday is day 1):
-//   working days 1-4    Hot   (to be converted within 4 working days)
-//   working days 5-10   Warm
-//   working day 11 on   Cold
-//   picked HOT  -> Hot, Warm on working day 5, Cold on working day 11
-//                  (Hot on Thu 3 Dec 2026: Warm Tue 8 Dec, Cold Tue 15 Dec - Sundays 6 and 13 skipped)
-//   picked WARM -> Warm, Cold on working day 11
-//   picked COLD -> Cold
-// A lead never changes on a Sunday.
-// Picking again starts the count again. Closed leads (converted, lost, not genuine) show none.
-// Worked out on every read from lead_temperature (what was picked) and temperature_set_at (when).
+// ---- Hot / Warm / Cold (migrations 20261118_lead_temperature.sql, 20261229_crm_lead_closing_date.sql) ----
+// Worked out from the expected closing date given on the lead form, with the days kept in Leads >
+// Pricing Master > Hot / Warm / Cold (4 and 10 to start with). Every calendar day counts, in IST.
+//   closing within hot_days          -> Hot
+//   closing within cold_days         -> Warm
+//   closing later than cold_days     -> Cold: no quotation until a nearer closing date is given
+// Then, not converted, it cools down by itself from the day the date was given (day 0):
+//   Hot  -> Warm after hot_days, Cold after cold_days
+//   Warm -> Cold after cold_days
+// Giving a new closing date starts it again. Closed leads (converted, lost, not genuine) show none.
+// Worked out on every read from lead_temperature (what it started as) and temperature_set_at (when).
 const LEAD_TEMPERATURES = ["HOT", "WARM", "COLD"];
 const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
-const HOT_DAYS = 4; // Hot turns Warm this many working days after it was picked
-const COLD_FROM_DAY = 10; // Hot or Warm turns Cold this many working days after it was picked
 const TEMPERATURE_CLOSED_STAGES = ["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"];
 
 const IST_PARTS = { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" };
@@ -361,64 +355,176 @@ const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 864000
 /** True when YYYY-MM-DD is a Sunday. */
 const isSunday = (ymd) => new Date(`${ymd}T00:00:00Z`).getUTCDay() === 0;
 
-// Sundays up to a day, counted from 1970-01-04 (a Sunday): floor(days since then / 7). The same
-// formula is used in SQL (temperatureSql), so the lists, reports and notices always agree.
-const SUNDAY_ZERO = "1970-01-04";
-const sundaysUpTo = (ymd) => Math.floor(daysBetween(SUNDAY_ZERO, ymd) / 7);
+/** The days in use when the master is not set up yet. */
+const DEFAULT_TEMPERATURE_DAYS = { hot_days: 4, cold_days: 10 };
+/** The Hot / Warm / Cold master: { hot_days, cold_days }. */
+async function loadTemperatureDays(executor) {
+  try {
+    const [[row]] = await executor.query("SELECT hot_days, cold_days FROM crm_temperature_settings WHERE id = 1");
+    if (row) return { hot_days: Number(row.hot_days), cold_days: Number(row.cold_days) };
+  } catch (err) {
+    if (err?.code !== "ER_NO_SUCH_TABLE") throw err;
+  }
+  return DEFAULT_TEMPERATURE_DAYS;
+}
 
-/**
- * Working days (Monday to Saturday) from `from` to `to` - 0 on the day itself, 1 the next working
- * day. Sundays are skipped; picked on a Sunday, the Monday is 0 (the Sunday itself -1).
- */
-const workDaysBetween = (from, to) => daysBetween(from, to) - (sundaysUpTo(to) - sundaysUpTo(addDays(from, -1)));
-
-/** The first day that is `n` working days after `from` (never a Sunday). */
-function addWorkDays(from, n) {
-  let day = from;
-  while (isSunday(day) || workDaysBetween(from, day) < n) day = addDays(day, 1);
-  return day;
+/** What a lead starts as when its closing date (YYYY-MM-DD) is given today. */
+function temperatureForClosing(closingDate, days, today = istTodayYmd()) {
+  const left = daysBetween(today, closingDate);
+  if (left <= days.hot_days) return "HOT";
+  return left <= days.cold_days ? "WARM" : "COLD";
 }
 
 /**
- * What a pick has become today: { temperature, changesOn } - `changesOn` is the day it cools to the
- * next one (null once Cold). Without a pick date it stays as picked.
+ * What a lead has become today: { temperature, changesOn, warmOn, coldOn } - `changesOn` is the day
+ * it cools to the next one (null once Cold). Without a start date it stays as it was.
  */
-function temperatureToday(picked, pickedOn, today = istTodayYmd()) {
-  if (!LEAD_TEMPERATURES.includes(picked)) return { temperature: null, changesOn: null };
-  if (!pickedOn || picked === "COLD") return { temperature: picked, changesOn: null };
-  const days = workDaysBetween(pickedOn, today);
-  if (picked === "HOT" && days < HOT_DAYS) return { temperature: "HOT", changesOn: addWorkDays(pickedOn, HOT_DAYS) };
-  if (days < COLD_FROM_DAY) return { temperature: "WARM", changesOn: addWorkDays(pickedOn, COLD_FROM_DAY) };
-  return { temperature: "COLD", changesOn: null };
+function temperatureToday(picked, pickedOn, days, today = istTodayYmd()) {
+  if (!LEAD_TEMPERATURES.includes(picked)) return { temperature: null, changesOn: null, warmOn: null, coldOn: null };
+  if (!pickedOn || picked === "COLD") return { temperature: picked, changesOn: null, warmOn: null, coldOn: null };
+  const warmOn = picked === "HOT" ? addDays(pickedOn, days.hot_days) : null;
+  const coldOn = addDays(pickedOn, days.cold_days);
+  if (today >= coldOn) return { temperature: "COLD", changesOn: null, warmOn, coldOn };
+  if (picked === "HOT" && today < warmOn) return { temperature: "HOT", changesOn: warmOn, warmOn, coldOn };
+  return { temperature: "WARM", changesOn: coldOn, warmOn, coldOn };
 }
 
 /**
  * SQL for a lead's Hot / Warm / Cold today ('HOT' | 'WARM' | 'COLD' | NULL) - the same rule as
- * temperatureToday - for queries that filter or count by it. Needs the lead as `alias`. Does not
- * look at the stage: the caller limits itself to open leads.
+ * temperatureToday - for queries that filter or count by it. Needs the lead as `alias` and the
+ * master's days (loadTemperatureDays). Does not look at the stage: the caller limits itself to open leads.
  */
-function temperatureSql(alias = "l") {
-  const today = istTodayYmd(); // YYYY-MM-DD from Intl, safe to put in the SQL
-  // Working days since it was picked: calendar days less the Sundays from the pick day to today
-  // (workDaysBetween, in SQL).
-  const picked = `DATE(${alias}.temperature_set_at)`;
-  const sundays = (day) => `FLOOR(DATEDIFF(${day}, '${SUNDAY_ZERO}') / 7)`;
-  const days = `(DATEDIFF('${today}', ${picked}) - (${sundays(`'${today}'`)} - ${sundays(`${picked} - INTERVAL 1 DAY`)}))`;
+function temperatureSql(alias, days) {
+  const gone = `DATEDIFF('${istTodayYmd()}', DATE(${alias}.temperature_set_at))`; // the date is from Intl, safe in SQL
+  const hot = Number(days.hot_days);
+  const cold = Number(days.cold_days);
   return `(CASE ${alias}.lead_temperature
-      WHEN 'HOT' THEN (CASE WHEN ${alias}.temperature_set_at IS NULL OR ${days} < ${HOT_DAYS} THEN 'HOT'
-                            WHEN ${days} < ${COLD_FROM_DAY} THEN 'WARM' ELSE 'COLD' END)
-      WHEN 'WARM' THEN (CASE WHEN ${alias}.temperature_set_at IS NULL OR ${days} < ${COLD_FROM_DAY} THEN 'WARM' ELSE 'COLD' END)
+      WHEN 'HOT' THEN (CASE WHEN ${alias}.temperature_set_at IS NULL THEN 'HOT' WHEN ${gone} >= ${cold} THEN 'COLD'
+                            WHEN ${gone} >= ${hot} THEN 'WARM' ELSE 'HOT' END)
+      WHEN 'WARM' THEN (CASE WHEN ${alias}.temperature_set_at IS NOT NULL AND ${gone} >= ${cold} THEN 'COLD' ELSE 'WARM' END)
       WHEN 'COLD' THEN 'COLD'
       ELSE NULL END)`;
 }
 
+/** A closing date from a request: undefined when not sent, false when not a date from today to 5 years on. */
+function readClosingDate(value) {
+  if (value === undefined || value === null || value === "") return undefined;
+  const v = String(value).slice(0, 10);
+  const today = istTodayYmd();
+  return isValidDate(v) && v >= today && daysBetween(today, v) <= 1830 ? v : false;
+}
+
+// ---- Hot / Warm / Cold audit (migration 20261229b_crm_lead_temperature_audit.sql) ----
+// One row per change. The changes a lead makes by itself are worked out, not stored on the lead, so
+// they are written here by the nightly job (jobs/leadTemperature.cron.js), or just before the next
+// change by hand if that comes first.
+
+/** Adds one audit row. Nothing before the migration is run; an automatic change already there is kept. */
+async function addTemperatureAudit(conn, leadId, row) {
+  try {
+    await conn.query(
+      `INSERT INTO crm_lead_temperature_audit
+         (lead_id, previous_temperature, new_temperature, previous_closing_date, new_closing_date,
+          change_type, change_reason, changed_by, changed_on, cycle_start)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE id = id`,
+      [leadId, row.from || null, row.to || null, row.closingFrom || null, row.closingTo || null,
+        row.type, row.reason || null, row.by ?? null, row.on, row.cycleStart || null]
+    );
+  } catch (err) {
+    if (err?.code !== "ER_NO_SUCH_TABLE") throw err;
+  }
+}
+
+/** The automatic changes a lead has made up to today, oldest first: [{ from, to, type, reason, on }]. */
+function dueTemperatureChanges(picked, pickedOn, days, today = istTodayYmd()) {
+  if (!pickedOn) return [];
+  const { warmOn, coldOn } = temperatureToday(picked, pickedOn, days, today);
+  const out = [];
+  if (warmOn && today >= warmOn) {
+    out.push({ from: "HOT", to: "WARM", type: "AUTO_HOT_TO_WARM", reason: `Not converted in ${days.hot_days} days`, on: `${warmOn} 00:00:00` });
+  }
+  if (coldOn && today >= coldOn) {
+    out.push({ from: "WARM", to: "COLD", type: "AUTO_WARM_TO_COLD", reason: `Not converted in ${days.cold_days} days`, on: `${coldOn} 00:00:00` });
+  }
+  return out;
+}
+
+/**
+ * Locks an open lead and writes the automatic changes it has made so far (each only once). Returns
+ * what it shows now: { temperature, closingDate }. Call it inside a transaction, before changing the lead.
+ */
+async function syncTemperatureAudit(conn, leadId) {
+  const [[lead]] = await conn.query(
+    `SELECT pipeline_stage, lead_status, lead_temperature, DATE_FORMAT(temperature_set_at, '%Y-%m-%d %H:%i:%s') AS set_at
+       FROM crm_leads WHERE id = ? FOR UPDATE`,
+    [leadId]
+  );
+  if (!lead || TEMPERATURE_CLOSED_STAGES.includes(lead.pipeline_stage) || lead.lead_status === "converted") {
+    return { temperature: null, closingDate: null };
+  }
+  const days = await loadTemperatureDays(conn);
+  const closingDate = (await leadClosingDates(conn, [leadId])).get(leadId) || null;
+  const pickedOn = lead.set_at ? lead.set_at.slice(0, 10) : null;
+  const today = istTodayYmd();
+  for (const change of dueTemperatureChanges(lead.lead_temperature, pickedOn, days, today)) {
+    await addTemperatureAudit(conn, leadId, { ...change, closingFrom: closingDate, closingTo: closingDate, cycleStart: lead.set_at });
+  }
+  return { temperature: temperatureToday(lead.lead_temperature, pickedOn, days, today).temperature, closingDate };
+}
+
+/**
+ * Saves a lead's expected closing date, starts its Hot / Warm / Cold again from today and notes both
+ * in the lead's history and the temperature audit. `before` = what it showed until now (HOT / WARM /
+ * COLD / null). Returns the new one. Call it inside the caller's transaction.
+ */
+async function saveLeadClosingDate(conn, leadId, closingDate, { userId, before = null } = {}) {
+  const next = temperatureForClosing(closingDate, await loadTemperatureDays(conn));
+  const was = await syncTemperatureAudit(conn, leadId);
+  const now = istNowSql();
+  await conn.query(
+    "UPDATE crm_leads SET expected_closing_date = ?, lead_temperature = ?, temperature_set_by = ?, temperature_set_at = ? WHERE id = ?",
+    [closingDate, next, userId, now, leadId]
+  );
+  const reopened = was.temperature === "COLD" && next !== "COLD";
+  await addTemperatureAudit(conn, leadId, {
+    from: was.temperature, to: next, closingFrom: was.closingDate, closingTo: closingDate,
+    type: reopened ? "MANUAL_REACTIVATION" : "CLOSING_DATE_SET",
+    reason: reopened ? "Opened again with a new closing date" : was.closingDate ? "Closing date changed" : "Closing date given",
+    by: userId, on: now,
+  });
+  const pretty = new Date(`${closingDate}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+  await logLeadHistory(conn, leadId, "CLOSING_DATE_SET", { note: `Expected closing date ${pretty}`, changedBy: userId });
+  await logLeadHistory(conn, leadId, "TEMPERATURE_SET", {
+    note: `${TEMPERATURE_LABEL[next]}${before && before !== next ? ` (was ${TEMPERATURE_LABEL[before]})` : ""}`,
+    changedBy: userId,
+  });
+  return next;
+}
+
+/** lead id -> its expected closing date, "YYYY-MM-DD" (empty before migration 20261229). */
+async function leadClosingDates(executor, leadIds) {
+  try {
+    const [rows] = await executor.query(
+      "SELECT id, DATE_FORMAT(expected_closing_date, '%Y-%m-%d') AS d FROM crm_leads WHERE id IN (?) AND expected_closing_date IS NOT NULL",
+      [leadIds]
+    );
+    return new Map(rows.map((r) => [r.id, r.d]));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
+    throw err;
+  }
+}
+
 /**
  * lead id -> { lead_temperature (today's, after cooling), temperature_picked, temperature_changes_on,
- * temperature_set_by, temperature_set_by_name, temperature_set_at } for the open leads that have one.
+ * temperature_warm_on, temperature_cold_on, temperature_set_by, temperature_set_by_name,
+ * temperature_set_at, expected_closing_date } for the open leads that have one.
  * Empty when migration 20261118 has not been run.
  */
 async function leadTemperatures(executor, leadIds) {
   if (!leadIds.length) return new Map();
+  const [days, closing] = await Promise.all([loadTemperatureDays(executor), leadClosingDates(executor, leadIds)]);
   let rows;
   try {
     [rows] = await executor.query(
@@ -436,12 +542,15 @@ async function leadTemperatures(executor, leadIds) {
   const out = new Map();
   for (const r of rows) {
     if (TEMPERATURE_CLOSED_STAGES.includes(r.pipeline_stage)) continue;
-    const now = temperatureToday(r.lead_temperature, r.temperature_set_at ? r.temperature_set_at.slice(0, 10) : null, today);
+    const now = temperatureToday(r.lead_temperature, r.temperature_set_at ? r.temperature_set_at.slice(0, 10) : null, days, today);
     if (!now.temperature) continue;
     out.set(r.id, {
       lead_temperature: now.temperature,
       temperature_picked: r.lead_temperature,
       temperature_changes_on: now.changesOn,
+      temperature_warm_on: now.warmOn,
+      temperature_cold_on: now.coldOn,
+      expected_closing_date: closing.get(r.id) || null,
       temperature_set_by: r.temperature_set_by === null ? null : String(r.temperature_set_by),
       temperature_set_by_name: r.temperature_set_by_name || "",
       temperature_set_at: r.temperature_set_at || null,
@@ -453,6 +562,7 @@ async function leadTemperatures(executor, leadIds) {
 const temperatureFields = (map, leadId) =>
   map.get(leadId) || {
     lead_temperature: null, temperature_picked: null, temperature_changes_on: null,
+    temperature_warm_on: null, temperature_cold_on: null, expected_closing_date: null,
     temperature_set_by: null, temperature_set_by_name: "", temperature_set_at: null,
   };
 
@@ -503,6 +613,54 @@ async function saveLeadPincode(executor, leadId, pincode) {
   }
 }
 /** lead id -> pincode, for the leads that have one (empty before the migration). */
+/**
+ * Leads whose customer has accepted a quotation (one that still stands) and that have no
+ * agreement yet - the lead list's blinking "Send agreement" tag. A Set of lead ids. Read-only;
+ * before the acceptance / agreement tables exist it is simply empty.
+ */
+async function leadsAwaitingAgreement(executor, leadIds) {
+  if (!leadIds.length) return new Set();
+  try {
+    const [rows] = await executor.query(
+      `SELECT DISTINCT q.lead_id FROM crm_lead_quotations q
+        WHERE q.lead_id IN (?) AND q.status <> 'CANCELLED' AND q.accepted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM crm_lead_agreements a WHERE a.lead_id = q.lead_id AND a.status <> 'CANCELLED')`,
+      [leadIds]
+    );
+    return new Set(rows.map((r) => r.lead_id));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || err?.code === "ER_NO_SUCH_TABLE") return new Set();
+    throw err;
+  }
+}
+/**
+ * Where each lead's online service agreement stands - its newest agreement that still stands:
+ * "ACCEPTED" (the customer accepted it online), "INFO" (they asked for more information) or "SENT"
+ * (emailed for online acceptance, no answer yet). A Map of lead id -> status; leads with none are
+ * left out. Read-only; before the online-acceptance columns exist it is simply empty.
+ */
+async function leadAgreementStatuses(executor, leadIds) {
+  if (!leadIds.length) return new Map();
+  try {
+    const [rows] = await executor.query(
+      `SELECT a.lead_id, a.accepted_at, a.info_requested_at, a.sent_to
+         FROM crm_lead_agreements a
+        WHERE a.lead_id IN (?) AND a.status <> 'CANCELLED'
+        ORDER BY a.created_at DESC`,
+      [leadIds]
+    );
+    const out = new Map();
+    for (const r of rows) {
+      if (out.has(r.lead_id)) continue; // the newest one only
+      const status = r.accepted_at ? "ACCEPTED" : r.info_requested_at ? "INFO" : r.sent_to ? "SENT" : null;
+      if (status) out.set(r.lead_id, status);
+    }
+    return out;
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || err?.code === "ER_NO_SUCH_TABLE") return new Map();
+    throw err;
+  }
+}
 async function leadPincodes(executor, leadIds) {
   if (!leadIds.length) return new Map();
   try {
@@ -524,6 +682,46 @@ async function saveLeadExecLocation(executor, leadId, execLocation) {
   } catch (err) {
     if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
     console.warn("crm_leads.exec_location is missing - run migration 20261222_crm_lead_exec_location.sql");
+  }
+}
+
+// ---- GST number (migration 20261228_crm_gst_number.sql) --------------------------------------
+
+const GST_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/** True for a correct GST number: 15 characters in the GST layout, with the right check character at the end. */
+function isGstNumber(v) {
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/.test(v)) return false;
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const n = GST_CHARS.indexOf(v[i]) * (i % 2 ? 2 : 1);
+    sum += Math.floor(n / 36) + (n % 36);
+  }
+  return GST_CHARS[(36 - (sum % 36)) % 36] === v[14];
+}
+/** A GST number from a request: null when not given, false when not a correct one, else in capitals without spaces. */
+function readGstNumber(value) {
+  const v = String(value ?? "").replace(/\s+/g, "").toUpperCase();
+  if (!v) return null;
+  return isGstNumber(v) ? v : false;
+}
+/** Saves a lead's GST number (null clears it); not kept before the migration, the lead itself still saves. */
+async function saveLeadGstNumber(executor, leadId, gstNumber) {
+  try {
+    await executor.query("UPDATE crm_leads SET gst_number = ? WHERE id = ?", [gstNumber || null, leadId]);
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("crm_leads.gst_number is missing - run migration 20261228_crm_gst_number.sql");
+  }
+}
+/** lead id -> its GST number, for the leads that have one (empty before the migration). */
+async function leadGstNumbers(executor, leadIds) {
+  if (!leadIds.length) return new Map();
+  try {
+    const [rows] = await executor.query("SELECT id, gst_number FROM crm_leads WHERE id IN (?) AND gst_number IS NOT NULL", [leadIds]);
+    return new Map(rows.map((r) => [r.id, r.gst_number]));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
+    throw err;
   }
 }
 
@@ -586,10 +784,12 @@ const notExistingCustomerSql = (alias = "l") =>
 
 module.exports = {
   notExistingCustomerSql,
-  readPincode, saveLeadPincode, leadPincodes, saveLeadExecLocation, leadExecLocations, loadQuoteSettings, discountLimitProblem,
+  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, leadAgreementStatuses, saveLeadExecLocation, leadExecLocations, readGstNumber, saveLeadGstNumber, leadGstNumbers, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
-  HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays, isSunday, workDaysBetween,
+  loadTemperatureDays, temperatureForClosing, temperatureToday, readClosingDate, saveLeadClosingDate,
+  TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, addDays,
+  addTemperatureAudit, dueTemperatureChanges, syncTemperatureAudit,
   loadIndustryTypes, isAllowedIndustryType, RESIDENCE_INDUSTRY, loadQuoteServices, forgetQuoteServices, quoteServiceNames, resolveLeadServices,
   uuid, isValidDate, logLeadHistory, nextLeadNumber, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead,
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, PIPELINE_STAGES,

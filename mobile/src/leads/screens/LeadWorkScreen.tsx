@@ -30,7 +30,9 @@ import { crmApi } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { industryLabel, useIndustryTypes } from '../../crm/industryTypes';
-import { whatsappUrl } from '../../crm/leadHelpers';
+import { leadMapUrl, whatsappUrl } from '../../crm/leadHelpers';
+import { usePricingMaster } from '../../crm/pricing';
+import { pincodeIn, siteArea } from '../../crm/validation';
 import { leadSourceLabel } from '../../crm/leadSources';
 import { useLeads } from '../../crm/LeadsContext';
 import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -45,9 +47,11 @@ import { radii, spacing, typography } from '../../theme';
 import * as api from '../api';
 import type { LeadRootStackParamList, LeadStackParamList } from '../navigation';
 import { SiteVisitsCard } from '../SiteVisitsCard';
-import { actionLabel, isConvertedStage, isTerminal, leadActions, STAGE_META, type LeadAction } from '../stage';
+import { ClosingDateField } from '../../crm/ui/ClosingDateField';
+import { TEMPERATURE_LABEL } from '../Temperature';
+import { actionLabel, isCold, isConvertedStage, isOwnLead, isTerminal, leadActions, STAGE_META, type LeadAction } from '../stage';
 import type { PipelineLead, PipelineStage, TimelineEntry } from '../types';
-import { errorMessage, GradientFill, meetingWhen, personTone, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { errorMessage, GradientFill, meetingWhen, personTone, useLoad, useMe, LeadButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { LeadPageSkeleton, RowListSkeleton } from '../skeletons';
 
 const HISTORY_PREVIEW = 5;
@@ -184,6 +188,10 @@ const factory = (t: CrmTheme) => ({
   rowHint: { ...typography.caption, fontSize: 12, color: t.textMuted, marginTop: 1 },
   count: { minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 11, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
   countText: { ...typography.captionMedium, fontSize: 12, color: t.primary },
+  // Expected closing date (Hot / Warm / Cold)
+  closing: { padding: spacing.md, gap: spacing.sm },
+  closingHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12 },
+  closingButtons: { flexDirection: 'row' as const, gap: spacing.sm },
   waiting: { ...typography.body, color: t.textSecondary, textAlign: 'center' as const, padding: spacing.lg },
 
   // One-time / AMC not set (customers converted before it was asked)
@@ -354,6 +362,7 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   MARK_LOST: { title: 'Marked lost', tone: 'danger', icon: (c) => <CloseIcon size={15} color={c} /> },
   // Hot / Warm / Cold - the note says which ("Hot", "Warm (was Hot)", "Cleared (was Cold)"); see historyMeta.
   TEMPERATURE_SET: { title: 'Hot / Warm / Cold changed', tone: 'warning', icon: (c) => <SparkleIcon size={15} color={c} /> },
+  CLOSING_DATE_SET: { title: 'Expected closing date set', tone: 'accent', icon: (c) => <CalendarIcon size={15} color={c} /> },
   FEEDBACK_SENT: { title: 'Feedback sent to provider', tone: 'neutral', icon: (c) => <SendIcon size={15} color={c} /> },
 };
 
@@ -414,6 +423,84 @@ function Reach({ icon, label, onPress }: { icon: React.ReactNode; label: string;
  * one list, the customer's quotations / agreements, and a switch between Activity, Details and
  * Visits. A residential lead goes on to its own (CRM) page.
  */
+/**
+ * The expected closing date - what makes the lead Hot, Warm or Cold. A Cold lead gets no quotation
+ * until a nearer date is given here.
+ */
+function ClosingDateCard({
+  lead,
+  canChange,
+  onSaved,
+}: {
+  lead: PipelineLead;
+  canChange: boolean;
+  onSaved: (message: string) => void;
+}) {
+  const { styles } = useCrmStyles(factory);
+  const cold = isCold(lead);
+  const [editing, setEditing] = useState(false);
+  const [date, setDate] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const open = canChange && (cold || editing);
+  const close = () => {
+    setEditing(false);
+    setDate('');
+    setError(null);
+  };
+  const save = async () => {
+    if (!date) return setError('Pick the new closing date.');
+    setSaving(true);
+    try {
+      const now = await api.setClosingDate(lead.id, date);
+      close();
+      onSaved(
+        now === 'COLD'
+          ? 'Closing date saved. It is still far away, so the lead stays Cold.'
+          : `The lead is ${now === 'HOT' ? 'Hot' : 'Warm'} now - the quotation can be made.`,
+      );
+    } catch (err) {
+      setError(errorMessage(err, 'Could not save the closing date. Please try again.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <View style={[styles.card, styles.closing]} testID="closing-date-card">
+      <View style={styles.closingHead}>
+        <View style={styles.flex1}>
+          <Text style={styles.rowHint}>Expected closing date</Text>
+          <Text style={styles.rowTitle}>
+            {lead.closingDate ? fmtDateShort(lead.closingDate) : 'Not added'}
+            {lead.temperature ? `  ·  ${TEMPERATURE_LABEL[lead.temperature]}` : ''}
+          </Text>
+        </View>
+        {canChange && !cold && !editing && (
+          <Pressable onPress={() => setEditing(true)} accessibilityRole="button" hitSlop={6} style={({ pressed }) => [styles.ownerBtn, pressed && styles.pressed]}>
+            <Text style={styles.ownerBtnText}>{lead.closingDate ? 'Change' : 'Add'}</Text>
+          </Pressable>
+        )}
+      </View>
+      {open && (
+        <View>
+          <ClosingDateField
+            value={date}
+            error={error}
+            onChange={(d) => {
+              setDate(d);
+              setError(null);
+            }}
+          />
+          <View style={styles.closingButtons}>
+            {!cold && <LeadButton label="Cancel" variant="secondary" onPress={close} disabled={saving} style={styles.flex1} />}
+            <LeadButton label="Save closing date" onPress={save} loading={saving} disabled={saving} style={styles.flex1} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 export function LeadWorkScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
   const { leadId } = useRoute<RouteProp<LeadStackParamList, 'LeadWork' | 'LeadDetail'>>().params;
@@ -615,13 +702,7 @@ export function LeadWorkScreen() {
   const contact = lead.contactPerson || crm.customerName;
   const phone = lead.phone || crm.phone;
   const hasPoint = typeof crm.latitude === 'number' && typeof crm.longitude === 'number';
-  const openMaps = () =>
-    open(
-      hasPoint
-        ? `https://www.google.com/maps/search/?api=1&query=${crm.latitude},${crm.longitude}`
-        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(crm.location)}`,
-      'No maps app found on this phone.',
-    );
+  const openMaps = () => open(leadMapUrl(crm), 'No maps app found on this phone.');
   const value = isConvertedStage(lead.stage) && lead.amount > 0 ? { label: 'Deal value', amount: lead.amount } : latestQuote && latestQuote.total > 0 ? { label: 'Quoted', amount: latestQuote.total } : null;
   const closed = isTerminal(lead.stage);
   // A customer already: no "next step" block on the page.
@@ -830,6 +911,17 @@ export function LeadWorkScreen() {
           </Pressable>
         )}
 
+        {!closed && !isCustomer && (
+          <ClosingDateCard
+            lead={lead}
+            canChange={manager || isOwnLead(lead, myId)}
+            onSaved={(message) => {
+              setNotice(message);
+              reload();
+            }}
+          />
+        )}
+
         {!isCustomer && (
           <>
           {/* What to do next: the recommended step big, every other one in a list */}
@@ -1030,6 +1122,19 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
   const hasPoint = typeof crm.latitude === 'number' && typeof crm.longitude === 'number';
   const industry = industryLabel(crm.industryType);
   const services = (crm.serviceNames ?? []).join(', ');
+  const pricing = usePricingMaster();
+  const siteType = crm.siteType ? pricing?.siteTypes.find((t) => t.code === crm.siteType)?.name || crm.siteType : '';
+  const manpower = Number(crm.manpower) > 0 ? String(crm.manpower) : '';
+  // One sq ft for the site; an older lead with a different one per service: a line for each.
+  const ids: string[] = crm.servicesRequested ?? [];
+  const names = crm.serviceNames ?? [];
+  const typed = Object.entries(crm.serviceAreas ?? {}).filter(([, area]) => Number(area) > 0);
+  const sqft = (area: string | number) => `${Number(area).toLocaleString('en-IN')} sq ft`;
+  const areas = !typed.length
+    ? ''
+    : new Set(typed.map(([, area]) => Number(area))).size === 1 || names.length !== ids.length
+      ? sqft(siteArea(crm.serviceAreas))
+      : typed.map(([id, area]) => (ids.includes(id) ? `${names[ids.indexOf(id)]}: ${sqft(area)}` : sqft(area))).join('\n');
   // A source from outside this app's own list (e.g. "Lead Provider") is shown as stored.
   const source = leadSourceLabel(crm.source);
   const competitor = !!(crm.competitorName || crm.competitorAmount || crm.competitorContractEnd || crm.competitorNotes);
@@ -1038,12 +1143,20 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
     { key: 'phone', icon: <PhoneIcon size={16} color={c} />, label: 'Phone', value: crm.phone, onPress: () => onCall(crm.phone) },
     ...(crm.alternatePhone ? [{ key: 'alt', icon: <PhoneIcon size={16} color={c} />, label: 'Alternate phone', value: crm.alternatePhone, onPress: () => onCall(crm.alternatePhone as string) }] : []),
     ...(crm.email ? [{ key: 'email', icon: <EmailIcon size={16} color={c} />, label: 'Email', value: crm.email }] : []),
-    ...(crm.location || hasPoint ? [{ key: 'addr', icon: <PinIcon size={16} color={c} />, label: 'Address', value: crm.location || 'Open in Maps', onPress: onMaps }] : []),
+    ...(crm.location || hasPoint ? [{ key: 'addr', icon: <PinIcon size={16} color={c} />, label: 'Lead address', value: crm.location || 'Open in Maps', onPress: onMaps }] : []),
     // Always shown - "Not added" when empty, so Edit can fill it in.
-    { key: 'pincode', icon: <PinIcon size={16} color={c} />, label: 'Pincode', value: crm.pincode || '', empty: !crm.pincode },
+    { key: 'pincode', icon: <PinIcon size={16} color={c} />, label: 'Lead pincode', value: crm.pincode || '', empty: !crm.pincode },
+    // Where the executive was when adding the lead (the form's "Your Location"); older leads: "Not added".
+    { key: 'exec', icon: <PinIcon size={16} color={c} />, label: "Executive's location", value: crm.execLocation || '', empty: !crm.execLocation },
+    ...(pincodeIn(crm.execLocation) ? [{ key: 'execPin', icon: <PinIcon size={16} color={c} />, label: "Executive's location pincode", value: pincodeIn(crm.execLocation) }] : []),
     ...(crm.designation ? [{ key: 'desig', icon: <PersonIcon size={16} color={c} />, label: 'Designation', value: crm.designation }] : []),
+    ...(crm.gstNumber ? [{ key: 'gst', icon: <BriefcaseIcon size={16} color={c} />, label: 'GST number', value: crm.gstNumber }] : []),
     { key: 'industry', icon: <BriefcaseIcon size={16} color={c} />, label: 'Industry', value: industry, empty: !industry },
     { key: 'services', icon: <BriefcaseIcon size={16} color={c} />, label: 'Services', value: services, empty: !services },
+    // From the lead form: the site type with its sq ft, or the manpower ("Not added" when neither).
+    ...(siteType ? [{ key: 'site', icon: <PinIcon size={16} color={c} />, label: 'Site type', value: siteType }] : []),
+    ...(areas || !manpower ? [{ key: 'area', icon: <BriefcaseIcon size={16} color={c} />, label: 'Area (sq ft)', value: areas, empty: !areas }] : []),
+    ...(manpower || !areas ? [{ key: 'manpower', icon: <UsersIcon size={16} color={c} />, label: 'Manpower needed', value: manpower, empty: !manpower }] : []),
     { key: 'source', icon: <TagIcon size={16} color={c} />, label: 'Source', value: source, empty: !source },
     ...(crm.referenceBy ? [{ key: 'ref', icon: <UsersIcon size={16} color={c} />, label: 'Referred by', value: crm.referenceBy }] : []),
     ...(crm.createdByName ? [{ key: 'by', icon: <PersonIcon size={16} color={c} />, label: 'Added by', value: crm.createdByName }] : []),

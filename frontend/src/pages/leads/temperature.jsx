@@ -1,14 +1,14 @@
-// Hot / Warm / Cold - picked by hand by the people who own leads, then it cools by itself while the
-// lead is not converted (the server works it out), counted in working days (Sundays do not count)
-// from the day it was marked, that day being day 1: Hot working days 1-4, Warm 5-10, Cold from 11.
-// Picking again starts the count again. Closed leads (converted, lost, not genuine) show none.
-// Also here: the "Send quotation" flag on a Hot lead that has no quotation yet.
+// Hot / Warm / Cold - worked out by the server from the expected closing date and the days kept in
+// Pricing Master > Hot / Warm / Cold. While the lead is not converted it cools by itself; a new
+// closing date starts it again. Closed leads (converted, lost, not genuine) show none.
+// Also here: the "Send quotation" flag on a Hot or Warm lead that has no quotation yet.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiCheckCircle, FiClock, FiFileText, FiHelpCircle, FiSun, FiX } from "react-icons/fi";
 import { dayLabel } from "./format";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsQuotation, setLeadTemperature } from "./leadsApi";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, getPricingMaster, getTemperatureHistory, needsAgreement, needsQuotation, setLeadTemperature } from "./leadsApi";
 import { useToast } from "./hooks";
+import { Card } from "./ui";
 
 const Flame = () => (
   <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
@@ -26,42 +26,14 @@ const popupHost = () => document.querySelector(".lm-root") || document.body;
 
 const ICON = { HOT: <Flame />, WARM: <FiSun />, COLD: <Snow /> };
 
-const MEANING = {
-  HOT: { title: "Convert within 4 working days", text: "Ready to take the service: wants to start soon, asked for the quotation or the price is agreed.", next: "Working days 1 - 4 · then turns Warm" },
-  WARM: { title: "Convert in 5 to 10 working days", text: "Interested, not yet ready: comparing prices or asked to call back later.", next: "Working days 5 - 10 · then turns Cold" },
-  COLD: { title: "After 10 working days", text: "Not interested right now: not needed now, no response, or only asking for prices.", next: "From working day 11 · stays Cold" },
-};
+/** What each one means, in the master's days. */
+const meaning = ({ hot_days: hot, cold_days: cold }) => ({
+  HOT: { title: `Closing within ${hot} days`, text: "Make the quotation now and close the lead.", next: `Not converted in ${hot} days: turns Warm` },
+  WARM: { title: `Closing in ${hot + 1} to ${cold} days`, text: "Make the quotation and keep in touch with the customer.", next: `Not converted in ${cold} days: turns Cold` },
+  COLD: { title: `Closing after ${cold} days, or not closed in time`, text: "No quotation can be made for now.", next: "Give a new closing date to open it again" },
+});
 
 const day = (ymd) => dayLabel(`${ymd}T12:00:00`);
-
-/**
- * Hot / Warm / Cold as a choice on the new-lead form (saved once the lead exists). Same look as the
- * lead page's picker. `value`: "HOT" | "WARM" | "COLD" | "".
- */
-export function TemperatureChoice({ value, onChange, error }) {
-  return (
-    <div className={`lm-temp${error ? " bad" : ""}`} style={{ margin: 0 }}>
-      <div className="lm-temp-head">
-        <span className="lm-temp-overline">
-          Hot / Warm / Cold <i style={{ color: "var(--lm-danger)", fontStyle: "normal" }}>*</i>
-        </span>
-      </div>
-      <div className="lm-temp-options" role="radiogroup" aria-label="Hot, warm or cold">
-        {TEMPERATURE_KEYS.map((key) => {
-          const on = value === key;
-          return (
-            <button key={key} type="button" role="radio" aria-checked={on} className={`lm-temp-btn ${key.toLowerCase()}${on ? " on" : ""}`} onClick={() => onChange(key)}>
-              <span className="lm-temp-ico">{ICON[key]}</span>
-              <span className="lm-temp-name">{TEMPERATURE_LABEL[key]}</span>
-              {on && <FiCheck className="lm-temp-tick" />}
-            </button>
-          );
-        })}
-      </div>
-      {!!error && <div className="lm-err" style={{ marginTop: 8 }}>{error}</div>}
-    </div>
-  );
-}
 
 /** The small coloured tag on a lead row. Nothing when not set. */
 export function TemperatureChip({ value }) {
@@ -74,18 +46,62 @@ export function TemperatureChip({ value }) {
   );
 }
 
-// ---- working days, as the server counts them (backend/src/utils/crmLeadManagement.js) ----
+/**
+ * "Temperature History" on the lead page: every Hot / Warm / Cold change, by a person or by itself.
+ * Nothing while there is none. `refreshKey` changes when the lead's history grows, which reloads it.
+ */
+export function TemperatureHistory({ leadId, refreshKey }) {
+  const [rows, setRows] = useState([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    getTemperatureHistory(leadId)
+      .then((list) => alive && (setRows(list), setError("")))
+      .catch((err) => alive && setError(err.message || "Could not load the temperature history."));
+    return () => {
+      alive = false;
+    };
+  }, [leadId, refreshKey]);
+  if (!error && rows.length === 0) return null;
+  return (
+    <Card flush index={1} className="lm-detail" title="Temperature History">
+      {error ? (
+        <div className="lm-card-body muted">{error}</div>
+      ) : (
+        <div className="lm-table-wrap">
+          <table className="lm-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Changed by</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>{day(r.on)}</td>
+                  <td>{r.from ? <TemperatureChip value={r.from} /> : "-"}</td>
+                  <td>{r.to ? <TemperatureChip value={r.to} /> : "Cleared"}</td>
+                  <td>{r.by}</td>
+                  <td>
+                    {r.reason}
+                    {r.closingChanged && r.closingDate ? ` (closing ${day(r.closingDate)})` : ""}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 const dayMs = 86400000;
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / dayMs);
-const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * dayMs).toISOString().slice(0, 10);
-const isSunday = (ymd) => new Date(`${ymd}T00:00:00Z`).getUTCDay() === 0;
-const sundaysUpTo = (ymd) => Math.floor(daysBetween("1970-01-04", ymd) / 7);
-const workDaysBetween = (from, to) => daysBetween(from, to) - (sundaysUpTo(to) - sundaysUpTo(addDays(from, -1)));
-function addWorkDays(from, n) {
-  let d = from;
-  while (isSunday(d) || workDaysBetween(from, d) < n) d = addDays(d, 1);
-  return d;
-}
 const localYmd = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -112,6 +128,7 @@ export function TemperatureBadge({ lead, history = [] }) {
         <FiHelpCircle />
       </button>
       <NeedsQuotationChip lead={lead} />
+      <SendAgreementChip lead={lead} />
       {open && <TemperatureStory lead={lead} history={history} onClose={() => setOpen(false)} />}
       {help && <TemperatureHelp onClose={() => setHelp(false)} />}
     </span>
@@ -131,21 +148,21 @@ function TemperatureStory({ lead, history, onClose }) {
   const today = localYmd();
   const steps = [];
   if (pickedOn) {
-    steps.push({ key: picked, done: true, title: `Marked ${TEMPERATURE_LABEL[picked]}`, when: day(pickedOn), sub: lead.temperatureBy ? `By ${lead.temperatureBy}` : "" });
-    if (picked === "HOT") {
-      const warmOn = addWorkDays(pickedOn, 4);
-      steps.push({ key: "WARM", done: today >= warmOn, title: today >= warmOn ? "Turned Warm" : "Turns Warm", when: day(warmOn), sub: "Not converted within 4 working days" });
+    steps.push({ key: picked, done: true, title: `Became ${TEMPERATURE_LABEL[picked]}`, when: day(pickedOn), sub: lead.temperatureBy ? `By ${lead.temperatureBy}` : "" });
+    if (picked === "HOT" && lead.temperatureWarmOn) {
+      const warmOn = lead.temperatureWarmOn;
+      steps.push({ key: "WARM", done: today >= warmOn, title: today >= warmOn ? "Turned Warm" : "Turns Warm", when: day(warmOn), sub: "Not converted in time" });
     }
-    if (picked !== "COLD") {
-      const coldOn = addWorkDays(pickedOn, 10);
-      steps.push({ key: "COLD", done: today >= coldOn, title: today >= coldOn ? "Turned Cold" : "Turns Cold", when: day(coldOn), sub: "Not converted within 10 working days" });
+    if (picked !== "COLD" && lead.temperatureColdOn) {
+      const coldOn = lead.temperatureColdOn;
+      steps.push({ key: "COLD", done: today >= coldOn, title: today >= coldOn ? "Turned Cold" : "Turns Cold", when: day(coldOn), sub: "Not converted in time" });
     }
   }
   // Earlier markings (before the one that counts now), newest first.
   const earlier = history
     .filter((a) => a.type === "TEMPERATURE" && (!lead.temperatureAt || new Date(a.at) < new Date(String(lead.temperatureAt).replace(" ", "T")) - 60000))
     .sort((a, b) => new Date(b.at) - new Date(a.at));
-  const days = pickedOn ? Math.max(1, workDaysBetween(pickedOn, today) + 1) : 0;
+  const days = pickedOn ? Math.max(0, daysBetween(pickedOn, today)) : 0;
   return createPortal(
     <div className="lm-temp-help-back" onClick={onClose} role="presentation">
       <div className="lm-temp-help" role="dialog" aria-modal="true" aria-label={`${TEMPERATURE_LABEL[current]} lead`} onClick={(e) => e.stopPropagation()}>
@@ -157,7 +174,7 @@ function TemperatureStory({ lead, history, onClose }) {
           <h3 style={{ display: "flex", alignItems: "center", gap: 8 }}>
             {ICON[current]} {TEMPERATURE_LABEL[current]} lead
           </h3>
-          <p>{pickedOn ? `Working day ${days} since it was marked ${TEMPERATURE_LABEL[picked]}. Sundays are not counted.` : "Marked before the dates were kept."}</p>
+          <p>{pickedOn ? `${days === 0 ? "Today it became" : `${days} day${days === 1 ? "" : "s"} since it became`} ${TEMPERATURE_LABEL[picked]}.${lead.closingDate ? ` Expected to close ${day(lead.closingDate)}.` : ""}` : "Marked before the dates were kept."}</p>
         </div>
         <ol className="lm-temp-steps">
           {steps.map((st, i) => (
@@ -207,8 +224,30 @@ export function NeedsQuotationChip({ lead }) {
   );
 }
 
+/** Blinking "Send agreement" tag once the customer has accepted a quotation. Nothing otherwise. */
+export function SendAgreementChip({ lead }) {
+  if (!needsAgreement(lead)) return null;
+  return (
+    <span className="lm-temp-chip agree" title="The customer accepted the quotation - send the agreement">
+      <FiFileText />
+      Send agreement
+    </span>
+  );
+}
+
 /** "What's this" popup: what Hot, Warm and Cold mean, and how they cool. */
 function TemperatureHelp({ onClose }) {
+  const [days, setDays] = useState({ hot_days: 4, cold_days: 10 });
+  useEffect(() => {
+    let alive = true;
+    getPricingMaster()
+      .then((p) => alive && p.temperature && setDays(p.temperature))
+      .catch(() => {}); // the usual days are shown
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const MEANING = meaning(days);
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -223,7 +262,7 @@ function TemperatureHelp({ onClose }) {
           </button>
           <small>CUSTOMER INTEREST</small>
           <h3>Hot, Warm or Cold?</h3>
-          <p>Mark how ready the customer is. If the lead is not converted, it changes by itself, counted in working days from the day it was marked (day 1): Hot days 1 - 4, Warm days 5 - 10, Cold from day 11. Sundays are not counted.</p>
+          <p>It comes from the expected closing date. If the lead is not converted, it cools down by itself.</p>
         </div>
         <div className="lm-temp-help-body">
           {TEMPERATURE_KEYS.map((k) => (
@@ -238,7 +277,7 @@ function TemperatureHelp({ onClose }) {
             </div>
           ))}
         </div>
-        <p className="lm-temp-help-note">Marking it again starts the days again. Not interested: mark the lead as lost and it is closed.</p>
+        <p className="lm-temp-help-note">A new closing date starts the days again. Not interested: mark the lead as lost and it is closed.</p>
         <button type="button" className="lm-temp-help-ok" onClick={onClose}>
           Got it
         </button>
@@ -336,6 +375,7 @@ export function TemperaturePicker({ lead, canSet }) {
         </small>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
           <NeedsQuotationChip lead={lead} />
+          <SendAgreementChip lead={lead} />
           <span className={`lm-temp-saved${saved ? " show" : ""}`} aria-live="polite">
             <FiCheckCircle /> Saved
           </span>

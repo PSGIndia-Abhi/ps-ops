@@ -52,6 +52,8 @@ export interface PipelineLead {
   contractType?: 'ONE_TIME' | 'AMC' | null;
   /** The latest quotation's total that still stands (lead list only; null when none). */
   quotedAmount?: number | null;
+  /** The customer accepted a quotation and no agreement is made yet (lead list only). */
+  agreementPending?: boolean;
   /** The customer's 6-digit pincode ('' when not given). */
   pincode?: string;
   /** Hot / Warm / Cold - how interested the customer is (null = not marked), and who set it last. */
@@ -59,10 +61,16 @@ export interface PipelineLead {
   temperatureBy?: string;
   /** 'YYYY-MM-DD HH:MM:SS' wall clock. */
   temperatureAt?: string | null;
-  /** What was picked by hand - `temperature` is today's after cooling (Hot days 0-4, Warm 4-10, then Cold). */
+  /** What it started as - `temperature` is today's after cooling (the days are in the Pricing Master). */
   temperaturePicked?: LeadTemperature | null;
   /** 'YYYY-MM-DD' it cools next if not converted (null once Cold). */
   temperatureChangesOn?: string | null;
+  /** 'YYYY-MM-DD' the customer is expected to close (null = not given). */
+  closingDate?: string | null;
+  /** From the lead form, for the quotation's price: sq ft per service id, manpower, infestation code. */
+  serviceAreas?: Record<string, number>;
+  manpower?: number | null;
+  infestation?: string;
 }
 
 export type LeadTemperature = 'HOT' | 'WARM' | 'COLD';
@@ -113,6 +121,8 @@ export interface Quotation {
   hasPdf: boolean;
   /** One-time or AMC, chosen when it was saved (null for older / uploaded ones). */
   contractType: 'ONE_TIME' | 'AMC' | null;
+  /** A revised quotation (made with Revise or Edit; REVISED QUOTATION on the PDF). */
+  revised: boolean;
   /** The name on the quotation (else the lead's). */
   clientName: string;
   /** What its PDF is shown and saved as: CLIENTNAME_PROPOSAL_YEAR.pdf. */
@@ -130,6 +140,8 @@ export interface Quotation {
   /** The name (and designation) the customer typed when accepting. */
   acceptedName: string;
   acceptedDesignation: string;
+  /** The GST number confirmed when accepting ('' when none). */
+  acceptedGst: string;
   /** The customer's online Accept link (put in the Word file); empty once accepted or cancelled. */
   acceptUrl: string;
   /** When the customer last tapped NEED MORE INFO in the quotation and sent a request, else null. */

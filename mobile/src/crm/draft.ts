@@ -63,9 +63,11 @@ export function isCommercialDraftEmpty(d: CommercialDraft): boolean {
     v.phone.trim() ||
     v.alternatePhone.trim() ||
     v.email.trim() ||
+    v.gstNumber || // not in drafts from before it was asked
     v.notes.trim() ||
     v.referenceBy.trim() ||
     v.services.length ||
+    v.expectedClosingDate || // not in drafts from before it was asked
     (!d.sameAsMine && v.address.trim()) ||
     d.contacts.length ||
     d.photos.length ||
@@ -87,10 +89,10 @@ export const saveLastSource = (scope: string, source: string) =>
 /**
  * The last value picked in each dropdown of the lead forms, so the next new lead opens with it
  * already chosen (it can still be changed). Residential: house type, service, plan (the lead source
- * keeps its own key above). Commercial: industry type and lead source.
+ * keeps its own key above). Commercial: nothing - the segment and lead source are chosen each time.
  */
 export type LastChoices = Partial<
-  Record<'houseType' | 'service' | 'plan' | 'industryType' | 'commercialSource', string>
+  Record<'houseType' | 'service' | 'plan', string>
 >;
 const CHOICES_KEY = 'lastLeadChoices';
 export const loadLastChoices = async (scope: string): Promise<LastChoices> =>

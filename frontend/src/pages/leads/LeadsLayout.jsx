@@ -23,6 +23,7 @@ import {
   FiPlusCircle,
   FiSearch,
   FiSettings,
+  FiSliders,
   FiTag,
   FiEdit3,
   FiThumbsDown,
@@ -60,6 +61,9 @@ const NOTE_ICON = {
   LEAD_VISIT_DONE: <FiMapPin />,
   LEAD_QUOTATION: <FiFileText />,
   LEAD_QUOTATION_INFO: <FiFileText />,
+  LEAD_QUOTATION_ACCEPTED: <FiFileText />,
+  LEAD_AGREEMENT_ACCEPTED: <FiAward />,
+  LEAD_AGREEMENT_INFO: <FiFileText />,
   LEAD_CONVERTED: <FiAward />,
   LEAD_LOST: <FiThumbsDown />,
   LEAD_FOLLOW_UP: <FiPhoneCall />,
@@ -71,6 +75,9 @@ const NOTE_ICON = {
   LEAD_TURNS_COLD_TOMORROW: <FiTrendingUp />,
   LEAD_TURNED_WARM: <FiTrendingUp />,
   LEAD_TURNED_COLD: <FiTrendingUp />,
+  // Expected closing date (jobs/leadClosingDate.cron.js)
+  LEAD_CLOSING_TOMORROW: <FiCalendar />,
+  LEAD_CLOSING_TODAY: <FiCalendar />,
 };
 const NOTE_TONE = {
   LEAD_NEW: "info",
@@ -83,6 +90,9 @@ const NOTE_TONE = {
   LEAD_VISIT_DONE: "teal",
   LEAD_QUOTATION: "violet",
   LEAD_QUOTATION_INFO: "warn",
+  LEAD_QUOTATION_ACCEPTED: "success",
+  LEAD_AGREEMENT_ACCEPTED: "success",
+  LEAD_AGREEMENT_INFO: "warn",
   LEAD_CONVERTED: "success",
   LEAD_LOST: "danger",
   LEAD_FOLLOW_UP: "warn",
@@ -93,6 +103,8 @@ const NOTE_TONE = {
   LEAD_TURNS_COLD_TOMORROW: "warn",
   LEAD_TURNED_WARM: "warn",
   LEAD_TURNED_COLD: "danger",
+  LEAD_CLOSING_TOMORROW: "info",
+  LEAD_CLOSING_TODAY: "warn",
 };
 
 const COLLAPSE_KEY = "lm.sideCollapsed";
@@ -154,6 +166,7 @@ function navFor(persona, counts) {
             { to: `${LEADS_HOME}/industry-types`, label: "Industry Types", icon: <FiBriefcase /> },
             { to: `${LEADS_HOME}/contact-designations`, label: "Contact Designations", icon: <FiUser /> },
             { to: `${LEADS_HOME}/quote-master`, label: "Quotation Master", icon: <FiFileText /> },
+            { to: `${LEADS_HOME}/pricing-master`, label: "Pricing Master", icon: <FiSliders /> },
             { to: `${LEADS_HOME}/targets`, label: "Targets", icon: <FiTarget /> },
             { to: `${LEADS_HOME}/my-signature`, label: "My Signature", icon: <FiEdit3 /> },
           ],

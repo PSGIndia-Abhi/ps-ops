@@ -5,8 +5,9 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   hasPerm, resolveVisibleUserIds, salesOwnLeadFilter, LEAD_ASSIGNEE_ROLES, loadQuoteServices, quoteServiceNames,
-  leadTemperatures, temperatureFields, leadPincodes, leadExecLocations,
+  leadTemperatures, temperatureFields, leadPincodes, leadExecLocations, leadGstNumbers, leadsAwaitingAgreement, leadAgreementStatuses,
 } = require("../utils/crmLeadManagement");
+const { leadSiteTypes, leadServiceAreas, leadManpower } = require("../utils/crmPricing");
 
 function sendError(res, err, fallback) {
   console.error(fallback, err);
@@ -82,10 +83,16 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       params
     );
     const leadIds = leadRows.map((l) => l.id);
-    const [temps, pincodes, execLocations] = await Promise.all([
+    const [temps, pincodes, execLocations, gstNumbers, awaitingAgreement, siteTypes, serviceAreas, manpowers, agreementStatuses] = await Promise.all([
       leadTemperatures(pool, leadIds), // Hot / Warm / Cold
       leadPincodes(pool, leadIds),
       leadExecLocations(pool, leadIds), // where the sales executive was when they added it
+      leadGstNumbers(pool, leadIds),
+      leadsAwaitingAgreement(pool, leadIds), // quotation accepted, no agreement yet
+      leadSiteTypes(pool, leadIds), // Floor / Building / With garden (Pricing Master)
+      leadServiceAreas(pool, leadIds), // sq ft per requested service (Pricing Master)
+      leadManpower(pool, leadIds), // dedicated manpower (Pricing Master)
+      leadAgreementStatuses(pool, leadIds), // online service agreement: SENT / INFO / ACCEPTED
     ]);
 
     let meetings = [];
@@ -136,7 +143,11 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       email: l.customer_email || "",
       location: l.location || "",
       pincode: pincodes.get(l.id) || "",
+      site_type: siteTypes.get(l.id) || null,
+      service_areas: serviceAreas.get(l.id) || null,
+      manpower: manpowers.get(l.id) ?? null,
       exec_location: execLocations.get(l.id) || "",
+      gst_number: gstNumbers.get(l.id) || "",
       lead_source: l.lead_source || null,
       amount: Number(l.amount),
       notes: l.notes || "",
@@ -158,6 +169,8 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
       services_requested_names: l.services_requested ? quoteServiceNames(String(l.services_requested).split(",")) : [],
       contract_type: l.contract_type || null,
       converted_on: l.converted_on || null,
+      agreement_pending: awaitingAgreement.has(l.id),
+      agreement_status: agreementStatuses.get(l.id) || null,
       ...temperatureFields(temps, l.id),
       created_at: l.created_at,
       updated_at: l.updated_at,

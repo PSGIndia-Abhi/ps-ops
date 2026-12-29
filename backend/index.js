@@ -35,6 +35,7 @@ const { startShiftAutoEndCron } = require("./src/jobs/shiftAutoEnd.cron");
 const { startPaymentReminderCron } = require("./src/jobs/paymentReminder.cron");
 const { startLeadReminderCron } = require("./src/jobs/leadReminder.cron");
 const { startLeadTemperatureCron } = require("./src/jobs/leadTemperature.cron");
+const { startLeadClosingDateCron } = require("./src/jobs/leadClosingDate.cron");
 const { startTaskReminderCron } = require("./src/jobs/taskReminder.cron");
 const { startAuditQueueCron } = require("./src/jobs/auditQueue.cron");
 const { startUserActivityCleanupCron } = require("./src/jobs/userActivityCleanup.cron");
@@ -60,6 +61,7 @@ const crmLeadReportsRoutes = require("./src/routes/crm-lead-reports.routes");
 const crmLeadMobileRoutes = require("./src/routes/crm-lead-mobile.routes");
 const crmLeadWorkspaceRoutes = require("./src/routes/crm-lead-workspace.routes");
 const crmQuoteMasterRoutes = require("./src/routes/crm-quote-master.routes");
+const crmPricingRoutes = require("./src/routes/crm-pricing.routes");
 const crmPublicRoutes = require("./src/routes/crm.public.routes");
 const workTasksRoutes = require("./src/routes/work-tasks.routes");
 const employeeFeedbackRoutes = require("./src/routes/employee-feedback.routes");
@@ -166,6 +168,7 @@ app.use("/api/crm", crmLeadReportsRoutes);
 app.use("/api/crm", crmLeadMobileRoutes);
 app.use("/api/crm", crmLeadWorkspaceRoutes);
 app.use("/api/crm", crmQuoteMasterRoutes);
+app.use("/api/crm", crmPricingRoutes); // Pricing Master: the rate card that prices a quotation
 app.use("/api/public", crmPublicRoutes);
 // Images inside the quotation email (utils/quotationEmail.js): public, so the client's mail app can load them.
 app.use("/api/public/email-assets", express.static(require("path").join(__dirname, "assets", "email"), { maxAge: "7d", index: false }));
@@ -218,6 +221,7 @@ const PORT = process.env.PORT || 3000;
     startPaymentReminderCron();
     startLeadReminderCron();
     startLeadTemperatureCron(); // Hot / Warm / Cold: "turns Warm tomorrow", "is now Cold" (9:30 AM)
+    startLeadClosingDateCron(); // expected closing date: "closes tomorrow", reminder "closes today" (9:30 AM)
     startTaskReminderCron();
     startSalesShiftAutoEndCron();
     startSalesFieldAlertsCron();

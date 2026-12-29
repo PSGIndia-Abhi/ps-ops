@@ -124,6 +124,7 @@ const IndustryTypes = lazy(() => import("./pages/leads/IndustryTypes"));
 const ContactDesignations = lazy(() => import("./pages/leads/ContactDesignations"));
 const MySignature = lazy(() => import("./pages/leads/MySignature"));
 const QuoteMaster = lazy(() => import("./pages/leads/QuoteMaster"));
+const PricingMaster = lazy(() => import("./pages/leads/PricingMaster"));
 const TeamVisits = lazy(() => import("./pages/leads/TeamVisits"));
 const FieldTracking = lazy(() => import("./pages/leads/FieldTracking"));
 const LeadReminders = lazy(() => import("./pages/leads/Reminders"));
@@ -167,6 +168,7 @@ import FeedbackTemplatesSettings from "./pages/feedback/TemplatesSettings";
 import PublicFeedbackForm from "./pages/feedback/PublicFeedbackForm";
 import PublicQuotationAccept from "./pages/leads/PublicQuotationAccept";
 import PublicQuotationMoreInfo from "./pages/leads/PublicQuotationMoreInfo";
+import PublicAgreementAccept, { PublicAgreementMoreInfo } from "./pages/leads/PublicAgreement";
 import FeedbackGate from "./pages/feedback/FeedbackGate";
 import { FEEDBACK_HOME } from "./pages/feedback/access";
 // Billing (Invoice Generation) — Accounts department and Service Coordinator, see pages/billing/
@@ -498,6 +500,7 @@ const router = createBrowserRouter([
       // The Sales Executive's own report (leads, meetings, quotations, conversions) with Excel download.
       { path: "my-report", element: <SalesReport mine /> },
       { path: "quote-master", element: <QuoteMaster /> },
+      { path: "pricing-master", element: <PricingMaster /> },
       // Customer Feedback tickets for salespeople (a Sales step assigned to them) and other lead staff.
       {
         path: "tickets",
@@ -658,6 +661,16 @@ const router = createBrowserRouter([
   {
     path: "/quotation/more-info/:id",
     element: <PublicQuotationMoreInfo />,
+  },
+  // The customer's "Accept agreement" / "Need more info" pages from the service agreement email (sent by
+  // itself once they accept the quotation online) - no login, the signed link is the key.
+  {
+    path: "/agreement/accept/:id",
+    element: <PublicAgreementAccept />,
+  },
+  {
+    path: "/agreement/more-info/:id",
+    element: <PublicAgreementMoreInfo />,
   },
 
   {

@@ -45,7 +45,8 @@ export function validateNewLead(f: {
   if (f.contactPerson.trim().length < 2) e.contactPerson = 'Enter the contact person';
   if (digits(f.phone).length !== 10) e.phone = 'Enter a 10-digit phone number';
   if (f.alternatePhone && digits(f.alternatePhone).length !== 10) e.alternatePhone = 'Enter a 10-digit number or leave it empty';
-  if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Enter a valid email address';
+  if (!f.email.trim()) e.email = 'Enter the email address';
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Enter a valid email address';
   if (!f.address.trim()) e.address = 'Enter the address';
   if (!f.source) e.source = 'Choose where the lead came from';
   const amount = Number(f.amount);
@@ -115,7 +116,7 @@ export function LeadNewScreen() {
           <CrmTextField label="Phone number" value={phone} onChangeText={setPhone} error={errors.phone} keyboardType="number-pad" maxLength={10} />
           <CrmTextField label="Alt. phone" value={alternatePhone} onChangeText={setAlternatePhone} error={errors.alternatePhone} keyboardType="number-pad" maxLength={10} />
         </FieldRow>
-        <CrmTextField label="Email (optional)" value={email} onChangeText={setEmail} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} maxLength={150} />
+        <CrmTextField label="Email" value={email} onChangeText={setEmail} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} maxLength={150} />
         <FieldRow>
           <SelectField label="Source of lead" placeholder="Choose" options={SOURCES} value={source} onChange={setSource} error={errors.source} />
           <CrmTextField label="Approx. quote (₹)" value={amount} onChangeText={(v) => setAmount(digits(v))} error={errors.amount} keyboardType="number-pad" maxLength={8} />

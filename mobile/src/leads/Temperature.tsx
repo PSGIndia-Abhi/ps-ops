@@ -8,10 +8,10 @@ import { fmtDateShort } from '../tasks/format';
 import type { LeadTemperature, PipelineLead } from './types';
 
 // Hot / Warm / Cold - how interested the customer is (separate from the stage). Set by the people
-// who own leads: a sales executive on their own leads; the sales manager, MD, PA and admin on any.
-// Then, while the lead is not converted, it cools by itself (the server works it out), counted from
-// the day it was marked, in working days (Sundays do not count; that day is day 1): Hot 1-4, Warm 5-10,
-// Cold from 11. Marking again restarts the count. Every change lands in the lead's history. Also here: the "Send quotation" tag.
+// who own leads, through the expected closing date: near = Hot, a little later = Warm, far away = Cold.
+// While the lead is not converted it also cools by itself (the server works it out, every day counts).
+// The days are set in the Pricing Master > Hot / Warm / Cold. A new closing date starts it again.
+// Every change lands in the lead's history. Also here: the "Send quotation" tag.
 
 export const TEMPERATURES: LeadTemperature[] = ['HOT', 'WARM', 'COLD'];
 export const TEMPERATURE_LABEL: Record<LeadTemperature, string> = { HOT: 'Hot', WARM: 'Warm', COLD: 'Cold' };
@@ -20,9 +20,15 @@ const SETTER_ROLES = ['Sales Executive', 'Tender Executive', 'sales_manager', 'M
 const HEAD_ROLES = ['sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 const CLOSED = ['CONVERTED', 'WON', 'NOT_GENUINE', 'LOST', 'CANCELLED'];
 
-/** A Hot lead with no quotation yet - it shows the "Send quotation" tag (as on the web). */
-export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'>): boolean {
-  return lead.temperature === 'HOT' && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
+/** A Hot or Warm lead with no quotation yet - it shows the "Send quotation" tag (as on the web). */
+export function needsQuotation(lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'agreementPending'>>): boolean {
+  // never on a Cold lead (see isCold in ./stage)
+  return (lead.temperature === 'HOT' || lead.temperature === 'WARM') && !lead.agreementPending && !['QUOTATION_SENT', 'WON', 'LOST', 'NOT_GENUINE', 'CONVERTED', 'CANCELLED'].includes(lead.stage);
+}
+
+/** The customer accepted a quotation and no agreement is made yet - the "Send agreement" tag. */
+export function needsAgreement(lead: Pick<PipelineLead, 'stage'> & Partial<Pick<PipelineLead, 'agreementPending'>>): boolean {
+  return !!lead.agreementPending && !['LOST', 'NOT_GENUINE', 'CANCELLED'].includes(lead.stage);
 }
 
 /** "12 Dec" from 'YYYY-MM-DD'. */
@@ -52,8 +58,8 @@ export function canSetTemperature(lead: PipelineLead, role: string | undefined |
 }
 
 // What each one means - shown in the "?" popup.
-/** How long each lasts while the lead is not converted (working days from the day it was marked). */
-const DAYS: Record<LeadTemperature, string> = { HOT: 'Working days 1-4, then Warm', WARM: 'Working days 5-10, then Cold', COLD: 'From working day 11' };
+/** What each turns into while the lead is not converted (the days are in the Pricing Master). */
+const DAYS: Record<LeadTemperature, string> = { HOT: 'Closing very soon, then Warm', WARM: 'Closing soon, then Cold', COLD: 'Until a new closing date is given' };
 const MEANING: Record<LeadTemperature, { title: string; text: string; next: string }> = {
   HOT: { title: 'Ready to take the service', text: 'Wants to start soon, asked for the quotation or the price is agreed.', next: 'Call again tomorrow' },
   WARM: { title: 'Interested, not yet ready', text: 'Likes the service but is comparing prices or asked to call back later.', next: 'Call again in 3–7 days' },
@@ -198,7 +204,7 @@ export function TemperatureChip({ value }: { value?: LeadTemperature | null }) {
 }
 
 /** "Send quotation" tag for a Hot lead with no quotation yet. Nothing otherwise. */
-export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> }) {
+export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'temperature' | 'stage'> & Partial<Pick<PipelineLead, 'temperaturePicked' | 'agreementPending'>> }) {
   const { styles, theme } = useCrmStyles(factory);
   const show = needsQuotation(lead);
   // A slow blink (no box), so it catches the eye on the list without shouting.
@@ -217,9 +223,34 @@ export function NeedsQuotationChip({ lead }: { lead: Pick<PipelineLead, 'tempera
   if (!show) return null;
   const c = colorsOf(theme, 'HOT');
   return (
-    <Animated.View style={[styles.sendQuote, { opacity: blink }]} accessibilityLabel="Hot lead with no quotation yet - send the quotation">
+    <Animated.View style={[styles.sendQuote, { opacity: blink }]} accessibilityLabel="No quotation yet - send the quotation">
       <View style={[styles.sendQuoteDot, { backgroundColor: c.fg }]} />
       <Text style={[styles.chipText, styles.sendQuoteText, { color: c.fg }]}>SEND QUOTATION</Text>
+    </Animated.View>
+  );
+}
+
+/** Blinking "Send agreement" tag once the customer has accepted a quotation. Nothing otherwise. */
+export function SendAgreementChip({ lead }: { lead: Pick<PipelineLead, 'stage'> & Partial<Pick<PipelineLead, 'agreementPending'>> }) {
+  const { styles, theme } = useCrmStyles(factory);
+  const show = needsAgreement(lead);
+  const blink = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!show) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(blink, { toValue: 0.25, duration: 650, useNativeDriver: true }),
+        Animated.timing(blink, { toValue: 1, duration: 650, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [show, blink]);
+  if (!show) return null;
+  return (
+    <Animated.View style={[styles.sendQuote, { opacity: blink }]} accessibilityLabel="Quotation accepted - send the agreement">
+      <View style={[styles.sendQuoteDot, { backgroundColor: theme.success }]} />
+      <Text style={[styles.chipText, styles.sendQuoteText, { color: theme.success }]}>SEND AGREEMENT</Text>
     </Animated.View>
   );
 }
@@ -275,7 +306,7 @@ function TemperatureHelp({ visible, onClose, status }: { visible: boolean; onClo
                 );
               })}
             </View>
-            <Text style={styles.sheetNote}>Sundays are not counted. Marking it again starts the days again.</Text>
+            <Text style={styles.sheetNote}>Every day counts. A new closing date starts the days again.</Text>
             <Pressable onPress={onClose} accessibilityRole="button" style={({ pressed }) => [styles.gotIt, pressed && styles.pressed]}>
               <Text style={styles.gotItText}>Got it</Text>
             </Pressable>

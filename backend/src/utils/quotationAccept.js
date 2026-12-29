@@ -14,8 +14,14 @@ const crypto = require("crypto");
 // same host as the email's download links). Not FRONTEND_URL - on the server that is the company
 // website (www.bestserve.in, without https://), which has no such pages, so the links failed there.
 // QUOTATION_ACCEPT_BASE_URL can point them elsewhere; a missing https:// is added.
+// On a developer's machine (FRONTEND_URL is a localhost address, e.g. http://localhost:5173) the
+// links open the local web app instead, so Accept / Need More Info can be tried end to end locally.
+// The live server's FRONTEND_URL is the company website, never localhost, so it keeps bestserve.co.in.
+const LOCAL_WEB = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(String(process.env.FRONTEND_URL || "").trim())
+  ? String(process.env.FRONTEND_URL).trim()
+  : "";
 const WEB_BASE = (() => {
-  const raw = String(process.env.QUOTATION_ACCEPT_BASE_URL || "https://bestserve.co.in").trim().replace(/\/+$/, "");
+  const raw = String(process.env.QUOTATION_ACCEPT_BASE_URL || (LOCAL_WEB ? LOCAL_WEB : "https://bestserve.co.in")).trim().replace(/\/+$/, "");
   return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
 })();
 
@@ -61,4 +67,38 @@ function verifyInfoLink(quotationId, s) {
   return want.length === got.length && crypto.timingSafeEqual(want, got);
 }
 
-module.exports = { quotationAcceptUrl, verifyAcceptLink, quotationInfoUrl, verifyInfoLink };
+// The service agreement's own ACCEPT AGREEMENT / NEED MORE INFO buttons (in its email): the same kind
+// of signed link, to /agreement/accept/<agreementId> and /agreement/more-info/<agreementId>, each
+// with its own purpose string (a quotation link never opens an agreement, nor the other way round).
+function signer(purpose) {
+  return (id) => {
+    const secret = process.env.QUOTATION_LINK_SECRET || process.env.JWT_SECRET;
+    if (!secret) throw new Error("JWT_SECRET is not set");
+    const key = crypto.createHmac("sha256", secret).update(purpose).digest();
+    return crypto.createHmac("sha256", key).update(String(id)).digest("base64url");
+  };
+}
+const agreementAcceptSignature = signer("crm-agreement-accept-link");
+const agreementInfoSignature = signer("crm-agreement-more-info-link");
+const same = (want, s) => {
+  if (typeof s !== "string" || !s) return false;
+  const a = Buffer.from(want);
+  const b = Buffer.from(s);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+/** The public Accept link for a service agreement. */
+const agreementAcceptUrl = (agreementId) =>
+  `${WEB_BASE}/agreement/accept/${encodeURIComponent(agreementId)}?s=${agreementAcceptSignature(agreementId)}`;
+/** True when `s` from an agreement's Accept link is genuine for this agreement. */
+const verifyAgreementAcceptLink = (agreementId, s) => same(agreementAcceptSignature(agreementId), s);
+/** The public "Need more info" link for a service agreement. */
+const agreementInfoUrl = (agreementId) =>
+  `${WEB_BASE}/agreement/more-info/${encodeURIComponent(agreementId)}?s=${agreementInfoSignature(agreementId)}`;
+/** True when `s` from an agreement's "Need more info" link is genuine for this agreement. */
+const verifyAgreementInfoLink = (agreementId, s) => same(agreementInfoSignature(agreementId), s);
+
+module.exports = {
+  quotationAcceptUrl, verifyAcceptLink, quotationInfoUrl, verifyInfoLink,
+  agreementAcceptUrl, verifyAgreementAcceptLink, agreementInfoUrl, verifyAgreementInfoLink,
+};

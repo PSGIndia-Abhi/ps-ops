@@ -8,6 +8,7 @@
 /* ---------- keyframes (must sit outside the nested block) ---------- */
 @keyframes lm-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @keyframes lm-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lm-blink { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 @keyframes lm-fade-out { to { opacity: 0; } }
 @keyframes lm-pop { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes lm-pop-out { to { opacity: 0; transform: translateY(10px) scale(.97); } }
@@ -79,6 +80,14 @@
      those buttons keep their own look. */
   button:where(:not(.fb-embed *, .rp-page *)) { font: inherit; color: inherit; background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; text-align: left; }
   button:disabled { opacity: .55; cursor: not-allowed; }
+  /* The filter dropdowns (components/FilterSelect.css): the button reset above would wipe their box. */
+  /* Same light-grey fill as the search box next to them, so they show on the white card. */
+  .fsel-btn {
+    height: 42px; padding: 0 12px; border: 1px solid #e3e8f0; border-radius: 12px; background: #f6f8fc;
+    color: #64748b; font-size: 13px; text-align: left; transition: border-color .15s, background .15s, box-shadow .15s;
+  }
+  .fsel-btn:hover { border-color: #cbd5e1; background: #fff; }
+  .fsel.open .fsel-btn, .fsel-btn:focus-visible { outline: none; border-color: #93c5fd; background: #fff; box-shadow: 0 0 0 3px #dbeafe; }
   input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--lm-primary); outline-offset: 2px; border-radius: 8px; }
 
@@ -727,6 +736,39 @@
     &.on { color: var(--lm-primary); }
     &.on::after { transform: scaleX(1); }
   }
+  /* Pricing Master segment chips: icon, name, how many services it ticks. */
+  .lm-qp { display: inline-flex; align-items: center; gap: 12px; padding: 5px 5px 5px 14px; background: #fff; border: 1px solid var(--lm-border); border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); flex-wrap: wrap; }
+  .lm-qp-label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: #64748b; white-space: nowrap; svg { width: 15px; height: 15px; color: var(--lm-primary); } }
+  .lm-qp-seg { display: inline-flex; gap: 2px; padding: 3px; background: #f1f5f9; border-radius: 10px; }
+  .lm-qp-seg button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: #64748b; cursor: pointer; white-space: nowrap; transition: background .2s, color .2s, box-shadow .2s;
+    svg { width: 14px; height: 14px; }
+    &:hover:not(.on) { color: var(--lm-text); background: rgba(255, 255, 255, .7); }
+    &.on { background: var(--lm-primary); color: #fff; box-shadow: 0 2px 6px rgba(37, 99, 235, .3); cursor: default; } }
+  .lm-seg-chip { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 10px; border: 1px solid var(--lm-border); border-radius: 14px; background: #fff; font: inherit; font-weight: 600; color: var(--lm-text); cursor: pointer; transition: border-color .2s, background .2s, box-shadow .2s; }
+  .lm-seg-chip:hover { border-color: #c7d2fe; }
+  .lm-seg-chip.on { border-color: var(--lm-primary); background: var(--lm-primary-soft); color: var(--lm-primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .lm-seg-icon { width: 30px; height: 30px; padding: 6px; box-sizing: border-box; border-radius: 9px; background: #f1f5f9; color: #64748b; flex: none; }
+  .lm-seg-chip.on .lm-seg-icon { background: var(--lm-primary); color: #fff; }
+  .lm-seg-count { min-width: 22px; padding: 2px 7px; border-radius: 999px; font-size: 12px; text-align: center; background: var(--lm-primary-soft); color: var(--lm-primary); }
+  .lm-seg-count.zero { background: #f1f5f9; color: #94a3b8; }
+  .lm-seg-chip.on .lm-seg-count { background: #fff; }
+  /* Pricing Master: services a segment ticks, as tiles. */
+  .lm-pick-panel { padding: 18px; border-radius: 16px; background: #f8fafc; border: 1px solid #eef1f5; }
+  .lm-pick-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; color: var(--lm-muted); font-size: 14px; }
+  .lm-pick-head strong { color: var(--lm-text); }
+  .lm-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .lm-pick { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 12px 8px 10px; font-size: 14px; border: 1px solid var(--lm-border); border-radius: 14px; background: #fff; font: inherit; text-align: left; cursor: pointer; transition: border-color .2s, background .2s, box-shadow .2s; }
+  .lm-pick:hover { border-color: #c7d2fe; }
+  .lm-pick.on { border-color: var(--lm-primary); background: var(--lm-primary-soft); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .lm-pick .lm-seg-icon { width: 32px; height: 32px; padding: 7px; border-radius: 10px; }
+  .lm-pick.on .lm-seg-icon { background: var(--lm-primary); color: #fff; }
+  .lm-pick-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .lm-pick-name { font-weight: 600; color: var(--lm-text); }
+  .lm-pick-note { font-size: 12px; color: #b45309; }
+  .lm-pick-tick { flex: none; width: 20px; height: 20px; border-radius: 999px; border: 1.5px solid #cbd5e1; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; transition: background .2s, border-color .2s; }
+  .lm-pick.on .lm-pick-tick { background: var(--lm-primary); border-color: var(--lm-primary); }
+  .lm-tab-icon { display: inline-flex; font-size: 16px; opacity: .8; }
+  .lm-tab.on .lm-tab-icon { opacity: 1; }
   .lm-tab-count { padding: 1px 7px; border-radius: 999px; font-size: 11.5px; background: var(--lm-bg); color: var(--lm-muted); transition: background .2s, color .2s; }
   .lm-tab.on .lm-tab-count { background: var(--lm-primary-soft); color: var(--lm-primary); }
   /* The lead page's tabs: pills, the open one filled */
@@ -894,6 +936,10 @@
     &.tone-success { background: var(--lm-success-soft); color: var(--lm-success); }
   }
   .lm-alert-body { margin-top: 14px; }
+  .lm-alert.lm-try-pop { width: min(620px, 100%); text-align: left; padding: 22px 24px 24px; max-height: calc(100vh - 32px); overflow: auto; }
+  .lm-try-head { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .lm-try-head h3 { margin: 0; flex: 1; }
+  .lm-try-icon { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--lm-primary-soft); color: var(--lm-primary); font-size: 19px; }
   .lm-alert-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 20px; }
   .lm-page-form {
     position: absolute; inset: 0; z-index: 10;
@@ -1042,6 +1088,9 @@
   .lm-temp-chip.hot { --c: var(--lm-danger); --soft: var(--lm-danger-soft); }
   .lm-temp-chip.warm { --c: var(--lm-warn); --soft: var(--lm-warn-soft); }
   .lm-temp-chip.cold { --c: var(--lm-primary); --soft: var(--lm-primary-soft); }
+  /* Quotation accepted, no agreement yet: a slow blink, so it catches the eye on the list */
+  .lm-temp-chip.agree { --c: var(--lm-success); --soft: var(--lm-success-soft); animation: lm-blink 1.3s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .lm-temp-chip.agree { animation: none; } }
   .lm-hero.tagged .lm-hero-quote { margin-top: 26px; }
   .lm-hero-quote { text-align: right; small { color: #cfe0ff; font-size: 12px; } strong { display: block; font-size: 28px; letter-spacing: -.6px; font-variant-numeric: tabular-nums; } }
   .lm-hero-actions { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
@@ -1324,6 +1373,27 @@
   /* A grid cell may shrink to its column (else an input's default width pushes it over the next box). */
   .lm-qs-price > .lm-field { min-width: 0; }
   .lm-qs-unit.bad { border-color: var(--lm-danger); }
+  /* Pricing Master number boxes: the rupee sign sits right before the number. */
+  .lm-pm-num { height: 42px; gap: 4px; border-radius: 10px; padding: 0 12px; background: #fff; }
+  .lm-pm-num input { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: left; }
+  .lm-pm-num input::placeholder { color: #c0c7d2; font-weight: 400; }
+  .lm-pm-num em.pre { font-size: 15px; font-weight: 600; color: var(--lm-muted); }
+  .lm-pm-num.empty { background: #f8fafc; border-style: dashed; }
+  .lm-pm-num.empty em.pre { color: #c0c7d2; }
+  .lm-pm-num:focus-within { background: #fff; border-style: solid; }
+  /* The Price Table: a calm grid - soft cells that show a border on hover and focus. */
+  .lm-price-grid th, .lm-price-grid td { padding: 10px 8px; }
+  .lm-price-grid th:first-child, .lm-price-grid td:first-child { padding-left: 20px; }
+  .lm-price-grid th:last-child, .lm-price-grid td:last-child { padding-right: 20px; }
+  .lm-price-grid tbody td { border-bottom: 1px solid #f1f4f8; }
+  .lm-price-grid .lm-pm-num { height: 38px; padding: 0 10px; border-radius: 9px; border-color: transparent; background: #f5f7fa; }
+  .lm-price-grid .lm-pm-num input { font-size: 14.5px; }
+  .lm-price-grid .lm-pm-num em.pre { font-size: 14px; font-weight: 500; }
+  .lm-price-grid .lm-pm-num:hover { border-color: #dbe2ea; }
+  .lm-price-grid .lm-pm-num:focus-within { background: #fff; border-color: var(--lm-primary); border-style: solid; }
+  .lm-price-grid .lm-pm-num.empty { background: transparent; border-color: #e5e9ef; border-style: dashed; }
+  .lm-price-grid thead .lm-pm-num { background: #fff; border-color: #e5e9ef; }
+  .lm-price-grid thead th { padding-top: 14px; padding-bottom: 14px; }
   .lm-select.bad { border-color: var(--lm-danger); box-shadow: 0 0 0 4px rgba(220, 38, 38, .1); }
   .lm-qs-unit input { flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--lm-text); padding: 0; }
   .lm-qs-unit em { font-style: normal; font-size: 12.5px; color: var(--lm-muted); white-space: nowrap; }
@@ -1441,3 +1511,16 @@
   .lm-draft-actions { display: inline-flex; gap: 8px; }
 }
 @keyframes lm-vp-spin { to { transform: rotate(360deg); } }
+
+/* Pricing Master > Price Table: the plan of each service (Weekly Once...). */
+.lm-root .lm-price-grid .lm-plan-pick { width: 100%; height: 44px; background: #f5f7fa; border-color: transparent; font-size: 14px; }
+.lm-root .lm-price-grid .lm-plan-pick:hover { border-color: var(--lm-border); }
+.lm-root .lm-price-grid .lm-plan-pick:focus { background: #fff; border-color: var(--lm-primary); }
+.lm-root .lm-price-grid .lm-plan-pick.bad { border-color: #ef4444; background: #fff5f5; }
+
+/* Quotation: a service while manpower is on - no price of its own. */
+.lm-root .lm-qs-price > .lm-in-manpower {
+  grid-column: 2 / -1; display: flex; align-items: center; height: 44px; padding: 0 14px;
+  border-radius: 10px; background: var(--lm-primary-soft, #eaf1ff); color: var(--lm-primary); font-weight: 600; font-size: 14px;
+}
+@media (max-width: 900px) { .lm-root .lm-qs-price > .lm-in-manpower { grid-column: 1 / -1; } }

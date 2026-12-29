@@ -51,9 +51,23 @@ const PROVIDER_LABEL = {
   LOST: "Lost",
 };
 
-export function StageBadge({ stage }) {
+const AGREEMENT_BADGE = {
+  ACCEPTED: { tone: "success", label: "Agreement accepted" },
+  INFO: { tone: "warn", label: "Agreement: more info asked" },
+  SENT: { tone: "info", label: "Agreement sent" },
+};
+
+/**
+ * `accepted`: the customer accepted a quotation online; `agreement`: where the online service
+ * agreement stands (SENT / INFO / ACCEPTED). Shown in place of an open stage (the stage itself is not
+ * changed); the agreement goes before the quotation.
+ */
+export function StageBadge({ stage, accepted, agreement }) {
   const s = stageOf(stage);
   const provider = useContext(ViewerContext)?.persona === "lead_provider";
+  const open = !provider && !["WON", "CONVERTED", "NOT_GENUINE", "LOST", "CANCELLED"].includes(stage);
+  if (open && AGREEMENT_BADGE[agreement]) return <Badge tone={AGREEMENT_BADGE[agreement].tone}>{AGREEMENT_BADGE[agreement].label}</Badge>;
+  if (accepted && open) return <Badge tone="success">Quotation accepted</Badge>;
   return <Badge tone={s.tone}>{(provider && PROVIDER_LABEL[stage]) || s.label}</Badge>;
 }
 
@@ -174,6 +188,7 @@ export function Tabs({ tabs, value, onChange }) {
     <div className="lm-tabs" role="tablist">
       {tabs.map((t) => (
         <button key={t.key} type="button" role="tab" aria-selected={t.key === value} className={`lm-tab${t.key === value ? " on" : ""}`} onClick={() => onChange(t.key)}>
+          {t.icon && <span className="lm-tab-icon" aria-hidden="true">{t.icon}</span>}
           {t.label}
           {t.count !== undefined && <span className="lm-tab-count">{t.count}</span>}
         </button>

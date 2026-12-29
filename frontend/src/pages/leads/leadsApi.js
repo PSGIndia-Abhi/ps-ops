@@ -35,6 +35,25 @@ const subscribe = (fn) => {
 const snapshot = () => state;
 
 /** { ready, error, me, leads, meetings, activities, providers } - re-renders when any of them change. */
+// The sq ft is typed once for the whole site and saved for each service: {service id: sq ft}.
+/** The site's sq ft ("" when none). An older lead with a different one per service: the largest. */
+export function siteArea(areas) {
+  const n = Math.max(0, ...Object.values(areas || {}).map((a) => Number(a) || 0));
+  return n > 0 ? String(n) : "";
+}
+/** One service's sq ft: its own (an older lead), else the site's. */
+export const serviceArea = (areas, id) => (Number(areas?.[id]) > 0 ? String(areas[id]) : siteArea(areas));
+
+/** The lead form's sq ft for each ticked service: {id: sq ft}, or null when none. */
+function serviceAreasBody(input) {
+  const out = {};
+  for (const id of input.services || []) {
+    const n = Number(serviceArea(input.serviceAreas, id));
+    if (n > 0) out[id] = Math.round(n);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function useLeadData() {
   return useSyncExternalStore(subscribe, snapshot);
 }
@@ -106,6 +125,7 @@ function toLead(row, closingNote) {
     source: sourceLabel(row.lead_source),
     sourceRaw: row.lead_source || "", // as stored, for the edit form (Cold call / Referral / Telecall / Other)
     designation: row.contact_designation || "", // the contact person's title
+    gstNumber: row.gst_number || "",
     referenceBy: row.reference_by || "", // who referred it (source Referral)
     quote,
     requirement: row.notes || "",
@@ -115,14 +135,24 @@ function toLead(row, closingNote) {
     competitorEnd: row.competitor_contract_end ? String(row.competitor_contract_end).slice(0, 10) : "",
     competitorNotes: row.competitor_notes || "",
     industry: row.industry_type || "",
+    siteType: row.site_type || "", // Floor / Building / With garden (Pricing Master), "" = not picked
+    serviceAreas: row.service_areas && typeof row.service_areas === "object" ? row.service_areas : {}, // service id -> sq ft (lead form)
+    manpower: row.manpower === null || row.manpower === undefined ? "" : String(row.manpower), // dedicated manpower, "" = not given
     services: Array.isArray(row.services_requested) ? row.services_requested : [], // Quotation Master service ids
     serviceNames: Array.isArray(row.services_requested_names) ? row.services_requested_names : [],
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
     convertedOn: row.converted_on || null, // "YYYY-MM-DD" - the day it became a customer
+    agreementPending: row.agreement_pending === true, // quotation accepted, no agreement yet
+    // The online service agreement: "SENT" (waiting for the customer), "INFO" (they asked for more
+    // information) or "ACCEPTED" (they accepted it online); null = none sent online.
+    agreementStatus: ["SENT", "INFO", "ACCEPTED"].includes(row.agreement_status) ? row.agreement_status : null,
     // Hot / Warm / Cold today (null = not set): what was picked, cooled by the days since.
     temperature: TEMPERATURE_KEYS.includes(row.lead_temperature) ? row.lead_temperature : null,
     temperaturePicked: row.temperature_picked || null, // what was picked (may since have cooled)
     temperatureChangesOn: row.temperature_changes_on || null, // "YYYY-MM-DD" it cools next; null once Cold
+    temperatureWarmOn: row.temperature_warm_on || null, // the day a Hot lead turns (or turned) Warm
+    temperatureColdOn: row.temperature_cold_on || null, // the day it turns (or turned) Cold
+    closingDate: row.expected_closing_date || "", // when the customer is expected to close, "YYYY-MM-DD"
     temperatureBy: row.temperature_set_by_name || "",
     temperatureAt: row.temperature_set_at || null,
     stage: stageOf(row.pipeline_stage),
@@ -251,6 +281,8 @@ function toActivity(row) {
       const text = now === "Cleared" ? `Hot / Warm / Cold cleared${who}` : `Marked ${now}${who}`;
       return { ...base, type: "TEMPERATURE", temperature: now.toUpperCase(), text, note: note.includes(" (was ") ? `Was ${note.split(" (was ")[1].replace(/\)$/, "")}` : "" };
     }
+    case "CLOSING_DATE_SET":
+      return { ...base, type: "STATUS", text: `${note || "Expected closing date changed"}${who}` };
     case "CONVERTED":
       return { ...base, type: "WON", text: "Lead converted to customer", note };
     case "AGREEMENT_CREATED":
@@ -265,7 +297,24 @@ function toActivity(row) {
       // Saved as "AG-2026-000001 emailed to a@x.com (CC ...)" or "AG-2026-000001 signed copy emailed to ...".
       const [head, ...rest] = note.split(" emailed to ");
       const signedCopy = head.endsWith(" signed copy");
-      return { ...base, type: "AGREEMENT", text: `${signedCopy ? "Signed agreement" : "Agreement"} ${head.replace(/ signed copy$/, "")} emailed to the customer${who}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
+      const finalCopy = head.endsWith(" final copy");
+      const number = head.replace(/ (signed|final) copy$/, "");
+      // Emailed by itself (no person): sent for online acceptance, or the final copy once accepted.
+      const how = row.changed_by_name ? who : finalCopy ? "" : " for online acceptance";
+      return { ...base, type: "AGREEMENT", text: `${signedCopy ? "Signed agreement" : finalCopy ? "Final agreement" : "Agreement"} ${number} emailed to the customer${how}`, note: rest.length ? `To ${rest.join(" emailed to ")}` : "" };
+    }
+    case "AGREEMENT_ACCEPTED": {
+      // Saved as "AG-2026-000001 accepted online by Name (Designation), service from 2027-01-05".
+      const [number, ...rest] = note.split(" accepted online by ");
+      return { ...base, type: "WON", text: `Agreement ${number} accepted by the customer`, note: rest.length ? `Accepted online by ${rest.join(" accepted online by ")}` : "" };
+    }
+    case "AGREEMENT_INFO_REQUESTED": {
+      // Saved as "AG-2026-000001 more info asked by Name: their question".
+      const [number, ...rest] = note.split(" more info asked by ");
+      const asked = rest.join(" more info asked by ");
+      const cut = asked.indexOf(": ");
+      const by = cut >= 0 ? asked.slice(0, cut) : asked;
+      return { ...base, type: "STATUS", text: `Customer asked about agreement ${number}${by ? ` (${by})` : ""}`, note: cut >= 0 ? asked.slice(cut + 2) : "" };
     }
     case "AGREEMENT_SIGNED":
       return { ...base, type: "AGREEMENT", text: `Signed agreement ${note.split(":")[0]} uploaded${who}` };
@@ -462,9 +511,9 @@ export async function assignLead(leadId, userId) {
 
 // ---- Hot / Warm / Cold ---------------------------------------------------------
 
-// Picked by hand, then cools by itself while the lead is not converted (the server works it out):
-// Hot working days 1-4, Warm 5-10, Cold from 11 (Sundays do not count), from the day it was picked. Picking again
-// starts the count again.
+// Worked out by the server from the expected closing date and the days in Pricing Master > Hot / Warm
+// / Cold: near = Hot, a little later = Warm, further = Cold (no quotation). Not converted, it cools by
+// itself. A new closing date starts it again.
 export const TEMPERATURE_KEYS = ["HOT", "WARM", "COLD"];
 export const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
 /** Who may set it: the roles that own leads (the server checks the same, plus own-leads-only for a sales executive). */
@@ -483,8 +532,32 @@ export async function setLeadTemperature(leadId, temperature) {
   await loadWorkspace();
 }
 
-/** A Hot lead that has no quotation yet: the salesperson should send one. */
-export const needsQuotation = (lead) => lead?.temperature === "HOT" && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
+/** POST /leads/{id}/closing-date - a new expected closing date ("YYYY-MM-DD"); returns the new "HOT" | "WARM" | "COLD". */
+export async function setLeadClosingDate(leadId, date) {
+  const r = await request(`/api/crm/leads/${leadId}/closing-date`, { method: "POST", body: { expected_closing_date: date } });
+  await loadWorkspace();
+  return r.lead_temperature;
+}
+
+/** GET /leads/{id}/temperature-history - every Hot / Warm / Cold change, oldest first; `by` is "System" for the automatic ones. */
+export async function getTemperatureHistory(leadId) {
+  const rows = await request(`/api/crm/leads/${leadId}/temperature-history`);
+  return rows.map((r) => ({
+    id: r.id,
+    on: String(r.changed_on).slice(0, 10),
+    from: r.previous_temperature,
+    to: r.new_temperature,
+    closingDate: r.new_closing_date || "",
+    closingChanged: (r.new_closing_date || "") !== (r.previous_closing_date || ""),
+    by: r.changed_by === null ? "System" : r.changed_by_name || "-",
+    reason: r.change_reason || "",
+  }));
+}
+
+/** A Hot or Warm lead (closing soon) that has no quotation yet: the salesperson must send one. */
+export const needsQuotation = (lead) => ["HOT", "WARM"].includes(lead?.temperature) && !lead.agreementPending && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
+/** The customer accepted a quotation and no agreement is made yet - the blinking "Send agreement" tag. */
+export const needsAgreement = (lead) => !!lead?.agreementPending && !["LOST", "NOT_GENUINE", "CANCELLED"].includes(lead.stage);
 
 /** "Sales Executive" / "Telecaller" / "Sales Manager" for an assignee's role. */
 export const assigneeRole = (role) => (role === "telecaller" ? "Telecaller" : role === "sales_manager" ? "Sales Manager" : role || "");
@@ -686,6 +759,29 @@ export const updateQuotePlan = (id, body) => request(`/api/crm/quote-plans/${id}
 /** PUT /quote-settings - `{ max_discount }`: the most a sales executive may give as a discount, in rupees (null = no limit). */
 export const saveQuoteSettings = (body) => request("/api/crm/quote-settings", { method: "PUT", body });
 
+// ---- pricing master (sales manager / admin edit; everyone who works leads reads) ---------
+
+/**
+ * GET /pricing-master - { settings (the Rate Card), services: [{ id, name, is_active, rate|null }],
+ * segments: [{ id, code, name, services: [{ service_id }] }], my_discount_limit_pct,
+ * discount_limits (managers only) }.
+ */
+export const getPricingMaster = () => request("/api/crm/pricing-master");
+/** PUT /pricing-master/settings - the whole Rate Card; the server checks every number. */
+export const savePricingSettings = (settings) => request("/api/crm/pricing-master/settings", { method: "PUT", body: { settings } });
+/** PUT /pricing-master/temperature - `{ hot_days, cold_days }`: Hot / Warm / Cold by the closing date. */
+export const saveTemperatureDays = (days) => request("/api/crm/pricing-master/temperature", { method: "PUT", body: days });
+/** PUT /pricing-master/service-rates - `[{ service_id, slab_prices, plan_id, is_termite }]`, replacing all. */
+/** PUT the services' sq ft price tables; priceColumns (optional) changes the sq ft columns in the same save. */
+export const savePricingServiceRates = (rates, priceColumns) =>
+  request("/api/crm/pricing-master/service-rates", { method: "PUT", body: { rates, ...(priceColumns ? { price_columns: priceColumns } : {}) } });
+/** PUT /pricing-master/segments/{id} - `[{ service_id }]`: the segment's default services, in order. */
+export const savePricingSegment = (id, services) => request(`/api/crm/pricing-master/segments/${id}`, { method: "PUT", body: { services } });
+/** PUT /pricing-master/discount-limits - `[{ user_id, max_discount_pct }]` (null = back to the default). */
+export const savePricingDiscountLimits = (limits) => request("/api/crm/pricing-master/discount-limits", { method: "PUT", body: { limits } });
+/** POST /pricing/calculate - `{ technicians, discount_pct, lines: [{ service_id, area, visits, clubbed }] }`. */
+export const calculatePricing = (body) => request("/api/crm/pricing/calculate", { method: "POST", body });
+
 /** POST /quote-clauses - `{ kind: VALUE_ADDED|TERMS, text, is_default }`. */
 export const addQuoteClause = (body) => request("/api/crm/quote-clauses", { method: "POST", body });
 /** PATCH /quote-clauses/{id} - any of text, is_default, sort_order, is_active. */
@@ -766,6 +862,7 @@ export async function submitLead(input, actor) {
         amount: 0, // the approximate quote is no longer asked for
         notes: input.requirement?.trim() || "",
         contact_designation: input.designation?.trim() || "",
+        gst_number: input.gstNumber || "",
         reference_by: input.referenceBy?.trim() || "",
         // where the executive was when adding it (Your Location), kept beside the lead's address
         ...(input.execLocation ? { exec_location: input.execLocation } : {}),
@@ -775,6 +872,11 @@ export async function submitLead(input, actor) {
         ...(input.customerCompanyId && input.existingCustomer ? { existing_customer: true } : {}),
         industry_type: input.industry || null,
         services_requested: input.services || [],
+        ...(input.siteType ? { site_type: input.siteType } : {}),
+        ...(serviceAreasBody(input) ? { service_areas: serviceAreasBody(input) } : {}),
+        ...(Number(input.manpower) > 0 ? { manpower: Number(input.manpower) } : {}),
+        // Hot / Warm / Cold is worked out from it
+        ...(input.closingDate && !input.existingCustomer ? { expected_closing_date: input.closingDate } : {}),
         // Sales manager: who the lead goes to (a sales executive, or themselves).
         assign_to: input.assignTo || undefined,
         // MD / PA / sales manager / admin: an earlier lead date (not sent = today).
@@ -1094,7 +1196,11 @@ export async function updateLead(leadId, input) {
         industry_type: input.industry || null,
         services_requested: input.services || [],
         // The lead form's newer fields: sent only when the form has them.
+        ...(input.siteType !== undefined ? { site_type: input.siteType || null } : {}),
+        ...(input.serviceAreas !== undefined ? { service_areas: serviceAreasBody(input) } : {}),
+        ...(input.manpower !== undefined ? { manpower: input.manpower === "" ? null : Number(input.manpower) } : {}),
         ...(input.designation !== undefined ? { contact_designation: input.designation.trim() } : {}),
+        ...(input.gstNumber !== undefined ? { gst_number: input.gstNumber } : {}),
         ...(input.referenceBy !== undefined ? { reference_by: input.referenceBy.trim() } : {}),
         ...(input.source ? { lead_source: input.source } : {}),
         ...competitorBody(input),
@@ -1310,6 +1416,7 @@ const toQuotation = (row) => ({
   // Built with Create Quotation (its details are saved), so it can be edited or duplicated.
   hasContent: !!row.has_content,
   contractType: row.contract_type || null, // "ONE_TIME" | "AMC", chosen when saved
+  revised: !!row.revised, // a revised quotation (made with Revise or Edit)
   createdBy: row.created_by === null || row.created_by === undefined ? "" : String(row.created_by),
   // When it was last emailed to the client (from the lead's history), and by whom; null if never.
   emailedAt: wall(row.last_emailed_at),
@@ -1318,6 +1425,7 @@ const toQuotation = (row) => ({
   acceptedAt: wall(row.accepted_at),
   acceptedName: row.accepted_name || "",
   acceptedDesignation: row.accepted_designation || "",
+  acceptedGst: row.accepted_gst_number || "",
   acceptUrl: row.accept_url || "", // the customer's online Accept link (for the Word file)
   // The customer tapped NEED MORE INFO in the quotation and sent this (the latest request); null if never.
   infoRequestedAt: wall(row.info_requested_at),
@@ -1403,6 +1511,15 @@ const toAgreement = (r) => ({
   termEnd: r.term_end,
   hasPdf: !!r.has_pdf,
   hasSigned: !!r.has_signed,
+  // Sent for online acceptance (when the customer accepted the quotation): who accepted it and when,
+  // or their last "Need more info" question. null / "" when not.
+  online: !!r.sent_to,
+  acceptedAt: wall(r.accepted_at),
+  acceptedName: r.accepted_name || "",
+  acceptedDesignation: r.accepted_designation || "",
+  infoRequestedAt: wall(r.info_requested_at),
+  infoRequestName: r.info_request_name || "",
+  infoRequestMessage: r.info_request_message || "",
   signedAt: wall(r.signed_uploaded_at),
   signedBy: r.signed_uploaded_by_name || "",
   createdBy: r.created_by_name || "",

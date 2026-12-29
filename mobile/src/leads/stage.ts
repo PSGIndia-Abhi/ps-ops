@@ -89,6 +89,15 @@ export type LeadAction =
  * - Quotations and converting are sales work: not offered to telecallers
  *   (they hold no CONVERT_LEAD), nor before the lead is verified.
  */
+/**
+ * Cold today: closing too far away, or not closed in time. A Cold lead gets no quotation: no Create
+ * Quotation, no "Quotation provided" visit outcome, no "Send quotation" tag, until a nearer closing
+ * date is given. The server checks the same.
+ */
+export function isCold(lead: Pick<PipelineLead, 'temperature'>): boolean {
+  return lead.temperature === 'COLD';
+}
+
 export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: string): LeadAction[] {
   // A customer still gets follow-ups (renewals, add-on services) from whoever owns the lead or the
   // sales manager, and a (revised) quotation from the heads of sales - the sales manager, and the
@@ -115,7 +124,7 @@ export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: stri
   } else {
     actions.push('meeting', 'call', 'followUp');
     if (persona === 'telecaller') actions.push('reject');
-    else actions.push('quote', 'convert', 'lost');
+    else actions.push(...(isCold(lead) ? [] : (['quote'] as LeadAction[])), 'convert', 'lost');
   }
 
   if (canManage && lead.providerId) actions.push('feedback');

@@ -31,8 +31,8 @@ export type QuoteDraft = {
   revised: boolean;
   quotationDate: string;
   discount: string;
-  checked: string[];
-  extra: { VALUE_ADDED: string[]; TERMS: string[] };
+  /** What the Pricing Master prices were worked out from (not in drafts from before it). */
+  calcIn?: { technicians: string; infestation: string; areas: Record<string, string> };
 };
 
 export const quoteDraftKey = (leadId: string, fromId?: string, mode?: string) =>

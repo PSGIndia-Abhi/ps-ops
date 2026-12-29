@@ -16,7 +16,7 @@ import {
 } from 'react-native-image-picker';
 import { crmApi } from '../../api';
 import { getToken } from '../../auth/tokenStorage';
-import { CameraIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, EyeIcon, GalleryIcon } from '../../components/icons';
+import { AlertCircleIcon, CameraIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, EyeIcon, GalleryIcon } from '../../components/icons';
 import { API_BASE_URL } from '../../config/env';
 import { radii, spacing, typography } from '../../theme';
 import { newClientRef } from '../leadHelpers';
@@ -47,6 +47,20 @@ const factory = (t: CrmTheme) => ({
   },
   addButtonOff: { opacity: 0.45 },
   addText: { ...typography.captionMedium, color: t.primary },
+  // No photo yet when one is needed: red buttons and the message in a red box.
+  addButtonError: { borderColor: t.danger, backgroundColor: t.dangerBg },
+  addTextError: { color: t.dangerText },
+  errorBox: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    backgroundColor: t.dangerBg,
+  },
+  errorText: { ...typography.bodyMedium, color: t.dangerText, flex: 1 },
   pressed: { opacity: 0.8 },
   hint: { ...typography.caption, color: t.textMuted, marginTop: spacing.sm },
   grid: {
@@ -209,6 +223,10 @@ interface LeadPhotoPickerProps {
   onProblem: (message: string) => void;
   /** How many may be picked here - fewer than MAX_LEAD_PHOTOS when the lead already has some saved. */
   max?: number;
+  /** At least one photo is needed (a new lead): the hint says so instead of "optional". */
+  required?: boolean;
+  /** What is wrong (no photo added): the buttons turn red and this shows under them. */
+  error?: string;
 }
 
 /** "Take photo" / "From gallery" plus the photos picked so far, each removable. Up to MAX_LEAD_PHOTOS. */
@@ -217,6 +235,8 @@ export function LeadPhotoPicker({
   onChange,
   onProblem,
   max = MAX_LEAD_PHOTOS,
+  required = false,
+  error,
 }: LeadPhotoPickerProps) {
   const { styles, theme } = useCrmStyles(factory);
   const remaining = max - photos.length;
@@ -277,12 +297,13 @@ export function LeadPhotoPicker({
           testID="photo-camera"
           style={({ pressed }) => [
             styles.addButton,
+            !!error && styles.addButtonError,
             full && styles.addButtonOff,
             pressed && styles.pressed,
           ]}
         >
-          <CameraIcon size={18} color={theme.primary} />
-          <Text style={styles.addText}>Take photo</Text>
+          <CameraIcon size={18} color={error ? theme.dangerText : theme.primary} />
+          <Text style={[styles.addText, !!error && styles.addTextError]}>Take photo</Text>
         </Pressable>
         <Pressable
           onPress={pickFromGallery}
@@ -292,14 +313,22 @@ export function LeadPhotoPicker({
           testID="photo-gallery"
           style={({ pressed }) => [
             styles.addButton,
+            !!error && styles.addButtonError,
             full && styles.addButtonOff,
             pressed && styles.pressed,
           ]}
         >
-          <GalleryIcon size={18} color={theme.primary} />
-          <Text style={styles.addText}>From gallery</Text>
+          <GalleryIcon size={18} color={error ? theme.dangerText : theme.primary} />
+          <Text style={[styles.addText, !!error && styles.addTextError]}>From gallery</Text>
         </Pressable>
       </View>
+
+      {!!error && (
+        <View style={styles.errorBox} accessibilityLiveRegion="polite" testID="photo-error">
+          <AlertCircleIcon size={18} color={theme.dangerText} />
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      )}
 
       {photos.length > 0 && (
         <View style={[styles.grid, styles.gridBelowButtons]}>
@@ -329,7 +358,7 @@ export function LeadPhotoPicker({
           ? `That is the most a lead can have (${MAX_LEAD_PHOTOS} photos).`
           : max < MAX_LEAD_PHOTOS
           ? `${photos.length} new photo${photos.length === 1 ? '' : 's'} added - room for ${remaining} more.`
-          : `${photos.length} of ${MAX_LEAD_PHOTOS} photos added (optional).`}
+          : `${photos.length} of ${MAX_LEAD_PHOTOS} photos added (${required ? 'at least 1 needed' : 'optional'}).`}
       </Text>
     </View>
   );

@@ -59,6 +59,7 @@ type IconType = React.ComponentType<{ size?: number; color?: string }>;
 function lookOf(type: string): { tone: Tone; Icon: IconType } {
   if (type === 'LEAD_NEW' || type === 'LEAD_SUBMITTED') return { tone: 'info', Icon: SparkleIcon };
   if (type === 'LEAD_VERIFIED') return { tone: 'success', Icon: CheckCircleIcon };
+  if (type === 'LEAD_CLOSING_TOMORROW' || type === 'LEAD_CLOSING_TODAY') return { tone: 'warning', Icon: CalendarIcon };
   if (type.startsWith('LEAD_MEETING')) return { tone: 'accent', Icon: CalendarIcon };
   if (type === 'LEAD_VISIT_COMPLETED') return { tone: 'accent', Icon: PinIcon };
   if (type.includes('QUOTATION')) return { tone: 'info', Icon: DocumentIcon };

@@ -12,14 +12,14 @@ import type { LeadStackParamList } from '../navigation';
 import { getQuotationContent, savedQuotationPdf, sendQuotationEmail } from '../quotation';
 import { quotationWordFile } from '../quotationWord';
 import { QuotationPdfDialog } from '../QuotationDialogs';
-import { actionLabel, isConvertedStage, isTerminal } from '../stage';
+import { actionLabel, isCold, isConvertedStage, isTerminal } from '../stage';
 import type { Quotation } from '../types';
 import { useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { DocListSkeleton } from '../skeletons';
 
 // A lead's quotations on their own page (opened from Manage lead): newest first, the latest one
 // that still stands tagged LATEST, cancelled ones greyed. A tap opens the PDF card - Share, Open,
-// Save to Downloads, and Edit / Duplicate while the lead is open (as before on Manage lead).
+// Save to Downloads, and Edit / Revise while the lead is open (as before on Manage lead).
 
 export function LeadQuotationsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
@@ -36,9 +36,9 @@ export function LeadQuotationsScreen() {
   const lead = data?.lead;
   const list = data?.quotations ?? [];
   const latestId = list.find((x) => x.status !== 'CANCELLED')?.id;
-  // A saved quotation can be opened again to edit or duplicate while the lead is still open - and on a
+  // A saved quotation can be opened again to edit or duplicate while the lead is still open (not Cold) - and on a
   // customer by the heads of sales (sales manager, MD, PA), as the server allows.
-  const leadOpen = !!lead && (!isTerminal(lead.stage) || (isConvertedStage(lead.stage) && persona === 'sales_manager'));
+  const leadOpen = !!lead && ((!isTerminal(lead.stage) && !isCold(lead)) || (isConvertedStage(lead.stage) && persona === 'sales_manager'));
   const reopenable = (q: Quotation) => leadOpen && q.status !== 'CANCELLED' && q.hasContent;
   const reopen = (q: Quotation, mode: 'edit' | 'duplicate') => {
     setPdfFor(null);
@@ -106,6 +106,9 @@ export function LeadQuotationsScreen() {
                           </Text>
                         </View>
                       )}
+                      {!!q.acceptedGst && !cancelled && (
+                        <Text style={styles.qEmailedText}>{`GST number: ${q.acceptedGst}`}</Text>
+                      )}
                       {!!q.emailedAt && (
                         <View style={styles.qEmailed}>
                           <EmailIcon size={13} color={theme.successText} />
@@ -136,6 +139,11 @@ export function LeadQuotationsScreen() {
                       {!!q.contractType && (
                         <View style={[styles.qChip, q.contractType === 'AMC' ? styles.qChipAmc : styles.qChipOnce]}>
                           <Text style={[styles.qChipText, q.contractType === 'AMC' ? styles.amcText : styles.onceText]}>{q.contractType === 'AMC' ? 'AMC' : 'One-time'}</Text>
+                        </View>
+                      )}
+                      {q.revised && (
+                        <View style={[styles.qChip, styles.qChipRevised]}>
+                          <Text style={[styles.qChipText, styles.revisedText]}>Revised</Text>
                         </View>
                       )}
                       {needsInfo ? (
@@ -234,11 +242,13 @@ const factory = (t: CrmTheme) => ({
   qChip: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill },
   qChipAmc: { backgroundColor: '#ffedd5' },
   qChipOnce: { backgroundColor: '#ccfbf1' },
+  qChipRevised: { backgroundColor: '#fef3c7' },
   qChipSent: { backgroundColor: t.successBg },
   qChipCancelled: { backgroundColor: t.surfaceAlt },
   qChipText: { ...typography.captionMedium, fontSize: 12 },
   amcText: { color: '#c2410c' },
   onceText: { color: '#0f766e' },
+  revisedText: { color: '#b45309' },
   qDot: { width: 6, height: 6, borderRadius: 3 },
   // the customer's "need more info" request, in a soft amber box under the title
   qInfo: { marginTop: spacing.md, padding: spacing.sm + 2, borderRadius: radii.lg, backgroundColor: t.warningBg, borderLeftWidth: 3, borderLeftColor: t.warning },

@@ -1,14 +1,17 @@
 // The customer's "Accept quotation" page, opened from the Accept button in the quotation PDF or
 // email: /quotation/accept/<quotationId>?s=<signature>. No login - the signature in the link is the
-// key (backend utils/quotationAccept.js). Shows the quotation's summary; the customer types their
-// name and accepts. Accepting is recorded on the quotation and the sales team is told.
+// key (backend utils/quotationAccept.js). Shows the quotation's summary; the customer checks their
+// name, designation and GST number (filled in from the lead) and the email the service agreement goes
+// to, and accepts. Accepting is recorded on the quotation, the sales team is told, and the service
+// agreement is emailed to that address.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { FiAlertCircle, FiCalendar, FiCheck, FiClock, FiFileText, FiMail, FiPhone, FiShield } from "react-icons/fi";
+import { FiAlertCircle, FiCalendar, FiCheck, FiClock, FiEdit2, FiFileText, FiMail, FiPhone, FiShield } from "react-icons/fi";
 import logo from "../../assets/logo.png";
 import BrandLoader from "../../components/BrandLoader";
 import { API_BASE, safeJson } from "../../api";
+import { cleanGst, gstProblem } from "./leadFormHelpers";
 import "./quoteAccept.css";
 
 const COMPANY_PHONE = "+91 90366 66601";
@@ -63,6 +66,10 @@ export default function PublicQuotationAccept() {
   const [loadError, setLoadError] = useState("");
   const [name, setName] = useState("");
   const [designation, setDesignation] = useState("");
+  const [email, setEmail] = useState("");
+  const [gst, setGst] = useState("");
+  const [editing, setEditing] = useState(false);
+  const nameRef = useRef(null);
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,7 +79,15 @@ export default function PublicQuotationAccept() {
     document.title = "Accept quotation - Bestserve";
     let alive = true;
     call(id, sig)
-      .then((d) => alive && setQ(d))
+      .then((d) => {
+        if (!alive) return;
+        // The lead's contact person; Edit unlocks them (one the lead does not have is open from the start).
+        setName(d.customer_contact?.name || "");
+        setDesignation(d.customer_contact?.designation || "");
+        setGst(d.customer_contact?.gst_number || "");
+        setEmail(d.prefill?.email || ""); // where the quotation was emailed, else the lead's email
+        setQ(d);
+      })
       .catch((err) => alive && setLoadError(err.message));
     return () => {
       alive = false;
@@ -83,11 +98,16 @@ export default function PublicQuotationAccept() {
     e.preventDefault();
     if (busy) return;
     if (name.trim().length < 2) return setError("Please enter your name.");
+    if (!gst) return setError("Please enter your GST number.");
+    if (gstProblem(gst)) return setError(gstProblem(gst));
+    const emails = email.split(/[,;\s]+/).filter(Boolean);
+    if (!emails.length) return setError("Please enter your email address - we send the service agreement there.");
+    if (emails.some((x) => !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x))) return setError("Please check the email address.");
     if (!agree) return setError("Please tick the box to confirm you accept the quotation.");
     setError("");
     setBusy(true);
     try {
-      const d = await call(id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), designation: designation.trim() }) });
+      const d = await call(id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), designation: designation.trim(), gst_number: gst, email: emails.join(", ") }) });
       setQ(d);
       setJustAccepted(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -199,7 +219,13 @@ export default function PublicQuotationAccept() {
               Accepted by <b>{q.accepted_name}</b>
               {q.accepted_designation ? ` (${q.accepted_designation})` : ""} on {dateTime(q.accepted_at)}.
             </p>
-            <p>Our team will call you shortly to schedule the first service.</p>
+            {justAccepted && q.accepted_email ? (
+              <p>
+                We are emailing your <b>service agreement</b> to <b>{q.accepted_email}</b>. Please review it and accept it online from that email.
+              </p>
+            ) : (
+              <p>Our team will call you shortly to schedule the first service.</p>
+            )}
             {(q.contact?.name || q.contact?.phone) && (
               <p className="qa-person">
                 Your contact: <b>{q.contact.name}</b>
@@ -232,21 +258,49 @@ export default function PublicQuotationAccept() {
 
         {q.state === "OPEN" && (
           <form className="qa-card qa-form" onSubmit={accept} noValidate>
-            <h2>Confirm your acceptance</h2>
+            <div className="qa-form-head">
+              <h2>Confirm your acceptance</h2>
+              {!editing && !!(q.customer_contact?.name || q.customer_contact?.designation || q.customer_contact?.gst_number) && (
+                <button
+                  type="button"
+                  className="qa-edit"
+                  aria-label="Edit name, designation and GST number"
+                  onClick={() => {
+                    setEditing(true);
+                    nameRef.current?.focus();
+                  }}
+                >
+                  <FiEdit2 aria-hidden="true" /> Edit
+                </button>
+              )}
+            </div>
             <label className="qa-field">
               <span>
                 Your name <i>*</i>
               </span>
-              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" placeholder="Full name" />
+              <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} readOnly={!editing && !!q.customer_contact?.name} maxLength={120} autoComplete="name" placeholder="Full name" />
             </label>
             <label className="qa-field">
               <span>Designation</span>
-              <input value={designation} onChange={(e) => setDesignation(e.target.value)} maxLength={120} autoComplete="organization-title" placeholder="e.g. Facility Manager (optional)" />
+              <input value={designation} onChange={(e) => setDesignation(e.target.value)} readOnly={!editing && !!q.customer_contact?.designation} maxLength={120} autoComplete="organization-title" placeholder="e.g. Facility Manager (optional)" />
+            </label>
+            <label className="qa-field">
+              <span>
+                GST number <i>*</i>
+              </span>
+              <input value={gst} onChange={(e) => setGst(cleanGst(e.target.value))} readOnly={!editing && !!q.customer_contact?.gst_number} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="15-character GST number" />
+            </label>
+            <label className="qa-field">
+              <span>
+                Email <i>*</i>
+              </span>
+              <input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} autoComplete="email" placeholder="name@company.com" />
+              <small className="qa-help">We will email your service agreement here.</small>
             </label>
             <label className={`qa-agree ${agree ? "on" : ""}`}>
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
               <span>
-                I accept this quotation from Bestserve Pest Management Pvt. Ltd. for <b>{q.client_name}</b>, including its terms and conditions.
+                I accept this quotation from Bestserve Pest Management Pvt. Ltd. for <b>{q.client_name}</b>.
               </span>
             </label>
             {!!error && (

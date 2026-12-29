@@ -19,7 +19,8 @@ import {
 import { radii, spacing, typography } from '../../theme';
 import { formatINR, formatLeadWhen } from '../format';
 import { fmtDateShort } from '../../tasks/format';
-import { whatsappUrl } from '../leadHelpers';
+import { leadMapUrl, whatsappUrl } from '../leadHelpers';
+import { pincodeIn } from '../validation';
 import { leadSourceLabel } from '../leadSources';
 import { useLeads } from '../LeadsContext';
 import type { CrmStackParamList } from '../navigation';
@@ -308,10 +309,7 @@ export function CommercialLeadDetail({
     }
   }
   const call = (phone: string) => open(`tel:${phone}`, 'No phone app found on this device.');
-  const openMaps = () =>
-    hasPoint
-      ? open(`https://www.google.com/maps/search/?api=1&query=${lead.latitude},${lead.longitude}`, 'No maps app found on this device.')
-      : open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lead.location)}`, 'No maps app found on this device.');
+  const openMaps = () => open(leadMapUrl(lead), 'No maps app found on this device.');
 
   // Only the fields this lead has, in the order a sales person needs them.
   const rows: { key: string; icon: React.ReactNode; label: string; value: string; onPress?: () => void; empty?: boolean }[] = [
@@ -321,11 +319,15 @@ export function CommercialLeadDetail({
       : []),
     ...(lead.email ? [{ key: 'email', icon: <EmailIcon size={17} color={iconColor} />, label: 'Email', value: lead.email }] : []),
     ...(lead.location || hasPoint
-      ? [{ key: 'addr', icon: <PinIcon size={17} color={iconColor} />, label: 'Address', value: lead.location || 'Open in Maps', onPress: openMaps }]
+      ? [{ key: 'addr', icon: <PinIcon size={17} color={iconColor} />, label: 'Lead address', value: lead.location || 'Open in Maps', onPress: openMaps }]
       : []),
     // Always shown - "Not added" when empty, so Edit can fill it in.
-    { key: 'pincode', icon: <PinIcon size={17} color={iconColor} />, label: 'Pincode', value: lead.pincode || 'Not added', empty: !lead.pincode },
+    { key: 'pincode', icon: <PinIcon size={17} color={iconColor} />, label: 'Lead pincode', value: lead.pincode || 'Not added', empty: !lead.pincode },
+    // Where the executive was when adding the lead (the form's "Your Location"); older leads: "Not added".
+    { key: 'exec', icon: <PinIcon size={17} color={iconColor} />, label: "Executive's location", value: lead.execLocation || 'Not added', empty: !lead.execLocation },
+    ...(pincodeIn(lead.execLocation) ? [{ key: 'execPin', icon: <PinIcon size={17} color={iconColor} />, label: "Executive's location pincode", value: pincodeIn(lead.execLocation) }] : []),
     ...(lead.designation ? [{ key: 'desig', icon: <PersonIcon size={17} color={iconColor} />, label: 'Designation', value: lead.designation }] : []),
+    ...(lead.gstNumber ? [{ key: 'gst', icon: <BriefcaseIcon size={17} color={iconColor} />, label: 'GST number', value: lead.gstNumber }] : []),
     // Always shown - "Not added" when empty (e.g. a lead added on the web), so Edit can fill them in.
     { key: 'industry', icon: <BriefcaseIcon size={17} color={iconColor} />, label: 'Industry', value: industry, empty: !industry },
     { key: 'services', icon: <BriefcaseIcon size={17} color={iconColor} />, label: 'Services', value: services, empty: !services },

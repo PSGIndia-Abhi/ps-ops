@@ -12,6 +12,8 @@ const { normalizeAgreementContent, renderAgreementPdf, AgreementInputError } = r
 const { loadSignatureImage, streamToBuffer } = require("../utils/userSignature");
 const { buildAgreementEmail, verifyAgreementLink } = require("../utils/quotationEmail");
 const { sendQuotationEmail: sendClientEmail } = require("../utils/mailer");
+const { agreementAcceptUrl, verifyAgreementAcceptLink, agreementInfoUrl, verifyAgreementInfoLink } = require("../utils/quotationAccept");
+const { notifyLead } = require("../utils/crmLeadNotifications");
 
 // ---------------------------------------------------------------------------
 // Service agreements for converted commercial leads (customers).
@@ -26,6 +28,12 @@ const { sendQuotationEmail: sendClientEmail } = require("../utils/mailer");
 //   GET  /api/crm/leads/:id/agreements/:agreementId/signed -> a signed copy
 //   POST /api/crm/leads/:id/agreements/:agreementId/send-email -> emails it to the customer (designed email)
 //   GET  /api/crm/public/agreements/:agreementId/pdf       -> PUBLIC signed download link from that email
+//   GET|POST /api/crm/public/agreements/:agreementId/accept    -> PUBLIC Accept Agreement page (signed link)
+//   GET|POST /api/crm/public/agreements/:agreementId/more-info -> PUBLIC Need More Info page (signed link)
+//
+// Made by itself too: when the customer accepts a quotation online, sendAgreementForAcceptedQuotation()
+// makes the agreement from that quotation (signed by whoever made the quotation) and emails it with
+// ACCEPT AGREEMENT / NEED MORE INFO. Accepting it online stamps the final PDF and emails the final copy.
 //
 // Sales managers (MANAGE_LEADS) and admin only - making, seeing and uploading; sales executives
 // never see agreements. Any number can be made; each new one cancels the older ones (only the
@@ -78,6 +86,9 @@ const AGREEMENT_COLUMNS = `
   DATE_FORMAT(a.signed_uploaded_at, '%Y-%m-%d %H:%i:%s') AS signed_uploaded_at, su.name AS signed_uploaded_by_name,
   a.created_by, cu.name AS created_by_name, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
   JSON_UNQUOTE(JSON_EXTRACT(a.content, '$.customer.name')) AS client_name,
+  a.quotation_id, a.sent_to,
+  DATE_FORMAT(a.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at, a.accepted_name, a.accepted_designation,
+  DATE_FORMAT(a.info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at, a.info_request_name, a.info_request_message,
   (SELECT DATE_FORMAT(MAX(h.changed_at), '%Y-%m-%d %H:%i:%s') FROM crm_lead_history h
     WHERE h.lead_id = a.lead_id AND h.action = 'AGREEMENT_EMAILED' AND h.note LIKE CONCAT(a.agreement_number, ' %')) AS last_emailed_at,
   (SELECT u.name FROM crm_lead_history h LEFT JOIN users u ON u.id = h.changed_by
@@ -210,65 +221,77 @@ router.get("/leads/:id/agreements", auth, requirePermission("CRM_VIEW_LEAD"), pr
 
 // Form defaults: the customer from the lead, the closure amount, and the latest quotation's
 // address, contract period and treatment rows (Annexure-1). Everything stays editable on the form.
+//
+/**
+ * The agreement's details from the lead and a quotation (the latest standing one, or `quotationId`):
+ * { quotation: { id, number } | null, content } - what the form starts from, and what an agreement
+ * made by itself is made of. `userId` signs for BestServe.
+ */
+async function buildPrefill(lead, userId, quotationId = null) {
+  const [[conv]] = await pool.query(
+    "SELECT co.name AS company_name FROM crm_lead_conversions c LEFT JOIN companies co ON co.id = c.company_id WHERE c.lead_id = ?",
+    [lead.id]
+  );
+  const [[q]] = await pool.query(
+    `SELECT q.id, q.quotation_number, d.content
+       FROM crm_lead_quotations q JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
+      WHERE q.lead_id = ? AND q.status <> 'CANCELLED' ${quotationId ? "AND q.id = ?" : ""}
+      ORDER BY q.sent_at DESC, q.created_at DESC LIMIT 1`,
+    quotationId ? [lead.id, quotationId] : [lead.id]
+  );
+  const content = q ? (typeof q.content === "string" ? JSON.parse(q.content) : q.content) : null;
+  const services = (content?.services || []).map((s) => ({
+    name: s.name,
+    rows: (s.rows || []).map((r) => ({
+      defense_area: r.defense_area || "", material_used: r.material_used || "", treatment_area: r.treatment_area || "", frequency: r.frequency || "",
+    })),
+  }));
+  const name = content?.customer?.name || conv?.company_name || lead.company_name || lead.customer_name || "";
+  const months = Number(content?.contractMonths) || 12;
+  const start = new Date();
+  const end = new Date(start.getFullYear(), start.getMonth() + months, start.getDate() - 1);
+  // "Weekly Thrice Rat Control / Monitoring, Monthly Twice Cockroaches Control, ..."
+  const frequencySummary = services
+    .map((s) => `${[...new Set(s.rows.map((r) => r.frequency).filter(Boolean))].join(" / ")} ${s.name}`.trim())
+    .join(", ");
+  const amount = Number(lead.amount) > 0 ? Number(lead.amount) : Number(content?.totals?.final) || 0;
+  // The customer's signatory, from "Represented by": "Ramesh (Facility Manager)" -> Ramesh / Facility Manager.
+  const representative = content?.customer?.attention || lead.customer_name || "";
+  const rep = /^(.+?)\s*\((.+)\)\s*$/.exec(representative);
+
+  return {
+    quotation: q ? { id: q.id, number: q.quotation_number } : null,
+    content: {
+      customer: {
+        name,
+        shortName: shortNameOf(name),
+        industryWord: await agreementWordFor(lead.industry_type),
+        address: content?.customer?.address || lead.location || "",
+        representative,
+        // For the Notice clause (editable on the form).
+        email: splitEmails(lead.customer_email).join(", ").slice(0, 200),
+        mobile: String(lead.phone || "").trim().slice(0, 40),
+      },
+      signatory: await signatoryFor(userId),
+      customerSignatory: { name: rep ? rep[1] : representative, designation: rep ? rep[2] : "", date: toIso(start) },
+      termStart: toIso(start),
+      termEnd: toIso(end),
+      signingDate: toIso(start),
+      pestsCovered: joinAnd(services.map((s) => s.name)),
+      frequencySummary,
+      servicesPhrase: joinAnd(services.map((s) => s.name)),
+      monthlyCharge: amount,
+      months,
+      total: Math.round(amount * months * 100) / 100,
+      services,
+      quotationId: q ? q.id : null,
+    },
+  };
+}
+
 router.get("/leads/:id/agreements/prefill", auth, requirePermission("CRM_VIEW_LEAD"), precheckWrite, async (req, res) => {
   try {
-    const lead = req.lead;
-    const [[conv]] = await pool.query(
-      "SELECT co.name AS company_name FROM crm_lead_conversions c LEFT JOIN companies co ON co.id = c.company_id WHERE c.lead_id = ?",
-      [lead.id]
-    );
-    const [[q]] = await pool.query(
-      `SELECT q.id, q.quotation_number, d.content
-         FROM crm_lead_quotations q JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
-        WHERE q.lead_id = ? AND q.status <> 'CANCELLED'
-        ORDER BY q.sent_at DESC, q.created_at DESC LIMIT 1`,
-      [lead.id]
-    );
-    const content = q ? (typeof q.content === "string" ? JSON.parse(q.content) : q.content) : null;
-    const services = (content?.services || []).map((s) => ({
-      name: s.name,
-      rows: (s.rows || []).map((r) => ({
-        defense_area: r.defense_area || "", material_used: r.material_used || "", treatment_area: r.treatment_area || "", frequency: r.frequency || "",
-      })),
-    }));
-    const name = content?.customer?.name || conv?.company_name || lead.company_name || lead.customer_name || "";
-    const months = Number(content?.contractMonths) || 12;
-    const start = new Date();
-    const end = new Date(start.getFullYear(), start.getMonth() + months, start.getDate() - 1);
-    // "Weekly Thrice Rat Control / Monitoring, Monthly Twice Cockroaches Control, ..."
-    const frequencySummary = services
-      .map((s) => `${[...new Set(s.rows.map((r) => r.frequency).filter(Boolean))].join(" / ")} ${s.name}`.trim())
-      .join(", ");
-    const amount = Number(lead.amount) > 0 ? Number(lead.amount) : Number(content?.totals?.final) || 0;
-    // The customer's signatory, from "Represented by": "Ramesh (Facility Manager)" -> Ramesh / Facility Manager.
-    const representative = content?.customer?.attention || lead.customer_name || "";
-    const rep = /^(.+?)\s*\((.+)\)\s*$/.exec(representative);
-
-    res.json({
-      quotation: q ? { id: q.id, number: q.quotation_number } : null,
-      content: {
-        customer: {
-          name,
-          shortName: shortNameOf(name),
-          industryWord: await agreementWordFor(lead.industry_type),
-          address: content?.customer?.address || lead.location || "",
-          representative,
-        },
-        signatory: await signatoryFor(req.user.id),
-        customerSignatory: { name: rep ? rep[1] : representative, designation: rep ? rep[2] : "", date: toIso(start) },
-        termStart: toIso(start),
-        termEnd: toIso(end),
-        signingDate: toIso(start),
-        pestsCovered: joinAnd(services.map((s) => s.name)),
-        frequencySummary,
-        servicesPhrase: joinAnd(services.map((s) => s.name)),
-        monthlyCharge: amount,
-        months,
-        total: Math.round(amount * months * 100) / 100,
-        services,
-        quotationId: q ? q.id : null,
-      },
-    });
+    res.json(await buildPrefill(req.lead, req.user.id));
   } catch (err) {
     sendError(res, err, "Failed to load the agreement details");
   }
@@ -560,4 +583,322 @@ router.get("/public/agreements/:agreementId/pdf", async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Online: the agreement made and emailed by itself when the customer accepts a quotation, and the
+// customer accepting it (or asking for more information) on the public pages from its email.
+// ---------------------------------------------------------------------------
+
+const splitEmails = (v) => [...new Set(String(v || "").split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter((e) => EMAIL_RE.test(e)))];
+const todayIst = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** "2026-12-29 15:05:09" (India time, as stored) -> "29 December 2026, 3:05 pm". */
+function istText(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(value || ""));
+  if (!m) return "";
+  const h = Number(m[4]);
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}, ${h % 12 || 12}:${m[5]} ${h < 12 ? "am" : "pm"}`;
+}
+/** The last day of a term of `months` from `startYmd`: 2026-12-29 + 12 -> 2027-12-28. */
+function termEndOf(startYmd, months) {
+  const [y, m, d] = startYmd.split("-").map(Number);
+  return toIso(new Date(y, m - 1 + months, d - 1));
+}
+
+/** Emails an agreement's PDF; logs AGREEMENT_EMAILED ("AG-... emailed to ..."). Throws if the email fails. */
+async function emailAgreement({ row, leadId, to, cc, pdf, stage, label = "" }) {
+  const sender = row.created_by ? await senderOf(row.created_by) : null;
+  const content = typeof row.content === "string" ? JSON.parse(row.content) : row.content;
+  const clientName = content?.customer?.name || "Customer";
+  const name = fileName(clientName, row.created_at_text, false);
+  const { subject, html, text } = buildAgreementEmail({
+    agreementId: row.id,
+    clientName,
+    fileName: name,
+    sender,
+    stage,
+    acceptUrl: stage === "review" ? agreementAcceptUrl(row.id) : null,
+    infoUrl: stage === "review" ? agreementInfoUrl(row.id) : null,
+    acceptedName: row.accepted_name || "",
+    acceptedAt: row.accepted_at_text || "",
+  });
+  await sendClientEmail({ to, cc, subject, html, text, attachments: [{ filename: name, content: pdf, contentType: "application/pdf" }] });
+  try {
+    await logLeadHistory(pool, leadId, "AGREEMENT_EMAILED", {
+      note: `${row.agreement_number} ${label}emailed to ${to.join(", ")}${cc.length ? ` (CC ${cc.join(", ")})` : ""}`.slice(0, 500),
+      changedBy: null,
+    });
+  } catch (err) {
+    console.error("Agreement email history failed:", err.message);
+  }
+}
+
+/** The person who made the agreement (or the quotation), in CC - unless they are already in `to`. */
+async function ccOf(userId, to) {
+  if (!userId) return [];
+  const [[me]] = await pool.query("SELECT email FROM users WHERE id = ?", [userId]);
+  const mine = String(me?.email || "").trim();
+  return EMAIL_RE.test(mine) && !to.includes(mine.toLowerCase()) ? [mine] : [];
+}
+
+/**
+ * Right after the customer accepts a quotation online: makes the service agreement from that
+ * quotation (signed by whoever made it, the customer's signatory = who accepted), and emails it to
+ * the address they confirmed with ACCEPT AGREEMENT / NEED MORE INFO, CC the quotation's maker.
+ * Returns true when it was sent; false when it was not made (the lead already has an agreement, no
+ * email, details missing for an agreement) - the caller then sends the plain acceptance confirmation.
+ */
+async function sendAgreementForAcceptedQuotation(quotationId) {
+  const [[q]] = await pool.query(
+    `SELECT id, lead_id, quotation_number, created_by, accepted_name, accepted_designation, accepted_email
+       FROM crm_lead_quotations WHERE id = ? AND accepted_at IS NOT NULL AND status <> 'CANCELLED'`,
+    [quotationId]
+  );
+  if (!q || !q.created_by) return false;
+  const [[lead]] = await pool.query("SELECT * FROM crm_leads WHERE id = ?", [q.lead_id]);
+  if (!lead) return false;
+  // An agreement made by hand already stands: it is not replaced by itself.
+  const [[standing]] = await pool.query("SELECT id FROM crm_lead_agreements WHERE lead_id = ? AND status <> 'CANCELLED' LIMIT 1", [lead.id]);
+  if (standing) return false;
+  const to = splitEmails(q.accepted_email).length ? splitEmails(q.accepted_email) : splitEmails(lead.customer_email);
+  if (!to.length) return false;
+
+  const { content: draft } = await buildPrefill(lead, q.created_by, q.id);
+  draft.customer.representative = q.accepted_name || draft.customer.representative;
+  draft.customer.representativeDesignation = q.accepted_designation || "";
+  draft.customer.email = to.join(", ").slice(0, 200); // the address the customer confirmed
+  // Who accepted signs for the customer; the date goes in when they accept the agreement.
+  draft.customerSignatory = { name: q.accepted_name || "", designation: q.accepted_designation || "", date: "" };
+  let content;
+  try {
+    content = normalizeAgreementContent(draft);
+  } catch (err) {
+    if (err instanceof AgreementInputError) {
+      console.warn(`Agreement not made for ${q.quotation_number}: ${err.message}`);
+      return false;
+    }
+    throw err;
+  }
+
+  const agreementId = uuid();
+  const objectKey = `crm-agreements/${lead.id}/${agreementId}.pdf`;
+  await ensureBucket();
+  const signature = await loadSignatureImage(q.created_by);
+  let pdf;
+  try {
+    await inTransaction(async (conn) => {
+      const n = await nextAgreementNumber(conn);
+      pdf = await renderAgreementPdf(content, { number: n, draft: false, signature });
+      await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, pdf, pdf.length, { "Content-Type": "application/pdf" });
+      await conn.query(
+        `INSERT INTO crm_lead_agreements (id, lead_id, quotation_id, agreement_number, status, term_start, term_end, monthly_amount, content, pdf_object_key, sent_to, created_by)
+         VALUES (?, ?, ?, ?, 'CREATED', ?, ?, ?, ?, ?, ?, ?)`,
+        [agreementId, lead.id, q.id, n, content.termStart, content.termEnd, content.monthlyCharge, JSON.stringify(content), objectKey, to.join(", ").slice(0, 500), q.created_by]
+      );
+      await logLeadHistory(conn, lead.id, "AGREEMENT_CREATED", {
+        note: `${n}: made from ${q.quotation_number} when the customer accepted it, Rs. ${content.monthlyCharge} per month`.slice(0, 500),
+        changedBy: null,
+      });
+    });
+  } catch (err) {
+    minioClient.removeObject(process.env.MINIO_BUCKET, objectKey).catch(() => {});
+    throw err;
+  }
+  const [[row]] = await pool.query(
+    "SELECT a.*, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at_text FROM crm_lead_agreements a WHERE a.id = ?",
+    [agreementId]
+  );
+  await emailAgreement({ row, leadId: lead.id, to, cc: await ccOf(q.created_by, to), pdf, stage: "review" });
+  return true;
+}
+
+/** An agreement as the public pages see it, with its state: OPEN | ACCEPTED | WITHDRAWN. */
+async function loadPublicAgreement(agreementId) {
+  const [[row]] = await pool.query(
+    `SELECT a.*, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at_text,
+            DATE_FORMAT(a.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at_text,
+            DATE_FORMAT(a.info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at_text,
+            l.customer_email
+       FROM crm_lead_agreements a JOIN crm_leads l ON l.id = a.lead_id
+      WHERE a.id = ?`,
+    [agreementId]
+  );
+  if (!row) return null;
+  const content = typeof row.content === "string" ? JSON.parse(row.content) : row.content;
+  const state = row.accepted_at ? "ACCEPTED" : row.status === "CANCELLED" ? "WITHDRAWN" : "OPEN";
+  return { row, content, state };
+}
+
+async function publicSummary({ row, content, state }) {
+  const sender = row.created_by ? await senderOf(row.created_by) : null;
+  const today = todayIst();
+  return {
+    state,
+    agreement_number: row.agreement_number,
+    client_name: content.customer.name,
+    address: content.customer.address,
+    term_start: content.termStart,
+    term_end: content.termEnd,
+    months: content.months,
+    monthly_charge: Number(content.monthlyCharge) || 0,
+    total: Number(content.total) || 0,
+    services: (content.services || []).map((s) => s.name),
+    signer: { name: content.customerSignatory?.name || content.customer.representative || "", designation: content.customerSignatory?.designation || "" },
+    // What the Accept page starts from: the agreement's name and address, and a start date no earlier than today.
+    prefill: { company_name: content.customer.name, address: content.customer.address, start_date: content.termStart > today ? content.termStart : today },
+    min_start_date: today,
+    accepted_at: row.accepted_at_text || null,
+    accepted_name: row.accepted_name || null,
+    accepted_designation: row.accepted_designation || null,
+    info_requested_at: row.info_requested_at_text || null,
+    contact: { name: sender?.name || "", phone: sender?.phone || "" },
+  };
+}
+
+const badLink = (res, what) => res.status(403).json({ error: `This link is not valid. Please use the ${what} button in the agreement email we sent you.` });
+
+router.get("/public/agreements/:agreementId/accept", async (req, res) => {
+  try {
+    if (!verifyAgreementAcceptLink(req.params.agreementId, req.query.s)) return badLink(res, "Accept Agreement");
+    const a = await loadPublicAgreement(req.params.agreementId);
+    if (!a) return res.status(404).json({ error: "This agreement is no longer available." });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(await publicSummary(a));
+  } catch (err) {
+    console.error("Public agreement accept (load) failed:", err);
+    res.status(500).json({ error: "The agreement could not be opened. Please try again." });
+  }
+});
+
+// POST { company_name, address, start_date } - the customer confirms the details printed in the
+// agreement and accepts it: the final PDF (with "Accepted online by ...") replaces the agreement's
+// PDF, the term runs from their start date, the sales team is told and the final copy is emailed.
+router.post("/public/agreements/:agreementId/accept", async (req, res) => {
+  try {
+    if (!verifyAgreementAcceptLink(req.params.agreementId, req.query.s)) return badLink(res, "Accept Agreement");
+    const clean = (v) => (typeof v === "string" ? v.trim().replace(/[ \t]+/g, " ") : "");
+    const companyName = clean(req.body?.company_name);
+    const address = clean(req.body?.address).replace(/\r\n/g, "\n");
+    const startDate = clean(req.body?.start_date);
+    if (companyName.length < 2) return res.status(400).json({ error: "Please enter your company name." });
+    if (companyName.length > 150) return res.status(400).json({ error: "The company name is too long." });
+    if (address.length < 5) return res.status(400).json({ error: "Please enter the full address." });
+    if (address.length > 400) return res.status(400).json({ error: "The address is too long." });
+    const today = todayIst();
+    const latest = toIso(new Date(Date.now() + 5.5 * 3600000 + 180 * 86400000));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(Date.parse(startDate))) return res.status(400).json({ error: "Please pick the service start date." });
+    if (startDate < today) return res.status(400).json({ error: "The service start date cannot be in the past." });
+    if (startDate > latest) return res.status(400).json({ error: "Please pick a start date within the next 6 months." });
+
+    const a = await loadPublicAgreement(req.params.agreementId);
+    if (!a) return res.status(404).json({ error: "This agreement is no longer available." });
+    if (a.state === "WITHDRAWN") return res.status(410).json({ error: "This agreement has been replaced. Please contact us for the latest one." });
+    if (a.state === "ACCEPTED") return res.json(await publicSummary(a)); // already accepted - nothing changes
+
+    const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim().slice(0, 45) || null;
+    const signerName = a.content.customerSignatory?.name || a.content.customer.representative || companyName;
+    const signerTitle = a.content.customerSignatory?.designation || "";
+    const [[{ now }]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS now");
+    let content;
+    try {
+      content = normalizeAgreementContent({
+        ...a.content,
+        customer: { ...a.content.customer, name: companyName, shortName: shortNameOf(companyName), address },
+        termStart: startDate,
+        termEnd: termEndOf(startDate, Number(a.content.months) || 12),
+        signingDate: today,
+        customerSignatory: { name: signerName, designation: signerTitle, date: today },
+      });
+    } catch (err) {
+      if (err instanceof AgreementInputError) return res.status(400).json({ error: err.message });
+      throw err;
+    }
+    content.acceptance = { name: signerName, designation: signerTitle, at_text: `${istText(now)} (IST)` };
+
+    const objectKey = `crm-agreements/${a.row.lead_id}/${a.row.id}-accepted.pdf`;
+    const signature = a.row.created_by ? await loadSignatureImage(a.row.created_by) : null;
+    const pdf = await renderAgreementPdf(content, { number: a.row.agreement_number, draft: false, signature });
+    await ensureBucket();
+    await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, pdf, pdf.length, { "Content-Type": "application/pdf" });
+    const accepted = await inTransaction(async (conn) => {
+      const [upd] = await conn.query(
+        `UPDATE crm_lead_agreements
+            SET accepted_at = ?, accepted_name = ?, accepted_designation = ?, accepted_ip = ?,
+                content = ?, pdf_object_key = ?, term_start = ?, term_end = ?
+          WHERE id = ? AND accepted_at IS NULL AND status <> 'CANCELLED'`,
+        [now, signerName, signerTitle || null, ip, JSON.stringify(content), objectKey, content.termStart, content.termEnd, a.row.id]
+      );
+      if (!upd.affectedRows) return false;
+      await logLeadHistory(conn, a.row.lead_id, "AGREEMENT_ACCEPTED", {
+        note: `${a.row.agreement_number} accepted online by ${signerName}${signerTitle ? ` (${signerTitle})` : ""}, service from ${content.termStart}`.slice(0, 500),
+        changedBy: null,
+      });
+      return true;
+    });
+    if (!accepted) {
+      minioClient.removeObject(process.env.MINIO_BUCKET, objectKey).catch(() => {});
+    } else {
+      notifyLead(a.row.lead_id, "AGREEMENT_ACCEPTED", { extra: { reason: a.row.agreement_number, name: signerName, salesId: a.row.created_by } });
+      // The final copy - in the background, so the page does not wait and a mail problem never undoes it.
+      (async () => {
+        const fresh = await loadPublicAgreement(a.row.id);
+        const to = splitEmails(fresh.row.sent_to).length ? splitEmails(fresh.row.sent_to) : splitEmails(fresh.row.customer_email);
+        if (!to.length) return;
+        await emailAgreement({ row: fresh.row, leadId: fresh.row.lead_id, to, cc: await ccOf(fresh.row.created_by, to), pdf, stage: "accepted", label: "final copy " });
+      })().catch((err) => console.error("Accepted agreement email failed:", err?.message || err));
+    }
+    res.json(await publicSummary(await loadPublicAgreement(a.row.id)));
+  } catch (err) {
+    console.error("Public agreement accept failed:", err);
+    res.status(500).json({ error: "The agreement could not be accepted. Please try again." });
+  }
+});
+
+router.get("/public/agreements/:agreementId/more-info", async (req, res) => {
+  try {
+    if (!verifyAgreementInfoLink(req.params.agreementId, req.query.s)) return badLink(res, "Need More Info");
+    const a = await loadPublicAgreement(req.params.agreementId);
+    if (!a) return res.status(404).json({ error: "This agreement is no longer available." });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(await publicSummary(a));
+  } catch (err) {
+    console.error("Public agreement more-info (load) failed:", err);
+    res.status(500).json({ error: "The agreement could not be opened. Please try again." });
+  }
+});
+
+// POST { name, message? } - records the question on the agreement and tells the sales team.
+router.post("/public/agreements/:agreementId/more-info", async (req, res) => {
+  try {
+    if (!verifyAgreementInfoLink(req.params.agreementId, req.query.s)) return badLink(res, "Need More Info");
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
+    const message = typeof req.body?.message === "string" ? req.body.message.trim().replace(/\r\n/g, "\n") : "";
+    if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
+    if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
+    if (message.length > 1000) return res.status(400).json({ error: "The message is too long (max 1000 characters)." });
+    const a = await loadPublicAgreement(req.params.agreementId);
+    if (!a) return res.status(404).json({ error: "This agreement is no longer available." });
+    if (a.state === "WITHDRAWN") return res.status(410).json({ error: "This agreement has been replaced. Please contact us for the latest one." });
+    if (a.state === "ACCEPTED") return res.status(409).json({ error: "This agreement is already accepted. Our team will be in touch with you." });
+    const saved = await inTransaction(async (conn) => {
+      const [upd] = await conn.query(
+        `UPDATE crm_lead_agreements SET info_requested_at = NOW(), info_request_name = ?, info_request_message = ?
+          WHERE id = ? AND accepted_at IS NULL AND status <> 'CANCELLED'`,
+        [name, message || null, a.row.id]
+      );
+      if (!upd.affectedRows) return false;
+      await logLeadHistory(conn, a.row.lead_id, "AGREEMENT_INFO_REQUESTED", {
+        note: `${a.row.agreement_number} more info asked by ${name}${message ? `: ${message}` : ""}`.slice(0, 500),
+        changedBy: null,
+      });
+      return true;
+    });
+    if (saved) notifyLead(a.row.lead_id, "AGREEMENT_INFO_REQUESTED", { extra: { reason: a.row.agreement_number, name, message, salesId: a.row.created_by } });
+    res.json(await publicSummary(await loadPublicAgreement(a.row.id)));
+  } catch (err) {
+    console.error("Public agreement more-info failed:", err);
+    res.status(500).json({ error: "Your request could not be sent. Please try again." });
+  }
+});
+
 module.exports = router;
+module.exports.sendAgreementForAcceptedQuotation = sendAgreementForAcceptedQuotation;
