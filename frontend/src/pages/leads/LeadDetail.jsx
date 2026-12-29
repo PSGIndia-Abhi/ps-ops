@@ -48,7 +48,7 @@ import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
 import { useToast } from "./hooks";
-import { TemperatureBadge } from "./temperature";
+import { TemperatureBadge, TemperatureHistory } from "./temperature";
 import { dateTime, dayLabel, money, stageOf } from "./format";
 import { Alert, Badge, Button, Card, Empty, SkeletonRows, StageBadge, Tabs, Who } from "./ui";
 import { useViewer, visibleLeads } from "./viewer";
@@ -596,7 +596,7 @@ function Person({ id, empty }) {
  * The expected closing date of an open lead, and the way back for a Cold one: a new date starts its
  * Hot / Warm / Cold again, and near enough it can have a quotation.
  */
-function ClosingDateCard({ lead, canChange, canQuote, onQuote }) {
+function ClosingDateCard({ lead, canChange }) {
   const toast = useToast();
   const cold = lead.temperature === "COLD";
   const [editing, setEditing] = useState(false);
@@ -628,10 +628,8 @@ function ClosingDateCard({ lead, canChange, canQuote, onQuote }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
           <strong>Expected closing date: {pretty || "Not added"}</strong>
-          {cold && <div className="lm-hint">This lead is Cold, so no quotation can be made. {canChange ? "When the customer is ready, give a new closing date to open it again." : ""}</div>}
         </div>
         <span style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          {canQuote && needsQuotation(lead) && <Button size="sm" icon={<FiFileText />} onClick={onQuote}>Make quotation</Button>}
           {canChange && !cold && !editing && <Button size="sm" variant="ghost" icon={<FiCalendar />} onClick={() => setEditing(true)}>{pretty ? "Change" : "Add"}</Button>}
         </span>
       </div>
@@ -935,7 +933,7 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
 
-      {!provider && !closed && <ClosingDateCard lead={lead} canChange={canManage} canQuote={canQuote} onQuote={() => setDialog({ buildQuote: {} })} />}
+      {!provider && !closed && <ClosingDateCard lead={lead} canChange={canManage} />}
 
       {!provider && !closed && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
@@ -1077,6 +1075,8 @@ export default function LeadDetail() {
           {tab === "agreements" && (lead.stage === "WON" || lead.agreementStatus) && seesAgreements && <AgreementsTab lead={lead} refreshKey={timeline.length} />}
         </div>
       </Card>
+
+      {!provider && <TemperatureHistory key={lead.id} leadId={lead.id} refreshKey={timeline.length} />}
 
       {dialog === "call" && <CallVerifyModal lead={lead} onClose={() => setDialog(null)} onScheduleMeeting={() => setDialog("meeting")} />}
       {dialog === "meeting" && <ScheduleMeetingModal lead={lead} onClose={() => setDialog(null)} />}

@@ -124,7 +124,8 @@ export function PreviewOverlay({ url, fileName, onClose, title = "Preview - draf
  * changed for this quotation), worked out again whenever the plan, frequency or rate changes; the
  * price itself can still be typed over.
  */
-function ServicePick({ service, pick, plans, frequencies, quotationDate, onChange, onRemove, tried = false, calcRow = null }) {
+function ServicePick({ service, pick, plans, frequencies, quotationDate, onChange, onRemove, tried = false, calcRow = null, inManpower = false }) {
+  // inManpower: the site has dedicated manpower, so the service has no price of its own.
   const locked = !!calcRow?.locked; // priced by the Pricing Master: rate and price come from the calculator
   const setRow = (i, key, value) => onChange({ rows: pick.rows.map((r, j) => (j === i ? { ...r, [key]: value } : r)) });
   const hasRate = pick.rate !== "" && Number(pick.rate) >= 0;
@@ -161,8 +162,7 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
   const plan = plans.find((p) => p.id === pick.planId);
   // Priced: the Frequency is the plan's own number when it has one (termite: always 1); else typed.
   const fixedVisits = locked && (calcRow.termite || Number(plan?.visits_per_month) > 0);
-  const inManpower = !!calcRow?.manpower; // with manpower: no price of its own
-  const withArea = !!calcRow && !inManpower;
+  const withArea = !!calcRow && !inManpower; // Pricing Master: the area box sits in the price row
   const per = plan ? { MONTHLY: "/ month", YEARLY: "/ year", ONE_TIME: "one-time" }[plan.billing] : "";
   const periodWord = plan?.billing === "YEARLY" ? "a year" : plan?.billing === "ONE_TIME" ? "in all" : "a month";
   return (
@@ -272,7 +272,7 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
         </div>
       )}
       {/* Shown under the whole row so the fields above stay aligned. */}
-      {plan && !hasRate && !calcRow && (
+      {plan && !hasRate && !calcRow && !inManpower && (
         <div style={{ marginTop: 10 }}>
           <Note tone="warn">
             No price per service in the master for <b>{service.name}</b>. Enter the rate here, or set it once in Quotation Master &rarr; Price per Service.
@@ -447,8 +447,7 @@ function PriceLine({ line: l }) {
  * The site's details that price every service (from the lead form, can be changed here):
  * dedicated manpower. Shown at the top of the services.
  */
-function SiteDetailsBar({ manpower, onManpower, manpowerMonth }) {
-  const n = Number(manpower) || 0;
+function SiteDetailsBar({ manpower, onManpower }) {
   return (
     <div style={{ border: "1px solid var(--lm-border)", borderRadius: 12, padding: "12px 14px", marginBottom: 14, background: "#fbfdff" }}>
       <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>Site details</div>
@@ -459,13 +458,6 @@ function SiteDetailsBar({ manpower, onManpower, manpowerMonth }) {
             <input inputMode="numeric" value={manpower} placeholder="0" onChange={(e) => onManpower(e.target.value.replace(/\D/g, "").slice(0, 3))} aria-label="Manpower" />
           </span>
         </label>
-        {/* With manpower the bill is manpower x the master's price, whatever the services. */}
-        {n > 0 && manpowerMonth > 0 && (
-          <div className="lm-manpower-bill">
-            <span>{n} &times; {money(manpowerMonth)}</span>
-            <strong>{money(n * manpowerMonth)} <small>/ month</small></strong>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -637,15 +629,17 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   // ---- Pricing Master calculator -------------------------------------------------------------
   const rateFor = (id) => pricing?.services?.find((x) => x.id === id)?.rate || null;
   const pricedIds = order.filter((id) => rateFor(id));
-  const calcLines = pricedIds.map((id) => ({
+  // With manpower every service is in its price, also one that is not in the Price Table.
+  const manpowerOn = !!pricing && Number(calcIn.technicians) > 0;
+  const calcIds = manpowerOn ? order : pricedIds;
+  const calcLines = calcIds.map((id) => ({
     service_id: id,
     area: Number(calcIn.lines[id]?.area) || 0,
     visits: Number(picks[id]?.visits) || 0,
     billing: master?.plans.find((p) => p.id === picks[id]?.planId)?.billing || "MONTHLY",
   }));
   // The first priced service still missing its area (or visits): no price until it is filled in.
-  // With manpower every service is in its price: no area needed.
-  const manpowerOn = Number(calcIn.technicians) > 0;
+  // With manpower no area is needed.
   const calcMissing = manpowerOn ? null : calcLines.find((l) => !(l.area > 0) || (!rateFor(l.service_id).is_termite && !(l.visits >= 1)));
   const technicians = Number(calcIn.technicians) || 0;
   const setCalcLine = (id, patch) => {
@@ -659,8 +653,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   // The picked services' prices added up (each on its plan from the master), and how they are
   // billed (the one billing they share, else monthly) - the package price until it is typed in.
   // Dedicated manpower changes the monthly bill from the services' sum to manpower x its price.
-  const calcAdjust = calc && pricedIds.length ? calc.monthly.billing - calc.monthly.services_total : 0;
-  const calcActive = !!calc && pricedIds.length > 0;
+  const calcAdjust = calc && calcIds.length ? calc.monthly.billing - calc.monthly.services_total : 0;
+  const calcActive = !!calc && calcIds.length > 0;
   // With manpower every service is in its price: the total is exactly manpower x the master's price, monthly.
   const manpowerOnly = calcActive && calc.technicians > 0;
   const servicesTotal = manpowerOnly ? calc.monthly.billing : order.reduce((sum, id) => sum + (Number(picks[id]?.price) || 0), 0) + calcAdjust;
@@ -686,6 +680,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     let monthly = 0;
     let yearly = 0;
     let oneTime = 0;
+    if (manpowerOn) return { monthly, yearly, oneTime }; // no service has a price of its own
     for (const id of order) {
       const p = picks[id];
       const plan = master?.plans.find((x) => x.id === p.planId);
@@ -695,7 +690,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       else monthly += v;
     }
     return { monthly, yearly, oneTime };
-  }, [priceMode, pkgAmount, pkgBilling, order, picks, master]);
+  }, [priceMode, pkgAmount, pkgBilling, order, picks, master, manpowerOn]);
 
   // The discount comes off the main total: monthly if there is one, else the AMC, else one-time
   // (the same rule the server uses).
@@ -710,7 +705,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const overLimit = maxDiscount !== null && discountValue > maxDiscount;
   // The discount as a % of the main total, for the Pricing Master approval check.
   const discountPct = mainTotal > 0 ? Math.round((discountValue / mainTotal) * 10000) / 100 : 0;
-  const wantKey = pricedIds.length && !calcMissing ? JSON.stringify({ t: technicians, d: discountPct, l: calcLines }) : "";
+  const wantKey = calcIds.length && !calcMissing ? JSON.stringify({ t: technicians, d: discountPct, l: calcLines }) : "";
   const calcPending = !!wantKey && wantKey !== calcKey;
   useEffect(() => {
     if (!wantKey) {
@@ -729,10 +724,11 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           setCalcKey(wantKey);
           setCalcError("");
           // Rate = the price of one visit (termite: its one-time price); Price = the calculated price.
+          // A service not in the Price Table keeps its typed rate, for when the manpower is cleared.
           setPicks((all) => {
             const next = { ...all };
             for (const l of result.lines) {
-              if (!next[l.service_id]) continue;
+              if (!next[l.service_id] || !pricing?.services?.find((x) => x.id === l.service_id)?.rate) continue;
               next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
             }
             return next;
@@ -749,7 +745,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       alive = false;
       clearTimeout(timer);
     };
-  }, [wantKey]);
+  }, [wantKey, pricing]);
   const myLimitPct = pricing?.my_discount_limit_pct;
 
   const PER_TEXT = { MONTHLY: "/ month", YEARLY: "/ year (AMC)", ONE_TIME: "one-time" };
@@ -809,13 +805,13 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       if (!plan) return { problem: `${s.name}: select a plan.` };
       const rate = rateFor(id);
       if (rate && rate.is_termite && plan.billing !== "ONE_TIME") return { problem: `${s.name} is priced as a one-time termite job: pick a one-time plan.` };
-      const visits = Number(p.visits);
+      // With manpower the Frequency is not asked: 1 when the plan has no number of its own.
+      const visits = Number(p.visits) || (manpowerOn ? 1 : 0);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
-      // With manpower a priced service has no price of its own (it is in the manpower price).
-      const inManpower = manpowerOn && !!rate;
-      if (!inManpower && !(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
-      if (!inManpower && !(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
-      const unit = !inManpower && p.rate !== "" && Number(p.rate) >= 0 ? Number(p.rate) : null;
+      // With manpower no service has a price of its own (it is in the manpower price).
+      if (!manpowerOn && !(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
+      if (!manpowerOn && !(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
+      const unit = !manpowerOn && p.rate !== "" && Number(p.rate) >= 0 ? Number(p.rate) : null;
       services.push({
         name: s.name,
         plan: plan.name,
@@ -826,7 +822,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         rows: rows.map((r) => Object.fromEntries(ROW_KEYS.map((k) => [k, r[k].trim()]))),
       });
     }
-    if (pricedIds.length) {
+    if (calcIds.length) {
       if (calcMissing) return { problem: `${serviceById.get(calcMissing.service_id)?.name}: enter the area (sq ft)${rateFor(calcMissing.service_id).is_termite ? "" : " and the visits a month"}.` };
       if (calcError) return { problem: `Price calculator: ${calcError}` };
       if (calcPending || !calc) return { problem: "The price is still being worked out - try again in a moment." };
@@ -867,7 +863,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         priceTable: table ? priceTableForSave(table) : null,
         perOutlet,
         // Pricing Master inputs: worked out again and kept by the server, never printed.
-        ...(pricedIds.length ? { calculator: { technicians, lines: calcLines } } : {}),
+        ...(calcIds.length ? { calculator: { technicians, lines: calcLines } } : {}),
         valueAdded: standardLines("VALUE_ADDED"),
         terms: standardLines("TERMS"),
       },
@@ -1010,11 +1006,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           </Step>
 
           <Step no="2" title="Services">
-            {pricedIds.length > 0 && (
+            {!!pricing && order.length > 0 && (
               <SiteDetailsBar
                 manpower={calcIn.technicians}
                 onManpower={(v) => setCalcIn((c) => ({ ...c, technicians: v }))}
-                manpowerMonth={Number(pricing?.settings?.manpower_month) || 0}
               />
             )}
             {master.services.length === 0 ? (
@@ -1049,13 +1044,13 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                     onChange={(patch) => updatePick(id, patch)}
                     onRemove={() => removeService(id)}
                     tried={tried}
+                    inManpower={manpowerOn}
                     calcRow={
                       rateFor(id)
                         ? {
                             area: calcIn.lines[id]?.area || "",
                             termite: rateFor(id).is_termite,
                             locked: true,
-                            manpower: manpowerOn,
                             line: calcPending ? null : calc?.lines.find((l) => l.service_id === id) || null,
                             onChange: (patch) => setCalcLine(id, patch),
                           }
@@ -1080,12 +1075,12 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           </Step>
 
           <Step no="4" title="Price">
-            {pricedIds.length > 0 && (
+            {calcIds.length > 0 && (
               <CalculatorNotes
                 calc={calcPending ? null : calc}
                 error={calcError}
                 missing={calcMissing ? serviceById.get(calcMissing.service_id)?.name : ""}
-                manual={order.length - pricedIds.length}
+                manual={order.length - calcIds.length}
               />
             )}
             {table ? (
@@ -1182,7 +1177,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                 error={overLimit ? `You can give at most ${money(maxDiscount)} (set by the sales manager).` : ""}
                 hint={[
                   maxDiscount !== null ? `Max ${money(maxDiscount)} - set by the sales manager.` : "",
-                  pricedIds.length && discountValue > 0 && mainTotal > 0
+                  calcIds.length && discountValue > 0 && mainTotal > 0
                     ? `${discountPct}% of the total${myLimitPct !== undefined && myLimitPct !== null ? ` - you can give up to ${myLimitPct}% without approval` : ""}.`
                     : "",
                 ].filter(Boolean).join(" ")}

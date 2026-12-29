@@ -9,6 +9,7 @@ const {
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,
   isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode, readGstNumber, saveLeadGstNumber,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql, readClosingDate, saveLeadClosingDate,
+  addTemperatureAudit, syncTemperatureAudit,
 } = require("../utils/crmLeadManagement");
 const {
   readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readManpower, saveLeadManpower,
@@ -810,10 +811,16 @@ router.post("/leads/:id/temperature", auth, requirePermission("CRM_VIEW_LEAD"), 
     const before = (await leadTemperatures(pool, [lead.id])).get(lead.id)?.lead_temperature || null;
     try {
       await inTransaction(async (conn) => {
+        const was = await syncTemperatureAudit(conn, lead.id);
+        const now = istNowSql();
         await conn.query(
           "UPDATE crm_leads SET lead_temperature = ?, temperature_set_by = ?, temperature_set_at = ? WHERE id = ?",
-          [next, next ? me : null, next ? istNowSql() : null, lead.id]
+          [next, next ? me : null, next ? now : null, lead.id]
         );
+        await addTemperatureAudit(conn, lead.id, {
+          from: was.temperature, to: next, closingFrom: was.closingDate, closingTo: was.closingDate,
+          type: "MANUAL_TEMPERATURE_CHANGE", reason: next ? "Picked by hand" : "Cleared by hand", by: me, on: now,
+        });
         // "Hot", "Warm (was Hot)", "Cleared (was Cold)"
         const note = next
           ? `${TEMPERATURE_LABEL[next]}${before && before !== next ? ` (was ${TEMPERATURE_LABEL[before]})` : ""}`
@@ -873,6 +880,28 @@ router.get("/leads/:id/timeline", auth, requirePermission("CRM_VIEW_LEAD"), asyn
     res.json(rows);
   } catch (err) {
     sendError(res, err, "Failed to load timeline");
+  }
+});
+
+// GET /api/crm/leads/:id/temperature-history -- every Hot / Warm / Cold change, oldest first, by a
+// person or by itself (changed_by null). Empty until 20261229b_crm_lead_temperature_audit.sql is run.
+router.get("/leads/:id/temperature-history", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    const [rows] = await pool.query(
+      `SELECT a.id, a.previous_temperature, a.new_temperature,
+              DATE_FORMAT(a.previous_closing_date, '%Y-%m-%d') AS previous_closing_date,
+              DATE_FORMAT(a.new_closing_date, '%Y-%m-%d') AS new_closing_date,
+              a.change_type, a.change_reason, a.changed_by, u.name AS changed_by_name,
+              DATE_FORMAT(a.changed_on, '%Y-%m-%d %H:%i:%s') AS changed_on
+         FROM crm_lead_temperature_audit a LEFT JOIN users u ON u.id = a.changed_by
+        WHERE a.lead_id = ? ORDER BY a.changed_on ASC, a.id ASC`,
+      [lead.id]
+    );
+    res.json(rows);
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return res.json([]);
+    sendError(res, err, "Failed to load the temperature history");
   }
 });
 

@@ -534,10 +534,12 @@ function Builder({
   const rateFor = (id: string) => pricing?.rates[id];
   const pricedIds = order.filter((id) => rateFor(id));
   const technicians = Number(calcIn.technicians) || 0;
-  const manpowerOn = technicians > 0;
+  // With manpower every service is in its price, also one that is not in the Price Table.
+  const manpowerOn = !!pricing?.on && technicians > 0;
+  const calcIds = manpowerOn ? order : pricedIds;
   const infestLevels = pricing?.infestationLevels ?? [];
   const infestation = infestLevels.some((x) => x.code === calcIn.infestation) ? calcIn.infestation : infestLevels[0]?.code ?? '';
-  const calcLines = pricedIds.map((id) => ({
+  const calcLines = calcIds.map((id) => ({
     service_id: id,
     area: Number(calcIn.areas[id]) || 0,
     visits: Number(picks[id]?.visits) || 0,
@@ -545,7 +547,7 @@ function Builder({
   }));
   // The first priced service still missing its area (or visits): no price until it is filled in.
   const calcMissing = manpowerOn ? undefined : calcLines.find((l) => !(l.area > 0) || (!rateFor(l.service_id)?.isTermite && !(l.visits >= 1)));
-  const result = pricedIds.length ? calc.result : null;
+  const result = calcIds.length ? calc.result : null;
   const manpowerOnly = !!result && result.technicians > 0;
   // Manpower changes the month's bill from the services' sum to manpower x its price.
   const calcAdjust = result ? result.monthly.billing - result.monthly.services_total : 0;
@@ -572,13 +574,14 @@ function Builder({
       return { MONTHLY: pkgBilling === 'MONTHLY' ? a : 0, YEARLY: pkgBilling === 'YEARLY' ? a : 0, ONE_TIME: pkgBilling === 'ONE_TIME' ? a : 0 };
     }
     const t = { MONTHLY: 0, YEARLY: 0, ONE_TIME: 0 };
+    if (manpowerOn) return t; // no service has a price of its own
     for (const id of order) {
       const p = picks[id];
       const plan = planById.get(p.planId);
       t[plan?.billing ?? 'MONTHLY'] += Number(p.price) || 0;
     }
     return t;
-  }, [priceMode, pkgAmount, pkgBilling, order, picks, planById]);
+  }, [priceMode, pkgAmount, pkgBilling, order, picks, planById, manpowerOn]);
   const perText = (b: Billing) => `${PER[b]}${perOutlet ? ' + per outlet' : ''}`;
   const mainBilling: Billing = totals.MONTHLY > 0 ? 'MONTHLY' : totals.YEARLY > 0 ? 'YEARLY' : 'ONE_TIME';
   const mainTotal = totals[mainBilling];
@@ -590,7 +593,7 @@ function Builder({
   // ---- ask the calculator (a moment after the last change)
   const discountPct = mainTotal > 0 ? Math.round((discountValue / mainTotal) * 10000) / 100 : 0;
   const wantKey =
-    pricedIds.length && !calcMissing
+    calcIds.length && !calcMissing
       ? JSON.stringify({ technicians, infestation: infestation || undefined, discount_pct: discountPct, lines: calcLines } satisfies CalcInput)
       : '';
   const calcPending = !!wantKey && wantKey !== calc.key;
@@ -607,10 +610,11 @@ function Builder({
           if (!alive) return;
           setCalc({ key: wantKey, result: answer, error: '' });
           // Rate = the price of one visit (termite: its one-time price); Price = the calculated price.
+          // A service not in the Price Table keeps its typed rate, for when the manpower is cleared.
           setPicks((all) => {
             const next = { ...all };
             for (const l of answer.lines) {
-              if (next[l.service_id]) next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
+              if (next[l.service_id] && pricing?.rates[l.service_id]) next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
             }
             return next;
           });
@@ -621,7 +625,7 @@ function Builder({
       alive = false;
       clearTimeout(timer);
     };
-  }, [wantKey, calcTry]);
+  }, [wantKey, calcTry, pricing]);
 
   // ---- services
   function toggleService(service: MasterService) {
@@ -732,24 +736,24 @@ function Builder({
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Tap it to fill every field.` };
       const plan = planById.get(p.planId);
       if (!plan) return { problem: `${s.name}: choose a plan.` };
-      const visits = Number(p.visits);
+      // With manpower the Frequency is not asked: 1 when the plan has no number of its own.
+      const visits = Number(p.visits) || (manpowerOn ? 1 : 0);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
       const rate = rateFor(id);
       if (rate?.isTermite && plan.billing !== 'ONE_TIME') return { problem: `${s.name} is priced as a one-time termite job: pick a one-time plan.` };
       if (rate && !manpowerOn && !(Number(calcIn.areas[id]) > 0)) return { problem: `${s.name}: enter the area (sq ft).` };
-      if (rate && calc.error) return { problem: `Price calculator: ${calc.error}` };
-      if (rate && (calcPending || !result)) return { problem: 'The price is still being worked out - try again in a moment.' };
-      // With manpower a priced service has no price of its own (it is in the manpower price).
-      const inManpower = manpowerOn && !!rate;
-      if (!inManpower && !(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
-      if (!inManpower && !(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
+      if ((rate || manpowerOn) && calc.error) return { problem: `Price calculator: ${calc.error}` };
+      if ((rate || manpowerOn) && (calcPending || !result)) return { problem: 'The price is still being worked out - try again in a moment.' };
+      // With manpower no service has a price of its own (it is in the manpower price).
+      if (!manpowerOn && !(Number(p.rate) > 0)) return { problem: `${s.name}: enter the rate per service.` };
+      if (!manpowerOn && !(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
       services.push({
         name: s.name,
         plan: plan.name,
         billing: plan.billing,
         price: priceMode === 'PER_SERVICE' ? Number(p.price) : null,
         visits,
-        ...(!inManpower && hasRate(p.rate) ? { unitPrice: Number(p.rate) } : {}),
+        ...(!manpowerOn && hasRate(p.rate) ? { unitPrice: Number(p.rate) } : {}),
         rows: rows.map((r) => ({ defense_area: r.defense_area.trim(), material_used: r.material_used.trim(), treatment_area: r.treatment_area.trim(), frequency: r.frequency.trim() })),
       });
     }
@@ -796,7 +800,7 @@ function Builder({
         priceTable: table ? priceTableForSave(table) : null,
         perOutlet,
         // Pricing Master inputs: worked out again and kept by the server, never printed.
-        ...(pricedIds.length ? { calculator: { technicians, infestation: infestation || undefined, lines: calcLines } } : {}),
+        ...(calcIds.length ? { calculator: { technicians, infestation: infestation || undefined, lines: calcLines } } : {}),
         valueAdded: standardLines('VALUE_ADDED'),
         terms: standardLines('TERMS'),
       },
@@ -949,10 +953,10 @@ function Builder({
             </View>
 
             {/* What prices every service: from the lead form, can be changed here */}
-            {pricedIds.length > 0 && (
+            {!!pricing?.on && order.length > 0 && (
               <View style={styles.serviceCard}>
                 <Text style={[styles.serviceName, styles.siteTitle]}>Site details</Text>
-                {infestLevels.length > 0 && !manpowerOn && (
+                {infestLevels.length > 0 && pricedIds.length > 0 && !manpowerOn && (
                   <SelectField
                     label="Infestation"
                     placeholder="Choose the level"
@@ -968,11 +972,7 @@ function Builder({
                   onChangeText={(v) => setCalcIn((c) => ({ ...c, technicians: v.replace(/\D/g, '').slice(0, 3) }))}
                   keyboardType="number-pad"
                   placeholder="0"
-                  hint={
-                    manpowerOn
-                      ? `${technicians} × ${formatINR(pricing?.manpowerMonth ?? 0)} = ${formatINR(technicians * (pricing?.manpowerMonth ?? 0))} / month, for every service`
-                      : 'Only for a dedicated team at the site'
-                  }
+                  hint={manpowerOn ? undefined : 'Only for a dedicated team at the site'}
                 />
                 {!!calc.error && (
                   <Pressable onPress={() => setCalcTry((n) => n + 1)} accessibilityRole="button">
@@ -988,10 +988,9 @@ function Builder({
             {order.map((id) => {
               const s = serviceById.get(id)!;
               const rate = rateFor(id);
-              const inManpower = manpowerOn && !!rate;
               const p = picks[id];
               const plan = planById.get(p.planId);
-              const noPrice = !!plan && !rate && !hasRate(p.rate);
+              const noPrice = !!plan && !rate && !manpowerOn && !hasRate(p.rate);
               // Priced: the Frequency is the plan's own number when it has one (termite: always 1).
               const fixedVisits = !!rate && (rate.isTermite || Number(plan?.visits_per_month) > 0);
               const period = plan?.billing === 'YEARLY' ? 'a year' : plan?.billing === 'ONE_TIME' ? 'in all' : 'a month';
@@ -1020,7 +1019,7 @@ function Builder({
                     error={tried && !plan ? 'Choose a plan' : null}
                   />
                   {/* Pricing Master: the area its price is worked out from */}
-                  {!!rate && !inManpower && (
+                  {!!rate && !manpowerOn && (
                     <CrmTextField
                       label="Area (sq ft) *"
                       value={calcIn.areas[id] ?? ''}
@@ -1032,7 +1031,7 @@ function Builder({
                       testID={`quote-area-${id}`}
                     />
                   )}
-                  {inManpower ? (
+                  {manpowerOn ? (
                     <Text style={[styles.muted, styles.siteTitle]}>In the manpower price.</Text>
                   ) : (
                   <>

@@ -2,7 +2,7 @@ const cron = require("node-cron");
 const { pool } = require("../../db");
 const { notifyUsers } = require("../services/notifications.service");
 const {
-  loadTemperatureDays, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween,
+  loadTemperatureDays, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween, syncTemperatureAudit,
 } = require("../utils/crmLeadManagement");
 
 // Hot / Warm / Cold notifications. An open lead cools by itself (utils/crmLeadManagement
@@ -105,9 +105,71 @@ async function runLeadTemperatureNotices() {
   }
 }
 
-/** Every morning at 9:30 (India time). */
-function startLeadTemperatureCron() {
-  cron.schedule("30 9 * * *", runLeadTemperatureNotices, { timezone: "Asia/Kolkata" });
+// ---- The audit of the automatic changes (crm_lead_temperature_audit) ----
+// Writes Hot -> Warm and Warm -> Cold for the open leads that have made them and have no row yet, on
+// the day each was due - so days the server was down are filled in too. Each lead in its own
+// transaction; one that fails is logged and tried again on the next run. The lead is not changed.
+let auditing = false;
+
+async function writeTemperatureAudit() {
+  const days = await loadTemperatureDays(pool);
+  const gone = "DATEDIFF(?, DATE(l.temperature_set_at))";
+  const missing = (type) =>
+    `NOT EXISTS (SELECT 1 FROM crm_lead_temperature_audit a
+                  WHERE a.lead_id = l.id AND a.change_type = '${type}' AND a.cycle_start = l.temperature_set_at)`;
+  const today = istTodayYmd();
+  let leads;
+  try {
+    [leads] = await pool.query(
+      `SELECT l.id FROM crm_leads l
+        WHERE l.lead_temperature IN ('HOT', 'WARM') AND l.temperature_set_at IS NOT NULL
+          AND (l.pipeline_stage IS NULL OR l.pipeline_stage NOT IN (?))
+          AND (l.lead_status IS NULL OR l.lead_status <> 'converted')
+          AND ((l.lead_temperature = 'HOT' AND ${gone} >= ? AND ${missing("AUTO_HOT_TO_WARM")})
+            OR (${gone} >= ? AND ${missing("AUTO_WARM_TO_COLD")}))`,
+      [TEMPERATURE_CLOSED_STAGES, today, days.hot_days, today, days.cold_days]
+    );
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE" || err?.code === "ER_BAD_FIELD_ERROR") return 0; // not set up on this server
+    throw err;
+  }
+
+  let done = 0;
+  for (const { id } of leads) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await syncTemperatureAudit(conn, id);
+      await conn.commit();
+      done += 1;
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      console.error(`Lead temperature audit failed for lead ${id}:`, err);
+    } finally {
+      conn.release();
+    }
+  }
+  return done;
 }
 
-module.exports = { startLeadTemperatureCron, runLeadTemperatureNotices, kindFor };
+async function runLeadTemperatureAudit() {
+  if (auditing) return;
+  auditing = true;
+  try {
+    const done = await writeTemperatureAudit();
+    if (done) console.log(`Lead Hot / Warm / Cold audit: ${done} lead(s) written`);
+  } catch (err) {
+    console.error("Lead temperature audit cron failed:", err);
+  } finally {
+    auditing = false;
+  }
+}
+
+/** The audit just after midnight (and once at start, to catch up); the notifications at 9:30 (India time). */
+function startLeadTemperatureCron() {
+  cron.schedule("5 0 * * *", runLeadTemperatureAudit, { timezone: "Asia/Kolkata" });
+  cron.schedule("30 9 * * *", runLeadTemperatureNotices, { timezone: "Asia/Kolkata" });
+  runLeadTemperatureAudit();
+}
+
+module.exports = { startLeadTemperatureCron, runLeadTemperatureNotices, runLeadTemperatureAudit, kindFor };

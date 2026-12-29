@@ -25,6 +25,7 @@ jest.mock('../src/leads/api', () => ({ getLead: async () => mockLead }));
 jest.mock('../src/crm/pricing', () => ({
   ...jest.requireActual('../src/crm/pricing'),
   loadPricingMaster: async () => ({
+    on: true,
     rates: { s1: { isTermite: false, planId: 'weekly' } },
     segmentServices: {},
     siteTypes: [],
@@ -36,8 +37,11 @@ jest.mock('../src/crm/pricing', () => ({
 jest.mock('../src/leads/quotation', () => ({
   ...jest.requireActual('../src/leads/quotation'),
   generateQuotation: (...args: unknown[]) => mockGenerate(...args),
+  sendQuotationEmail: async () => ({ to: ['a@b.c'], cc: [] }),
   getQuoteMaster: async () => ({
-    services: [{ id: 's1', name: 'Cockroach', servicePrice: 999, prices: [], treatments: [{ defense_area: 'Kitchen', material_used: 'Gel', treatment_area: 'All', frequency: 'Monthly Once' }] }],
+    services: [{ id: 's1', name: 'Cockroach', servicePrice: 999, prices: [], treatments: [{ defense_area: 'Kitchen', material_used: 'Gel', treatment_area: 'All', frequency: 'Monthly Once' }] },
+      // Not in the Price Table, and no price in the Quotation Master either.
+      { id: 's2', name: 'Snake', servicePrice: null, prices: [], treatments: [{ defense_area: 'Garden', material_used: 'Repellent', treatment_area: 'All', frequency: 'Monthly Once' }] }],
     plans: [
       { id: 'monthly', name: 'Monthly Once', billing: 'MONTHLY', visits_per_month: 1, sort_order: 1 },
       { id: 'weekly', name: 'Weekly Once', billing: 'MONTHLY', visits_per_month: 4, sort_order: 2 },
@@ -84,7 +88,7 @@ test('the sq ft from the lead fills in the price and is saved with the quotation
   expect(field(page, 'Price / month *').props).toMatchObject({ value: '2000', editable: false });
   expect(field(page, 'Package amount').props).toMatchObject({ value: '2000', editable: false });
 
-  await press(page, 'Save');
+  await press(page, 'Save & Send');
   await act(async () => { page.root.findByType(SendQuotationDialog).props.onSend('AMC'); });
   const content = mockGenerate.mock.calls[0][1];
   expect(content.pricing).toMatchObject({ mode: 'PACKAGE', amount: 2000, billing: 'MONTHLY' });
@@ -97,7 +101,7 @@ test('no sq ft: no price and no saving until it is typed; a new area changes the
   const page = await open();
   expect(mockCalculate).not.toHaveBeenCalled();
   expect(field(page, 'Rate / service *').props.value).toBe('');
-  await press(page, 'Save');
+  await press(page, 'Save & Send');
   expect(page.root.findAllByType(SendQuotationDialog)).toHaveLength(0);
   await act(async () => { field(page, 'Area (sq ft) *').props.onChangeText('1000'); });
   await settle();
@@ -110,8 +114,40 @@ test('manpower: one monthly price for everything, no sq ft asked', async () => {
   const page = await open();
   expect(field(page, 'Area (sq ft) *')).toBeUndefined();
   expect(field(page, 'Package amount').props.value).toBe('40000');
-  await press(page, 'Save');
+  await press(page, 'Save & Send');
   expect(page.root.findAllByType(SendQuotationDialog)).toHaveLength(1);
+  await act(async () => page.unmount());
+});
+
+test.each([[['s1', 's2']], [['s2']]])('manpower: a service not in the Price Table asks no price either (%j)', async (services) => {
+  mockLead = { ...mockLead, services, serviceAreas: {}, manpower: 2 };
+  const page = await open();
+  expect(field(page, 'Manpower').props.hint).toBeUndefined();
+  for (const label of ['Frequency *', 'Rate / service *', 'Price / month *']) expect(field(page, label)).toBeUndefined();
+  expect(field(page, 'Package amount').props.value).toBe('40000');
+  await press(page, 'Save & Send');
+  await act(async () => { page.root.findByType(SendQuotationDialog).props.onSend('AMC'); });
+  const content = mockGenerate.mock.calls[0][1];
+  expect(content.pricing).toMatchObject({ mode: 'PACKAGE', amount: 40000, billing: 'MONTHLY' });
+  expect(content.calculator.technicians).toBe(2);
+  expect(content.calculator.lines.map((l: { service_id: string }) => l.service_id)).toEqual(services);
+  expect(content.services.every((s: object) => !('unitPrice' in s))).toBe(true);
+  await act(async () => page.unmount());
+});
+
+test('manpower cleared: a service not in the Price Table asks its price again, keeping what was typed', async () => {
+  mockLead = { ...mockLead, services: ['s2'], serviceAreas: {} };
+  const page = await open();
+  await press(page, 'Save & Send');
+  expect(page.root.findAllByType(SendQuotationDialog)).toHaveLength(0);
+  await act(async () => { field(page, 'Rate / service *').props.onChangeText('700'); });
+  await act(async () => { field(page, 'Manpower').props.onChangeText('2'); });
+  await settle();
+  expect(field(page, 'Rate / service *')).toBeUndefined();
+  await act(async () => { field(page, 'Manpower').props.onChangeText(''); });
+  await settle();
+  expect(field(page, 'Rate / service *').props.value).toBe('700');
+  expect(field(page, 'Package amount').props.value).toBe('700');
   await act(async () => page.unmount());
 });
 

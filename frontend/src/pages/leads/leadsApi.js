@@ -530,6 +530,21 @@ export async function setLeadClosingDate(leadId, date) {
   return r.lead_temperature;
 }
 
+/** GET /leads/{id}/temperature-history - every Hot / Warm / Cold change, oldest first; `by` is "System" for the automatic ones. */
+export async function getTemperatureHistory(leadId) {
+  const rows = await request(`/api/crm/leads/${leadId}/temperature-history`);
+  return rows.map((r) => ({
+    id: r.id,
+    on: String(r.changed_on).slice(0, 10),
+    from: r.previous_temperature,
+    to: r.new_temperature,
+    closingDate: r.new_closing_date || "",
+    closingChanged: (r.new_closing_date || "") !== (r.previous_closing_date || ""),
+    by: r.changed_by === null ? "System" : r.changed_by_name || "-",
+    reason: r.change_reason || "",
+  }));
+}
+
 /** A Hot or Warm lead (closing soon) that has no quotation yet: the salesperson must send one. */
 export const needsQuotation = (lead) => ["HOT", "WARM"].includes(lead?.temperature) && !lead.agreementPending && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
 /** The customer accepted a quotation and no agreement is made yet - the blinking "Send agreement" tag. */

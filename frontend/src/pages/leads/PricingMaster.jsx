@@ -586,15 +586,16 @@ function TemperatureTab({ data, reload }) {
     );
   }
   const hot = Number(draft.hot_days) || 0;
-  const cold = Number(draft.cold_days) || 0;
+  const warm = Number(draft.cold_days) || 0; // the last Warm day: after it the lead is Cold
 
   async function save() {
     if (busy) return;
     if (hot < 1) return toast("Enter the Hot days.", true);
-    if (cold <= hot) return toast("The Cold days must be more than the Hot days.", true);
+    if (warm <= hot) return toast("The Warm days must be more than the Hot days.", true);
+    if (warm > 365) return toast("The Warm days can be up to 365.", true);
     setBusy(true);
     try {
-      await saveTemperatureDays({ hot_days: hot, cold_days: cold });
+      await saveTemperatureDays({ hot_days: hot, cold_days: warm });
       await reload();
       toast("Hot / Warm / Cold days saved");
     } catch (err) {
@@ -612,11 +613,14 @@ function TemperatureTab({ data, reload }) {
       index={1}
       className="lm-detail"
     >
-      <Row label="Hot days" hint={`Closing within ${hot || "-"} days is Hot. A Hot lead not converted turns Warm after ${hot || "-"} days.`}>
+      <Row label="Hot" hint={`Closing within ${hot || "-"} days. Not converted, it turns Warm after ${hot || "-"} days.`}>
         <Num int unit="days" value={draft.hot_days} onChange={(v) => setDraft((d) => ({ ...d, hot_days: v }))} label="Hot days" />
       </Row>
-      <Row label="Cold days" hint={`Closing in ${hot + 1} to ${cold || "-"} days is Warm; later is Cold, with no quotation. A lead not converted turns Cold after ${cold || "-"} days.`}>
-        <Num int unit="days" value={draft.cold_days} onChange={(v) => setDraft((d) => ({ ...d, cold_days: v }))} label="Cold days" />
+      <Row label="Warm" hint={`Closing in ${hot + 1} to ${warm || "-"} days. Not converted, it turns Cold after ${warm || "-"} days.`}>
+        <Num int unit="days" value={draft.cold_days} onChange={(v) => setDraft((d) => ({ ...d, cold_days: v }))} label="Warm days" />
+      </Row>
+      <Row label="Cold" hint="Closing later than the Warm days. No quotation until a nearer closing date is given.">
+        <strong style={{ width: 130 }}>{warm ? `After ${warm} days` : "-"}</strong>
       </Row>
     </Card>
   );
