@@ -80,6 +80,14 @@
      those buttons keep their own look. */
   button:where(:not(.fb-embed *, .rp-page *)) { font: inherit; color: inherit; background: none; border: 0; padding: 0; border-radius: 0; cursor: pointer; text-align: left; }
   button:disabled { opacity: .55; cursor: not-allowed; }
+  /* The filter dropdowns (components/FilterSelect.css): the button reset above would wipe their box. */
+  /* Same light-grey fill as the search box next to them, so they show on the white card. */
+  .fsel-btn {
+    height: 42px; padding: 0 12px; border: 1px solid #e3e8f0; border-radius: 12px; background: #f6f8fc;
+    color: #64748b; font-size: 13px; text-align: left; transition: border-color .15s, background .15s, box-shadow .15s;
+  }
+  .fsel-btn:hover { border-color: #cbd5e1; background: #fff; }
+  .fsel.open .fsel-btn, .fsel-btn:focus-visible { outline: none; border-color: #93c5fd; background: #fff; box-shadow: 0 0 0 3px #dbeafe; }
   input, select, textarea { font: inherit; color: inherit; }
   :focus-visible { outline: 2px solid var(--lm-primary); outline-offset: 2px; border-radius: 8px; }
 

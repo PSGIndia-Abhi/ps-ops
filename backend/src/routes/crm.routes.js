@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { closingDateSaved } = require("../jobs/leadClosingDate.cron");
 const express = require("express");
 const { v4: uuid } = require("uuid");
 const multer = require("multer");
@@ -871,6 +872,8 @@ async function createCommercialLead(req, res, lead) {
       // (an existing customer needs no telecaller and is not news to the team)
       notifyLead(id, salesOwn ? "VERIFIED" : "SUBMITTED", { actorId: req.user.id });
     }
+    // A closing date for today / tomorrow given after the 9:30 run: its alert goes now (not awaited).
+    if (closingDate && !existingCustomer) closingDateSaved(id);
     res.status(201).json(toLead(created));
   } catch (err) {
     if (err && err.code === "ER_DUP_ENTRY" && lead.clientRef) {
