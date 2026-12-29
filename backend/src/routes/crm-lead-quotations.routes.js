@@ -5,7 +5,7 @@ const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, logLeadHistory, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
-  findLeadAssignee, isValidDate, discountLimitProblem, leadCustomerCompanyId, activeCompanyId,
+  findLeadAssignee, isValidDate, discountLimitProblem, leadCustomerCompanyId, activeCompanyId, readGstNumber, leadTemperatures,
 } = require("../utils/crmLeadManagement");
 const { nextCompanyId } = require("../utils/crmCustomerCompany");
 const { notifyLead } = require("../utils/crmLeadNotifications");
@@ -127,6 +127,10 @@ async function precheckQuotationWrite(req, res, next) {
       if (!canManageLead(req, lead)) throw new HttpError(403, "You cannot create a quotation for this lead");
       if (TERMINAL_STAGES.includes(lead.pipeline_stage)) {
         throw new HttpError(400, `Cannot create a quotation for a lead that is ${lead.pipeline_stage}`);
+      }
+      // Cold: closing too far away, or not closed in time. A new closing date opens it again.
+      if ((await leadTemperatures(pool, [lead.id])).get(lead.id)?.lead_temperature === "COLD") {
+        throw new HttpError(409, "This lead is Cold. Give a nearer expected closing date first, then make the quotation.");
       }
     }
     req.lead = lead;
@@ -439,6 +443,17 @@ const LAST_EMAILED_COLUMNS = `
               (SELECT u.name FROM crm_lead_history h LEFT JOIN users u ON u.id = h.changed_by
                 WHERE ${EMAILED_HISTORY_MATCH} ORDER BY h.changed_at DESC, h.id DESC LIMIT 1) AS last_emailed_by`;
 
+/** quotation id -> the GST number given when it was accepted, for a lead (empty before migration 20261228). */
+async function acceptedGstNumbers(leadId) {
+  try {
+    const [rows] = await pool.query("SELECT id, accepted_gst_number FROM crm_lead_quotations WHERE lead_id = ? AND accepted_gst_number IS NOT NULL", [leadId]);
+    return new Map(rows.map((r) => [r.id, r.accepted_gst_number]));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return new Map();
+    throw err;
+  }
+}
+
 // GET /api/crm/leads/:id/quotations
 router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
   try {
@@ -455,9 +470,11 @@ router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), as
        FROM crm_lead_quotations WHERE lead_id = ? ORDER BY created_at DESC`,
       [lead.id]
     );
+    const acceptedGst = await acceptedGstNumbers(lead.id);
     res.json(
       rows.map(({ client_name: name, contract_type: kind, ...r }) => ({
         ...r,
+        accepted_gst_number: acceptedGst.get(r.id) || null, // confirmed by the customer when accepting
         // One-time or AMC, chosen when it was saved (null for older and uploaded quotations).
         contract_type: kind === "ONE_TIME" || kind === "AMC" ? kind : null,
         total_amount: Number(r.total_amount),
@@ -706,7 +723,7 @@ router.get("/public/quotations/:quotationId/pdf", async (req, res) => {
 // signature (utils/quotationAccept.js) proves the link is genuine.
 //
 // GET  /api/crm/public/quotations/:quotationId/accept?s=   -> the quotation's summary and its state
-// POST /api/crm/public/quotations/:quotationId/accept?s=   { name, designation? } -> accepts it
+// POST /api/crm/public/quotations/:quotationId/accept?s=   { name, designation?, gst_number, email } -> accepts it
 //
 // state: OPEN (can be accepted) | ACCEPTED | WITHDRAWN (cancelled or replaced) | EXPIRED (past
 // "Valid Until"). Accepting records the name, time and IP on the quotation (status stays as it
@@ -740,23 +757,56 @@ async function loadAcceptable(quotationId) {
   const validUntilYmd = new Date(validUntil.getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
   const todayIst = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
   const state = row.accepted_at ? "ACCEPTED" : row.status === "CANCELLED" ? "WITHDRAWN" : todayIst > validUntilYmd ? "EXPIRED" : "OPEN";
+  if (state === "OPEN") row.contact_gst_number = await contactGstNumber(row.lead_id);
   return { row, content, state, validUntilYmd };
 }
 
 /**
- * What the Accept page starts from: the customer's name and designation (the quotation's "Represented
- * by", e.g. "Ramesh (Facility Manager)", else the lead's contact) and the email the agreement goes to
- * (where the quotation was emailed, else the lead's email). All editable on the page.
+ * What the Accept page starts from besides the lead's contact (leadContact): the email the service
+ * agreement goes to - where the quotation was emailed, else the lead's email. Editable on the page.
  */
-async function acceptPrefill({ row, content }) {
-  const attention = String(content?.customer?.attention || "").trim();
-  const rep = /^(.+?)\s*\((.+)\)\s*$/.exec(attention);
+async function acceptPrefill({ row }) {
   const { to } = await quotationConfirmationRecipients(row);
-  return {
-    name: rep ? rep[1] : attention || row.customer_name || "",
-    designation: rep ? rep[2] : row.contact_designation || "",
-    email: to.join(", "),
-  };
+  return { email: to.join(", ") };
+}
+
+/** The lead's GST number, else the one on the existing customer it is linked to; "" when neither has a correct one. */
+async function contactGstNumber(leadId) {
+  try {
+    const [[lead]] = await pool.query("SELECT gst_number, customer_company_id FROM crm_leads WHERE id = ?", [leadId]);
+    if (lead?.gst_number) return readGstNumber(lead.gst_number) || "";
+    if (!lead?.customer_company_id) return "";
+    const [[company]] = await pool.query("SELECT gst_number FROM companies WHERE id = ?", [lead.customer_company_id]);
+    return readGstNumber(company?.gst_number) || "";
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return ""; // before migration 20261228
+    throw err;
+  }
+}
+
+/**
+ * Keeps the GST number given when accepting: on the quotation, and on the lead when it had none
+ * (row_version goes up, so an edit form opened earlier cannot clear it). Not kept before migration 20261228.
+ */
+async function saveAcceptedGstNumber(conn, row, gstNumber) {
+  try {
+    await conn.query("UPDATE crm_lead_quotations SET accepted_gst_number = ? WHERE id = ?", [gstNumber, row.id]);
+    await conn.query(
+      "UPDATE crm_leads SET gst_number = ?, row_version = row_version + 1 WHERE id = ? AND (gst_number IS NULL OR gst_number = '')",
+      [gstNumber, row.lead_id]
+    );
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("The GST number columns are missing - run migration 20261228_crm_gst_number.sql");
+  }
+}
+
+// The lead's contact person: the name, designation and GST number the Accept step starts with. One that
+// is missing on the lead comes back empty.
+function leadContact(row) {
+  const tidy = (v) => String(v || "").trim().replace(/\s+/g, " ").slice(0, 120);
+  const name = tidy(row.customer_name);
+  return { name: name.length >= 2 ? name : "", designation: tidy(row.contact_designation), gst_number: row.contact_gst_number || "" };
 }
 
 function acceptSummary({ row, content, state, validUntilYmd }) {
@@ -779,6 +829,8 @@ function acceptSummary({ row, content, state, validUntilYmd }) {
     accepted_email: row.accepted_email || null,
     info_requested_at: row.info_requested_at || null,
     contact: { name: content?.preparedBy?.name || "", phone: content?.preparedBy?.phone || "" },
+    // Filled in on the accept form; the customer can edit it there (only while it can still be accepted).
+    ...(state === "OPEN" ? { customer_contact: leadContact(row) } : {}),
   };
 }
 
@@ -911,23 +963,29 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     if (!verifyAcceptLink(req.params.quotationId, req.query.s)) {
       return res.status(403).json({ error: "This link is not valid. Please use the Accept button in the quotation we sent you." });
     }
-    const name = typeof req.body?.name === "string" ? req.body.name.trim().replace(/\s+/g, " ") : "";
-    const designation = typeof req.body?.designation === "string" ? req.body.designation.trim().replace(/\s+/g, " ") : "";
-    // Where the service agreement is sent (one address, or several separated by commas).
-    const emails = [...new Set(String(req.body?.email || "").split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
-    if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
-    if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
-    if (designation.length > 120) return res.status(400).json({ error: "The designation is too long." });
-    if (!emails.length) return res.status(400).json({ error: "Please enter your email address." });
-    const badEmail = emails.find((e) => !EMAIL_RE.test(e));
-    if (badEmail) return res.status(400).json({ error: `"${badEmail}" is not a valid email address.` });
-    if (emails.length > 5 || emails.join(", ").length > 320) return res.status(400).json({ error: "Please enter at most 5 email addresses." });
-
     const q = await loadAcceptable(req.params.quotationId);
     if (!q) return res.status(404).json({ error: "This quotation is no longer available." });
     if (q.state === "WITHDRAWN") return res.status(410).json({ error: "This quotation has been withdrawn. Please contact us for the latest one." });
     if (q.state === "EXPIRED") return res.status(410).json({ error: "This quotation has expired. Please contact us for an updated quotation." });
     if (q.state === "ACCEPTED") return res.json(acceptSummary(q)); // already accepted - nothing changes
+
+    // As sent by the page (the lead's, or edited by the customer); the lead's when not sent.
+    const contact = leadContact(q.row);
+    const sent = (v, fallback) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : fallback);
+    const name = sent(req.body?.name, contact.name);
+    const designation = sent(req.body?.designation, contact.designation);
+    if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
+    if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
+    if (designation.length > 120) return res.status(400).json({ error: "The designation is too long." });
+    const gstNumber = readGstNumber(sent(req.body?.gst_number, contact.gst_number)); // required
+    if (gstNumber === null) return res.status(400).json({ error: "Please enter your GST number." });
+    if (gstNumber === false) return res.status(400).json({ error: "Please enter a correct 15-character GST number." });
+    // Where the service agreement is sent (one address, or several separated by commas).
+    const emails = [...new Set(String(req.body?.email || "").split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+    if (!emails.length) return res.status(400).json({ error: "Please enter your email address." });
+    const badEmail = emails.find((e) => !EMAIL_RE.test(e));
+    if (badEmail) return res.status(400).json({ error: `"${badEmail}" is not a valid email address.` });
+    if (emails.length > 5 || emails.join(", ").length > 320) return res.status(400).json({ error: "Please enter at most 5 email addresses." });
 
     const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim().slice(0, 45) || null;
     const accepted = await inTransaction(async (conn) => {
@@ -938,6 +996,7 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
         [name, designation || null, ip, emails.join(", "), q.row.id]
       );
       if (!upd.affectedRows) return false;
+      await saveAcceptedGstNumber(conn, q.row, gstNumber);
       await logLeadHistory(conn, q.row.lead_id, "QUOTATION_ACCEPTED", {
         note: `${q.row.quotation_number} accepted online by ${name}${designation ? ` (${designation})` : ""}`.slice(0, 500),
         changedBy: null,

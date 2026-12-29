@@ -2,45 +2,35 @@ const cron = require("node-cron");
 const { pool } = require("../../db");
 const { notifyUsers } = require("../services/notifications.service");
 const {
-  HOT_DAYS, COLD_FROM_DAY, TEMPERATURE_CLOSED_STAGES, istTodayYmd, addDays, isSunday, workDaysBetween,
+  loadTemperatureDays, TEMPERATURE_CLOSED_STAGES, istTodayYmd, daysBetween,
 } = require("../utils/crmLeadManagement");
 
-// Hot / Warm / Cold notifications. A lead marked Hot or Warm cools by itself while it is not
-// converted (utils/crmLeadManagement temperatureToday), counted in working days - Monday to
-// Saturday, Sundays do not count - the day it was marked being day 1:
-//   Hot   working days 1-4,  Warm from working day 5 (HOT_DAYS = 4 working days after it was marked),
-//   Cold  from working day 11 (COLD_FROM_DAY = 10 working days after it was marked).
-// Every working morning (Monday to Saturday - nothing changes on a Sunday) this tells the people on
-// the lead - its sales executive (who added it, who it is assigned to) and everyone who manages
-// leads (sales manager, Managing Director, Personal Assistant) - about the leads that:
-//   - turn Warm / Cold on the next working day (a warning, so it can still be saved - on a
-//     Saturday it reads "on Monday"), and
-//   - turned Warm / Cold today.
+// Hot / Warm / Cold notifications. An open lead cools by itself (utils/crmLeadManagement
+// temperatureToday): Hot turns Warm after the master's hot_days, and Hot or Warm turns Cold after its
+// cold_days, counted from the day the expected closing date was given. Every day counts.
+// Every morning this tells the people on the lead - its sales executive (who added it, who it is
+// assigned to) and everyone who manages leads (sales manager, Managing Director, Personal
+// Assistant) - about the leads that turn Warm / Cold tomorrow (so it can still be saved), and those
+// that turned Warm / Cold today.
 // Bell + phone (notifyUsers). Once per lead, kind and day: a restart or a second run the same day
 // sends nothing again. Converted and closed leads are left out. Nothing on the lead is changed.
 
 const KINDS = {
-  WARM_TOMORROW: { type: "LEAD_TURNS_WARM_TOMORROW", title: (n, when) => `${n} turns Warm ${when}`, text: "Still Hot today - not converted yet." },
-  COLD_TOMORROW: { type: "LEAD_TURNS_COLD_TOMORROW", title: (n, when) => `${n} turns Cold ${when}`, text: "Still Warm today - not converted yet." },
-  WARM_TODAY: { type: "LEAD_TURNED_WARM", title: (n) => `${n} is now Warm`, text: `Was Hot - not converted in ${HOT_DAYS} working days.` },
-  COLD_TODAY: { type: "LEAD_TURNED_COLD", title: (n) => `${n} is now Cold`, text: `Not converted in ${COLD_FROM_DAY} working days.` },
+  WARM_TOMORROW: { type: "LEAD_TURNS_WARM_TOMORROW", title: (n) => `${n} turns Warm tomorrow`, text: () => "Still Hot today - not converted yet." },
+  COLD_TOMORROW: { type: "LEAD_TURNS_COLD_TOMORROW", title: (n) => `${n} turns Cold tomorrow`, text: () => "Not converted yet." },
+  WARM_TODAY: { type: "LEAD_TURNED_WARM", title: (n) => `${n} is now Warm`, text: (d) => `Was Hot - not converted in ${d.hot_days} days.` },
+  COLD_TODAY: { type: "LEAD_TURNED_COLD", title: (n) => `${n} is now Cold`, text: (d) => `Not converted in ${d.cold_days} days. Give a new closing date to open it again.` },
 };
 let running = false;
 
-/**
- * Which notification a lead marked `picked`, `days` working days ago, gets today (or null). Each
- * working day adds one, so the next working day is `days + 1`.
- */
-function kindFor(picked, days) {
-  if (picked === "HOT" && days === HOT_DAYS - 1) return "WARM_TOMORROW";
-  if (picked === "HOT" && days === HOT_DAYS) return "WARM_TODAY";
-  if (days === COLD_FROM_DAY - 1) return "COLD_TOMORROW";
-  if (days === COLD_FROM_DAY) return "COLD_TODAY";
+/** Which notification a lead that started as `picked`, `gone` days ago, gets today (or null). */
+function kindFor(picked, gone, days) {
+  if (gone === days.cold_days) return "COLD_TODAY";
+  if (gone === days.cold_days - 1) return "COLD_TOMORROW";
+  if (picked === "HOT" && gone === days.hot_days) return "WARM_TODAY";
+  if (picked === "HOT" && gone === days.hot_days - 1) return "WARM_TOMORROW";
   return null;
 }
-
-/** "tomorrow", or "on Monday" when tomorrow is a Sunday (the warning goes out on the Saturday). */
-const nextWorkingDayWords = (today) => (isSunday(addDays(today, 1)) ? "on Monday" : "tomorrow");
 
 /** Everyone who manages leads (MANAGE_LEADS): the sales manager, the Managing Director, the Personal Assistant. */
 async function leadManagers() {
@@ -55,8 +45,7 @@ async function leadManagers() {
 
 async function sendTemperatureNotices() {
   const today = istTodayYmd();
-  if (isSunday(today)) return 0; // nothing changes on a Sunday
-  const when = nextWorkingDayWords(today);
+  const days = await loadTemperatureDays(pool);
   let leads;
   try {
     [leads] = await pool.query(
@@ -74,7 +63,7 @@ async function sendTemperatureNotices() {
   }
 
   const due = leads
-    .map((l) => ({ ...l, kind: kindFor(l.picked, workDaysBetween(l.picked_on, today)) }))
+    .map((l) => ({ ...l, kind: kindFor(l.picked, daysBetween(l.picked_on, today), days) }))
     .filter((l) => l.kind);
   if (!due.length) return 0;
 
@@ -93,8 +82,8 @@ async function sendTemperatureNotices() {
     const people = [lead.created_by_user_id, lead.assigned_sales_employee_id, ...managers].filter((id) => id !== null && id !== undefined);
     sent += await notifyUsers(people, {
       type: kind.type,
-      title: kind.title(name, when).slice(0, 255),
-      message: kind.text,
+      title: kind.title(name).slice(0, 255),
+      message: kind.text(days),
       entityType: "lead",
       entityId: lead.id,
     });
@@ -116,9 +105,9 @@ async function runLeadTemperatureNotices() {
   }
 }
 
-/** Every working morning, Monday to Saturday, at 9:30 (India time). */
+/** Every morning at 9:30 (India time). */
 function startLeadTemperatureCron() {
-  cron.schedule("30 9 * * 1-6", runLeadTemperatureNotices, { timezone: "Asia/Kolkata" });
+  cron.schedule("30 9 * * *", runLeadTemperatureNotices, { timezone: "Asia/Kolkata" });
 }
 
 module.exports = { startLeadTemperatureCron, runLeadTemperatureNotices, kindFor };

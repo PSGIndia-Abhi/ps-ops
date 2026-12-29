@@ -34,16 +34,15 @@ import { dateTime, toLocalInput, tomorrowInput } from "./format";
 import { clashesAt, kindLabel, myReminders, openFollowUpsFor, showReminderCard } from "./remindersApi";
 import { useToast } from "./hooks";
 import { Button, Field, Modal, Note, StageBadge } from "./ui";
-import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, getPricingMaster, leadSalesOwner, MANAGER_ROLES } from "./leadsApi";
+import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, getPricingMaster, leadSalesOwner, needsQuotation, MANAGER_ROLES } from "./leadsApi";
 import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
 import BrandLoader from "../../components/BrandLoader";
-import { activeContactDesignations, BUILT_IN_DESIGNATIONS, leadSourceNames, setLeadTemperature, TEMPERATURE_LABEL, TEMPERATURE_ROLES } from "./leadsApi";
+import { activeContactDesignations, BUILT_IN_DESIGNATIONS, leadSourceNames } from "./leadsApi";
 import {
   composeRemarks, designationText, emptyContact, extraContactProblems, MAX_EXTRA_CONTACTS, SOURCE_OPTIONS, sourceChoice, sourceToSave,
-  splitDesignation, splitRemarks,
+  splitDesignation, splitRemarks, cleanGst, gstProblem,
 } from "./leadFormHelpers";
-import { TemperatureChoice } from "./temperature";
 import { ExistingLeadPicker } from "./existingLead";
 import { VisitPhotosField } from "./visitPhotos";
 import { LEADS_HOME } from "./access";
@@ -100,7 +99,11 @@ function Choice({ name, value, onChange, options }) {
 const pincodeProblem = (pin) => (!pin ? "Enter the pincode." : /^[1-9]\d{5}$/.test(pin) ? "" : "A pincode has 6 digits.");
 
 /** A 6-digit pincode written in an address ("... Bengaluru, Karnataka 560001, India"), or "". */
-const pinIn = (text) => (String(text || "").match(/(?:^|\D)([1-9]\d{5})(?!\d)/) || [])[1] || "";
+// (Not the decimals of map coordinates such as "12.930741".)
+const pinIn = (text) => (String(text || "").match(/(?<!\d|\d\.)([1-9]\d{5})(?!\d)/) || [])[1] || "";
+
+/** Map coordinates ("12.930741, 77.578258"), which are never a lead's address: it prints on the quotation. */
+const isCoords = (text) => /^\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*$/.test(String(text || ""));
 
 /**
  * The pincode fills in from the address: from the place picked on Google, or a 6-digit pincode
@@ -146,7 +149,7 @@ function PincodeField({ value, auto, error, onChange, onEdited }) {
 function readMyPlace(geocoding) {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
-      reject(new Error("This browser cannot read your location. Type the lead's address below."));
+      reject(new Error("This browser cannot read your location. Type the lead's address."));
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -162,7 +165,7 @@ function readMyPlace(geocoding) {
           resolve({ address: fallback, pincode: "" });
         }
       },
-      () => reject(new Error("Could not read your location. Allow location for this site and try again, or type the lead's address below.")),
+      () => reject(new Error("Could not read your location. Allow location for this site and try again, or type the lead's address.")),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
   });
@@ -181,12 +184,12 @@ async function pincodeForAddress(geocoding, address) {
 }
 
 // The unfinished new lead, kept in this browser (as the app keeps its draft) until it is saved or
-// "Start over" is picked: { values, contacts, temperature, sameAsMine, assignTo, leadDate, savedAt }.
+// "Start over" is picked: { values, contacts, sameAsMine, assignTo, leadDate, savedAt }.
 const draftKeyFor = (userId) => `bestserve.leadDraft.${userId || "me"}`;
 function isDraftEmpty(d, fixedSource) {
   const v = d?.values || {};
-  const filled = Object.entries(v).some(([k, val]) => (Array.isArray(val) ? val.length > 0 : k === "source" ? !!val && val !== (fixedSource || "") : String(val ?? "").trim() !== ""));
-  return !filled && !(d?.contacts || []).length && !d?.temperature;
+  const filled = Object.entries(v).some(([k, val]) => (Array.isArray(val) ? val.length > 0 : val && typeof val === "object" ? Object.values(val).some(Boolean) : k === "source" ? !!val && val !== (fixedSource || "") : String(val ?? "").trim() !== ""));
+  return !filled && !(d?.contacts || []).length;
 }
 function readDraft(key, fixedSource) {
   try {
@@ -199,8 +202,8 @@ function readDraft(key, fixedSource) {
 
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
-  industry: "", services: [], siteType: "", serviceAreas: {}, manpower: "",
-  designation: "", designationOther: "", sourceOther: "", referenceBy: "",
+  industry: "", closingDate: "", services: [], siteType: "", serviceAreas: {}, manpower: "",
+  designation: "", designationOther: "", sourceOther: "", referenceBy: "", gstNumber: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
 
@@ -246,7 +249,44 @@ export function SiteTypeName({ code }) {
   return pricing?.settings?.site_types?.find((t) => t.code === code)?.name || code;
 }
 
-function IndustryServiceFields({ values, setValues, errors = {}, required = false, residential = false, hideServices = false, servicesOnly = false, onTouched, wide = false }) {
+/** Quotations are priced by the Pricing Master (its switch), not by hand. */
+const pricingByMaster = (pricing) => pricing?.settings?.quotation_pricing === "MASTER";
+
+/** The Site Type choice that asks for a number of manpower instead of the sq ft (form only, never saved as a site type). */
+const MANPOWER = "__manpower__";
+const manpowerPicked = (values) => values.siteType === MANPOWER || (!values.siteType && Number(values.manpower) > 0);
+
+/** What is saved: the manpower, or the site type and its sq ft - never both. */
+const siteToSave = (values) =>
+  manpowerPicked(values) ? { siteType: "", serviceAreas: {}, manpower: values.manpower } : { siteType: values.siteType, serviceAreas: values.serviceAreas, manpower: "" };
+
+/** Manpower was chosen: its number is needed (also when an older lead is edited). */
+const manpowerProblem = (values) => (manpowerPicked(values) && !(Number(values.manpower) > 0) ? "Enter the number of manpower." : "");
+
+/** A new lead's site: its type and every priced service's sq ft are needed - or the number of manpower. */
+function siteProblems(values, pricing) {
+  const found = {};
+  if (!pricingByMaster(pricing)) return found; // priced by hand: not asked
+  if (manpowerPicked(values)) {
+    if (manpowerProblem(values)) found.manpower = manpowerProblem(values);
+    return found;
+  }
+  if (pricing.settings?.site_types?.length && !values.siteType) found.siteType = "Choose the site type.";
+  const missing = (pricing.services || []).some((s) => s.rate && s.is_active && values.services.includes(s.id) && !(Number(values.serviceAreas?.[s.id]) > 0));
+  if (missing) found.serviceAreas = "Enter the sq ft of every service.";
+  return found;
+}
+
+/** The expected closing date: it makes the lead Hot, Warm or Cold (Pricing Master > Hot / Warm / Cold). */
+export function ClosingDateField({ value, onChange, error }) {
+  return (
+    <Field label="Expected Closing Date" required error={error}>
+      <input className={`lm-input${error ? " bad" : ""}`} type="date" value={value} min={todayYmd()} onChange={onChange} />
+    </Field>
+  );
+}
+
+function IndustryServiceFields({ values, setValues, errors = {}, required = false, residential = false, hideServices = false, servicesOnly = false, siteRequired = false, onTouched, wide = false }) {
   const [services, setServices] = useState(null); // null while loading
   const [loadError, setLoadError] = useState("");
   const pricing = usePricing();
@@ -261,13 +301,20 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
   }, []);
   // Site type, manpower and sq ft only while quotations are priced by the Pricing Master (its
   // switch); on Manual the form is as before.
-  const pricingOn = pricing?.settings?.quotation_pricing === "MASTER";
+  const pricingOn = pricingByMaster(pricing);
   // The ticked services that have a Price Table row: they get a sq ft box.
   const pricedIds = new Set(pricingOn ? (pricing?.services || []).filter((s) => s.rate).map((s) => s.id) : []);
   const priced = (services || []).filter((s) => values.services.includes(s.id) && pricedIds.has(s.id));
-  // Manpower: one monthly price for every service, so the site type and sq ft are not needed (greyed out).
-  const manpowerOn = Number(values.manpower) > 0;
-  const off = manpowerOn ? { opacity: 0.45, pointerEvents: "none" } : undefined;
+  // Manpower is one of the site types: one monthly price for every service, so no sq ft with it.
+  const manpowerOn = manpowerPicked(values);
+  // Changing the choice clears what the other one asked for, so it is never saved by mistake.
+  const pickSite = (code) => {
+    setValues((v) => {
+      if (code === MANPOWER) return { ...v, siteType: MANPOWER, serviceAreas: {} };
+      return { ...v, siteType: code, manpower: "" };
+    });
+    ["siteType", "serviceAreas", "manpower"].forEach((key) => onTouched?.(key));
+  };
   const toggle = (id) => {
     setValues((v) => ({ ...v, services: v.services.includes(id) ? v.services.filter((s) => s !== id) : [...v.services, id] }));
     onTouched?.("services");
@@ -333,54 +380,36 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
               </div>
             )}
           </Field>
-          {/* Site type, with dedicated manpower to its right (manpower = one monthly price for every service). */}
+          {/* The site: its type and sq ft - or Manpower and its number (one monthly price for every service). */}
           {values.industry !== RESIDENTIAL && pricingOn && (
-            <>
-              {pricing.settings.site_types?.length > 0 && (
-                <Field label="Site Type">
-                  <span style={{ display: "flex", flexWrap: "wrap", gap: 8, ...off }} aria-disabled={manpowerOn || undefined}>
-                    {pricing.settings.site_types.map((x) => (
-                      <label key={x.code} className={`lm-radio tone-info${values.siteType === x.code ? " on" : ""}`} style={{ cursor: "pointer" }}>
-                        <input
-                          type="radio"
-                          name="lead-site-type"
-                          checked={values.siteType === x.code}
-                          disabled={manpowerOn}
-                          onChange={() => setValues((v) => ({ ...v, siteType: x.code }))}
-                          onClick={() => values.siteType === x.code && setValues((v) => ({ ...v, siteType: "" }))}
-                        />
-                        {x.name}
-                      </label>
-                    ))}
-                  </span>
-                </Field>
-              )}
-              <Field label="Manpower">
-                <span className="lm-qs-unit" style={{ maxWidth: 220 }}>
-                  <input
-                    inputMode="numeric"
-                    value={values.manpower ?? ""}
-                    onChange={(e) => setValues((v) => ({ ...v, manpower: e.target.value.replace(/\D/g, "").slice(0, 3) }))}
-                    placeholder="0"
-                    aria-label="Manpower"
-                  />
-                  <em>manpower</em>
-                </span>
-              </Field>
-            </>
+            <Field label="Site Type" required={siteRequired && pricing.settings.site_types?.length > 0} error={errors.siteType} wide>
+              <span style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {[...(pricing.settings.site_types || []), { code: MANPOWER, name: "Manpower" }].map((x) => ({ ...x, on: x.code === MANPOWER ? manpowerOn : values.siteType === x.code })).map((x) => (
+                  <label key={x.code} className={`lm-radio tone-info${x.on ? " on" : ""}`} style={{ cursor: "pointer" }}>
+                    <input
+                      type="radio"
+                      name="lead-site-type"
+                      checked={x.on}
+                      onChange={() => pickSite(x.code)}
+                      onClick={() => x.on && pickSite("")}
+                    />
+                    {x.name}
+                  </label>
+                ))}
+              </span>
+            </Field>
           )}
           {/* Sq ft for each ticked Price Table service, in the order of the services: the quotation's price comes from it. */}
-          {priced.length > 0 && (
-            <Field label="Area (sq ft)" wide>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 12, ...off }} aria-disabled={manpowerOn || undefined}>
+          {!manpowerOn && priced.length > 0 && (
+            <Field label="Area (sq ft)" required={siteRequired} error={priced.some((s) => !(Number(values.serviceAreas?.[s.id]) > 0)) ? errors.serviceAreas : ""} wide>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 12 }}>
                 {priced.map((s) => (
                   <div key={s.id} style={{ display: "grid", gap: 6, minWidth: 0 }}>
                     <span style={{ fontSize: 13, fontWeight: 600, color: "var(--lm-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={s.name}>{s.name}</span>
-                    <span className="lm-qs-unit">
+                    <span className={`lm-qs-unit${errors.serviceAreas && !(Number(values.serviceAreas?.[s.id]) > 0) ? " bad" : ""}`}>
                       <input
                         inputMode="numeric"
                         value={values.serviceAreas?.[s.id] ?? ""}
-                        disabled={manpowerOn}
                         onChange={(e) => {
                           const v = e.target.value.replace(/\D/g, "").slice(0, 9);
                           setValues((all) => ({ ...all, serviceAreas: { ...(all.serviceAreas || {}), [s.id]: v } }));
@@ -393,6 +422,24 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
                   </div>
                 ))}
               </div>
+            </Field>
+          )}
+          {values.industry !== RESIDENTIAL && pricingOn && manpowerOn && (
+            <Field label="Number of manpower" required error={errors.manpower}>
+              <span className={`lm-qs-unit${errors.manpower ? " bad" : ""}`} style={{ maxWidth: 220 }}>
+                <input
+                  inputMode="numeric"
+                  value={values.manpower ?? ""}
+                  onChange={(e) => {
+                    const manpower = e.target.value.replace(/\D/g, "").slice(0, 3);
+                    setValues((v) => ({ ...v, siteType: MANPOWER, manpower }));
+                    onTouched?.("manpower");
+                  }}
+                  placeholder="e.g. 2"
+                  aria-label="Number of manpower"
+                />
+                <em>manpower</em>
+              </span>
             </Field>
           )}
         </>
@@ -565,17 +612,13 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   const askLeadDate = !provider && canSetLeadDate();
   const today = todayYmd();
   const [leadDate, setLeadDate] = useState(today);
+  const pricing = usePricing(); // which services need their sq ft
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const designations = useDesignations();
   // Further contact people (kept in the remarks): staff only, as in the app.
   const [contacts, setContacts] = useState([]);
   const [contactErrors, setContactErrors] = useState([]);
-  // Hot / Warm / Cold: asked first on a new lead, of those who may set it (the server refuses others).
-  const askTemperature = !provider && TEMPERATURE_ROLES.includes(localStorage.getItem("role") || "");
-  const [temperature, setTemperature] = useState("");
-  // Cold: the basics are enough - segment, contact and (optional) competitor; no source, services or remarks.
-  const isCold = askTemperature && temperature === "COLD";
   // Segment "Residential": the residential lead details carry on below, with their own save.
   const residentialAllowed = useResidentialAccess();
   const isResidential = !provider && residentialAllowed && values.industry === RESIDENTIAL;
@@ -587,6 +630,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         ? digits(e.target.value)
         : key === "pincode"
           ? e.target.value.replace(/\D/g, "").slice(0, 6)
+          : key === "gstNumber"
+            ? cleanGst(e.target.value)
           : key === "competitorAmount"
             ? e.target.value.replace(/\D/g, "").slice(0, 9)
             : e.target.value;
@@ -606,10 +651,13 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   const [myPin, setMyPin] = useState("");
   const [locating, setLocating] = useState(false);
   const [locError, setLocError] = useState("");
-  const [sameAsMine, setSameAsMine] = useState(true);
-  const pinEdited = useRef(false); // a pincode typed by hand is not replaced by my location's
+  // Starts unticked: the lead's own address is typed, unless they tick "same as my location" (as in the app).
+  const [sameAsMine, setSameAsMine] = useState(false);
+  const pinEdited = useRef(false); // a pincode typed by hand is not replaced by the address's
   const [lookedUp, setLookedUp] = useState({ address: "", pin: "" });
-  const useMine = !provider && sameAsMine && (!!myAddress || locating);
+  const noMyAddress = isCoords(myAddress); // Google gave no address for it: only where I am, not a lead's address
+  const canUseMine = locating || (!!myAddress && !noMyAddress);
+  const useMine = !provider && sameAsMine && canUseMine;
   async function readMine() {
     setLocating(true);
     setLocError("");
@@ -617,10 +665,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       const place = await readMyPlace(geoRef.current);
       setMyAddress(place.address);
       setMyPin(place.pincode);
-      if (place.pincode && !pinEdited.current) {
-        setValues((v) => ({ ...v, pincode: place.pincode }));
-        clear("pincode");
-      }
       clear("address");
     } catch (err) {
       setLocError(err.message);
@@ -646,6 +690,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geocoding, provider]);
   function toggleSameAsMine() {
+    pinEdited.current = false; // another address: its own pincode fills in
     setSameAsMine((on) => !on);
     setValues((v) => ({ ...v, address: "" }));
     clear("address");
@@ -666,7 +711,14 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     };
   }, [provider, useMine, typedAddress, lookedUp.address]);
   const findingPin = !useMine && !!typedAddress && !pinIn(typedAddress) && lookedUp.address !== typedAddress;
-  const leadPin = useMine ? values.pincode.trim() : pinIn(typedAddress) || (lookedUp.address === typedAddress ? lookedUp.pin : "");
+  // The pincode of the lead's address (my location's when ticked) fills in the box, unless one was typed by hand.
+  const leadPin = useMine ? myPin : pinIn(typedAddress) || (lookedUp.address === typedAddress ? lookedUp.pin : "");
+  useEffect(() => {
+    if (provider || findingPin || pinEdited.current) return;
+    setValues((v) => (v.pincode === leadPin ? v : { ...v, pincode: leadPin }));
+    if (leadPin) setErrors((er) => (er.pincode ? { ...er, pincode: "" } : er));
+  }, [provider, findingPin, leadPin, useMine]);
+
 
   // ---- a customer we already have, with no lead in the app ("Existing > Customer", sales manager /
   // MD / PA; one that has a lead opens it instead): the form takes its name and site address, asks
@@ -679,8 +731,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   }, [customer, onCustomerChange]);
   function pickCustomer(c) {
     setCustomer({ id: c.companyId, name: c.name });
-    setTemperature("");
-    clear("temperature");
     clear("source");
     setValues((v) => ({ ...v, company: c.name.slice(0, 150), address: c.address || "" }));
     clear("company");
@@ -688,6 +738,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (c.address) {
       // the lead is at the customer's site, not where I am
       setSameAsMine(false);
+      pinEdited.current = false;
       setLookedUp({ address: c.address.trim(), pin: c.pincode || "" });
     }
   }
@@ -698,7 +749,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   useEffect(() => {
     if (provider || draftOffer) return undefined; // the offer is answered first, so it is not overwritten
     const t = setTimeout(() => {
-      const d = { values, contacts, temperature, sameAsMine, assignTo, leadDate, customer };
+      const d = { values, contacts, sameAsMine, assignTo, leadDate, customer };
       try {
         if (isDraftEmpty(d, fixedSource)) localStorage.removeItem(draftKey);
         else localStorage.setItem(draftKey, JSON.stringify({ ...d, savedAt: Date.now() }));
@@ -707,13 +758,12 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       }
     }, 600);
     return () => clearTimeout(t);
-  }, [provider, draftOffer, draftKey, fixedSource, values, contacts, temperature, sameAsMine, assignTo, leadDate, customer]);
+  }, [provider, draftOffer, draftKey, fixedSource, values, contacts, sameAsMine, assignTo, leadDate, customer]);
   function continueDraft() {
     const d = draftOffer;
     setValues({ ...BLANK_LEAD, source: fixedSource || "", ...d.values });
     setContacts(Array.isArray(d.contacts) ? d.contacts : []);
     setContactErrors([]);
-    setTemperature(d.temperature || "");
     setSameAsMine(d.sameAsMine !== false);
     setCustomer(d.customer?.id ? { id: String(d.customer.id), name: String(d.customer.name || "") } : null);
     if (canAssign && d.assignTo) setAssignTo(String(d.assignTo));
@@ -745,7 +795,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   function validate() {
     const found = {};
-    if (askTemperature && !customer && !temperature) found.temperature = "Select Hot, Warm or Cold.";
     if (!provider && !values.industry) found.industry = "Select the segment.";
     if (values.company.trim().length < 2) found.company = "Enter the company or customer name.";
     if (values.contact.trim().length < 2) found.contact = "Enter the contact person's name.";
@@ -754,6 +803,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
+    if (!provider && gstProblem(values.gstNumber)) found.gstNumber = gstProblem(values.gstNumber);
     if (provider) {
       if (!values.address.trim()) found.address = "Enter the address.";
       if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
@@ -762,15 +812,16 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
       if (!myAddress) found.address = "Reading your location - one moment.";
       if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     } else {
-      // the lead's own address, typed: the pincode is optional, but checked when given
+      // the lead's own address, typed: its pincode is needed too
       if (!values.address.trim()) found.address = "Type the lead's address.";
-      if (values.pincode && pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
+      else if (isCoords(values.address)) found.address = "Type the full address, not map numbers.";
+      if (pincodeProblem(values.pincode)) found.pincode = findingPin ? "Finding the pincode - one moment, or type it." : pincodeProblem(values.pincode);
     }
-    if (!isCold) {
-      if (!values.source && !customer) found.source = "Choose the source of this lead.";
-      else if (!provider && values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
-      if (!provider && values.services.length === 0) found.services = "Select at least one service.";
-    }
+    if (!values.source && !customer) found.source = "Choose the source of this lead.";
+    else if (!provider && values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
+    if (!provider && !customer && (!values.closingDate || values.closingDate < today)) found.closingDate = values.closingDate ? "The closing date must be today or later." : "Pick the expected closing date.";
+    if (!provider && values.services.length === 0) found.services = "Select at least one service.";
+    if (!provider) Object.assign(found, siteProblems(values, pricing));
     if (!provider && !customer && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
@@ -787,40 +838,28 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   // ordinary staff lead under the admin, and would never reach any provider's list.
   const providerPreview = provider && !viewer.me.providerId;
 
-  /** Hot / Warm / Cold is set by its own request once the lead exists on the server. */
-  async function saveTemperature(leadId) {
-    if (!askTemperature || !temperature) return;
-    try {
-      await setLeadTemperature(leadId, temperature);
-    } catch {
-      toast(`Lead saved, but ${TEMPERATURE_LABEL[temperature]} did not go through.`, true);
-    }
-  }
-
   async function save(e) {
     e.preventDefault();
     if (providerPreview) return;
     if (busy || !validate()) return;
     setBusy(true);
     try {
-      // The lead's pincode for a typed address: the one in it, else Google's (looked up now if it is still being found).
-      const typedPin = !provider && !useMine ? pinIn(typedAddress) || (lookedUp.address === typedAddress ? lookedUp.pin : await pincodeForAddress(geoRef.current, typedAddress)) : "";
       const input = provider
         ? values
         : {
             ...values,
+            ...siteToSave(values),
             address: useMine ? myAddress : values.address,
-            pincode: useMine ? values.pincode : typedPin,
             execLocation: myAddress.trim(), // where the executive was (saved beside the lead's address)
             customerCompanyId: customer?.id || undefined,
             existingCustomer: !!customer,
             designation: designationText(values.designation, values.designationOther),
-            // A Cold lead is not asked its source; the server needs one, so it is saved as "other".
-            source: isCold || customer ? "other" : sourceToSave(values.source, leadSourceNames()),
-            referenceBy: !isCold && !customer && values.source === "referral" ? values.referenceBy.trim() : "",
-            services: isCold ? [] : values.services,
+            // An existing customer is not asked the source; the server needs one, so it is saved as "other".
+            source: customer ? "other" : sourceToSave(values.source, leadSourceNames()),
+            referenceBy: !customer && values.source === "referral" ? values.referenceBy.trim() : "",
+            services: values.services,
             // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
-            requirement: composeRemarks(isCold ? "" : values.requirement, !isCold && !customer && values.source === "other" ? values.sourceOther : "", contacts),
+            requirement: composeRemarks(values.requirement, !customer && values.source === "other" ? values.sourceOther : "", contacts),
             // an existing customer has no competitor
             ...(customer ? { competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "" } : {}),
           };
@@ -828,24 +867,26 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         { ...input, assignTo: canAssign ? assignTo : undefined, leadDate: askLeadDate && leadDate !== today ? leadDate : undefined },
         viewer.me
       );
-      await saveTemperature(lead.id);
       const wasCustomer = !!customer;
       toast(wasCustomer ? `${lead.company || values.company} added as an existing customer` : `Lead for ${lead.company || values.company} submitted`);
       clearDraft();
-      // ready for the next lead: my location stays, with its pincode
-      setValues({ ...BLANK_LEAD, source: fixedSource || "", pincode: provider ? "" : myPin });
+      // ready for the next lead: my location stays
+      setValues({ ...BLANK_LEAD, source: fixedSource || "" });
       setContacts([]);
       setContactErrors([]);
-      setTemperature("");
       pin.reset();
       pinEdited.current = false;
-      setSameAsMine(true);
+      setSameAsMine(false);
       setLookedUp({ address: "", pin: "" });
       setCustomer(null);
       setLeadDate(today);
       onSaved?.(lead);
       // its page, to make the quotation or agreement
       if (wasCustomer) navigate(`${LEADS_HOME}/${lead.id}`);
+      // Closing soon and theirs to sell: straight to the quotation (it can be closed).
+      else if (["sales", "sales_manager"].includes(viewer.persona) && needsQuotation(lead) && (!canAssign || String(assignTo) === String(viewer.me.id))) {
+        navigate(`${LEADS_HOME}/${lead.id}`, { state: { mustQuote: true } });
+      }
     } catch (err) {
       // the customer got a lead in the meantime: open that one instead of making a second
       if (err.status === 409 && err.data?.lead_id) {
@@ -864,39 +905,22 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
 
   const cls = (key) => `lm-input${errors[key] ? " bad" : ""}`;
 
-  const temperatureBlock = askTemperature && !customer && (
-    <TemperatureChoice
-      value={temperature}
-      onChange={(t) => {
-        setTemperature(t);
-        clear("temperature");
-      }}
-      error={errors.temperature}
-    />
-  );
   const segmentField = !provider && (
     <IndustryServiceFields values={values} setValues={setValues} errors={errors} required residential={residentialAllowed} hideServices onTouched={clear} wide />
   );
 
-  // Segment "Residential": Hot / Warm / Cold and the segment stay on top; the residential form carries on below.
+  // Segment "Residential": the segment stays on top; the residential form carries on below.
   if (isResidential) {
     return (
       <div className="lm-form-strong" style={{ display: "grid", gap: 16 }}>
         <div className="lm-form-top">
-          <div>{temperatureBlock}</div>
+          <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>
           <ExistingLeadPicker />
         </div>
-        <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>
         <div className="lm-form">{segmentField}</div>
         <ResidentialLeadForm
-          beforeSave={() => {
-            if (!askTemperature || temperature) return true;
-            setErrors((er) => ({ ...er, temperature: "Select Hot, Warm or Cold." }));
-            return false;
-          }}
-          onSaved={async (created) => {
+          onSaved={(created) => {
             clearDraft();
-            await saveTemperature(created.id);
             onSaved?.(created);
             navigate(`${RESIDENTIAL_HOME}/${created.id}`);
           }}
@@ -940,11 +964,9 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           to add the follow-up there, or submit if this is a different enquiry.
         </Note>
       )}
-      {provider ? (
-        temperatureBlock
-      ) : (
+      {!provider && (
         <div className="lm-form-top">
-          <div>{temperatureBlock}</div>
+          <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>
           <ExistingLeadPicker onPickCustomer={pickCustomer} />
         </div>
       )}
@@ -963,7 +985,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         </Note>
       )}
 
-      {!provider && <h3 className="lm-form-title"><FiBriefcase /> Customer Info</h3>}
       <div className="lm-form">
         {/* The segment comes first, on its own row; the rest of the business follows below it. */}
         {segmentField}
@@ -991,9 +1012,44 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           </>
         ) : (
           <>
+            {/* The lead's own address and its pincode; "same as my location" fills both in. Typing in it unticks. */}
+            <Field label="Lead Address" required error={errors.address}>
+              <PlacesSearchInput
+                value={useMine ? myAddress : values.address}
+                onInput={(text) => {
+                  if (useMine) pinEdited.current = false;
+                  setSameAsMine(false);
+                  set("address")({ target: { value: text } });
+                }}
+                onSelect={(place) => {
+                  const address = place.address.slice(0, 255);
+                  setSameAsMine(false);
+                  set("address")({ target: { value: address } });
+                  setLookedUp({ address: address.trim(), pin: /^[1-9]\d{5}$/.test(place.postalCode || "") ? place.postalCode : "" });
+                }}
+                inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
+              />
+            </Field>
+            <Field label="Pincode" required error={errors.pincode} hint={findingPin ? "Finding the pincode for this address..." : "6 digits"}>
+              <input
+                className={cls("pincode")}
+                value={values.pincode}
+                onChange={(e) => {
+                  pinEdited.current = true;
+                  set("pincode")(e);
+                }}
+                inputMode="numeric"
+                placeholder="6-digit pincode"
+                maxLength={6}
+              />
+            </Field>
+            <label className={`lm-same${canUseMine ? "" : " off"}`}>
+              <input type="checkbox" checked={useMine} disabled={!canUseMine} onChange={toggleSameAsMine} />
+              <span>Lead address is the same as my location</span>
+            </label>
             {/* Your Location: read-only, from this browser's location - as the app reads the phone's. */}
-            <Field label="Your Location" error={useMine ? errors.address : ""}>
-              <span className={`lm-myloc${useMine && errors.address ? " bad" : ""}`}>
+            <Field label="Your Location" wide hint={noMyAddress && !locating ? "Google could not give the address for this place. Type the lead's address above." : ""}>
+              <span className="lm-myloc">
                 {locating && !myAddress ? (
                   <>
                     <span className="lm-spinner" /> Reading your location...
@@ -1010,42 +1066,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
                 )}
               </span>
             </Field>
-            <Field
-              label="Pincode"
-              required={useMine}
-              error={errors.pincode}
-              hint={useMine ? (myPin && values.pincode === myPin ? "From your location - change it if needed." : "6 digits") : "Optional when the lead's address is typed below."}
-            >
-              <input
-                className={cls("pincode")}
-                value={values.pincode}
-                onChange={(e) => {
-                  pinEdited.current = true;
-                  set("pincode")(e);
-                }}
-                inputMode="numeric"
-                placeholder={useMine ? "6-digit pincode" : "6-digit pincode (optional)"}
-                maxLength={6}
-              />
-            </Field>
-            <label className={`lm-same${!myAddress && !locating ? " off" : ""}`}>
-              <input type="checkbox" checked={useMine} disabled={!myAddress && !locating} onChange={toggleSameAsMine} />
-              <span>Lead address is the same as my location</span>
-            </label>
-            {!useMine && (
-              <Field label="Lead Address" required error={errors.address} hint={findingPin ? "Finding the pincode for this address..." : leadPin ? `Pincode: ${leadPin}` : ""} wide>
-                <PlacesSearchInput
-                  value={values.address}
-                  onInput={(text) => set("address")({ target: { value: text } })}
-                  onSelect={(place) => {
-                    const address = place.address.slice(0, 255);
-                    set("address")({ target: { value: address } });
-                    setLookedUp({ address: address.trim(), pin: /^[1-9]\d{5}$/.test(place.postalCode || "") ? place.postalCode : "" });
-                  }}
-                  inputProps={{ className: cls("address"), placeholder: "Start typing - pick the address from Google", maxLength: 255 }}
-                />
-              </Field>
-            )}
           </>
         )}
       </div>
@@ -1074,47 +1094,52 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         <Field label="Email" error={errors.email}>
           <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" />
         </Field>
+        {!provider && (
+          <Field label="GST Number" error={errors.gstNumber}>
+            <input className={cls("gstNumber")} value={values.gstNumber} onChange={set("gstNumber")} placeholder="15-character GST number (optional)" autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+          </Field>
+        )}
         {!provider && <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />}
       </div>
 
-      {!provider && (!isCold || canAssign || askLeadDate) && <h3 className="lm-form-title"><FiInfo /> Lead details</h3>}
+      {!provider && <h3 className="lm-form-title"><FiInfo /> Lead details</h3>}
       <div className="lm-form">
-        {!isCold &&
-          (provider ? (
+        {provider ? (
+          <Field label="Source of Lead" required error={errors.source}>
+            <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
+              <option value="">Select source</option>
+              {groups.flatMap((g) => g.names).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : customer ? null : (
+          <>
             <Field label="Source of Lead" required error={errors.source}>
-              <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")} disabled={!!fixedSource}>
+              <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")}>
                 <option value="">Select source</option>
-                {groups.flatMap((g) => g.names).map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+                {SOURCE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
                   </option>
                 ))}
               </select>
             </Field>
-          ) : customer ? null : (
-            <>
-              <Field label="Source of Lead" required error={errors.source}>
-                <select className={`lm-select${errors.source ? " bad" : ""}`} value={values.source} onChange={set("source")}>
-                  <option value="">Select source</option>
-                  {SOURCE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+            {values.source === "referral" && (
+              <Field label="Referred By">
+                <input className="lm-input" value={values.referenceBy} onChange={set("referenceBy")} placeholder="Who referred them? (optional)" maxLength={100} />
               </Field>
-              {values.source === "referral" && (
-                <Field label="Referred By">
-                  <input className="lm-input" value={values.referenceBy} onChange={set("referenceBy")} placeholder="Who referred them? (optional)" maxLength={100} />
-                </Field>
-              )}
-              {values.source === "other" && (
-                <Field label="Source" required error={errors.sourceOther}>
-                  <input className={cls("sourceOther")} value={values.sourceOther} onChange={set("sourceOther")} placeholder="Where did this lead come from?" maxLength={100} />
-                </Field>
-              )}
-            </>
-          ))}
+            )}
+            {values.source === "other" && (
+              <Field label="Source" required error={errors.sourceOther}>
+                <input className={cls("sourceOther")} value={values.sourceOther} onChange={set("sourceOther")} placeholder="Where did this lead come from?" maxLength={100} />
+              </Field>
+            )}
+            <ClosingDateField value={values.closingDate} onChange={set("closingDate")} error={errors.closingDate} />
+          </>
+        )}
         {canAssign && (
           <Field label="Assign To" required>
             <select className="lm-select" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
@@ -1134,13 +1159,11 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             <input className={cls("leadDate")} type="date" value={leadDate} max={today} onChange={(e) => setLeadDate(e.target.value)} />
           </Field>
         )}
-        {!isCold && (
-          <Field label={provider ? "Requirement / Description" : "Remarks"} error={errors.requirement} wide>
-            <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
-          </Field>
-        )}
+        <Field label={provider ? "Requirement / Description" : "Remarks"} error={errors.requirement} wide>
+          <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
+        </Field>
         {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
-        {!provider && !isCold && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required onTouched={clear} servicesOnly />}
+        {!provider && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required siteRequired onTouched={clear} servicesOnly />}
         {/* Competitor last: optional, so it sits at the bottom. */}
         {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
       </div>
@@ -1630,6 +1653,7 @@ export function EditLeadModal({ lead, onClose }) {
     phone: lead.phone,
     altPhone: lead.altPhone,
     email: lead.email,
+    gstNumber: lead.gstNumber || "",
     address: lead.address,
     // An older lead without one takes the pincode written in its address, if there is one.
     pincode: lead.pincode || pinIn(lead.address),
@@ -1643,7 +1667,7 @@ export function EditLeadModal({ lead, onClose }) {
     competitorNotes: lead.competitorNotes || "",
     industry: lead.industry || "",
     services: lead.services || [],
-    siteType: lead.siteType || "",
+    siteType: Number(lead.manpower) > 0 ? MANPOWER : lead.siteType || "",
     serviceAreas: lead.serviceAreas || {},
     manpower: lead.manpower || "",
   });
@@ -1658,6 +1682,8 @@ export function EditLeadModal({ lead, onClose }) {
         ? digits(e.target.value)
         : key === "pincode"
           ? e.target.value.replace(/\D/g, "").slice(0, 6)
+          : key === "gstNumber"
+            ? cleanGst(e.target.value)
           : key === "competitorAmount"
             ? e.target.value.replace(/\D/g, "").slice(0, 8)
             : e.target.value;
@@ -1679,11 +1705,13 @@ export function EditLeadModal({ lead, onClose }) {
     if (values.altPhone && phoneProblem(values.altPhone)) found.altPhone = phoneProblem(values.altPhone);
     const email = values.email.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) found.email = "That email looks incomplete.";
+    if (gstProblem(values.gstNumber)) found.gstNumber = gstProblem(values.gstNumber);
     if (!values.address.trim()) found.address = "Enter the address.";
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     if (!values.source) found.source = "Choose the source of this lead.";
     else if (values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
     if (values.services.length === 0) found.services = "Select at least one service.";
+    if (manpowerProblem(values)) found.manpower = manpowerProblem(values);
     if (values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) => extraContactProblems(c, [values.phone, values.altPhone, ...contacts.slice(0, i).flatMap((o) => [o.phone, o.alternatePhone])]));
@@ -1700,6 +1728,7 @@ export function EditLeadModal({ lead, onClose }) {
     try {
       await updateLead(lead.id, {
         ...values,
+        ...siteToSave(values),
         designation: designationText(values.designation, values.designationOther),
         // Unchanged: the lead's own source is sent back as it was saved.
         source: values.source === ownSource ? lead.sourceRaw : sourceToSave(values.source, leadSourceNames()),
@@ -1775,6 +1804,9 @@ export function EditLeadModal({ lead, onClose }) {
           </Field>
           <Field label="Email" error={errors.email}>
             <input className={cls("email")} value={values.email} onChange={set("email")} type="email" placeholder="name@company.com (optional)" maxLength={150} />
+          </Field>
+          <Field label="GST Number" error={errors.gstNumber}>
+            <input className={cls("gstNumber")} value={values.gstNumber} onChange={set("gstNumber")} placeholder="15-character GST number (optional)" autoCapitalize="characters" autoComplete="off" spellCheck={false} />
           </Field>
           <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />
         </div>

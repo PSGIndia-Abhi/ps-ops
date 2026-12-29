@@ -517,11 +517,12 @@ async function operations(r) {
 // ---------------------------------------------------------------- SALES
 // Commercial leads move through pipeline_stage (NEW ... QUOTATION_SENT, WON,
 // LOST); residential leads use lead_status (new, contacted, converted, lost).
-const { notExistingCustomerSql } = require("../utils/crmLeadManagement");
+const { notExistingCustomerSql, temperatureSql, loadTemperatureDays } = require("../utils/crmLeadManagement");
 const WON = "(l.pipeline_stage = 'WON' OR l.lead_status = 'converted')";
 const LOST = "(l.pipeline_stage = 'LOST' OR l.lead_status = 'lost')";
 
 async function sales(r) {
+  const days = await loadTemperatureDays(pool); // Hot / Warm / Cold master
   const [cur, prevLeads, temp, pipeline, won, wonPrev, people, visits, fu] = await Promise.all([
     one(`SELECT COUNT(*) total,
                 SUM(COALESCE(l.pipeline_stage,'NEW') <> 'NEW' OR COALESCE(l.lead_status,'new') <> 'new') progressed,
@@ -530,9 +531,8 @@ async function sales(r) {
                 SUM(${WON}) won
            FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}`, [r.from, r.to]),
     one(`SELECT COUNT(*) n FROM crm_leads l WHERE DATE(l.created_at) BETWEEN ? AND ? AND ${notExistingCustomerSql("l")}`, [r.prevFrom, r.prevTo]),
-    one(`SELECT SUM(UPPER(l.lead_temperature)='HOT') hot, SUM(UPPER(l.lead_temperature)='WARM') warm,
-                SUM(UPPER(l.lead_temperature)='COLD') cold
-           FROM crm_leads l WHERE NOT ${WON} AND NOT ${LOST}`),
+    one(`SELECT SUM(x.t='HOT') hot, SUM(x.t='WARM') warm, SUM(x.t='COLD') cold
+           FROM (SELECT ${temperatureSql("l", days)} AS t FROM crm_leads l WHERE NOT ${WON} AND NOT ${LOST}) x`),
     one(`SELECT COALESCE(SUM(q.total_amount),0) v
            FROM crm_lead_quotations q JOIN crm_leads l ON l.id = q.lead_id
           WHERE q.status <> 'CANCELLED' AND NOT ${WON} AND NOT ${LOST}

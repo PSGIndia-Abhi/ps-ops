@@ -1,6 +1,6 @@
 import { formatINR, initialsOf } from '../src/crm/format';
 import { computeCommercialAchievements, computeMonthlyAchievements } from '../src/crm/stats';
-import { confirmationMessage, findLeadByPhone, newClientRef, suggestReferences, whatsappUrl } from '../src/crm/leadHelpers';
+import { confirmationMessage, findLeadByPhone, leadMapUrl, newClientRef, suggestReferences, whatsappUrl } from '../src/crm/leadHelpers';
 import { outboxToLead } from '../src/crm/outbox';
 import { friendlyPaymentMessage } from '../src/crm/payment';
 import { getGreeting } from '../src/utils/date';
@@ -8,7 +8,7 @@ import { getHouseTypes, getPlans, getPrice, getServices, type ServiceMasterRow }
 import { computeLeadStats } from '../src/crm/stats';
 import { isCommercial, type Lead } from '../src/crm/types';
 import { canSwitchToSales } from '../src/auth/role';
-import { cleanPhoneInput, normalizePhone, parseAmount, phoneError, pincodeIn, validateCommercialLead, validateExtraContact, validateLead, type CommercialLeadFormValues, type LeadFormValues } from '../src/crm/validation';
+import { cleanGst, cleanPhoneInput, normalizePhone, parseAmount, phoneError, pincodeIn, validateCommercialLead, validateExtraContact, validateLead, type CommercialLeadFormValues, type LeadFormValues } from '../src/crm/validation';
 import { composeRemarks, emptyContact, sourceChoice, sourceToSave, splitDesignation, splitRemarks } from '../src/crm/commercialLeadForm';
 
 describe('formatINR', () => {
@@ -210,6 +210,18 @@ describe('cleanPhoneInput / phoneError', () => {
   });
 });
 
+describe('leadMapUrl', () => {
+  const at = { latitude: 12.92, longitude: 77.58 };
+  it('opens the saved position only when the lead is where the executive was', () => {
+    expect(leadMapUrl({ ...at, location: 'Jayanagar 560070', execLocation: 'Jayanagar 560070' })).toContain('query=12.92,77.58');
+    expect(leadMapUrl({ ...at, location: 'Whitefield 560066', execLocation: 'Jayanagar 560070' })).toContain('query=Whitefield%20560066');
+  });
+  it('keeps the position for an older lead, and uses the address when there is none', () => {
+    expect(leadMapUrl({ ...at, location: 'Whitefield', execLocation: '' })).toContain('query=12.92,77.58');
+    expect(leadMapUrl({ latitude: null, longitude: null, location: 'Whitefield', execLocation: '' })).toContain('query=Whitefield');
+  });
+});
+
 describe('leadHelpers', () => {
   const mk = (over: Partial<Lead>): Lead => ({
     id: 'x', customerName: 'Meera Iyer', phone: '9811122233', email: '', houseType: '2 BHK', service: 'Cockroach Services',
@@ -306,10 +318,11 @@ describe('commercial leads', () => {
     phone: '9876543210',
     alternatePhone: '',
     email: 'ramesh@skyline.com',
+    gstNumber: '',
+    expectedClosingDate: '', siteType: '', manpower: '', serviceAreas: {},
     source: 'google',
     sourceOther: '',
     referenceBy: '',
-    temperature: null,
     services: ['gpc', 'rodent_control'],
     amount: '150000',
     pincode: '560068',
@@ -408,23 +421,24 @@ describe('computeCommercialAchievements', () => {
   });
 });
 
-describe('commercial lead form: temperature, designation, sources, contacts', () => {
+describe('commercial lead form: designation, sources, contacts', () => {
   const base: CommercialLeadFormValues = {
     industryType: 'builder', companyName: 'Skyline Builders', address: '', customerName: 'Ramesh Kumar',
     designation: '', designationOther: '', phone: '9876543210', alternatePhone: '', email: 'ramesh@skyline.com',
-    source: 'cold_call', sourceOther: '', referenceBy: '', temperature: null, services: ['gpc'], amount: '',
-    pincode: '560068', notes: '',
+    source: 'cold_call', sourceOther: '', referenceBy: '', services: ['gpc'], amount: '',
+    pincode: '560068', notes: '', gstNumber: '', expectedClosingDate: '', siteType: '', manpower: '', serviceAreas: {},
   };
+
+  it('leaves the GST number optional, but checks one that is typed', () => {
+    expect(cleanGst(' 29aafcb 0465j1zk ')).toBe('29AAFCB0465J1ZK');
+    expect(validateCommercialLead({ ...base, gstNumber: '29AAFCB0465J1ZK' }, true)).toEqual({});
+    expect(validateCommercialLead({ ...base, gstNumber: '29AAFCB0465J1Z' }, true).gstNumber).toBeDefined();
+    expect(validateCommercialLead({ ...base, gstNumber: '29AAFCB0465J1ZM' }, true).gstNumber).toBeDefined();
+  });
 
   it('leaves the email optional, but checks one that is typed', () => {
     expect(validateCommercialLead({ ...base, email: '' }, true).email).toBeUndefined();
     expect(validateCommercialLead({ ...base, email: 'name@' }, true).email).toBeDefined();
-  });
-
-  it('asks Hot / Warm / Cold only when told to', () => {
-    expect(validateCommercialLead(base, true).temperature).toBeUndefined();
-    expect(validateCommercialLead(base, true, { askTemperature: true }).temperature).toBeDefined();
-    expect(validateCommercialLead({ ...base, temperature: 'WARM' }, true, { askTemperature: true })).toEqual({});
   });
 
   it('needs the typed text for an Other designation or source', () => {
@@ -433,10 +447,14 @@ describe('commercial lead form: temperature, designation, sources, contacts', ()
     expect(validateCommercialLead({ ...base, designation: 'Other', designationOther: 'Estate head', source: 'other', sourceOther: 'Expo' }, true)).toEqual({});
   });
 
-  it('asks a Cold lead for the basics only - no source or services', () => {
-    const cold = { ...base, temperature: 'COLD' as const, source: null, services: [] };
-    expect(validateCommercialLead(cold, true, { askTemperature: true, basic: true })).toEqual({});
-    expect(Object.keys(validateCommercialLead(cold, true, { askTemperature: true })).sort()).toEqual(['services', 'source']);
+  it('needs a source and at least one service on every lead', () => {
+    expect(Object.keys(validateCommercialLead({ ...base, source: null, services: [] }, true)).sort()).toEqual(['services', 'source']);
+  });
+
+  it('needs at least one photo on a new lead - not checked on an edit', () => {
+    expect(validateCommercialLead(base, true, { photoCount: 0 }).photos).toBeDefined();
+    expect(validateCommercialLead(base, true, { photoCount: 1 })).toEqual({});
+    expect(validateCommercialLead(base, true)).toEqual({});
   });
 
   it('needs the contract end date once a service provider is named', () => {

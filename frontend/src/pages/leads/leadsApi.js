@@ -116,6 +116,7 @@ function toLead(row, closingNote) {
     source: sourceLabel(row.lead_source),
     sourceRaw: row.lead_source || "", // as stored, for the edit form (Cold call / Referral / Telecall / Other)
     designation: row.contact_designation || "", // the contact person's title
+    gstNumber: row.gst_number || "",
     referenceBy: row.reference_by || "", // who referred it (source Referral)
     quote,
     requirement: row.notes || "",
@@ -140,6 +141,9 @@ function toLead(row, closingNote) {
     temperature: TEMPERATURE_KEYS.includes(row.lead_temperature) ? row.lead_temperature : null,
     temperaturePicked: row.temperature_picked || null, // what was picked (may since have cooled)
     temperatureChangesOn: row.temperature_changes_on || null, // "YYYY-MM-DD" it cools next; null once Cold
+    temperatureWarmOn: row.temperature_warm_on || null, // the day a Hot lead turns (or turned) Warm
+    temperatureColdOn: row.temperature_cold_on || null, // the day it turns (or turned) Cold
+    closingDate: row.expected_closing_date || "", // when the customer is expected to close, "YYYY-MM-DD"
     temperatureBy: row.temperature_set_by_name || "",
     temperatureAt: row.temperature_set_at || null,
     stage: stageOf(row.pipeline_stage),
@@ -268,6 +272,8 @@ function toActivity(row) {
       const text = now === "Cleared" ? `Hot / Warm / Cold cleared${who}` : `Marked ${now}${who}`;
       return { ...base, type: "TEMPERATURE", temperature: now.toUpperCase(), text, note: note.includes(" (was ") ? `Was ${note.split(" (was ")[1].replace(/\)$/, "")}` : "" };
     }
+    case "CLOSING_DATE_SET":
+      return { ...base, type: "STATUS", text: `${note || "Expected closing date changed"}${who}` };
     case "CONVERTED":
       return { ...base, type: "WON", text: "Lead converted to customer", note };
     case "AGREEMENT_CREATED":
@@ -496,9 +502,9 @@ export async function assignLead(leadId, userId) {
 
 // ---- Hot / Warm / Cold ---------------------------------------------------------
 
-// Picked by hand, then cools by itself while the lead is not converted (the server works it out):
-// Hot working days 1-4, Warm 5-10, Cold from 11 (Sundays do not count), from the day it was picked. Picking again
-// starts the count again.
+// Worked out by the server from the expected closing date and the days in Pricing Master > Hot / Warm
+// / Cold: near = Hot, a little later = Warm, further = Cold (no quotation). Not converted, it cools by
+// itself. A new closing date starts it again.
 export const TEMPERATURE_KEYS = ["HOT", "WARM", "COLD"];
 export const TEMPERATURE_LABEL = { HOT: "Hot", WARM: "Warm", COLD: "Cold" };
 /** Who may set it: the roles that own leads (the server checks the same, plus own-leads-only for a sales executive). */
@@ -517,8 +523,15 @@ export async function setLeadTemperature(leadId, temperature) {
   await loadWorkspace();
 }
 
-/** A Hot lead that has no quotation yet: the salesperson should send one. */
-export const needsQuotation = (lead) => lead?.temperature === "HOT" && !lead.agreementPending && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
+/** POST /leads/{id}/closing-date - a new expected closing date ("YYYY-MM-DD"); returns the new "HOT" | "WARM" | "COLD". */
+export async function setLeadClosingDate(leadId, date) {
+  const r = await request(`/api/crm/leads/${leadId}/closing-date`, { method: "POST", body: { expected_closing_date: date } });
+  await loadWorkspace();
+  return r.lead_temperature;
+}
+
+/** A Hot or Warm lead (closing soon) that has no quotation yet: the salesperson must send one. */
+export const needsQuotation = (lead) => ["HOT", "WARM"].includes(lead?.temperature) && !lead.agreementPending && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
 /** The customer accepted a quotation and no agreement is made yet - the blinking "Send agreement" tag. */
 export const needsAgreement = (lead) => !!lead?.agreementPending && !["LOST", "NOT_GENUINE", "CANCELLED"].includes(lead.stage);
 
@@ -732,6 +745,8 @@ export const saveQuoteSettings = (body) => request("/api/crm/quote-settings", { 
 export const getPricingMaster = () => request("/api/crm/pricing-master");
 /** PUT /pricing-master/settings - the whole Rate Card; the server checks every number. */
 export const savePricingSettings = (settings) => request("/api/crm/pricing-master/settings", { method: "PUT", body: { settings } });
+/** PUT /pricing-master/temperature - `{ hot_days, cold_days }`: Hot / Warm / Cold by the closing date. */
+export const saveTemperatureDays = (days) => request("/api/crm/pricing-master/temperature", { method: "PUT", body: days });
 /** PUT /pricing-master/service-rates - `[{ service_id, slab_prices, plan_id, is_termite }]`, replacing all. */
 /** PUT the services' sq ft price tables; priceColumns (optional) changes the sq ft columns in the same save. */
 export const savePricingServiceRates = (rates, priceColumns) =>
@@ -823,6 +838,7 @@ export async function submitLead(input, actor) {
         amount: 0, // the approximate quote is no longer asked for
         notes: input.requirement?.trim() || "",
         contact_designation: input.designation?.trim() || "",
+        gst_number: input.gstNumber || "",
         reference_by: input.referenceBy?.trim() || "",
         // where the executive was when adding it (Your Location), kept beside the lead's address
         ...(input.execLocation ? { exec_location: input.execLocation } : {}),
@@ -835,6 +851,8 @@ export async function submitLead(input, actor) {
         ...(input.siteType ? { site_type: input.siteType } : {}),
         ...(serviceAreasBody(input) ? { service_areas: serviceAreasBody(input) } : {}),
         ...(Number(input.manpower) > 0 ? { manpower: Number(input.manpower) } : {}),
+        // Hot / Warm / Cold is worked out from it
+        ...(input.closingDate && !input.existingCustomer ? { expected_closing_date: input.closingDate } : {}),
         // Sales manager: who the lead goes to (a sales executive, or themselves).
         assign_to: input.assignTo || undefined,
         // MD / PA / sales manager / admin: an earlier lead date (not sent = today).
@@ -1158,6 +1176,7 @@ export async function updateLead(leadId, input) {
         ...(input.serviceAreas !== undefined ? { service_areas: serviceAreasBody(input) } : {}),
         ...(input.manpower !== undefined ? { manpower: input.manpower === "" ? null : Number(input.manpower) } : {}),
         ...(input.designation !== undefined ? { contact_designation: input.designation.trim() } : {}),
+        ...(input.gstNumber !== undefined ? { gst_number: input.gstNumber } : {}),
         ...(input.referenceBy !== undefined ? { reference_by: input.referenceBy.trim() } : {}),
         ...(input.source ? { lead_source: input.source } : {}),
         ...competitorBody(input),
@@ -1381,6 +1400,7 @@ const toQuotation = (row) => ({
   acceptedAt: wall(row.accepted_at),
   acceptedName: row.accepted_name || "",
   acceptedDesignation: row.accepted_designation || "",
+  acceptedGst: row.accepted_gst_number || "",
   acceptUrl: row.accept_url || "", // the customer's online Accept link (for the Word file)
   // The customer tapped NEED MORE INFO in the quotation and sent this (the latest request); null if never.
   infoRequestedAt: wall(row.info_requested_at),

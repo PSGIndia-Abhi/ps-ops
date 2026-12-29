@@ -327,44 +327,6 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
   );
 }
 
-/** Standard clauses (locked ones always included, optional ones tickable) plus lines typed for this customer only. */
-function ClausePicker({ title, clauses, checked, onToggle, extra, onExtra }) {
-  const [draft, setDraft] = useState("");
-  function add() {
-    const t = draft.trim();
-    if (t.length < 3) return;
-    onExtra([...extra, t]);
-    setDraft("");
-  }
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <div className="lm-label" style={{ marginBottom: 8 }}>{title}</div>
-      <div style={{ display: "grid", gap: 6 }}>
-        {/* "Always included" lines are not listed - they always go on the quotation PDF. */}
-        {clauses
-          .filter((c) => !c.is_default)
-          .map((c) => (
-            <label key={c.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer" }}>
-              <input type="checkbox" checked={checked.has(c.id)} onChange={() => onToggle(c.id)} style={{ marginTop: 3 }} />
-              <span>{c.text}</span>
-            </label>
-          ))}
-        {extra.map((t, i) => (
-          <div key={`x${i}`} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-            <input type="checkbox" checked readOnly style={{ marginTop: 3 }} aria-label="Added for this quotation" />
-            <span style={{ flex: 1 }}>{t} <span className="lm-hint">(this quotation only)</span></span>
-            <Button size="sm" variant="ghost" icon={<FiTrash2 />} onClick={() => onExtra(extra.filter((_, j) => j !== i))} aria-label="Remove line" />
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <input className="lm-input" value={draft} maxLength={500} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="Add a line for this customer only..." aria-label={`Add to ${title}`} />
-        <Button variant="ghost" icon={<FiPlus />} onClick={add} disabled={draft.trim().length < 3}>Add</Button>
-      </div>
-    </div>
-  );
-}
-
 /** The price text for `visits` services: visits x the rate; with no rate, the older price chart's. */
 function pickPriceText(service, plan, visits, rate) {
   if (rate !== "" && rate !== undefined && Number(rate) >= 0) return String(Math.round(Number(rate) * (Number(visits) || 0) * 100) / 100);
@@ -428,18 +390,6 @@ function stateFromContent(content, master) {
     order.push(service.id);
   }
 
-  // Ticked optional clauses come back ticked; lines typed for that customer come back as extra lines.
-  // The always-included ones are added by the server anyway.
-  const checked = new Set();
-  const extra = { VALUE_ADDED: [], TERMS: [] };
-  for (const [kind, lines] of [["VALUE_ADDED", content.valueAdded], ["TERMS", content.terms]]) {
-    for (const text of lines || []) {
-      const clause = master.clauses.find((c) => c.kind === kind && sameText(c.text, text));
-      if (!clause) extra[kind].push(text);
-      else if (!clause.is_default) checked.add(clause.id);
-    }
-  }
-
   const p = content.pricing || {};
   const c = content.customer || {};
   return {
@@ -465,9 +415,6 @@ function stateFromContent(content, master) {
       // The server's default wording ("services 1 to N") is left out so it follows the services picked now.
       description: /^Pest management services .* as per scope above$/.test(p.description || "") ? "" : p.description || "",
     },
-    checked,
-    extraValue: extra.VALUE_ADDED,
-    extraTerms: extra.TERMS,
     table: priceTableFromContent(content.priceTable),
     perOutlet: !!content.perOutlet,
     contractType: content.contractType === "AMC" || content.contractType === "ONE_TIME" ? content.contractType : "",
@@ -599,11 +546,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const [table, setTable] = useState(null);
   const [perOutlet, setPerOutlet] = useState(false); // the price is for one outlet
   const [contractType, setContractType] = useState(""); // "ONE_TIME" | "AMC" - asked when saving
-  const [checked, setChecked] = useState(new Set());
-  const [extraValue, setExtraValue] = useState([]);
-  // Terms: one bar opens and closes both lists (as Competitor on the lead form); starts closed.
-  const [termsOpen, setTermsOpen] = useState(false);
-  const [extraTerms, setExtraTerms] = useState([]);
   const [error, setError] = useState("");
   // Set once Save / Preview found something missing: the empty Plan, Frequency, Rate and Price boxes then show in red.
   const [tried, setTried] = useState(false);
@@ -670,9 +612,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           setTable(st.table);
           setPerOutlet(st.perOutlet);
           setContractType(st.contractType);
-          setChecked(st.checked);
-          setExtraValue(st.extraValue);
-          setExtraTerms(st.extraTerms);
         } else {
           const asked = leadServices.map((id) => m.services.find((s) => s.id === id)).filter(Boolean);
           if (asked.length) {
@@ -764,8 +703,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   // A sales executive may give at most the discount the sales manager set in Quotation Master
   // (rupees; null = no limit). The server checks the same.
   const isSalesExecutive = localStorage.getItem("role") === "Sales Executive";
-  // How many lines the closed Terms bar shows as ticked (the optional lines ticked, plus this customer's own).
-  const termsTicked = (master?.clauses || []).filter((c) => !c.is_default && checked.has(c.id)).length + extraValue.length + extraTerms.length;
   const maxDiscount = isSalesExecutive ? master?.settings?.max_discount ?? null : null;
   const overLimit = maxDiscount !== null && discountValue > maxDiscount;
   // The discount as a % of the main total, for the Pricing Master approval check.
@@ -853,13 +790,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       return changed ? next : all;
     });
   }
-  const toggleClause = (id) =>
-    setChecked((s) => {
-      const next = new Set(s);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
 
   /** The request body, or a message saying what is missing. */
   function build() {
@@ -913,7 +843,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     if (discountValue > 0 && discountValue >= mainTotal) return { problem: `The discount must be less than the total (${money(mainTotal)} ${PER_TEXT[mainBilling]}).` };
     if (overLimit) return { problem: `The most you can give as a discount is ${money(maxDiscount)} (set by the sales manager).` };
     if (shownSubject.trim().length < 5) return { problem: "Enter the subject." };
-    const pickedClauses = (kind) => master.clauses.filter((c) => c.kind === kind && (c.is_default || checked.has(c.id))).map((c) => c.text);
+    // The standard "always included" lines from the master (for the Word copy; the PDF does not print them).
+    const standardLines = (kind) => master.clauses.filter((c) => c.kind === kind && c.is_default).map((c) => c.text);
     return {
       content: {
         customer: { name: customer.name.trim(), address: customer.address.trim(), attention: customer.attention.trim(), phone: customer.phone.trim() },
@@ -932,10 +863,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           : { mode: "PER_SERVICE" },
         priceTable: table ? priceTableForSave(table) : null,
         perOutlet,
-        valueAdded: [...pickedClauses("VALUE_ADDED"), ...extraValue],
-        terms: [...pickedClauses("TERMS"), ...extraTerms],
         // Pricing Master inputs: worked out again and kept by the server, never printed.
         ...(pricedIds.length ? { calculator: { technicians, lines: calcLines } } : {}),
+        valueAdded: standardLines("VALUE_ADDED"),
+        terms: standardLines("TERMS"),
       },
     };
   }
@@ -1349,23 +1280,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                 <span>This is a revised proposal</span>
               </label>
             </div>
-          </Step>
-
-          <Step no="6" title="Value added services and terms">
-            {/* One open / close bar for both lists (as Competitor on the lead form); starts closed. */}
-            <button type="button" className={`lm-collapse${termsOpen ? " open" : ""}`} onClick={() => setTermsOpen((o) => !o)} aria-expanded={termsOpen} style={{ marginTop: 0, marginBottom: termsOpen ? 14 : 0 }}>
-              <span className="lm-collapse-text">
-                <strong>Terms &amp; conditions</strong>
-                <span>{termsTicked ? `${termsTicked} ticked` : "Value added services and terms - click to choose"}</span>
-              </span>
-              <FiChevronDown className="lm-collapse-icon" />
-            </button>
-            {termsOpen && (
-              <>
-                <ClausePicker title="Value Added Services" clauses={master.clauses.filter((c) => c.kind === "VALUE_ADDED")} checked={checked} onToggle={toggleClause} extra={extraValue} onExtra={setExtraValue} />
-                <ClausePicker title="Terms & Conditions" clauses={master.clauses.filter((c) => c.kind === "TERMS")} checked={checked} onToggle={toggleClause} extra={extraTerms} onExtra={setExtraTerms} />
-              </>
-            )}
           </Step>
 
           {!!error && <Note tone="danger">{error}</Note>}

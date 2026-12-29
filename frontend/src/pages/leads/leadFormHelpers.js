@@ -111,6 +111,22 @@ export function splitRemarks(notes, sourceIsOther, listed) {
   return { remarks: text.trim(), sourceOther, contacts };
 }
 
+const GST_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/** A GST number as typed: capitals, no spaces, at most 15 characters. */
+export const cleanGst = (v) => String(v ?? "").replace(/[^0-9a-z]/gi, "").toUpperCase().slice(0, 15);
+/** What is wrong with a GST number, or "" when it is fine or empty (it is optional). The server checks the same. */
+export function gstProblem(v) {
+  if (!v) return "";
+  if (v.length !== 15) return "A GST number has 15 characters.";
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const n = GST_CHARS.indexOf(v[i]) * (i % 2 ? 2 : 1);
+    sum += Math.floor(n / 36) + (n % 36);
+  }
+  const ok = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/.test(v) && GST_CHARS[(36 - (sum % 36)) % 36] === v[14];
+  return ok ? "" : "This GST number is not correct - check it.";
+}
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const phoneProblem = (v) => (!v ? "Enter the phone number." : v.length !== 10 ? "Enter a 10-digit number." : !/^[6-9]/.test(v) ? "Mobile numbers start with 6, 7, 8 or 9." : "");
 

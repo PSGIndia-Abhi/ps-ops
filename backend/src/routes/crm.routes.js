@@ -15,12 +15,13 @@ const {
   SALES_EXECUTIVE_ROLES, salesOwnLeadFilter, isHiddenSalesOwnLead, findLeadAssignee, assignmentFor,
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
-  leadTemperatures, temperatureFields, readPincode, saveLeadPincode, saveLeadExecLocation,
+  leadTemperatures, temperatureFields, readClosingDate, saveLeadClosingDate, readPincode, saveLeadPincode, saveLeadExecLocation, readGstNumber, saveLeadGstNumber,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement, leadAgreementStatuses,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const {
   readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readManpower, saveLeadManpower,
+  leadSiteTypes, leadServiceAreas, leadManpower,
 } = require("../utils/crmPricing");
 const { notifyUsers } = require("../services/notifications.service");
 
@@ -97,6 +98,7 @@ function toLead(row) {
     company_name: row.company_name || "",
     industry_type: row.industry_type || null,
     contact_designation: row.contact_designation || "",
+    gst_number: row.gst_number || "", // commercial leads; empty before migration 20261228 or when not given
     services_requested: row.services_requested ? String(row.services_requested).split(",").filter(Boolean) : [],
     // Their names from the Quotation Master (cache warmed for every request - see router.use below).
     services_requested_names: row.services_requested ? quoteServiceNames(String(row.services_requested).split(",")) : [],
@@ -387,7 +389,15 @@ router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, r
       if (await isHiddenSalesOwnLead(pool, req, row)) return res.status(404).json({ error: "Lead not found" });
       const kinds = await contractTypesFor([row.id]);
       const temps = await leadTemperatures(pool, [row.id]); // Hot / Warm / Cold
-      return res.json({ ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id) });
+      // Pricing Master details from the lead form: the quotation starts from them.
+      const [siteTypes, areas, manpower] = await Promise.all([
+        leadSiteTypes(pool, [row.id]), leadServiceAreas(pool, [row.id]), leadManpower(pool, [row.id]),
+      ]);
+      return res.json({
+        ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id),
+        site_type: siteTypes.get(row.id) || null, service_areas: areas.get(row.id) || {},
+        manpower: manpower.get(row.id) ?? null,
+      });
     } else if (!canViewAllLeads(req) && Number(row.created_by_user_id) !== Number(req.user.id)) {
       return res.status(404).json({ error: "Lead not found" });
     }
@@ -604,6 +614,8 @@ async function readCommercialFields(body, lead) {
   // Pincode: asked on the web form; optional here so app builds that do not send it still save.
   const pincode = readPincode(body.pincode);
   if (pincode === false) return { error: "Pincode must be 6 digits" };
+  const gstNumber = readGstNumber(body.gst_number); // optional
+  if (gstNumber === false) return { error: "Enter a correct 15-character GST number, or leave it empty" };
   // The fixed codes the mobile app sends, or any active source from the lead source master.
   if (!COMMERCIAL_LEAD_SOURCES.includes(leadSource)) {
     let master = null;
@@ -629,7 +641,7 @@ async function readCommercialFields(body, lead) {
 
   return {
     values: {
-      companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode, execLocation, siteType, serviceAreas,
+      companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode, execLocation, gstNumber, siteType, serviceAreas,
       manpower,
     },
   };
@@ -670,12 +682,15 @@ async function createCommercialLead(req, res, lead) {
     return res.status(500).json({ error: "Failed to save lead" });
   }
   if (read.error) return res.status(400).json({ error: read.error });
-  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation, siteType, serviceAreas, manpower } =
+  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation, gstNumber, siteType, serviceAreas, manpower } =
     read.values;
   const competitor = readCompetitor(req.body || {});
   if (competitor.error) return res.status(400).json({ error: competitor.error });
   const leadDate = readLeadDate(req);
   if (leadDate.error) return res.status(leadDate.status).json({ error: leadDate.error });
+  // Expected closing date: the lead's Hot / Warm / Cold comes from it. Older app builds do not send it.
+  const closingDate = readClosingDate((req.body || {}).expected_closing_date);
+  if (closingDate === false) return res.status(400).json({ error: "The expected closing date must be today or later" });
 
   // A lead for a customer we already have ("Existing? > Customer"): linked to that company, so its
   // conversion uses it instead of adding a second one. Sales manager / MD / PA / admin only.
@@ -796,6 +811,13 @@ async function createCommercialLead(req, res, lead) {
       if (serviceAreas) await saveLeadServiceAreas(conn, id, serviceAreas);
       if (manpower) await saveLeadManpower(conn, id, manpower);
       if (execLocation) await saveLeadExecLocation(conn, id, execLocation);
+      if (gstNumber) await saveLeadGstNumber(conn, id, gstNumber);
+      if (closingDate && !existingCustomer) {
+        await saveLeadClosingDate(conn, id, closingDate, { userId: req.user.id }).catch((err) => {
+          if (err?.code !== "ER_BAD_FIELD_ERROR") throw err; // not set up yet: the lead itself still saves
+          console.warn("crm_leads.expected_closing_date is missing - run migration 20261229_crm_lead_closing_date.sql");
+        });
+      }
       if (customerCompanyId) {
         await saveLeadCustomerCompany(conn, id, customerCompanyId);
         await logLeadHistory(conn, id, "CUSTOMER_LINKED", { note: `For existing customer ${customerCompanyId}`, changedBy: req.user.id });
@@ -951,6 +973,7 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
       if (v.manpower !== undefined) await saveLeadManpower(pool, existing.id, v.manpower);
       // Likewise the executive's location: only app builds that send it can change it.
       if (body.exec_location !== undefined) await saveLeadExecLocation(pool, existing.id, v.execLocation);
+      if (body.gst_number !== undefined) await saveLeadGstNumber(pool, existing.id, v.gstNumber);
     } else {
       const leadSource = body.lead_source || null;
       if (leadSource !== null && !LEAD_SOURCES.includes(leadSource)) {

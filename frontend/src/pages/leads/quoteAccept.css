@@ -64,6 +64,10 @@
 .qa-total strong em { display: block; font-style: normal; font-size: 12px; font-weight: 500; color: #c9d3e3; }
 
 .qa-form h2, .qa-state h2 { margin: 0 0 14px; font-size: 18px; color: var(--qa-ink); }
+.qa-form-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.qa-form-head h2 { margin: 0; }
+.qa-edit { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: #e8f3fc; color: var(--qa-blue); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.qa-edit:hover { background: #d7eafa; }
 .qa-field { display: grid; gap: 6px; margin-bottom: 14px; }
 .qa-field span { font-size: 13px; font-weight: 600; color: #475569; }
 .qa-field i { color: var(--qa-red); font-style: normal; }
@@ -73,6 +77,7 @@
 }
 .qa-help { font-size: 12.5px; color: var(--qa-muted); }
 .qa-field input:focus { outline: 0; border-color: var(--qa-blue); box-shadow: 0 0 0 4px rgba(10, 127, 214, .12); }
+.qa-field input:read-only { background: var(--qa-card); border-color: var(--qa-line); box-shadow: none; cursor: default; }
 .qa-agree { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; border: 1.5px solid var(--qa-line); background: var(--qa-card); cursor: pointer; font-size: 14px; line-height: 1.5; transition: border-color .2s, background .2s; }
 .qa-agree.on { border-color: var(--qa-green); background: #f0faf3; }
 .qa-agree input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--qa-green); flex: none; }

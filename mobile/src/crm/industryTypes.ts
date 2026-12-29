@@ -74,11 +74,6 @@ export function industryLabel(code: string | null | undefined): string {
   return current().find(r => r.value === code)?.label ?? '';
 }
 
-/** Whether the code is an active type now - e.g. to reuse the one picked last time. */
-export function isActiveIndustry(code: string | null | undefined): boolean {
-  return !!code && code !== RESIDENCE_INDUSTRY && current().some(r => r.value === code && r.active);
-}
-
 /** Re-renders the screen when the master loads, so dropdowns and labels show its names. */
 export function useIndustryTypes() {
   const [, setRows] = useState<IndustryRow[]>(current());

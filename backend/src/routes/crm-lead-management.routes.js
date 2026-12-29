@@ -6,8 +6,8 @@ const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, isValidDate, logLeadHistory, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,
-  isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode,
-  LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql,
+  isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode, readGstNumber, saveLeadGstNumber,
+  LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql, readClosingDate, saveLeadClosingDate,
 } = require("../utils/crmLeadManagement");
 const {
   readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readManpower, saveLeadManpower,
@@ -519,6 +519,9 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
     // Pincode: changed only when sent (null / "" clears it).
     const pincode = body.pincode !== undefined ? readPincode(body.pincode) : undefined;
     if (pincode === false) throw new HttpError(400, "Pincode must be 6 digits");
+    // GST number: likewise.
+    const gstNumber = body.gst_number !== undefined ? readGstNumber(body.gst_number) : undefined;
+    if (gstNumber === false) throw new HttpError(400, "Enter a correct 15-character GST number, or leave it empty");
     // Site type (Floor / Building / With garden): changed only when sent.
     const siteType = await readSiteType(pool, body.site_type);
     if (siteType === false) throw new HttpError(400, "Choose a site type from the list");
@@ -534,6 +537,7 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
         await conn.query(`UPDATE crm_leads SET ${COMPETITOR_SET_SQL} WHERE id = ?`, [...competitor.values, lead.id]);
       }
       if (pincode !== undefined) await saveLeadPincode(conn, lead.id, pincode);
+      if (gstNumber !== undefined) await saveLeadGstNumber(conn, lead.id, gstNumber);
       if (siteType !== undefined) await saveLeadSiteType(conn, lead.id, siteType);
       if (serviceAreas !== undefined) await saveLeadServiceAreas(conn, lead.id, serviceAreas);
       if (manpower !== undefined) await saveLeadManpower(conn, lead.id, manpower);
@@ -777,9 +781,8 @@ router.post("/leads/:id/reject", auth, requirePermission("CRM_VIEW_LEAD"), async
 // POST /api/crm/leads/:id/temperature { temperature: "HOT" | "WARM" | "COLD" | null }
 //   -> { lead_temperature, temperature_picked, temperature_changes_on, temperature_set_by,
 //        temperature_set_by_name, temperature_set_at }
-// Hot / Warm / Cold, picked by hand; null clears it. Not converted, it then cools by itself: Hot
-// days 0-4, Warm days 4-10, Cold after 10 days, counted from when it was picked (see leadTemperatures). Picking again - even the
-// same one - starts the count again. Only the people who own leads: the heads of sales (Sales
+// Hot / Warm / Cold, picked by hand; null clears it. The website and the app now give the expected
+// closing date instead (closing-date below); kept for phones with an older app. Only the people who own leads: the heads of sales (Sales
 // Manager, MD, PA) and admin on any lead they can see, a Sales Executive on their own leads.
 // Open leads only. It does not bump row_version. Logged to the timeline as TEMPERATURE_SET.
 // Commercial and residential leads alike (the new-lead form asks it for both).
@@ -824,6 +827,34 @@ router.post("/leads/:id/temperature", auth, requirePermission("CRM_VIEW_LEAD"), 
     res.json(temperatureFields(map, lead.id));
   } catch (err) {
     sendError(res, err, "Failed to save Hot / Warm / Cold");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/crm/leads/:id/closing-date { expected_closing_date: "YYYY-MM-DD" } -> the temperature fields
+// A new expected closing date, today or later: Hot / Warm / Cold is worked out from it and starts
+// again from today - how a Cold lead is opened again for a quotation. Whoever may work on the lead
+// (own leads, lead managers, admin), on an open lead.
+// ---------------------------------------------------------------------------
+router.post("/leads/:id/closing-date", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const lead = await loadVisibleLead(req, req.params.id);
+    if (!canManageLead(req, lead)) throw new HttpError(403, "You can change the closing date on your own leads only");
+    if (["NOT_GENUINE", "WON", "CONVERTED", "LOST", "CANCELLED"].includes(lead.pipeline_stage) || isConvertedLead(lead)) {
+      throw new HttpError(400, "The closing date can only be changed on an open lead");
+    }
+    const date = readClosingDate(req.body?.expected_closing_date);
+    if (!date) throw new HttpError(400, "The expected closing date must be today or later");
+    const before = (await leadTemperatures(pool, [lead.id])).get(lead.id)?.lead_temperature || null;
+    try {
+      await inTransaction((conn) => saveLeadClosingDate(conn, lead.id, date, { userId: Number(req.user.id), before }));
+    } catch (err) {
+      if (err?.code === "ER_BAD_FIELD_ERROR") throw new HttpError(503, "The closing date is not set up on the server yet (run 20261229_crm_lead_closing_date.sql)");
+      throw err;
+    }
+    res.json(temperatureFields(await leadTemperatures(pool, [lead.id]), lead.id));
+  } catch (err) {
+    sendError(res, err, "Failed to save the closing date");
   }
 });
 

@@ -63,6 +63,7 @@ const HISTORY_ACTION = {
   AGREEMENT_SIGNED: "Agreement signed",
   MARK_LOST: "Marked lost",
   TEMPERATURE_SET: "Hot / Warm / Cold",
+  CLOSING_DATE_SET: "Expected closing date",
 };
 const historyLabel = (a) => HISTORY_ACTION[a] || String(a || "").replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 

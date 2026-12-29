@@ -90,12 +90,12 @@ export type LeadAction =
  *   (they hold no CONVERT_LEAD), nor before the lead is verified.
  */
 /**
- * Marked Cold by a person (when it was added, or later) - not a Hot / Warm lead that cooled to Cold
- * by itself. A lead marked Cold gets no quotation: no Create Quotation, no "Quotation provided" visit
- * outcome, no "Send quotation" tag. Marking it Warm or Hot brings them back.
+ * Cold today: closing too far away, or not closed in time. A Cold lead gets no quotation: no Create
+ * Quotation, no "Quotation provided" visit outcome, no "Send quotation" tag, until a nearer closing
+ * date is given. The server checks the same.
  */
-export function markedCold(lead: Pick<PipelineLead, 'temperaturePicked'>): boolean {
-  return lead.temperaturePicked === 'COLD';
+export function isCold(lead: Pick<PipelineLead, 'temperature'>): boolean {
+  return lead.temperature === 'COLD';
 }
 
 export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: string): LeadAction[] {
@@ -124,7 +124,7 @@ export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: stri
   } else {
     actions.push('meeting', 'call', 'followUp');
     if (persona === 'telecaller') actions.push('reject');
-    else actions.push(...(markedCold(lead) ? [] : (['quote'] as LeadAction[])), 'convert', 'lost');
+    else actions.push(...(isCold(lead) ? [] : (['quote'] as LeadAction[])), 'convert', 'lost');
   }
 
   if (canManage && lead.providerId) actions.push('feedback');

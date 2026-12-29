@@ -661,7 +661,8 @@ export function LeadTopBar({
 }: {
   title: string;
   subtitle?: string;
-  onBack: () => void;
+  /** Not given: no back button (a page that has to be finished first). */
+  onBack?: () => void;
   icon?: 'back' | 'close';
   /** A button on the right (e.g. "+ New") - kept in the bar, so no phone's buttons can cover it. */
   action?: { label: string; onPress: () => void; icon?: React.ReactNode };
@@ -669,9 +670,11 @@ export function LeadTopBar({
   const { styles, theme } = useCrmStyles(factory);
   return (
     <View style={styles.topBar}>
-      <Pressable onPress={onBack} hitSlop={8} accessibilityRole="button" accessibilityLabel={icon === 'close' ? 'Close' : 'Back'} style={styles.topButton}>
-        {icon === 'close' ? <CloseIcon size={18} color={theme.textPrimary} /> : <ChevronLeftIcon size={20} color={theme.textPrimary} />}
-      </Pressable>
+      {!!onBack && (
+        <Pressable onPress={onBack} hitSlop={8} accessibilityRole="button" accessibilityLabel={icon === 'close' ? 'Close' : 'Back'} style={styles.topButton}>
+          {icon === 'close' ? <CloseIcon size={18} color={theme.textPrimary} /> : <ChevronLeftIcon size={20} color={theme.textPrimary} />}
+        </Pressable>
+      )}
       <View style={styles.topTitleWrap}>
         <Text style={styles.topTitle} numberOfLines={1}>
           {title}

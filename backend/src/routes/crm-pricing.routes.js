@@ -5,6 +5,7 @@
 //                                                  builder need (anyone who works leads)
 // PUT  /api/crm/pricing-master/settings            { settings }                  - lead managers
 // PUT  /api/crm/pricing-master/service-rates       { rates: [{ service_id, slab_prices, plan_id, is_termite }] }
+// PUT  /api/crm/pricing-master/temperature         { hot_days, cold_days } - Hot / Warm / Cold by closing date
 // PUT  /api/crm/pricing-master/segments/:id        { services: [{ service_id }] }
 // PUT  /api/crm/pricing-master/discount-limits     { limits: [{ user_id, max_discount_pct | null }] }
 // POST /api/crm/pricing/calculate                  { technicians, discount_pct, lines: [{ service_id, area, visits, billing }] }
@@ -17,7 +18,7 @@ const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
-const { hasPerm, loadIndustryTypes, RESIDENCE_INDUSTRY, SALES_EXECUTIVE_ROLES } = require("../utils/crmLeadManagement");
+const { hasPerm, loadTemperatureDays, loadIndustryTypes, RESIDENCE_INDUSTRY, SALES_EXECUTIVE_ROLES } = require("../utils/crmLeadManagement");
 const {
   PricingInputError, normalizeSettings, loadPricingSettings, loadServiceRates, discountLimitPct, calculatePrice, servicePriceTable,
 } = require("../utils/crmPricing");
@@ -127,6 +128,7 @@ router.get("/pricing-master", auth, requirePermission("CRM_VIEW_LEAD"), async (r
     const plans = await loadPlans(pool);
     res.json({
       settings,
+      temperature: await loadTemperatureDays(pool),
       services,
       segments,
       plans,
@@ -153,6 +155,31 @@ router.put("/pricing-master/settings", auth, async (req, res) => {
     res.json({ settings: await loadPricingSettings(pool) });
   } catch (err) {
     sendError(res, err, "Failed to save the Pricing Master");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PUT /api/crm/pricing-master/temperature { hot_days, cold_days } - the Hot / Warm / Cold master:
+// closing within hot_days = Hot, within cold_days = Warm, later = Cold (no quotation). An open lead
+// cools after the same days. Applies to every open lead at once.
+// ---------------------------------------------------------------------------
+router.put("/pricing-master/temperature", auth, async (req, res) => {
+  try {
+    requireManager(req);
+    const hot = Number(req.body?.hot_days);
+    const cold = Number(req.body?.cold_days);
+    if (!Number.isInteger(hot) || hot < 1 || hot > 365) throw new HttpError(400, "Enter the Hot days, 1 to 365");
+    if (!Number.isInteger(cold) || cold > 365) throw new HttpError(400, "Enter the Cold days, up to 365");
+    if (cold <= hot) throw new HttpError(400, "The Cold days must be more than the Hot days");
+    await pool.query(
+      `INSERT INTO crm_temperature_settings (id, hot_days, cold_days, updated_by) VALUES (1, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE hot_days = VALUES(hot_days), cold_days = VALUES(cold_days), updated_by = VALUES(updated_by)`,
+      [hot, cold, req.user.id]
+    );
+    res.json(await loadTemperatureDays(pool));
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return res.status(503).json({ error: "Hot / Warm / Cold is not set up on the server yet (run 20261229_crm_lead_closing_date.sql)" });
+    sendError(res, err, "Failed to save the Hot / Warm / Cold days");
   }
 });
 
