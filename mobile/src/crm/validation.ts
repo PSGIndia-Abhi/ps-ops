@@ -237,9 +237,11 @@ export function validateCommercialLead(
     errors.designationOther = 'Type the designation.';
   }
 
-  // Email is optional; when typed it must look like one.
+  // Email is needed (the quotation is emailed to it) and must look like one.
   const email = values.email.trim();
-  if (email && !EMAIL_PATTERN.test(email)) {
+  if (!email) {
+    errors.email = 'Enter the email address.';
+  } else if (!EMAIL_PATTERN.test(email)) {
     errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
   }
 

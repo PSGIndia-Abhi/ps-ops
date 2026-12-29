@@ -464,14 +464,17 @@ router.get("/leads/:id/quotations", auth, requirePermission("CRM_VIEW_LEAD"), as
                 WHERE d.quotation_id = crm_lead_quotations.id) AS client_name,
               (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.contractType')) FROM crm_lead_quotation_documents d
                 WHERE d.quotation_id = crm_lead_quotations.id) AS contract_type,
+              (SELECT JSON_UNQUOTE(JSON_EXTRACT(d.content, '$.revised')) FROM crm_lead_quotation_documents d
+                WHERE d.quotation_id = crm_lead_quotations.id) AS revised_flag,
               ${LAST_EMAILED_COLUMNS}
        FROM crm_lead_quotations WHERE lead_id = ? ORDER BY created_at DESC`,
       [lead.id]
     );
     const acceptedGst = await acceptedGstNumbers(lead.id);
     res.json(
-      rows.map(({ client_name: name, contract_type: kind, ...r }) => ({
+      rows.map(({ client_name: name, contract_type: kind, revised_flag: revisedFlag, ...r }) => ({
         ...r,
+        revised: revisedFlag === "true", // a revised quotation (REVISED QUOTATION on the PDF)
         accepted_gst_number: acceptedGst.get(r.id) || null, // confirmed by the customer when accepting
         // One-time or AMC, chosen when it was saved (null for older and uploaded quotations).
         contract_type: kind === "ONE_TIME" || kind === "AMC" ? kind : null,

@@ -3,8 +3,8 @@
 // as a draft PDF, and saves it. Saving numbers it (QT-...), stores the PDF on the lead and
 // moves the lead to Quotation Sent.
 //
-// It can also open an existing quotation's details (`from`): "duplicate" saves a new quotation
-// from them; "edit" saves a new one that replaces it (the old one is kept, marked Cancelled).
+// It can also open an existing quotation's details (`from`): "duplicate" (the Revise button) saves
+// a new, revised quotation from them (REVISED QUOTATION on the PDF; the one copied stays as it is); "edit" saves a new one that replaces it (the old one is kept, marked Cancelled).
 //
 // The server draws the PDF and checks everything again (utils/crmQuotationDocument.js).
 //
@@ -18,9 +18,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiTrash2, FiX } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiSend, FiTrash2, FiX } from "react-icons/fi";
 import { money } from "./format";
-import { calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName } from "./leadsApi";
+import { calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName, sendQuotationEmail } from "./leadsApi";
 import { useToast } from "./hooks";
 import { PriceTableEditor } from "./PriceTable";
 import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
@@ -593,8 +593,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           setSubjectEdited(true);
           setSpecificRequest(st.specificRequest);
           setProposalType(st.proposalType);
-          // An edit goes to the customer as a revised proposal; it can be unticked.
-          setRevised(editing || st.revised);
+          // An edit or a Revise is always a revised proposal (REVISED QUOTATION on the PDF).
+          setRevised(true);
           setQuotationDate(editing && st.quotationDate ? st.quotationDate : todayYmd());
           setValidDays(st.validDays);
           setContractMonths(st.contractMonths);
@@ -603,8 +603,11 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           setDiscount(st.discount);
           setMode(st.mode);
           setPkg(st.pkg);
-          // A saved quotation keeps its own package amount and billing.
-          setPkgEdited(true);
+          // A saved quotation keeps its own package amount only when it was typed in by hand (it
+          // differs from its services' total); otherwise the amount follows the services, so a
+          // price changed on Revise / Edit changes the package amount too.
+          const savedTotal = st.order.reduce((n, id) => n + (Number(st.picks[id]?.price) || 0), 0);
+          setPkgEdited(Math.abs((Number(st.pkg.amount) || 0) - savedTotal) > 0.005);
           setBillingEdited(true);
           setTable(st.table);
           setPerOutlet(st.perOutlet);
@@ -902,11 +905,21 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     const content = { ...built, contractType };
     setBusy("send");
     try {
-      await generateQuotation(lead.id, content, editing ? { replacesQuotationId: from.id } : {});
+      const saved = await generateQuotation(lead.id, content, editing ? { replacesQuotationId: from.id } : {});
+      // Save & Send: the quotation is emailed to the customer straight away. If the email fails the
+      // quotation stays saved; it can be emailed again from the Quotations tab.
+      let mailed = "";
+      let mailProblem = "";
+      try {
+        const sent = await sendQuotationEmail(lead.id, saved.id);
+        mailed = ` and emailed to ${sent.to.join(", ")}`;
+      } catch (err) {
+        mailProblem = ` The email was not sent (${err.message || "try again"}) - send it from the Quotations tab.`;
+      }
+      const what = editing || from ? "Revised quotation" : "Quotation";
       toast(
-        editing
-          ? `New quotation for ${content.customer.name} saved. The previous one is marked Cancelled.`
-          : `Quotation for ${content.customer.name} saved. Open it from the Quotations tab.`,
+        `${what} for ${content.customer.name} saved${mailed}.${editing ? " The previous one is marked Cancelled." : ""}${mailProblem}`,
+        !!mailProblem,
       );
       closeConfirm();
       onClose();
@@ -941,13 +954,13 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       </div>
       <span style={{ display: "flex", gap: 10 }}>
         <Button variant="ghost" icon={<FiEye />} busy={busy === "preview"} disabled={!!busy || !master} onClick={preview}>Preview PDF</Button>
-        <Button icon={<FiSave />} disabled={!!busy || !master} onClick={askToSend}>Save</Button>
+        <Button icon={<FiSend />} disabled={!!busy || !master} onClick={askToSend}>Save &amp; Send</Button>
       </span>
     </div>
   );
 
   return (
-    <Modal wide title={editing ? `Edit Quotation - ${fromName}` : from ? `Duplicate Quotation - ${fromName}` : "Create Quotation"} sub={lead.company || lead.contact} onClose={onClose} footer={footer}>
+    <Modal wide title={editing ? `Edit Quotation - ${fromName}` : from ? `Revise Quotation - ${fromName}` : "Create Quotation"} sub={lead.company || lead.contact} onClose={onClose} footer={footer}>
       {loadError ? (
         <Empty title="Could not load the quotation master" text={loadError} icon={<FiFileText />} />
       ) : !master ? (
@@ -963,7 +976,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                   </>
                 ) : (
                   <>
-                    Saving makes a <b>new quotation</b>. The one you copied stays as it is.
+                    Saving makes a <b>revised quotation</b>. The one you revised stays as it is.
                   </>
                 )}
               </Note>
@@ -1272,10 +1285,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                   />
                 </Field>
               )}
-              <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
-                <input type="checkbox" checked={revised} onChange={(e) => setRevised(e.target.checked)} />
-                <span>This is a revised proposal</span>
-              </label>
             </div>
           </Step>
 
@@ -1295,13 +1304,13 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       )}
       {confirming && (
         <Alert
-          icon={<FiSave />}
-          title={editing ? "Save the new quotation and cancel the current one?" : "Save this quotation?"}
+          icon={<FiSend />}
+          title={editing ? "Save & send the new quotation and cancel the current one?" : from ? "Save & send this revised quotation?" : "Save & send this quotation?"}
           onClose={() => setConfirming(false)}
           actions={(close) => (
             <>
               <Button variant="ghost" onClick={close} disabled={busy === "send"}>Back</Button>
-              <Button icon={<FiSave />} busy={busy === "send"} disabled={!contractType} onClick={() => send(close)}>Save</Button>
+              <Button icon={<FiSend />} busy={busy === "send"} disabled={!contractType} onClick={() => send(close)}>Save &amp; Send</Button>
             </>
           )}
         >
@@ -1329,7 +1338,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
               The current one stays in the list, marked <b>Cancelled - replaced</b> by the new one.
             </>
           )}{" "}
-          You can then open the PDF from the Quotations tab and share it with the customer.
+          It is then <b>emailed to the customer</b> straight away, with you in copy.
         </Alert>
       )}
     </Modal>

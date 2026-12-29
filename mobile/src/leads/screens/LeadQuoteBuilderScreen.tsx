@@ -99,9 +99,9 @@ export function LeadQuoteBuilderScreen() {
   const { session } = useAuth();
   const scope = session?.userId ?? 'anon';
   const draftKey = quoteDraftKey(leadId, fromId, mode);
-  // Edit: saves a new quotation that replaces this one. Duplicate: a new one from its details.
+  // Edit: saves a new quotation that replaces this one. Revise (mode 'duplicate'): a new, revised one from its details.
   const editing = !!fromId && mode === 'edit';
-  const title = editing ? 'Edit quotation' : fromId ? 'Duplicate quotation' : 'New quotation';
+  const title = editing ? 'Edit quotation' : fromId ? 'Revise quotation' : 'New quotation';
 
   const loader = useCallback(async () => {
     const [master, lead, saved, draft, pricing] = await Promise.all([
@@ -335,8 +335,10 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
     subject: content.subject || '',
     specificRequest: content.specificRequest || '',
     proposalType: content.proposalType === 'GENERAL' ? 'GENERAL' : 'PEST',
-    // A saved quotation keeps its own package amount and billing.
-    pkgEdited: true,
+    // A saved quotation keeps its own package amount only when it was typed in by hand (it differs
+    // from its services' total); otherwise it follows the services, so a price changed on Revise /
+    // Edit changes the package amount too. Billing is kept.
+    pkgEdited: Math.abs((Number(p.amount) || 0) - order.reduce((n, id) => n + (Number(picks[id]?.price) || 0), 0)) > 0.005,
     billingEdited: true,
     validDays: String(content.validDays || 30),
     contractMonths: String(content.contractMonths || 12),
@@ -460,8 +462,8 @@ function Builder({
   // One-time / fixed number of services: the PDF prints this text as the contract period, not the months.
   const [oneTimeService, setOneTimeService] = useState(start.oneTimeService);
   const [contractPeriodText, setContractPeriodText] = useState(start.contractPeriodText);
-  // An edit goes to the customer as a revised proposal (it can be switched off).
-  const [revised, setRevised] = useState(start.revised || !!from?.editing);
+  // An edit or a Revise is always a revised proposal (REVISED QUOTATION on the PDF); a new one never is.
+  const revised = !!from;
   // The date printed on the PDF - any date they like. An edit keeps the saved one; new and duplicate start at today.
   const [quotationDate, setQuotationDate] = useState((restored || from?.editing) && start.quotationDate ? start.quotationDate : todayStr());
   const [dateSheet, setDateSheet] = useState(false);
@@ -499,7 +501,8 @@ function Builder({
   };
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [askSend, setAskSend] = useState<quote.QuotationContent | null>(null); // "Save and send?" open
-  const [sent, setSent] = useState<{ id: string; number: string; name: string; fileName: string } | null>(null); // just saved
+  // just saved (and emailed: Save & Send)
+  const [sent, setSent] = useState<{ id: string; number: string; name: string; fileName: string; email: { ok: boolean; text: string } } | null>(null);
 
   // ---- keep the unfinished quotation on the phone (a moment after each change), so a call or the
   // app closing loses nothing. An untouched form is not kept; saving the quotation clears it.
@@ -832,11 +835,20 @@ function Builder({
     setBusy('send');
     try {
       const q = await quote.generateQuotation(leadId, content, from?.editing ? from.id : undefined);
-      setBusy('');
       savedQuote.current = true;
       clearQuoteDraft(draft.scope, draft.key);
+      // Save & Send: emailed to the customer straight away. A failed email leaves it saved; the
+      // card's Email button tries again.
+      let email: { ok: boolean; text: string };
+      try {
+        const mail = await quote.sendQuotationEmail(leadId, q.id);
+        email = { ok: true, text: `Sent to ${mail.to.join(', ')}` };
+      } catch (err) {
+        email = { ok: false, text: `Saved, but the email was not sent: ${errorMessage(err, 'try again')}. Tap Email to send it.` };
+      }
+      setBusy('');
       // Done / Open PDF on this card go back to the lead.
-      setSent({ id: q.id, number: q.number, name: content.customer.name, fileName: q.fileName });
+      setSent({ id: q.id, number: q.number, name: content.customer.name, fileName: q.fileName, email });
     } catch (err) {
       setBusy('');
       setProblem(errorMessage(err, 'Could not save the quotation. Check your connection and try again.'));
@@ -858,7 +870,7 @@ function Builder({
                   </>
                 ) : (
                   <>
-                    Saving makes a <Text style={styles.tableNoteStrong}>new quotation</Text>. The one you copied stays as it is.
+                    Saving makes a <Text style={styles.tableNoteStrong}>revised quotation</Text>. The one you revised stays as it is.
                   </>
                 )}
               </Text>
@@ -1309,10 +1321,6 @@ function Builder({
                 placeholder={ONE_TIME_TEXT}
               />
             )}
-            <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>This is a revised proposal</Text>
-              <Switch value={revised} onValueChange={setRevised} trackColor={{ true: theme.primary, false: theme.border }} thumbColor="#fff" />
-            </View>
           </Section>
 
         </ScrollView>
@@ -1343,7 +1351,7 @@ function Builder({
           </View>
           <View style={styles.footerButtons}>
             <LeadButton label="Preview" variant="secondary" onPress={onPreview} loading={busy === 'preview'} disabled={!!busy} style={{ flex: 1 }} />
-            <LeadButton label="Save" onPress={onSend} loading={busy === 'send'} disabled={!!busy} style={{ flex: 1.4 }} />
+            <LeadButton label="Save & Send" onPress={onSend} loading={busy === 'send'} disabled={!!busy} style={{ flex: 1.4 }} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -1375,13 +1383,14 @@ function Builder({
       )}
 
       {/* The branded loader while the PDF is drawn or the quotation is saved. */}
-      <BrandLoaderOverlay visible={busy === 'preview' || busy === 'send'} message={busy === 'send' ? 'Saving the quotation' : 'Making the preview'} />
+      <BrandLoaderOverlay visible={busy === 'preview' || busy === 'send'} message={busy === 'send' ? 'Saving and emailing the quotation' : 'Making the preview'} />
 
       {sent && (
         <QuotationPdfDialog
           saved
           name={sent.name}
           sendEmail={() => quote.sendQuotationEmail(leadId, sent.id)}
+          emailResult={sent.email}
           getFile={() => quote.savedQuotationPdf(leadId, sent.id, sent.fileName)}
           onOpened={() => navigation.goBack()}
           onClose={() => navigation.goBack()}
