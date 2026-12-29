@@ -1501,17 +1501,7 @@
 .lm-root .lm-price-grid .lm-plan-pick:focus { background: #fff; border-color: var(--lm-primary); }
 .lm-root .lm-price-grid .lm-plan-pick.bad { border-color: #ef4444; background: #fff5f5; }
 
-/* Quotation > Site details: manpower x its monthly price. */
-.lm-root .lm-manpower-bill {
-  display: flex; flex-direction: column; justify-content: center; gap: 2px;
-  min-height: 44px; padding: 6px 14px; border-radius: 10px;
-  background: var(--lm-primary-soft, #eaf1ff); border: 1px solid #c7d7fe;
-}
-.lm-root .lm-manpower-bill span { font-size: 12.5px; color: var(--lm-muted); }
-.lm-root .lm-manpower-bill strong { font-size: 16px; color: var(--lm-primary); }
-.lm-root .lm-manpower-bill small { font-size: 12px; font-weight: 500; color: var(--lm-muted); }
-
-/* Quotation: a service priced by the Pricing Master while manpower is on - no price of its own. */
+/* Quotation: a service while manpower is on - no price of its own. */
 .lm-root .lm-qs-price > .lm-in-manpower {
   grid-column: 2 / -1; display: flex; align-items: center; height: 44px; padding: 0 14px;
   border-radius: 10px; background: var(--lm-primary-soft, #eaf1ff); color: var(--lm-primary); font-weight: 600; font-size: 14px;
