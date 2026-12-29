@@ -202,7 +202,7 @@ function readDraft(key, fixedSource) {
 
 const BLANK_LEAD = {
   company: "", contact: "", phone: "", altPhone: "", email: "", address: "", pincode: "", area: "", source: "", requirement: "",
-  industry: "", closingDate: "", services: [], siteType: "", serviceAreas: {}, manpower: "", infestation: "",
+  industry: "", closingDate: "", services: [], siteType: "", serviceAreas: {}, manpower: "",
   designation: "", designationOther: "", sourceOther: "", referenceBy: "", gstNumber: "",
   competitorName: "", competitorAmount: "", competitorEnd: "", competitorNotes: "",
 };
@@ -243,17 +243,14 @@ function usePricing() {
   return pricing;
 }
 
-/** A lead's infestation level as its Pricing Master name (the code until the master is read). */
-export function InfestationName({ code }) {
-  const pricing = usePricing();
-  return pricing?.settings?.infestation_levels?.find((x) => x.code === code)?.name || code;
-}
-
 /** A lead's site type as its Pricing Master name (the code itself until the master is read). */
 export function SiteTypeName({ code }) {
   const pricing = usePricing();
   return pricing?.settings?.site_types?.find((t) => t.code === code)?.name || code;
 }
+
+/** Quotations are priced by the Pricing Master (its switch), not by hand. */
+const pricingByMaster = (pricing) => pricing?.settings?.quotation_pricing === "MASTER";
 
 /** The Site Type choice that asks for a number of manpower instead of the sq ft (form only, never saved as a site type). */
 const MANPOWER = "__manpower__";
@@ -269,7 +266,7 @@ const manpowerProblem = (values) => (manpowerPicked(values) && !(Number(values.m
 /** A new lead's site: its type and every priced service's sq ft are needed - or the number of manpower. */
 function siteProblems(values, pricing) {
   const found = {};
-  if (!pricing) return found;
+  if (!pricingByMaster(pricing)) return found; // priced by hand: not asked
   if (manpowerPicked(values)) {
     if (manpowerProblem(values)) found.manpower = manpowerProblem(values);
     return found;
@@ -302,8 +299,11 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
       alive = false;
     };
   }, []);
+  // Site type, manpower and sq ft only while quotations are priced by the Pricing Master (its
+  // switch); on Manual the form is as before.
+  const pricingOn = pricingByMaster(pricing);
   // The ticked services that have a Price Table row: they get a sq ft box.
-  const pricedIds = new Set((pricing?.services || []).filter((s) => s.rate).map((s) => s.id));
+  const pricedIds = new Set(pricingOn ? (pricing?.services || []).filter((s) => s.rate).map((s) => s.id) : []);
   const priced = (services || []).filter((s) => values.services.includes(s.id) && pricedIds.has(s.id));
   // Manpower is one of the site types: one monthly price for every service, so no sq ft with it.
   const manpowerOn = manpowerPicked(values);
@@ -363,7 +363,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
       {!hideServices && (
         <>
           {/* Site & Pricing: everything the quotation's price is worked out from, in the Pricing Master's order. */}
-          <h3 className="lm-form-title" style={{ gridColumn: "1 / -1", margin: "10px 0 -4px" }}><FiSliders /> Site &amp; Pricing</h3>
+          {pricingOn && <h3 className="lm-form-title" style={{ gridColumn: "1 / -1", margin: "10px 0 -4px" }}><FiSliders /> Site &amp; Pricing</h3>}
           <Field label="Services Requested" required={required} error={errors.services} wide>
             {loadError ? (
               <Note tone="warn">{loadError}</Note>
@@ -381,7 +381,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
             )}
           </Field>
           {/* The site: its type and sq ft - or Manpower and its number (one monthly price for every service). */}
-          {values.industry !== RESIDENTIAL && pricing?.settings && (
+          {values.industry !== RESIDENTIAL && pricingOn && (
             <Field label="Site Type" required={siteRequired && pricing.settings.site_types?.length > 0} error={errors.siteType} wide>
               <span style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {[...(pricing.settings.site_types || []), { code: MANPOWER, name: "Manpower" }].map((x) => ({ ...x, on: x.code === MANPOWER ? manpowerOn : values.siteType === x.code })).map((x) => (
@@ -424,7 +424,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
               </div>
             </Field>
           )}
-          {values.industry !== RESIDENTIAL && pricing?.settings && manpowerOn && (
+          {values.industry !== RESIDENTIAL && pricingOn && manpowerOn && (
             <Field label="Number of manpower" required error={errors.manpower}>
               <span className={`lm-qs-unit${errors.manpower ? " bad" : ""}`} style={{ maxWidth: 220 }}>
                 <input
@@ -1162,7 +1162,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         <Field label={provider ? "Requirement / Description" : "Remarks"} error={errors.requirement} wide>
           <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
         </Field>
-        {/* Site & Pricing: services, site type, manpower and the sq ft of each service. Infestation is picked on the quotation. */}
+        {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
         {!provider && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required siteRequired onTouched={clear} servicesOnly />}
         {/* Competitor last: optional, so it sits at the bottom. */}
         {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
@@ -1670,7 +1670,6 @@ export function EditLeadModal({ lead, onClose }) {
     siteType: Number(lead.manpower) > 0 ? MANPOWER : lead.siteType || "",
     serviceAreas: lead.serviceAreas || {},
     manpower: lead.manpower || "",
-    infestation: lead.infestation || "",
   });
   const [contacts, setContacts] = useState(initial.contacts);
   const [contactErrors, setContactErrors] = useState([]);
@@ -1837,7 +1836,7 @@ export function EditLeadModal({ lead, onClose }) {
           <Field label="Remarks" wide>
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Enter text" />
           </Field>
-          {/* Site & Pricing: services, site type, manpower and the sq ft of each service. Infestation is picked on the quotation. */}
+          {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
           <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
           {/* Competitor last: optional, so it sits at the bottom. */}
           <CompetitorFields values={values} set={set} errors={errors} />

@@ -12,7 +12,12 @@ const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 /** How a priced service is priced: termite is a one-time job; the others start on `planId`. */
 export type ServiceRate = { isTermite: boolean; planId: string };
 export type PricingMaster = {
-  /** Service id -> its rate; a service without one has no price in the master. */
+  /**
+   * The master's switch: quotations are priced from it, and the lead form asks the site type, sq ft and
+   * manpower. Off (Manual, or an older server): every price is typed and those are not asked.
+   */
+  on: boolean;
+  /** Service id -> its rate; a service without one has no price in the master (none while the switch is off). */
   rates: Record<string, ServiceRate>;
   /** Segment code -> its default services (only those switched on). */
   segmentServices: Record<string, string[]>;
@@ -31,10 +36,12 @@ export async function loadPricingMaster(): Promise<PricingMaster> {
     const services = data.services || [];
     const active = new Set(services.filter((s) => s.is_active).map((s) => str(s.id)));
     const settings = data.settings || {};
+    const on = settings.quotation_pricing === 'MASTER';
     cache = {
+      on,
       rates: Object.fromEntries(
         services
-          .filter((s) => s.rate)
+          .filter((s) => on && s.rate)
           .map((s) => [str(s.id), { isTermite: !!(s.rate as Row).is_termite, planId: str((s.rate as Row).plan_id) }]),
       ),
       segmentServices: Object.fromEntries(

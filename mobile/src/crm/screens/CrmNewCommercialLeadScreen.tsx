@@ -1225,8 +1225,8 @@ export function CrmNewCommercialLeadScreen({
       // A new lead (not an existing customer) says when it should close: Hot / Warm / Cold comes from it.
       closingFrom: editing || customer ? undefined : todayYmd(),
       // ...and its site type and sq ft, or the manpower. Older leads do not have them: not asked on an edit.
-      site: editing || !pricing ? undefined : { hasTypes: pricing.siteTypes.length > 0, areaFor: pricedServices.map(s => s.id) },
-      manpowerAsked: !!pricing,
+      site: editing || !pricing?.on ? undefined : { hasTypes: pricing.siteTypes.length > 0, areaFor: pricedServices.map(s => s.id) },
+      manpowerAsked: !!pricing?.on,
     });
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) =>
@@ -2216,7 +2216,7 @@ export function CrmNewCommercialLeadScreen({
               </View>
 
               {/* What the quotation's price is worked out from (Pricing Master) */}
-              {!!pricing && (
+              {!!pricing?.on && (
                 <>
                   <View ref={anchor('siteType')} collapsable={false}>
                     <Text style={styles.fieldLabel}>{editing || !pricing.siteTypes.length ? 'Site Type' : 'Site Type *'}</Text>
@@ -2266,7 +2266,7 @@ export function CrmNewCommercialLeadScreen({
                     </View>
                   );
                 })}
-              {!!pricing && manpowerOn && (
+              {!!pricing?.on && manpowerOn && (
                 <View ref={anchor('manpower')} collapsable={false}>
                   <CrmTextField
                     strongLabel

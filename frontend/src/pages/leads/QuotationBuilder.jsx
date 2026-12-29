@@ -10,7 +10,7 @@
 //
 // Pricing Master: a service with a price there is priced by the server's calculator from its area
 // (sq ft) and its plan (set per service in the Price Table: Weekly Once = 4 visits...), plus the
-// infestation level and any dedicated manpower (manpower x the master's price, whatever the
+// any dedicated manpower (manpower x the master's price, whatever the
 // services). The plan starts from the Price Table and can be changed for this customer; the
 // visits follow the plan; rate and price are filled in and locked; the approval level
 // (Sales / Sales manager / MD) is shown, not enforced. The calculator inputs go with the quotation
@@ -426,11 +426,10 @@ const APPROVAL = {
 
 /** The Pricing Master's answer: the monthly bill, any termite job, and the approval level. */
 const inr = (n) => `Rs. ${Number(n || 0).toLocaleString("en-IN")}`;
-/** How a service's price is made up: the sq ft column's price (+ infestation %) a visit, x the plan's visits. */
+/** How a service's price is made up: the sq ft column's price a visit, x the plan's visits. */
 function PriceLine({ line: l }) {
   const tags = [];
   if (l.price_column) tags.push(l.price_column);
-  if (l.infestation_pct) tags.push(`+${l.infestation_pct}% infestation`);
   tags.push(`${inr(l.price_per_visit)} x ${l.visits} visit${l.visits === 1 ? "" : "s"}`);
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", paddingBottom: 10 }}>
@@ -442,23 +441,15 @@ function PriceLine({ line: l }) {
 }
 
 /**
- * The site's details that price every service (from the lead form, can be changed here): the
- * infestation level and dedicated manpower. Shown at the top of the services.
+ * The site's details that price every service (from the lead form, can be changed here):
+ * dedicated manpower. Shown at the top of the services.
  */
-function SiteDetailsBar({ levels, infestation, onInfestation, manpower, onManpower, manpowerMonth }) {
+function SiteDetailsBar({ manpower, onManpower, manpowerMonth }) {
   const n = Number(manpower) || 0;
   return (
     <div style={{ border: "1px solid var(--lm-border)", borderRadius: 12, padding: "12px 14px", marginBottom: 14, background: "#fbfdff" }}>
       <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>Site details</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, alignItems: "end" }}>
-        {levels.length > 0 && (
-          <label className="lm-field">
-            <span className="lm-label">Infestation</span>
-            <select className="lm-select" value={infestation} onChange={(e) => onInfestation(e.target.value)}>
-              {levels.map((x) => <option key={x.code} value={x.code}>{x.name}{Number(x.extra_pct) ? ` (+${x.extra_pct}%)` : ""}</option>)}
-            </select>
-          </label>
-        )}
         <label className="lm-field">
           <span className="lm-label">Manpower</span>
           <span className="lm-qs-unit">
@@ -519,10 +510,9 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const fromName = from?.clientName || lead.company || lead.contact || "";
   // The services the customer asked for on the lead (Quotation Master ids) - ticked to start with.
   const [leadServices] = useState(() => lead.services || []);
-  // The lead form's sq ft per service, manpower and infestation - a new quotation starts from them.
+  // The lead form's sq ft per service and manpower - a new quotation starts from them.
   const [leadAreas] = useState(() => lead.serviceAreas || {});
   const [leadManpower] = useState(() => lead.manpower || "");
-  const [leadInfestation] = useState(() => lead.infestation || "");
   const toast = useToast();
   const [master, setMaster] = useState(null);
   const [loadError, setLoadError] = useState("");
@@ -560,9 +550,9 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const [previewUrl, setPreviewUrl] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [missing, setMissing] = useState([]); // services on the old quotation no longer in the master
-  // Pricing Master (null = not set up / not readable: every price is typed, as before).
+  // Pricing Master (null = switched to Manual, not set up or not readable: every price is typed, as before).
   const [pricing, setPricing] = useState(null);
-  const [calcIn, setCalcIn] = useState({ technicians: "", infestation: "", lines: {} }); // lines: serviceId -> { area }
+  const [calcIn, setCalcIn] = useState({ technicians: "", lines: {} }); // lines: serviceId -> { area }
   const [calc, setCalc] = useState(null); // the server's result for calcKey
   const [calcKey, setCalcKey] = useState(""); // the inputs that result is for
   const [calcError, setCalcError] = useState("");
@@ -570,15 +560,16 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   useEffect(() => {
     let alive = true;
     Promise.all([getActiveQuoteMaster(), from ? getQuotationContent(lead.id, from.id) : null, getPricingMaster().catch(() => null)])
-      .then(([m, content, pm]) => {
+      .then(([m, content, raw]) => {
         if (!alive) return;
+        // Switched to Manual in the Pricing Master (or an older server): every price is typed, as before.
+        const pm = raw?.settings?.quotation_pricing === "MASTER" ? raw : null;
         setPricing(pm);
         const rateOf = (id) => pm?.services?.find((x) => x.id === id)?.rate || null;
-        // A new quotation starts from the lead form's sq ft, manpower and infestation.
+        // A new quotation starts from the lead form's sq ft and manpower.
         if (!content) {
           setCalcIn({
             technicians: Number(leadManpower) > 0 ? String(leadManpower) : "",
-            infestation: leadInfestation,
             lines: Object.fromEntries(Object.entries(leadAreas).map(([id, a]) => [id, { area: String(a) }])),
           });
         }
@@ -591,7 +582,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
               const id = m.services.find((x) => x.id === l.service_id || sameText(x.name, l.name))?.id;
               if (id) lines[id] = { area: String(l.area || "") };
             }
-            setCalcIn({ technicians: saved.technicians ? String(saved.technicians) : "", infestation: saved.infestation || "", lines });
+            setCalcIn({ technicians: saved.technicians ? String(saved.technicians) : "", lines });
           }
           const st = stateFromContent(content, m);
           setCustomer(st.customer);
@@ -632,7 +623,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     return () => {
       alive = false;
     };
-  }, [leadServices, leadAreas, leadManpower, leadInfestation, from, lead.id, lead.industry, editing]);
+  }, [leadServices, leadAreas, leadManpower, from, lead.id, lead.industry, editing]);
   useEffect(() => () => previewUrl && URL.revokeObjectURL(previewUrl), [previewUrl]);
 
   const serviceById = useMemo(() => new Map((master?.services || []).map((s) => [s.id, s])), [master]);
@@ -651,9 +642,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const manpowerOn = Number(calcIn.technicians) > 0;
   const calcMissing = manpowerOn ? null : calcLines.find((l) => !(l.area > 0) || (!rateFor(l.service_id).is_termite && !(l.visits >= 1)));
   const technicians = Number(calcIn.technicians) || 0;
-  // The infestation level: the lead's, else the first (Low / Normal).
-  const infestLevels = pricing?.settings?.infestation_levels || [];
-  const infestation = infestLevels.some((x) => x.code === calcIn.infestation) ? calcIn.infestation : infestLevels[0]?.code || "";
   const setCalcLine = (id, patch) => {
     setCalcIn((c) => ({ ...c, lines: { ...c.lines, [id]: { area: "", ...c.lines[id], ...patch } } }));
     // Area cleared: no price for it until a new area is typed.
@@ -716,7 +704,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const overLimit = maxDiscount !== null && discountValue > maxDiscount;
   // The discount as a % of the main total, for the Pricing Master approval check.
   const discountPct = mainTotal > 0 ? Math.round((discountValue / mainTotal) * 10000) / 100 : 0;
-  const wantKey = pricedIds.length && !calcMissing ? JSON.stringify({ t: technicians, f: infestation, d: discountPct, l: calcLines }) : "";
+  const wantKey = pricedIds.length && !calcMissing ? JSON.stringify({ t: technicians, d: discountPct, l: calcLines }) : "";
   const calcPending = !!wantKey && wantKey !== calcKey;
   useEffect(() => {
     if (!wantKey) {
@@ -728,7 +716,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     let alive = true;
     const timer = setTimeout(() => {
       const body = JSON.parse(wantKey);
-      calculatePricing({ technicians: body.t, infestation: body.f || undefined, discount_pct: body.d, lines: body.l })
+      calculatePricing({ technicians: body.t, discount_pct: body.d, lines: body.l })
         .then((result) => {
           if (!alive) return;
           setCalc(result);
@@ -873,7 +861,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
         priceTable: table ? priceTableForSave(table) : null,
         perOutlet,
         // Pricing Master inputs: worked out again and kept by the server, never printed.
-        ...(pricedIds.length ? { calculator: { technicians, infestation: infestation || undefined, lines: calcLines } } : {}),
+        ...(pricedIds.length ? { calculator: { technicians, lines: calcLines } } : {}),
         valueAdded: standardLines("VALUE_ADDED"),
         terms: standardLines("TERMS"),
       },
@@ -1008,9 +996,6 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
           <Step no="2" title="Services">
             {pricedIds.length > 0 && (
               <SiteDetailsBar
-                levels={infestLevels}
-                infestation={infestation}
-                onInfestation={(v) => setCalcIn((c) => ({ ...c, infestation: v }))}
                 manpower={calcIn.technicians}
                 onManpower={(v) => setCalcIn((c) => ({ ...c, technicians: v }))}
                 manpowerMonth={Number(pricing?.settings?.manpower_month) || 0}

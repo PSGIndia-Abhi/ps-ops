@@ -40,7 +40,7 @@ import {
   MeetingChangeModal,
   ProviderUpdateModal,
   ScheduleMeetingModal,
-  ClosingDateField, InfestationName, SiteTypeName,
+  ClosingDateField, SiteTypeName,
   VisitModal,
 } from "./dialogs";
 import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, todayYmd, useLeadData, userName } from "./leadsApi";
@@ -679,7 +679,6 @@ function DetailsPanel({ lead, provider, onCall }) {
         {!!lead.referenceBy && <Info label="Referred by">{lead.referenceBy}</Info>}
         <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
         {!!lead.siteType && <Info label="Site type"><SiteTypeName code={lead.siteType} /></Info>}
-        {!!lead.infestation && <Info label="Infestation"><InfestationName code={lead.infestation} /></Info>}
         {Number(lead.manpower) > 0 && <Info label="Manpower needed">{lead.manpower}</Info>}
         <Info label="Services">
           {/* With the sq ft typed on the lead form, when the names line up with the ids. */}

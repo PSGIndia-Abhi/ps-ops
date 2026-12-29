@@ -20,8 +20,8 @@ const {
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const {
-  readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readDistanceBand, readManpower, readInfestation, saveLeadDistanceManpower,
-  leadSiteTypes, leadServiceAreas, leadDistanceManpower,
+  readSiteType, saveLeadSiteType, readServiceAreas, saveLeadServiceAreas, readManpower, saveLeadManpower,
+  leadSiteTypes, leadServiceAreas, leadManpower,
 } = require("../utils/crmPricing");
 const { notifyUsers } = require("../services/notifications.service");
 
@@ -390,12 +390,12 @@ router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, r
       const temps = await leadTemperatures(pool, [row.id]); // Hot / Warm / Cold
       // Pricing Master details from the lead form: the quotation starts from them.
       const [siteTypes, areas, manpower] = await Promise.all([
-        leadSiteTypes(pool, [row.id]), leadServiceAreas(pool, [row.id]), leadDistanceManpower(pool, [row.id]),
+        leadSiteTypes(pool, [row.id]), leadServiceAreas(pool, [row.id]), leadManpower(pool, [row.id]),
       ]);
       return res.json({
         ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id),
         site_type: siteTypes.get(row.id) || null, service_areas: areas.get(row.id) || {},
-        manpower: manpower.get(row.id)?.manpower ?? null, infestation: manpower.get(row.id)?.infestation || null,
+        manpower: manpower.get(row.id) ?? null,
       });
     } else if (!canViewAllLeads(req) && Number(row.created_by_user_id) !== Number(req.user.id)) {
       return res.status(404).json({ error: "Lead not found" });
@@ -634,18 +634,14 @@ async function readCommercialFields(body, lead) {
   // Sq ft per requested service: optional; undefined = not sent.
   const serviceAreas = readServiceAreas(body.service_areas, picked.ids);
   if (serviceAreas === false) return { error: "Enter a valid sq ft for each service" };
-  // Distance from the office and dedicated manpower: optional; undefined = not sent.
-  const distance = await readDistanceBand(pool, body.distance_band);
-  if (distance === false) return { error: "Choose the distance from the list" };
+  // Dedicated manpower: optional; undefined = not sent.
   const manpower = readManpower(body.manpower);
   if (manpower === false) return { error: "Enter a valid number of manpower" };
-  const infestation = await readInfestation(pool, body.infestation);
-  if (infestation === false) return { error: "Choose the infestation level from the list" };
 
   return {
     values: {
       companyName, alternatePhone, leadSource, industryType, designation, services: picked.ids, latitude, longitude, pincode, execLocation, gstNumber, siteType, serviceAreas,
-      distance, manpower, infestation,
+      manpower,
     },
   };
 }
@@ -685,7 +681,7 @@ async function createCommercialLead(req, res, lead) {
     return res.status(500).json({ error: "Failed to save lead" });
   }
   if (read.error) return res.status(400).json({ error: read.error });
-  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation, gstNumber, siteType, serviceAreas, distance, manpower, infestation } =
+  const { companyName, alternatePhone, leadSource, industryType, designation, services, latitude, longitude, pincode, execLocation, gstNumber, siteType, serviceAreas, manpower } =
     read.values;
   const competitor = readCompetitor(req.body || {});
   if (competitor.error) return res.status(400).json({ error: competitor.error });
@@ -812,7 +808,7 @@ async function createCommercialLead(req, res, lead) {
       if (pincode) await saveLeadPincode(conn, id, pincode);
       if (siteType) await saveLeadSiteType(conn, id, siteType);
       if (serviceAreas) await saveLeadServiceAreas(conn, id, serviceAreas);
-      if (distance || manpower || infestation) await saveLeadDistanceManpower(conn, id, distance || undefined, manpower || undefined, infestation || undefined);
+      if (manpower) await saveLeadManpower(conn, id, manpower);
       if (execLocation) await saveLeadExecLocation(conn, id, execLocation);
       if (gstNumber) await saveLeadGstNumber(conn, id, gstNumber);
       if (closingDate && !existingCustomer) {
@@ -973,7 +969,7 @@ router.put("/leads/:id", auth, requirePermission("CRM_CREATE_LEAD"), async (req,
       // Site type: only when sent, so app builds without it never clear it.
       if (v.siteType !== undefined) await saveLeadSiteType(pool, existing.id, v.siteType);
       if (v.serviceAreas !== undefined) await saveLeadServiceAreas(pool, existing.id, v.serviceAreas);
-      await saveLeadDistanceManpower(pool, existing.id, v.distance, v.manpower, v.infestation);
+      if (v.manpower !== undefined) await saveLeadManpower(pool, existing.id, v.manpower);
       // Likewise the executive's location: only app builds that send it can change it.
       if (body.exec_location !== undefined) await saveLeadExecLocation(pool, existing.id, v.execLocation);
       if (body.gst_number !== undefined) await saveLeadGstNumber(pool, existing.id, v.gstNumber);

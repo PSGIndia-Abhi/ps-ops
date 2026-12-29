@@ -16,7 +16,7 @@ const { MAX_SIGNATURE_BYTES, signatureImageType, streamToBuffer, findSignature, 
 const { buildQuotationEmail, buildAcceptanceEmail, buildInfoRequestEmail, verifyQuotationLink, PROFILE_URL } = require("../utils/quotationEmail");
 const { quotationAcceptUrl, verifyAcceptLink, quotationInfoUrl, verifyInfoLink } = require("../utils/quotationAccept");
 const { Readable } = require("stream");
-const { calculatePrice, discountLimitPct, loadPricingSettings, loadServiceRates, PricingInputError } = require("../utils/crmPricing");
+const { calculatePrice, discountLimitPct, loadPricingSettings, loadServiceRates, pricingMasterOn, PricingInputError } = require("../utils/crmPricing");
 const { sendQuotationEmail } = require("../utils/mailer");
 
 class HttpError extends Error {
@@ -281,15 +281,17 @@ async function readContent(req) {
 }
 
 // The Pricing Master calculation behind the prices (optional; older builders send none): the inputs
-// - dedicated manpower, the infestation level and, per priced service, its area, number of services and billing -
+// - dedicated manpower and, per priced service, its area, number of services and billing -
 // worked out again here, so what is kept is the server's own result and approval level (Sales /
 // Sales manager / MD) for the person saving it. Kept with the quotation, never printed.
 async function readCalculator(req, content) {
   const c = req.body?.calculator;
   if (!c || typeof c !== "object" || !Array.isArray(c.lines) || !c.lines.length) return null;
   const [rows] = await pool.query("SELECT id, name FROM crm_quote_services");
-  const services = Object.fromEntries(rows.map((s) => [s.id, { name: s.name }]));
   const settings = await loadPricingSettings(pool);
+  // Switched to Manual: quotations are priced by hand, as before - nothing is calculated or kept.
+  if (!pricingMasterOn(settings)) return null;
+  const services = Object.fromEntries(rows.map((s) => [s.id, { name: s.name }]));
   const main = content.totals.primary;
   // The discount (rupees, off the main total) as a percentage, for the approval check.
   const discountPct = main > 0 ? Math.round((content.totals.discount / main) * 10000) / 100 : 0;
@@ -300,7 +302,7 @@ async function readCalculator(req, content) {
       rates: await loadServiceRates(pool),
       services,
       salesLimitPct: await discountLimitPct(pool, req.user.id, settings),
-      input: { technicians: c.technicians ?? 0, infestation: c.infestation || undefined, discount_pct: discountPct, lines: c.lines },
+      input: { technicians: c.technicians ?? 0, discount_pct: discountPct, lines: c.lines },
     });
   } catch (err) {
     if (err instanceof PricingInputError) throw new HttpError(400, `Price calculator: ${err.message}`);
@@ -309,8 +311,6 @@ async function readCalculator(req, content) {
   return {
     technicians: result.technicians,
     manpower_month: result.manpower_month,
-    infestation: result.infestation_level,
-    infestation_name: result.infestation_name,
     discount_pct: discountPct,
     lines: result.lines.map((l) => ({
       service_id: l.service_id, name: l.name, area: l.area, visits: l.visits, billing: l.billing, is_termite: l.is_termite,
