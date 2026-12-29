@@ -34,7 +34,7 @@ import { dateTime, toLocalInput, tomorrowInput } from "./format";
 import { clashesAt, kindLabel, myReminders, openFollowUpsFor, showReminderCard } from "./remindersApi";
 import { useToast } from "./hooks";
 import { Button, Field, Modal, Note, StageBadge } from "./ui";
-import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, getPricingMaster, leadSalesOwner, needsQuotation, MANAGER_ROLES } from "./leadsApi";
+import { assigneeRole, assignLead, fetchAssignees, getActiveQuoteMaster, getPricingMaster, leadSalesOwner, needsQuotation, MANAGER_ROLES, siteArea } from "./leadsApi";
 import { canSetConversionDate, canSetLeadDate, todayYmd, updateConversion } from "./leadsApi";
 import { useViewer } from "./viewer";
 import BrandLoader from "../../components/BrandLoader";
@@ -263,7 +263,7 @@ const siteToSave = (values) =>
 /** Manpower was chosen: its number is needed (also when an older lead is edited). */
 const manpowerProblem = (values) => (manpowerPicked(values) && !(Number(values.manpower) > 0) ? "Enter the number of manpower." : "");
 
-/** A new lead's site: its type and every priced service's sq ft are needed - or the number of manpower. */
+/** A new lead's site: its type and its sq ft (when a service is priced by it) are needed - or the number of manpower. */
 function siteProblems(values, pricing) {
   const found = {};
   if (!pricingByMaster(pricing)) return found; // priced by hand: not asked
@@ -272,8 +272,8 @@ function siteProblems(values, pricing) {
     return found;
   }
   if (pricing.settings?.site_types?.length && !values.siteType) found.siteType = "Choose the site type.";
-  const missing = (pricing.services || []).some((s) => s.rate && s.is_active && values.services.includes(s.id) && !(Number(values.serviceAreas?.[s.id]) > 0));
-  if (missing) found.serviceAreas = "Enter the sq ft of every service.";
+  const asked = (pricing.services || []).some((s) => s.rate && s.is_active && values.services.includes(s.id));
+  if (asked && !siteArea(values.serviceAreas)) found.serviceAreas = "Enter the area (sq ft).";
   return found;
 }
 
@@ -302,7 +302,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
   // Site type, manpower and sq ft only while quotations are priced by the Pricing Master (its
   // switch); on Manual the form is as before.
   const pricingOn = pricingByMaster(pricing);
-  // The ticked services that have a Price Table row: they get a sq ft box.
+  // The ticked services that have a Price Table row: with any of them the site's sq ft is asked.
   const pricedIds = new Set(pricingOn ? (pricing?.services || []).filter((s) => s.rate).map((s) => s.id) : []);
   const priced = (services || []).filter((s) => values.services.includes(s.id) && pricedIds.has(s.id));
   // Manpower is one of the site types: one monthly price for every service, so no sq ft with it.
@@ -399,29 +399,22 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
               </span>
             </Field>
           )}
-          {/* Sq ft for each ticked Price Table service, in the order of the services: the quotation's price comes from it. */}
+          {/* One sq ft for the whole site: the price of every ticked Price Table service comes from it. */}
           {!manpowerOn && priced.length > 0 && (
-            <Field label="Area (sq ft)" required={siteRequired} error={priced.some((s) => !(Number(values.serviceAreas?.[s.id]) > 0)) ? errors.serviceAreas : ""} wide>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 12 }}>
-                {priced.map((s) => (
-                  <div key={s.id} style={{ display: "grid", gap: 6, minWidth: 0 }}>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--lm-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={s.name}>{s.name}</span>
-                    <span className={`lm-qs-unit${errors.serviceAreas && !(Number(values.serviceAreas?.[s.id]) > 0) ? " bad" : ""}`}>
-                      <input
-                        inputMode="numeric"
-                        value={values.serviceAreas?.[s.id] ?? ""}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/\D/g, "").slice(0, 9);
-                          setValues((all) => ({ ...all, serviceAreas: { ...(all.serviceAreas || {}), [s.id]: v } }));
-                        }}
-                        placeholder="e.g. 5000"
-                        aria-label={`${s.name} area in sq ft`}
-                      />
-                      <em>sq ft</em>
-                    </span>
-                  </div>
-                ))}
-              </div>
+            <Field label="Area (sq ft)" required={siteRequired} error={siteArea(values.serviceAreas) ? "" : errors.serviceAreas}>
+              <span className={`lm-qs-unit${errors.serviceAreas && !siteArea(values.serviceAreas) ? " bad" : ""}`} style={{ maxWidth: 260 }}>
+                <input
+                  inputMode="numeric"
+                  value={siteArea(values.serviceAreas)}
+                  onChange={(e) => {
+                    const v = String(Number(e.target.value.replace(/\D/g, "").slice(0, 9)) || "");
+                    setValues((all) => ({ ...all, serviceAreas: v ? Object.fromEntries(all.services.map((id) => [id, v])) : {} }));
+                  }}
+                  placeholder="e.g. 5000"
+                  aria-label="Area in sq ft"
+                />
+                <em>sq ft</em>
+              </span>
             </Field>
           )}
           {values.industry !== RESIDENTIAL && pricingOn && manpowerOn && (
@@ -1163,7 +1156,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         <Field label={provider ? "Requirement / Description" : "Remarks"} error={errors.requirement} wide>
           <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
         </Field>
-        {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
+        {/* Site & Pricing: services, site type, manpower and the sq ft of the site. */}
         {!provider && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required siteRequired onTouched={clear} servicesOnly />}
         {/* Competitor last: optional, so it sits at the bottom. */}
         {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
@@ -1838,7 +1831,7 @@ export function EditLeadModal({ lead, onClose }) {
           <Field label="Remarks" wide>
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Enter text" />
           </Field>
-          {/* Site & Pricing: services, site type, manpower and the sq ft of each service. */}
+          {/* Site & Pricing: services, site type, manpower and the sq ft of the site. */}
           <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
           {/* Competitor last: optional, so it sits at the bottom. */}
           <CompetitorFields values={values} set={set} errors={errors} />

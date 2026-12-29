@@ -26,7 +26,7 @@ jest.mock('../src/crm/pricing', () => ({
   ...jest.requireActual('../src/crm/pricing'),
   loadPricingMaster: async () => ({
     on: true,
-    rates: { s1: { isTermite: false, planId: 'weekly' } },
+    rates: { s1: { isTermite: false, planId: 'weekly' }, s3: { isTermite: false, planId: 'weekly' } },
     segmentServices: {},
     siteTypes: [],
     infestationLevels: [{ code: 'LOW', name: 'Low', extraPct: 0 }],
@@ -40,6 +40,7 @@ jest.mock('../src/leads/quotation', () => ({
   sendQuotationEmail: async () => ({ to: ['a@b.c'], cc: [] }),
   getQuoteMaster: async () => ({
     services: [{ id: 's1', name: 'Cockroach', servicePrice: 999, prices: [], treatments: [{ defense_area: 'Kitchen', material_used: 'Gel', treatment_area: 'All', frequency: 'Monthly Once' }] },
+      { id: 's3', name: 'GPC', servicePrice: null, prices: [], treatments: [{ defense_area: 'Office', material_used: 'Spray', treatment_area: 'All', frequency: 'Monthly Once' }] },
       // Not in the Price Table, and no price in the Quotation Master either.
       { id: 's2', name: 'Snake', servicePrice: null, prices: [], treatments: [{ defense_area: 'Garden', material_used: 'Repellent', treatment_area: 'All', frequency: 'Monthly Once' }] }],
     plans: [
@@ -106,6 +107,32 @@ test('no sq ft: no price and no saving until it is typed; a new area changes the
   await act(async () => { field(page, 'Area (sq ft) *').props.onChangeText('1000'); });
   await settle();
   expect(field(page, 'Price / month *').props.value).toBe('400');
+  await act(async () => page.unmount());
+});
+
+test('one area box for the site: every priced service gets it, also one the lead had no sq ft for', async () => {
+  mockLead = { ...mockLead, services: ['s1', 's3'], serviceAreas: { s1: 5000 } };
+  const page = await open();
+  const areas = () => mockCalculate.mock.calls.at(-1)[0].lines.map((l: { area: number }) => l.area);
+  expect(page.root.findAllByType(TextInput).filter((n) => n.props.testID === 'quote-area')).toHaveLength(1);
+  expect(field(page, 'Area (sq ft) *').props.value).toBe('5000');
+  expect(areas()).toEqual([5000, 5000]);
+  await act(async () => { field(page, 'Area (sq ft) *').props.onChangeText('1000'); });
+  await settle();
+  expect(areas()).toEqual([1000, 1000]);
+  await act(async () => { field(page, 'Area (sq ft) *').props.onChangeText(''); });
+  await settle();
+  expect(field(page, 'Price / month *').props.value).toBe('');
+  await press(page, 'Save & Send');
+  expect(page.root.findAllByType(SendQuotationDialog)).toHaveLength(0);
+  await act(async () => page.unmount());
+});
+
+test('an older lead with a different sq ft per service keeps them until a new one is typed', async () => {
+  mockLead = { ...mockLead, services: ['s1', 's3'], serviceAreas: { s1: 5000, s3: 800 } };
+  const page = await open();
+  expect(field(page, 'Area (sq ft) *').props.value).toBe('5000');
+  expect(mockCalculate.mock.calls.at(-1)[0].lines.map((l: { area: number }) => l.area)).toEqual([5000, 800]);
   await act(async () => page.unmount());
 });
 

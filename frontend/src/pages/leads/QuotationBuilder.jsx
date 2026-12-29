@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiSend, FiTrash2, FiX } from "react-icons/fi";
 import { money } from "./format";
-import { calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName, sendQuotationEmail } from "./leadsApi";
+import { serviceArea, siteArea, calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName, sendQuotationEmail } from "./leadsApi";
 import { useToast } from "./hooks";
 import { PriceTableEditor } from "./PriceTable";
 import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
@@ -248,24 +248,10 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
           </>
         )}
       </div>
-      {/* Pricing Master: the area that the calculator prices this service from (none with manpower). */}
-      {calcRow && !inManpower && (
-        <div style={{ display: "flex", gap: 16, alignItems: "end", flexWrap: "wrap", marginTop: 12 }}>
-          <label className="lm-field" style={{ minWidth: 180 }}>
-            <span className="lm-label">Area (sq ft) <i>*</i></span>
-            <span className={`lm-qs-unit${tried && !(Number(calcRow.area) > 0) ? " bad" : ""}`}>
-              <input
-                inputMode="numeric"
-                value={calcRow.area}
-                onChange={(e) => calcRow.onChange({ area: e.target.value.replace(/\D/g, "").slice(0, 9) })}
-                placeholder="e.g. 5000"
-                aria-label={`${service.name} area in sq ft`}
-              />
-              <em>sq ft</em>
-            </span>
-          </label>
-          {!calcRow.termite && calcRow.line && <PriceLine line={calcRow.line} />}
-          {!calcRow.termite && !calcRow.line && Number(calcRow.area) > 0 && <span className="lm-hint" style={{ paddingBottom: 14 }}>Calculating...</span>}
+      {/* Pricing Master: how the price is made up from the site's area (none with manpower). */}
+      {calcRow && !inManpower && !calcRow.termite && Number(calcRow.area) > 0 && (
+        <div style={{ marginTop: 12 }}>
+          {calcRow.line ? <PriceLine line={calcRow.line} /> : <span className="lm-hint">Calculating...</span>}
         </div>
       )}
       {/* Shown under the whole row so the fields above stay aligned. */}
@@ -442,13 +428,22 @@ function PriceLine({ line: l }) {
 
 /**
  * The site's details that price every service (from the lead form, can be changed here):
- * dedicated manpower. Shown at the top of the services.
+ * one area for the whole site, or dedicated manpower. Shown at the top of the services.
  */
-function SiteDetailsBar({ manpower, onManpower }) {
+function SiteDetailsBar({ manpower, onManpower, askArea, area, onArea, tried }) {
   return (
     <div style={{ border: "1px solid var(--lm-border)", borderRadius: 12, padding: "12px 14px", marginBottom: 14, background: "#fbfdff" }}>
       <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>Site details</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, alignItems: "end" }}>
+        {askArea && (
+          <label className="lm-field">
+            <span className="lm-label">Area (sq ft) <i>*</i></span>
+            <span className={`lm-qs-unit${tried && !area ? " bad" : ""}`}>
+              <input inputMode="numeric" value={area} placeholder="e.g. 5000" onChange={(e) => onArea(e.target.value)} aria-label="Area in sq ft" />
+              <em>sq ft</em>
+            </span>
+          </label>
+        )}
         <label className="lm-field">
           <span className="lm-label">Manpower</span>
           <span className="lm-qs-unit">
@@ -465,7 +460,7 @@ function CalculatorNotes({ calc, error, missing, manual }) {
   const ap = calc ? APPROVAL[calc.approval] : null;
   const notes = [];
   if (error) notes.push(<Note key="e" tone="warn">{error}</Note>);
-  else if (missing) notes.push(<span key="m" className="lm-hint">Enter the area (sq ft) for <b>{missing}</b> above to see the price.</span>);
+  else if (missing) notes.push(<span key="m" className="lm-hint">Enter {missing} above to see the price.</span>);
   // Only when the discount is above the person's limit (Sales Team Discounts).
   if (calc && calc.approval !== "SALES") {
     notes.push(
@@ -502,7 +497,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const fromName = from?.clientName || lead.company || lead.contact || "";
   // The services the customer asked for on the lead (Quotation Master ids) - ticked to start with.
   const [leadServices] = useState(() => lead.services || []);
-  // The lead form's sq ft per service and manpower - a new quotation starts from them.
+  // The lead form's sq ft and manpower - a new quotation starts from them.
   const [leadAreas] = useState(() => lead.serviceAreas || {});
   const [leadManpower] = useState(() => lead.manpower || "");
   const toast = useToast();
@@ -629,9 +624,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   // With manpower every service is in its price, also one that is not in the Price Table.
   const manpowerOn = !!pricing && Number(calcIn.technicians) > 0;
   const calcIds = manpowerOn ? order : pricedIds;
+  const areas = Object.fromEntries(Object.entries(calcIn.lines).map(([id, l]) => [id, l.area])); // one for the site (see siteArea)
   const calcLines = calcIds.map((id) => ({
     service_id: id,
-    area: Number(calcIn.lines[id]?.area) || 0,
+    area: Number(serviceArea(areas, id)) || 0,
     visits: Number(picks[id]?.visits) || 0,
     billing: master?.plans.find((p) => p.id === picks[id]?.planId)?.billing || "MONTHLY",
   }));
@@ -639,10 +635,13 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   // With manpower no area is needed.
   const calcMissing = manpowerOn ? null : calcLines.find((l) => !(l.area > 0) || (!rateFor(l.service_id).is_termite && !(l.visits >= 1)));
   const technicians = Number(calcIn.technicians) || 0;
-  const setCalcLine = (id, patch) => {
-    setCalcIn((c) => ({ ...c, lines: { ...c.lines, [id]: { area: "", ...c.lines[id], ...patch } } }));
-    // Area cleared: no price for it until a new area is typed.
-    if (patch.area === "") setPicks((all) => (all[id] ? { ...all, [id]: { ...all[id], rate: "", price: "" } } : all));
+  const missingText = !calcMissing ? "" : !(calcMissing.area > 0) ? "the area (sq ft)" : `the frequency for ${serviceById.get(calcMissing.service_id)?.name}`;
+  // The site's area, typed once: every service gets it.
+  const setSiteArea = (text) => {
+    const area = String(Number(text.replace(/\D/g, "").slice(0, 9)) || "");
+    setCalcIn((c) => ({ ...c, lines: area ? Object.fromEntries(order.map((id) => [id, { area }])) : {} }));
+    // Area cleared: no calculated price until a new area is typed.
+    if (!area) setPicks((all) => Object.fromEntries(Object.entries(all).map(([id, p]) => [id, rateFor(id) ? { ...p, rate: "", price: "" } : p])));
   };
   const pickedNames = order.map((id) => serviceById.get(id)?.name).filter(Boolean);
   const shownSubject = subjectEdited ? subject : defaultSubject(pickedNames, customer.name.trim());
@@ -820,7 +819,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       });
     }
     if (calcIds.length) {
-      if (calcMissing) return { problem: `${serviceById.get(calcMissing.service_id)?.name}: enter the area (sq ft)${rateFor(calcMissing.service_id).is_termite ? "" : " and the visits a month"}.` };
+      if (calcMissing) return { problem: `Enter ${missingText}.` };
       if (calcError) return { problem: `Price calculator: ${calcError}` };
       if (calcPending || !calc) return { problem: "The price is still being worked out - try again in a moment." };
       const termite = calc.lines.some((l) => l.is_termite);
@@ -1007,6 +1006,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
               <SiteDetailsBar
                 manpower={calcIn.technicians}
                 onManpower={(v) => setCalcIn((c) => ({ ...c, technicians: v }))}
+                askArea={pricedIds.length > 0 && !manpowerOn}
+                area={siteArea(areas)}
+                onArea={setSiteArea}
+                tried={tried}
               />
             )}
             {master.services.length === 0 ? (
@@ -1045,11 +1048,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
                     calcRow={
                       rateFor(id)
                         ? {
-                            area: calcIn.lines[id]?.area || "",
+                            area: serviceArea(areas, id),
                             termite: rateFor(id).is_termite,
                             locked: true,
                             line: calcPending ? null : calc?.lines.find((l) => l.service_id === id) || null,
-                            onChange: (patch) => setCalcLine(id, patch),
                           }
                         : null
                     }
@@ -1076,7 +1078,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
               <CalculatorNotes
                 calc={calcPending ? null : calc}
                 error={calcError}
-                missing={calcMissing ? serviceById.get(calcMissing.service_id)?.name : ""}
+                missing={missingText}
                 manual={order.length - calcIds.length}
               />
             )}

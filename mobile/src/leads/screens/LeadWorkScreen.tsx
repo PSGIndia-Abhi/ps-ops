@@ -32,7 +32,7 @@ import { formatINR, formatLeadWhen } from '../../crm/format';
 import { industryLabel, useIndustryTypes } from '../../crm/industryTypes';
 import { leadMapUrl, whatsappUrl } from '../../crm/leadHelpers';
 import { usePricingMaster } from '../../crm/pricing';
-import { pincodeIn } from '../../crm/validation';
+import { pincodeIn, siteArea } from '../../crm/validation';
 import { leadSourceLabel } from '../../crm/leadSources';
 import { useLeads } from '../../crm/LeadsContext';
 import { softTint, useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -1125,16 +1125,16 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
   const pricing = usePricingMaster();
   const siteType = crm.siteType ? pricing?.siteTypes.find((t) => t.code === crm.siteType)?.name || crm.siteType : '';
   const manpower = Number(crm.manpower) > 0 ? String(crm.manpower) : '';
-  // One line per service, with its name when the names line up with the ids.
+  // One sq ft for the site; an older lead with a different one per service: a line for each.
   const ids: string[] = crm.servicesRequested ?? [];
   const names = crm.serviceNames ?? [];
-  const areas = Object.entries(crm.serviceAreas ?? {})
-    .filter(([, area]) => Number(area) > 0)
-    .map(([id, area]) => {
-      const name = names.length === ids.length ? names[ids.indexOf(id)] : undefined;
-      return `${name ? `${name}: ` : ''}${Number(area).toLocaleString('en-IN')} sq ft`;
-    })
-    .join('\n');
+  const typed = Object.entries(crm.serviceAreas ?? {}).filter(([, area]) => Number(area) > 0);
+  const sqft = (area: string | number) => `${Number(area).toLocaleString('en-IN')} sq ft`;
+  const areas = !typed.length
+    ? ''
+    : new Set(typed.map(([, area]) => Number(area))).size === 1 || names.length !== ids.length
+      ? sqft(siteArea(crm.serviceAreas))
+      : typed.map(([id, area]) => (ids.includes(id) ? `${names[ids.indexOf(id)]}: ${sqft(area)}` : sqft(area))).join('\n');
   // A source from outside this app's own list (e.g. "Lead Provider") is shown as stored.
   const source = leadSourceLabel(crm.source);
   const competitor = !!(crm.competitorName || crm.competitorAmount || crm.competitorContractEnd || crm.competitorNotes);
@@ -1153,7 +1153,7 @@ function Details({ crm, contact, showPhotos, onCall, onMaps }: { crm: CrmLead; c
     ...(crm.gstNumber ? [{ key: 'gst', icon: <BriefcaseIcon size={16} color={c} />, label: 'GST number', value: crm.gstNumber }] : []),
     { key: 'industry', icon: <BriefcaseIcon size={16} color={c} />, label: 'Industry', value: industry, empty: !industry },
     { key: 'services', icon: <BriefcaseIcon size={16} color={c} />, label: 'Services', value: services, empty: !services },
-    // From the lead form: the site type with the sq ft of each service, or the manpower ("Not added" when neither).
+    // From the lead form: the site type with its sq ft, or the manpower ("Not added" when neither).
     ...(siteType ? [{ key: 'site', icon: <PinIcon size={16} color={c} />, label: 'Site type', value: siteType }] : []),
     ...(areas || !manpower ? [{ key: 'area', icon: <BriefcaseIcon size={16} color={c} />, label: 'Area (sq ft)', value: areas, empty: !areas }] : []),
     ...(manpower || !areas ? [{ key: 'manpower', icon: <UsersIcon size={16} color={c} />, label: 'Manpower needed', value: manpower, empty: !manpower }] : []),

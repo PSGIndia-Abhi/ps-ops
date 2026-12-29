@@ -1,4 +1,4 @@
-import { MANPOWER_SITE, validateCommercialLead, type CommercialLeadFormValues } from '../src/crm/validation';
+import { areaOf, areasFor, MANPOWER_SITE, siteArea, validateCommercialLead, type CommercialLeadFormValues } from '../src/crm/validation';
 import { needsQuotation } from '../src/leads/Temperature';
 import { isCold, leadActions } from '../src/leads/stage';
 import type { PipelineLead } from '../src/leads/types';
@@ -31,7 +31,7 @@ describe('expected closing date', () => {
   });
 });
 
-test('a new lead needs its site type and every sq ft, or the manpower instead', () => {
+test('a new lead needs its site type and the sq ft of the site, or the manpower instead', () => {
   const base = {
     industryType: 'it', services: ['1', '2'], phone: '', email: '', gstNumber: '', pincode: '', companyName: '', customerName: '',
     address: '', alternatePhone: '', designation: '', sourceOther: '', siteType: '', manpower: '', serviceAreas: {},
@@ -42,9 +42,11 @@ test('a new lead needs its site type and every sq ft, or the manpower instead', 
   };
   const site = { hasTypes: true, areaFor: ['1', '2'] };
   expect(check({}, site)).toEqual([true, true]);
-  expect(check({ siteType: 'FLOOR', serviceAreas: { 1: '500' } }, site)).toEqual([false, true]); // one still empty
-  expect(check({ siteType: 'FLOOR', serviceAreas: { 1: '500', 2: '0' } }, site)).toEqual([false, true]);
-  expect(check({ siteType: 'FLOOR', serviceAreas: { 1: '500', 2: '900' } }, site)).toEqual([false, false]);
+  expect(check({ siteType: 'FLOOR', serviceAreas: areasFor('0', ['1', '2']) }, site)).toEqual([false, true]);
+  expect(check({ siteType: 'FLOOR', serviceAreas: areasFor('500', ['1', '2']) }, site)).toEqual([false, false]);
+  // Typed before the second service was ticked: that one gets the site's sq ft too.
+  expect(check({ siteType: 'FLOOR', serviceAreas: { 1: '500' } }, site)).toEqual([false, false]);
+  expect([areaOf({ 1: '500' }, '2'), areaOf({ 1: 500, 2: 900 }, '1'), siteArea({ 1: 500, 2: 900 }), siteArea({})]).toEqual(['500', '500', '900', '']);
   expect(check({ manpower: '2' }, site)).toEqual([false, false]);
   expect(check({ siteType: MANPOWER_SITE }, site)).toEqual([false, false]); // its number is asked instead
   const number = (over: Partial<CommercialLeadFormValues>, manpowerAsked = true) =>

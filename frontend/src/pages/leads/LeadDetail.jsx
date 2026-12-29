@@ -43,7 +43,7 @@ import {
   ClosingDateField, SiteTypeName,
   VisitModal,
 } from "./dialogs";
-import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, todayYmd, useLeadData, userName } from "./leadsApi";
+import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, siteArea, todayYmd, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
@@ -646,6 +646,14 @@ function ClosingDateCard({ lead, canChange }) {
   );
 }
 
+/** "500 sq ft" for the site; an older lead with a different one per service: "Cockroach: 500 sq ft, ...". */
+function areaText({ serviceAreas, services, serviceNames }) {
+  const show = (n) => `${Number(n).toLocaleString("en-IN")} sq ft`;
+  const typed = Object.entries(serviceAreas).filter(([, n]) => Number(n) > 0);
+  if (new Set(typed.map(([, n]) => Number(n))).size <= 1 || services.length !== serviceNames.length) return show(siteArea(serviceAreas));
+  return typed.map(([id, n]) => (services.includes(id) ? `${serviceNames[services.indexOf(id)]}: ${show(n)}` : show(n))).join(", ");
+}
+
 /** The Details tab: the lead's facts grouped the way people look for them. */
 function DetailsPanel({ lead, provider, onCall }) {
   return (
@@ -681,13 +689,8 @@ function DetailsPanel({ lead, provider, onCall }) {
         <Info label="Segment">{industryLabel(lead.industry) || "Not added"}</Info>
         {!!lead.siteType && <Info label="Site type"><SiteTypeName code={lead.siteType} /></Info>}
         {Number(lead.manpower) > 0 && <Info label="Manpower needed">{lead.manpower}</Info>}
-        <Info label="Services">
-          {/* With the sq ft typed on the lead form, when the names line up with the ids. */}
-          {(lead.serviceNames.length === lead.services.length
-            ? lead.serviceNames.map((n, i) => (lead.serviceAreas[lead.services[i]] ? `${n} (${Number(lead.serviceAreas[lead.services[i]]).toLocaleString("en-IN")} sq ft)` : n))
-            : lead.serviceNames
-          ).join(", ") || "Not added"}
-        </Info>
+        {!!siteArea(lead.serviceAreas) && <Info label="Area">{areaText(lead)}</Info>}
+        <Info label="Services">{lead.serviceNames.join(", ") || "Not added"}</Info>
         <Info label="Address">{lead.address}</Info>
         {!!lead.execAddress && lead.execAddress !== lead.address && (
           <Info label="Executive location">{lead.execAddress}</Info>
