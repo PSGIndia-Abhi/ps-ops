@@ -122,7 +122,8 @@ function buildContent(inv, number, { qtyAsOne = false } = {}) {
 }
 
 /** Issues one draft inside its own transaction. Returns the issued summary. */
-async function issueOne(pool, id, req, { confirmWarnings = false, qtyAsOne = false } = {}) {
+// qtyAsOne: true / false chosen when issuing; undefined = the contract's "Quantity as 1".
+async function issueOne(pool, id, req, { confirmWarnings = false, qtyAsOne } = {}) {
   const userId = req.user.id;
   const result = await C.inTransaction(pool, async (conn) => {
     await conn.query("SELECT id FROM billing_invoices WHERE id = ? FOR UPDATE", [id]);
@@ -201,7 +202,7 @@ async function issueOne(pool, id, req, { confirmWarnings = false, qtyAsOne = fal
     }
 
     // 5. freeze the content and move the contract on
-    const content = buildContent(inv, number, { qtyAsOne });
+    const content = buildContent(inv, number, { qtyAsOne: qtyAsOne === undefined ? inv.contract.qty_as_one !== false : qtyAsOne });
     await conn.query(
       `UPDATE billing_invoices
           SET status = 'ISSUED', invoice_number = ?, fy = ?, seq = ?, receivable_invoice_id = ?, advance_adjusted = ?,

@@ -28,12 +28,14 @@ export function QtyOneSwitch({ value, onChange }) {
 }
 
 // "Print quantity as": two simple choices (the alerts before issuing), Quantity 1 picked by default.
-export function QtyPick({ value, onChange }) {
+// perContract: a third choice, "As on each contract" (value null), for drafts of several contracts.
+export function QtyPick({ value, onChange, perContract = false }) {
   return (
     <div className="bl-qpick" role="radiogroup" aria-label="Print quantity as">
       <div className="bl-qpick-title">Print quantity as</div>
-      <div className="bl-qpick-opts">
+      <div className={`bl-qpick-opts ${perContract ? "is-3" : ""}`}>
         {[
+          ...(perContract ? [{ on: null, label: "As on each contract", eg: "its Quantity as 1 setting" }] : []),
           { on: true, label: "Quantity 1", eg: "₹1,800 × 1" },
           { on: false, label: "Actual quantity", eg: "₹450 × 4" },
         ].map((o) => (
@@ -50,7 +52,8 @@ export function QtyPick({ value, onChange }) {
 // qtyAsOne: "Quantity as 1" chosen on the draft (each line prints its amount x 1).
 // qtyChoice: show the switch here (Draft list: Issue all / selected), ticked by default.
 export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedResult = null, qtyAsOne = false, qtyChoice = false }) {
-  const [qtyOne, setQtyOne] = useState(qtyChoice ? true : qtyAsOne);
+  // the Draft list: as each contract says (null) unless changed here
+  const [qtyOne, setQtyOne] = useState(qtyChoice ? null : qtyAsOne);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(issuedResult);
@@ -113,7 +116,7 @@ export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedR
     setBusy(true);
     setError("");
     try {
-      const r = await billingPost("/invoices/issue", { ids: drafts.map((d) => d.id), confirm_warnings: true, qty_as_one: qtyOne });
+      const r = await billingPost("/invoices/issue", { ids: drafts.map((d) => d.id), confirm_warnings: true, ...(qtyOne === null ? {} : { qty_as_one: qtyOne }) });
       setResult(r);
       onDone?.(r);
       // Print straight away (no separate Print click); the email went out on issue.
@@ -155,7 +158,7 @@ export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedR
       <div className="bl-m-body">
         <Msg error={error || printError} />
         {!result && qtyChoice && (
-          <QtyPick value={qtyOne} onChange={setQtyOne} />
+          <QtyPick value={qtyOne} onChange={setQtyOne} perContract />
         )}
         {ok.length > 0 && (
           <div className="is-ok">

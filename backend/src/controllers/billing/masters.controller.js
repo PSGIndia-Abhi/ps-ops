@@ -57,6 +57,10 @@ async function assertLineCompany(db, contractId, line) {
   if (!line.company_id) return;
   const [[hit]] = await db.query("SELECT 1 AS ok FROM billing_contract_companies WHERE contract_id = ? AND company_id = ?", [contractId, line.company_id]);
   if (!hit) throw C.bad("The line's company is not on this contract");
+  if (line.site_id) {
+    const [[site]] = await db.query("SELECT company_id FROM sites WHERE id = ?", [line.site_id]);
+    if (site && site.company_id !== line.company_id) throw C.bad("The outlet is not that company's");
+  }
 }
 
 // ---- customers and profiles ----------------------------------------------------------------
@@ -231,6 +235,8 @@ function contractOut(c) {
     // services and chemicals on two invoices each period (chemical invoice: its own description)
     separate_bills: Boolean(c.separate_bills),
     chemical_description_template: c.chemical_description_template || null,
+    // "Quantity as 1": invoice lines print amount x 1 (default on; before the column exists: on)
+    qty_as_one: c.qty_as_one === undefined || c.qty_as_one === null ? true : Boolean(c.qty_as_one),
     status: c.status,
     status_reason: c.status_reason,
     notes: c.notes,
@@ -489,11 +495,19 @@ async function contractDetail(db, id) {
       [id]
     )
     : [[]];
+  // Group based: each ticked company's outlets, for a new line's company / outlet choice.
+  const [companySites] = companies.length
+    ? await db.query("SELECT id, name, company_id FROM sites WHERE is_active = 1 AND company_id IN (?) ORDER BY name", [companies.map((x) => x.company_id)])
+    : [[]];
   const today = C.todayIst();
   const current = lines.filter((l) => !l.effective_to || C.ymd(l.effective_to) >= today);
   const history = lines.filter((l) => l.effective_to && C.ymd(l.effective_to) < today);
   return { ...contractOut(c), category: calc.categoryOf(c.customer_type),
-    companies: companies.map((x) => ({ company_id: x.company_id, name: x.name })), group: companies[0]?.group_name || null,
+    companies: companies.map((x) => ({
+      company_id: x.company_id, name: x.name,
+      sites: companySites.filter((s) => s.company_id === x.company_id).map((s) => ({ site_id: s.id, name: s.name })),
+    })),
+    group: companies[0]?.group_name || null,
     lines: current.map(lineOut), price_history: history.map(lineOut), invoices_issued: Number(inv.n || 0),
     // No draft or issued invoice yet: the next billing date can still be moved (e.g. billed elsewhere until then).
     next_period_editable: !Number(inv.open || 0) && c.status !== "ENDED",
@@ -554,12 +568,12 @@ const createContract = C.handle("Failed to create the contract", async (req, res
       `INSERT INTO billing_contracts
          (id, contract_code, contract_kind, company_id, group_id, billing_type, frequency_months, frequency_unit, cycle_start_day, bill_timing, bill_day, start_date, end_date,
           next_period_start, invoice_grouping, site_id, po_required, gst_applicable, gst_rate, shortfall_billing, description_template,
-          separate_bills, chemical_description_template, notes, created_by, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          separate_bills, chemical_description_template, notes, qty_as_one, created_by, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id, code, kind, companyId, groupId, billingType, header.frequency_months, header.frequency_unit, header.cycle_start_day, header.bill_timing, header.bill_day, startDate, header.end_date,
         firstBill, header.invoice_grouping, header.site_id, header.po_required, header.gst_applicable, header.gst_rate, header.shortfall_billing, header.description_template,
-        header.separate_bills, header.chemical_description_template, header.notes, req.user.id, req.user.id,
+        header.separate_bills, header.chemical_description_template, header.notes, b.qty_as_one === undefined ? 1 : C.bool(b.qty_as_one) ? 1 : 0, req.user.id, req.user.id,
       ]
     );
     for (const [i, line] of lines.entries()) await insertContractLine(conn, id, line, i, req.user.id);
@@ -633,13 +647,14 @@ const updateContract = C.handle("Failed to update the contract", async (req, res
       `UPDATE billing_contracts
           SET frequency_months = ?, frequency_unit = ?, cycle_start_day = ?, bill_timing = ?, bill_day = ?, end_date = ?, invoice_grouping = ?, site_id = ?,
               po_required = ?, gst_applicable = ?, gst_rate = ?, shortfall_billing = ?, description_template = ?,
-              separate_bills = ?, chemical_description_template = ?, notes = ?,
+              separate_bills = ?, chemical_description_template = ?, notes = ?, qty_as_one = COALESCE(?, qty_as_one),
               start_date = ?, next_period_start = ?, updated_by = ?
         WHERE id = ?`,
       [
         header.frequency_months, header.frequency_unit, header.cycle_start_day, header.bill_timing, header.bill_day, header.end_date, header.invoice_grouping, header.site_id,
         header.po_required, header.gst_applicable, header.gst_rate, header.shortfall_billing, header.description_template,
         header.separate_bills, header.chemical_description_template, header.notes,
+        b.qty_as_one === undefined ? null : C.bool(b.qty_as_one) ? 1 : 0, // left out: kept
         startDate, nextStart, req.user.id, req.params.id,
       ]
     );

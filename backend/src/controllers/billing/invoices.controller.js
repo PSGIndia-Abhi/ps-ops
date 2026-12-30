@@ -195,8 +195,9 @@ const issue = C.handle("Failed to issue the invoices", async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
   if (!ids.length) throw C.bad("Select the drafts to issue");
   if (ids.length > 200) throw C.bad("Too many invoices in one go (max 200)");
-  // qty_as_one: "Quantity as 1" on the draft (lines print amount x 1); left out = as before
-  const result = await I.issueMany(pool, ids, req, { confirmWarnings: C.bool(req.body?.confirm_warnings), qtyAsOne: C.bool(req.body?.qty_as_one) });
+  // qty_as_one: "Quantity as 1" chosen when issuing (lines print amount x 1); left out = each contract's own setting
+  const qtyAsOne = req.body?.qty_as_one === undefined || req.body?.qty_as_one === null ? undefined : C.bool(req.body.qty_as_one);
+  const result = await I.issueMany(pool, ids, req, { confirmWarnings: C.bool(req.body?.confirm_warnings), qtyAsOne });
   // Delivered as the customer's billing profile says: emailed to the outlet / customer addresses.
   // Invoices issued together for exactly the same addresses go in one email (one PDF each).
   const emails = await delivery.emailIssuedMany(pool, result.issued.map((it) => it.id), req.user.id);
@@ -212,7 +213,8 @@ const manual = C.handle("Failed to generate the invoice", async (req, res) => {
   const id = await D.createManual(pool, req.body || {}, req.user.id);
   let issued;
   try {
-    issued = await I.issueOne(pool, id, req, { confirmWarnings: true });
+    // a manual invoice prints its typed quantities, as before (not the contract's "Quantity as 1")
+    issued = await I.issueOne(pool, id, req, { confirmWarnings: true, qtyAsOne: false });
   } catch (err) {
     await pool.query("DELETE FROM billing_invoices WHERE id = ? AND status = 'DRAFT'", [id]);
     throw err;

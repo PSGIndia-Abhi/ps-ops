@@ -2272,3 +2272,6 @@ button.dc-fstep:focus-visible, button.dc-ring:focus-visible, button.dc-fdrop:foc
 .bl-qpick-text { display: flex; flex-direction: column; gap: 2px; line-height: 1.2; }
 .bl-qpick-text b { font-size: 14px; color: #0f172a; }
 .bl-qpick-text small { font-size: 12px; color: #64748b; }
+.bl-qpick-opts.is-3 { grid-template-columns: 1fr 1fr 1fr; }
+.nc-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.nc-title-row .nc-title { margin: 0; }

@@ -51,6 +51,9 @@ export default function DraftEditor() {
   // Value with quantity 1 (450 x 4 -> 1,800 x 1). Crossed: rate x quantity as before. Totals are the same.
   const [qtyOne, setQtyOne] = useState(true);
   const [confirmIssue, setConfirmIssue] = useState(false); // the alert before issuing
+  // It starts as the contract says (Services & prices: Quantity as 1); it can be changed here.
+  const contractQtyOne = inv ? inv.contract.qty_as_one !== false : null;
+  useEffect(() => { if (contractQtyOne !== null) setQtyOne(contractQtyOne); }, [id, contractQtyOne]);
 
   const editable = inv?.status === "DRAFT" && me.can("GENERATE_INVOICE");
   const form = edits || (inv ? formFrom(inv) : null);
