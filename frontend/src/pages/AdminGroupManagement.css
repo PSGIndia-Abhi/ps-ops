@@ -115,7 +115,7 @@
 }
 
 .group-mgmt-row-companies {
-  grid-template-columns: 1.4fr 1.4fr 1.1fr 1fr 0.8fr 140px;
+  grid-template-columns: 1.3fr 1.2fr 0.9fr 0.9fr 0.7fr 120px 1.8fr;
 }
 
 .group-mgmt-row-sites {
@@ -383,4 +383,150 @@
   .group-mgmt-actions {
     justify-content: flex-start;
   }
+}
+
+/* ---------- Companies: Used in + merge ---------- */
+
+.group-mgmt-row > .group-mgmt-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: normal;
+}
+
+.group-mgmt-usage span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.group-mgmt-usage span.unused {
+  background: #f3f4f6;
+  color: #4b5563;
+  font-weight: 600;
+}
+
+.group-mgmt-usage span.muted {
+  background: none;
+  padding: 0;
+  color: var(--muted);
+}
+
+.company-merge {
+  max-width: 560px;
+}
+
+.company-merge small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.company-merge-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.company-merge-box > span {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.company-merge-box.remove {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.company-merge-box.remove > span {
+  color: #991b1b;
+}
+
+.company-merge-box.keep {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.company-merge-box.keep > span {
+  color: #166534;
+}
+
+.company-merge-box button {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.company-merge-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.company-merge-list button {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 10px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+  color: #111827;
+  text-align: left;
+  cursor: pointer;
+}
+
+.company-merge-list button:hover,
+.company-merge-list button:focus-visible {
+  background: #eff6ff;
+}
+
+.company-merge-info {
+  font-size: 14px;
+}
+
+.company-merge-info p,
+.company-merge-info ul {
+  margin: 4px 0 10px;
+}
+
+.company-merge-info ul {
+  padding-left: 18px;
+}
+
+.company-merge-info.blocked {
+  padding: 10px 12px 0;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.company-merge-warning {
+  margin: 0;
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.group-mgmt-modal-actions .primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
