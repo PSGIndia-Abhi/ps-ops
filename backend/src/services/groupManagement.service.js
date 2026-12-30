@@ -358,6 +358,31 @@ async function contractClash(db, L, dup, keep) {
   ];
 }
 
+// An SOS is filled per contract line. If its contract has ended, the contract that stays cannot use
+// it: the Bill Run shows 0 done until the SOS is sent back and entered again. Months already billed
+// on the running contract are left out.
+async function sosNotes(db, L, dup, keep) {
+  if (!["billing_sos", "billing_sos_lines", "billing_contracts"].every((t) => L.tables.has(t))) return [];
+  const [rows] = await db.query(
+    `SELECT DATE_FORMAT(so.month, '%b %Y') AS month, so.status, c.name, c.id AS company_id,
+            GROUP_CONCAT(DISTINCT ended.contract_code ORDER BY ended.contract_code SEPARATOR ', ') AS ended_codes,
+            GROUP_CONCAT(DISTINCT live.contract_code ORDER BY live.contract_code SEPARATOR ', ') AS live_codes
+       FROM billing_sos so
+       JOIN companies c ON c.id = so.company_id
+       JOIN billing_sos_lines l ON l.sos_id = so.id AND (l.completed IS NOT NULL OR l.area IS NOT NULL)
+       JOIN billing_contracts ended ON ended.id = l.contract_id AND ended.status = 'ENDED'
+       JOIN billing_contracts live ON live.company_id IN (?, ?) AND live.status <> 'ENDED' AND live.next_period_start <= LAST_DAY(so.month)
+      WHERE so.company_id IN (?, ?)
+      GROUP BY so.id, so.month, so.status, c.name, c.id
+      ORDER BY so.month`,
+    [dup.id, keep.id, dup.id, keep.id]
+  );
+  return rows.map((r) => {
+    const again = r.status === "SUBMITTED" ? "After merging, send this SOS back, enter it again and submit it" : "After merging, enter this SOS again and submit it";
+    return `The ${r.month} SOS of "${r.name}" (${r.company_id}) was filled on the ended contract ${r.ended_codes}. ${r.live_codes} cannot use it, so the Bill Run will show 0 services done. ${again} before making the bill.`;
+  });
+}
+
 async function loadCompanyPair(db, dupId, keepId, lock = false) {
   if (!keepId || dupId === keepId) throw fail(400, "Choose a different company to keep");
   const [rows] = await db.query(
@@ -408,6 +433,7 @@ async function planCompanyMerge(db, L, dup, keep) {
     notes.push("TDS is on for the duplicate but off for the kept company. It stays off; change it after the merge if needed.");
   }
   notes.push(...(await contractNotes(db, L, "company", dup, keep)));
+  notes.push(...(await sosNotes(db, L, dup, keep)));
   return { combine, rename, clashes, notes, bothProfiles };
 }
 
