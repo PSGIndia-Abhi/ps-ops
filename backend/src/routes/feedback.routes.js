@@ -530,8 +530,8 @@ router.post("/schedules", async (req, res) => {
 router.put("/schedules/:id", async (req, res) => {
   try {
     requireAny(req, SCHEDULERS);
-    await saveSchedule(req, req.params.id, req.body);
-    res.json({ schedules: await listSchedules() });
+    const out = await saveSchedule(req, req.params.id, req.body);
+    res.json({ schedules: await listSchedules(), removed_calls: out?.removed_calls || 0 });
   } catch (err) {
     sendError(res, err, "Failed to save the schedule");
   }
@@ -540,8 +540,8 @@ router.put("/schedules/:id", async (req, res) => {
 router.delete("/schedules/:id", async (req, res) => {
   try {
     requireAny(req, SCHEDULERS);
-    await deleteSchedule(req.params.id);
-    res.json({ schedules: await listSchedules() });
+    const removedCalls = await deleteSchedule(req.params.id);
+    res.json({ schedules: await listSchedules(), removed_calls: removedCalls });
   } catch (err) {
     sendError(res, err, "Failed to delete the schedule");
   }
