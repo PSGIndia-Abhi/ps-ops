@@ -24,7 +24,14 @@ export type CrmStackParamList = {
   /** The residential lead form. With `editLeadId` it opens filled in, to change that lead. */
   CrmNewLead: { editLeadId?: string } | undefined;
   /** The commercial lead form (company, quote, photos - no payment). `editLeadId` as above. */
-  CrmNewCommercialLead: { editLeadId?: string } | undefined;
+  CrmNewCommercialLead:
+    | {
+        editLeadId?: string;
+        /** A Cold lead just given a nearer date: complete its services and site; `thenQuote` goes on to the quotation. */
+        warmed?: 'HOT' | 'WARM';
+        thenQuote?: boolean;
+      }
+    | undefined;
   CrmLeadDetail: { leadId: string };
   /** Shown right after saving; `note` explains anything the rep should still do (e.g. payment pending). */
   CrmLeadSaved: { leadId: string; note?: string };

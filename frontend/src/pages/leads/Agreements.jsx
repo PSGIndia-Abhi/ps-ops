@@ -397,6 +397,8 @@ function AgreementBuilder({ lead, from, mode = "new", replaces, onClose, onSaved
   const [preview, setPreview] = useState(null);
   // Customer's designation follows Representative's designation until someone types their own there.
   const [theirDesignationEdited, setTheirDesignationEdited] = useState(false);
+  // "Service at a different site": ticked by hand, or by itself for an agreement that has one.
+  const [siteTicked, setSiteTicked] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -439,6 +441,7 @@ function AgreementBuilder({ lead, from, mode = "new", replaces, onClose, onSaved
     );
   }
 
+  const otherSite = siteTicked ?? !!form.customer.siteAddress;
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const setCustomer = (patch) => setForm((f) => ({ ...f, customer: { ...f.customer, ...patch } }));
   const setSignatory = (patch) => setForm((f) => ({ ...f, signatory: { ...f.signatory, ...patch } }));
@@ -582,6 +585,28 @@ function AgreementBuilder({ lead, from, mode = "new", replaces, onClose, onSaved
           <Field label="Customer address" required wide>
             <textarea className="lm-textarea" style={{ minHeight: 64 }} value={form.customer.address} maxLength={400} onChange={(e) => setCustomer({ address: e.target.value })} />
           </Field>
+          {/* A group company served at one of its sites: the site prints as the Premises; unticked, the usual wording. */}
+          <label style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={otherSite}
+              onChange={(e) => {
+                setSiteTicked(e.target.checked);
+                if (!e.target.checked) setCustomer({ siteName: "", siteAddress: "" });
+              }}
+            />
+            <span>The service is at a different site (not the address above)</span>
+          </label>
+          {otherSite && (
+            <>
+              <Field label="Site name" hint='e.g. KRUPANIDHI - prints as "KRUPANIDHI - address"'>
+                <input className="lm-input" value={form.customer.siteName || ""} maxLength={150} onChange={(e) => setCustomer({ siteName: e.target.value })} placeholder="Name of the site (optional)" />
+              </Field>
+              <Field label="Service site address" required wide hint="Printed in the agreement as the Premises, and on Annexure-1">
+                <textarea className="lm-textarea" style={{ minHeight: 64 }} value={form.customer.siteAddress || ""} maxLength={400} onChange={(e) => setCustomer({ siteAddress: e.target.value })} placeholder="Where the service is done" />
+              </Field>
+            </>
+          )}
           <Field label="Customer email (for notices)" hint="Left blank, a line prints to fill by hand">
             <input className="lm-input" type="email" value={form.customer.email || ""} maxLength={200} onChange={(e) => setCustomer({ email: e.target.value })} placeholder="name@company.com" />
           </Field>

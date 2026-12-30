@@ -892,6 +892,16 @@
   .lm-field .lm-select { width: 100%; height: 44px; }
   .lm-err { font-size: 12px; color: var(--lm-danger); animation: lm-rise .25s var(--lm-ease) both; }
   .lm-hint { font-size: 12px; color: var(--lm-muted); }
+  /* Expected closing date with its Hot / Warm / Cold chip beside it */
+  .lm-closing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .lm-closing .lm-input { flex: 0 1 240px; min-width: 0; }
+  /* The lead form's Expected Closing: its own card, tinted by the Hot / Warm / Cold it gives. */
+  .lm-closing-card { display: grid; gap: 14px; padding: 16px 18px 18px; border: 1px solid var(--lm-border, #e5e9f2); border-radius: 16px; background: #f8fafc; transition: background .2s, border-color .2s; }
+  .lm-closing-card .lm-form-title { margin: 0; }
+  .lm-closing-card .lm-input { background: #fff; }
+  .lm-closing-card.t-hot { background: #fff6f6; border-color: #fadcdc; }
+  .lm-closing-card.t-warm { background: #fffaf1; border-color: #f8e4bf; }
+  .lm-closing-card.t-cold { background: #f3f8ff; border-color: #d6e6fa; }
   .lm-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; font-size: 13px; color: var(--tone); background: var(--tone-soft); animation: lm-rise .35s var(--lm-ease) both; svg { flex: none; margin-top: 2px; font-size: 16px; } b { font-weight: 700; } }
   .lm-choice { display: grid; gap: 8px; }
   .lm-page-form .lm-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -978,7 +988,8 @@
   .lm-modal-body > :nth-child(1) { --n: 0; } .lm-modal-body > :nth-child(2) { --n: 1; } .lm-modal-body > :nth-child(3) { --n: 2; }
   .lm-modal-body > :nth-child(4) { --n: 3; } .lm-modal-body > :nth-child(5) { --n: 4; } .lm-modal-body > :nth-child(n + 6) { --n: 5; }
   .lm-pf-foot { flex: none; padding: 12px 28px; background: #fff; border-top: 1px solid var(--lm-line); box-shadow: 0 -4px 14px rgba(15, 23, 42, .04); }
-  .lm-pf-foot .lm-pf-in { display: flex; justify-content: flex-end; gap: 10px; }
+  /* the right padding keeps the buttons clear of the floating Help button */
+  .lm-pf-foot .lm-pf-in { display: flex; justify-content: flex-end; gap: 10px; padding-right: 112px; }
   /* Close: a quiet square that turns red on hover. */
   .lm-x {
     flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px;
@@ -1193,6 +1204,8 @@
 
   /* ================= toasts ================= */
   .lm-toasts { position: fixed; right: 22px; bottom: 22px; z-index: 200; display: grid; gap: 10px; }
+  /* over a page form, the toast sits above its button bar instead of on the buttons */
+  &:has(.lm-page-form) .lm-toasts { bottom: 86px; }
   .lm-toast { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; min-width: 260px; max-width: 380px; padding: 13px 16px; border-radius: 14px; color: #fff; background: #0f172a; box-shadow: var(--lm-shadow-lg); animation: lm-toast-in .4s var(--lm-spring) both; svg { flex: none; font-size: 18px; color: #4ade80; } &.bad svg { color: #f87171; } &.leaving { animation: lm-toast-out .25s both; } }
   .lm-toast::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: #4ade80; transform-origin: left; animation: lm-toast-bar 3.4s linear forwards; }
   .lm-toast.bad::after { background: #f87171; }

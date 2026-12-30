@@ -98,6 +98,7 @@ export default function PublicQuotationAccept() {
     e.preventDefault();
     if (busy) return;
     if (name.trim().length < 2) return setError("Please enter your name.");
+    if (designation.trim().length < 2) return setError("Please enter your designation.");
     if (!gst) return setError("Please enter your GST number.");
     if (gstProblem(gst)) return setError(gstProblem(gst));
     const emails = email.split(/[,;\s]+/).filter(Boolean);
@@ -281,8 +282,10 @@ export default function PublicQuotationAccept() {
               <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} readOnly={!editing && !!q.customer_contact?.name} maxLength={120} autoComplete="name" placeholder="Full name" />
             </label>
             <label className="qa-field">
-              <span>Designation</span>
-              <input value={designation} onChange={(e) => setDesignation(e.target.value)} readOnly={!editing && !!q.customer_contact?.designation} maxLength={120} autoComplete="organization-title" placeholder="e.g. Facility Manager (optional)" />
+              <span>
+                Designation <i>*</i>
+              </span>
+              <input value={designation} onChange={(e) => setDesignation(e.target.value)} readOnly={!editing && !!q.customer_contact?.designation} maxLength={120} autoComplete="organization-title" placeholder="e.g. Facility Manager" />
             </label>
             <label className="qa-field">
               <span>

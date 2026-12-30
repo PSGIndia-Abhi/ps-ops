@@ -744,7 +744,14 @@ async function publicSummary({ row, content, state }) {
     services: (content.services || []).map((s) => s.name),
     signer: { name: content.customerSignatory?.name || content.customer.representative || "", designation: content.customerSignatory?.designation || "" },
     // What the Accept page starts from: the agreement's name and address, and a start date no earlier than today.
-    prefill: { company_name: content.customer.name, address: content.customer.address, start_date: content.termStart > today ? content.termStart : today },
+    prefill: {
+      company_name: content.customer.name,
+      address: content.customer.address,
+      start_date: content.termStart > today ? content.termStart : today,
+      // The service site, when it is not the address above (blank = the service is at that address).
+      site_name: content.customer.siteName || "",
+      site_address: content.customer.siteAddress || "",
+    },
     min_start_date: today,
     accepted_at: row.accepted_at_text || null,
     accepted_name: row.accepted_name || null,
@@ -769,7 +776,7 @@ router.get("/public/agreements/:agreementId/accept", async (req, res) => {
   }
 });
 
-// POST { company_name, address, start_date } - the customer confirms the details printed in the
+// POST { company_name, address, start_date, same_site?, site_name?, site_address? } - the customer confirms the details printed in the
 // agreement and accepts it: the final PDF (with "Accepted online by ...") replaces the agreement's
 // PDF, the term runs from their start date, the sales team is told and the final copy is emailed.
 router.post("/public/agreements/:agreementId/accept", async (req, res) => {
@@ -788,6 +795,18 @@ router.post("/public/agreements/:agreementId/accept", async (req, res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || Number.isNaN(Date.parse(startDate))) return res.status(400).json({ error: "Please pick the service start date." });
     if (startDate < today) return res.status(400).json({ error: "The service start date cannot be in the past." });
     if (startDate > latest) return res.status(400).json({ error: "Please pick a start date within the next 6 months." });
+    // The service site: same_site true = at the address above (any site is taken off); false = at the
+    // site they give (printed as the Premises); not sent (an older page) = as the agreement has it.
+    let site = null;
+    if (req.body?.same_site === true) site = { siteName: "", siteAddress: "" };
+    else if (req.body?.same_site === false) {
+      const siteName = clean(req.body?.site_name);
+      const siteAddress = clean(req.body?.site_address).replace(/\r\n/g, "\n");
+      if (siteAddress.length < 5) return res.status(400).json({ error: "Please enter the full address of the service site." });
+      if (siteAddress.length > 400) return res.status(400).json({ error: "The service site address is too long." });
+      if (siteName.length > 150) return res.status(400).json({ error: "The site name is too long." });
+      site = { siteName, siteAddress };
+    }
 
     const a = await loadPublicAgreement(req.params.agreementId);
     if (!a) return res.status(404).json({ error: "This agreement is no longer available." });
@@ -802,7 +821,7 @@ router.post("/public/agreements/:agreementId/accept", async (req, res) => {
     try {
       content = normalizeAgreementContent({
         ...a.content,
-        customer: { ...a.content.customer, name: companyName, shortName: shortNameOf(companyName), address },
+        customer: { ...a.content.customer, name: companyName, shortName: shortNameOf(companyName), address, ...(site || {}) },
         termStart: startDate,
         termEnd: termEndOf(startDate, Number(a.content.months) || 12),
         signingDate: today,

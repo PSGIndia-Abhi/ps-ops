@@ -479,12 +479,13 @@ function ConversionCard({ lead, isAdmin, canPerson }) {
         state.error
       ) : (
         <span>
-          {c.existingCustomer ? "Existing customer" : "Customer created"}: <b>{c.companyName}</b> ({c.companyId})
+          {c.existingCustomer ? "Existing customer" : c.companyId ? "Customer created" : "Converted to customer"}: <b>{c.companyName}</b>
+          {c.companyId ? ` (${c.companyId})` : ""}
           {c.convertedBy ? ` ${c.existingCustomer ? "added by" : "by"} ${c.convertedBy}` : ""}
           {c.convertedAt ? (backdated ? `, converted on ${dayLabel(c.convertedAt)} (entered ${dateTime(c.recordedAt)})` : `, ${dateTime(c.convertedAt)}`) : ""}
           {c.existingCustomer ? " - not counted as a new sale" : c.creditedToName ? ` - counts for ${c.creditedToName}` : ""}
           {c.notes && !c.existingCustomer ? ` - ${c.notes}` : ""}
-          {isAdmin && (
+          {isAdmin && c.companyId && (
             <>
               {" "}
               <Link to="/admin/companies" style={{ color: "inherit", textDecoration: "underline" }}>
@@ -596,7 +597,7 @@ function Person({ id, empty }) {
  * The expected closing date of an open lead, and the way back for a Cold one: a new date starts its
  * Hot / Warm / Cold again, and near enough it can have a quotation.
  */
-function ClosingDateCard({ lead, canChange }) {
+function ClosingDateCard({ lead, canChange, onWarm }) {
   const toast = useToast();
   const cold = lead.temperature === "COLD";
   const [editing, setEditing] = useState(false);
@@ -616,6 +617,8 @@ function ClosingDateCard({ lead, canChange }) {
       setDate("");
       setError("");
       toast(now === "COLD" ? "Closing date saved. It is still far away, so the lead stays Cold." : `The lead is ${now === "HOT" ? "Hot" : "Warm"} now - the quotation can be made.`);
+      // Warm or Hot and still without services (it was Cold): the lead's form opens to complete it.
+      if (now && now !== "COLD" && !lead.services?.length) onWarm?.(now);
     } catch (err) {
       setError(err.message || "Could not save the closing date.");
     } finally {
@@ -936,7 +939,7 @@ export default function LeadDetail() {
         {lead.stage === "WON" && !lead.contractType && seesAgreements && <SetContractType lead={lead} />}
       </section>
 
-      {!provider && !closed && <ClosingDateCard lead={lead} canChange={canManage} />}
+      {!provider && !closed && <ClosingDateCard lead={lead} canChange={canManage} onWarm={(now) => setDialog({ complete: now })} />}
 
       {!provider && !closed && (
         <div className="lm-head-actions" style={{ margin: "18px 0 0" }}>
@@ -1084,11 +1087,18 @@ export default function LeadDetail() {
       {dialog === "call" && <CallVerifyModal lead={lead} onClose={() => setDialog(null)} onScheduleMeeting={() => setDialog("meeting")} />}
       {dialog === "meeting" && <ScheduleMeetingModal lead={lead} onClose={() => setDialog(null)} />}
       {mustQuote && <QuotationBuilder key="must" lead={lead} onClose={() => navigate(location.pathname, { replace: true, state: null })} />}
-      {dialog?.buildQuote && !mustQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />}
+      {/* A new quotation for an open lead without services (it was Cold): complete the lead first. */}
+      {dialog?.buildQuote && !mustQuote && !dialog.buildQuote.from && !dialog.buildQuote.completed && lead.stage !== "WON" && !lead.services?.length ? (
+        <EditLeadModal lead={lead} warmed={lead.temperature === "HOT" ? "HOT" : "WARM"} onClose={(saved) => setDialog(saved ? { buildQuote: { completed: true } } : null)} />
+      ) : (
+        dialog?.buildQuote && !mustQuote && <QuotationBuilder lead={lead} from={dialog.buildQuote.from} mode={dialog.buildQuote.mode} onClose={() => setDialog(null)} />
+      )}
       {dialog === "won" && <CloseLeadModal lead={lead} won onClose={() => setDialog(null)} />}
       {dialog === "lost" && <CloseLeadModal lead={lead} won={false} onClose={() => setDialog(null)} />}
       {dialog?.visit && <VisitModal meeting={dialog.visit} lead={lead} onClose={() => setDialog(null)} />}
       {dialog === "edit" && <EditLeadModal lead={lead} onClose={() => setDialog(null)} />}
+      {/* A Cold lead given a nearer date: complete its services and site, then on to the quotation. */}
+      {dialog?.complete && <EditLeadModal lead={lead} warmed={dialog.complete} onClose={(saved) => setDialog(saved && canSell && canManage ? { buildQuote: { completed: true } } : null)} />}
       {dialog === "assign" && <AssignLeadModal lead={lead} onClose={() => setDialog(null)} />}
       {dialog === "followup" && <FollowUpModal lead={lead} onClose={() => setDialog(null)} />}      {dialog === "reminder" && <ReminderPopup lead={lead} onClose={() => setDialog(null)} />}
       {dialog === "providerUpdate" && <ProviderUpdateModal lead={lead} onClose={() => setDialog(null)} />}

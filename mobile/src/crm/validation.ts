@@ -226,6 +226,8 @@ export function validateCommercialLead(
     site?: { hasTypes: boolean; areaFor: string[] };
     /** The Site Type choices are on the form: with Manpower chosen, its number is needed (edits too). */
     manpowerAsked?: boolean;
+    /** A Cold lead: its services and site are not asked yet (added when it warms up). */
+    servicesOptional?: boolean;
   } = {},
 ): CommercialLeadFormErrors {
   const errors: CommercialLeadFormErrors = {};
@@ -270,11 +272,13 @@ export function validateCommercialLead(
     // an existing customer: saved with source "other", nothing to check
   } else if (!values.source) errors.source = 'Select where this lead came from.';
   else if (values.source === 'other' && !values.sourceOther.trim()) errors.sourceOther = 'Type where this lead came from.';
-  if (values.services.length === 0) errors.services = 'Select at least one service.';
+  if (!extra.servicesOptional && values.services.length === 0) errors.services = 'Select at least one service.';
   if (extra.competitorName?.trim() && !extra.competitorEnd) {
     errors.competitorEnd = 'Pick the date their contract ends.';
   }
-  if (manpowerPicked(values)) {
+  if (extra.servicesOptional) {
+    // a Cold lead: no site details needed yet
+  } else if (manpowerPicked(values)) {
     if (extra.manpowerAsked && !(Number(values.manpower) > 0)) errors.manpower = 'Enter the number of manpower.';
   } else if (extra.site) {
     if (extra.site.hasTypes && !values.siteType) errors.siteType = 'Choose the site type.';

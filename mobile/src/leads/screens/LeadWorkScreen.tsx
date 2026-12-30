@@ -434,7 +434,7 @@ function ClosingDateCard({
 }: {
   lead: PipelineLead;
   canChange: boolean;
-  onSaved: (message: string) => void;
+  onSaved: (message: string, now: 'HOT' | 'WARM' | 'COLD' | null) => void;
 }) {
   const { styles } = useCrmStyles(factory);
   const cold = isCold(lead);
@@ -458,6 +458,7 @@ function ClosingDateCard({
         now === 'COLD'
           ? 'Closing date saved. It is still far away, so the lead stays Cold.'
           : `The lead is ${now === 'HOT' ? 'Hot' : 'Warm'} now - the quotation can be made.`,
+        now,
       );
     } catch (err) {
       setError(errorMessage(err, 'Could not save the closing date. Please try again.'));
@@ -589,6 +590,8 @@ export function LeadWorkScreen() {
       case 'followUp':
         return navigation.navigate('LeadFollowUp', { leadId: l.id, name });
       case 'quote':
+        // An open lead without services (it was Cold): complete it first, the quotation follows.
+        if (!isConvertedStage(l.stage) && canEdit && !(crm?.servicesRequested ?? []).length) return edit(l.temperature === 'HOT' ? 'HOT' : 'WARM');
         return navigation.navigate('LeadQuoteBuild', { leadId: l.id, name });
       case 'convert':
         return navigation.navigate('LeadConvert', { leadId: l.id, name });
@@ -673,11 +676,13 @@ export function LeadWorkScreen() {
   // checks the same); a customer only by the heads of sales.
   const converted = !!lead && (crm?.leadStatus === 'converted' || ['WON', 'CONVERTED'].includes(lead.stage));
   const canEdit = !!lead && (converted ? manager : manager || [lead.createdById, lead.salesEmployeeId, lead.telecallerId].some((id) => !!id && String(id) === myId));
-  const edit = () => {
-    if (!crm) return;
+  const edit = (warmed?: 'HOT' | 'WARM') => {
+    if (!crm || !lead) return;
     // The edit form reads the lead from the CRM list: put this copy there first.
     replaceLead(crm);
-    (navigation as unknown as NativeStackNavigationProp<LeadRootStackParamList>).navigate('CrmNewCommercialLead', { editLeadId: crm.id });
+    // Warmed up (it was Cold, without services): the form completes it, then on to the quotation if they make one.
+    const thenQuote = !!warmed && leadActions({ ...lead, temperature: warmed }, persona, myId).includes('quote');
+    (navigation as unknown as NativeStackNavigationProp<LeadRootStackParamList>).navigate('CrmNewCommercialLead', { editLeadId: crm.id, warmed, thenQuote });
   };
 
   if (!lead || !crm) {
@@ -720,7 +725,7 @@ export function LeadWorkScreen() {
 
   return (
     <LeadScreen edges={['top', 'bottom']}>
-      <TopBar title="Lead" onBack={() => navigation.goBack()} action={canEdit ? { label: 'Edit', onPress: edit } : undefined} />
+      <TopBar title="Lead" onBack={() => navigation.goBack()} action={canEdit ? { label: 'Edit', onPress: () => edit() } : undefined} />
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
         <CrmErrorBanner message={error} onRetry={reload} />
         <CrmErrorBanner message={actionError} />
@@ -838,7 +843,7 @@ export function LeadWorkScreen() {
                       canEditConversion ? 'tap to edit' : '',
                     ]
                       .filter(Boolean)
-                      .join(' · ') || 'Customer created'}
+                      .join(' · ') || 'Converted to customer'}
                   </Text>
                 </View>
                 {canEditConversion && <ChevronRightIcon size={16} color={theme.textMuted} />}
@@ -915,9 +920,11 @@ export function LeadWorkScreen() {
           <ClosingDateCard
             lead={lead}
             canChange={manager || isOwnLead(lead, myId)}
-            onSaved={(message) => {
+            onSaved={(message, now) => {
               setNotice(message);
               reload();
+              // Warm or Hot now and still without services (it was Cold): open its form to complete it.
+              if (now && now !== 'COLD' && canEdit && !(crm.servicesRequested ?? []).length) edit(now);
             }}
           />
         )}

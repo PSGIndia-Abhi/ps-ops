@@ -93,6 +93,8 @@ export interface Lead {
   siteType?: string;
   manpower?: number | null;
   serviceAreas?: Record<string, number>;
+  /** Commercial leads: Hot / Warm / Cold today (null when not set). A Cold one may have no services yet. */
+  temperature?: 'HOT' | 'WARM' | 'COLD' | null;
   source: LeadSource | null;
   /** Who referred this lead (free text). */
   referenceBy: string;

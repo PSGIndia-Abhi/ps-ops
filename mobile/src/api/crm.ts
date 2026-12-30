@@ -57,6 +57,7 @@ interface ApiLead {
   site_type?: string | null;
   manpower?: number | null;
   service_areas?: Record<string, number> | null;
+  lead_temperature?: string | null;
   lead_source: LeadSource | null;
   reference_by: string;
   notes: string;
@@ -108,6 +109,7 @@ function toLead(row: ApiLead): Lead {
     siteType: row.site_type === undefined ? undefined : row.site_type ?? '',
     manpower: row.manpower,
     serviceAreas: row.service_areas === undefined ? undefined : row.service_areas ?? {},
+    temperature: row.lead_temperature === 'HOT' || row.lead_temperature === 'WARM' || row.lead_temperature === 'COLD' ? row.lead_temperature : null,
     source: row.lead_source,
     referenceBy: row.reference_by ?? '',
     notes: row.notes,
