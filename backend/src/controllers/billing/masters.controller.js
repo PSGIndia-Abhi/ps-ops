@@ -495,15 +495,33 @@ async function contractDetail(db, id) {
       [id]
     )
     : [[]];
-  // Group based: each ticked company's outlets, for a new line's company / outlet choice.
-  const [companySites] = companies.length
-    ? await db.query("SELECT id, name, company_id FROM sites WHERE is_active = 1 AND company_id IN (?) ORDER BY name", [companies.map((x) => x.company_id)])
+  // Group based: the group's other companies (added to the group after the contract was made, and on
+  // no other contract): a new line can be for one of them - saving it adds the company to the contract.
+  const [others] = c.contract_kind === "GROUP" && c.group_id
+    ? await db.query(
+      `SELECT co.id AS company_id, TRIM(co.name) AS name FROM companies co
+        WHERE co.is_active = 1 AND co.group_id = ?
+          AND NOT EXISTS (SELECT 1 FROM billing_contract_companies cc WHERE cc.contract_id = ? AND cc.company_id = co.id)
+          AND NOT EXISTS (SELECT 1 FROM billing_contracts ob WHERE ob.status <> 'ENDED'
+                AND (ob.company_id = co.id OR EXISTS (SELECT 1 FROM billing_contract_companies oc WHERE oc.contract_id = ob.id AND oc.company_id = co.id)))
+        ORDER BY co.name`,
+      [c.group_id, id]
+    )
+    : [[]];
+  // Group based: each company's outlets, for a new line's company / outlet choice.
+  const allCompanyIds = [...companies.map((x) => x.company_id), ...others.map((x) => x.company_id)];
+  const [companySites] = allCompanyIds.length
+    ? await db.query("SELECT id, name, company_id FROM sites WHERE is_active = 1 AND company_id IN (?) ORDER BY name", [allCompanyIds])
     : [[]];
   const today = C.todayIst();
   const current = lines.filter((l) => !l.effective_to || C.ymd(l.effective_to) >= today);
   const history = lines.filter((l) => l.effective_to && C.ymd(l.effective_to) < today);
   return { ...contractOut(c), category: calc.categoryOf(c.customer_type),
     companies: companies.map((x) => ({
+      company_id: x.company_id, name: x.name,
+      sites: companySites.filter((s) => s.company_id === x.company_id).map((s) => ({ site_id: s.id, name: s.name })),
+    })),
+    group_other_companies: others.map((x) => ({
       company_id: x.company_id, name: x.name,
       sites: companySites.filter((s) => s.company_id === x.company_id).map((s) => ({ site_id: s.id, name: s.name })),
     })),
@@ -695,6 +713,18 @@ const setContractStatus = C.handle("Failed to change the contract status", async
 // POST /contracts/:id/lines  (one line)
 const addContractLine = C.handle("Failed to add the price line", async (req, res) => {
   const contract = await contractDetail(pool, req.params.id);
+  // Group based: a line for a company of the group that is not on the contract yet adds it (only a
+  // company of the same group with no contract of its own).
+  const lineCompany = typeof req.body?.company_id === "string" ? req.body.company_id.trim() : "";
+  if (contract.contract_kind === "GROUP" && lineCompany && !(contract.companies || []).some((x) => x.company_id === lineCompany)) {
+    if (!(contract.group_other_companies || []).some((x) => x.company_id === lineCompany)) {
+      throw C.bad("That company is not in this contract's group, or it already has a contract");
+    }
+    await C.inTransaction(pool, async (conn) => {
+      await assertNoOtherContract(conn, [lineCompany]);
+      await conn.query("INSERT IGNORE INTO billing_contract_companies (contract_id, company_id) VALUES (?, ?)", [contract.id, lineCompany]);
+    });
+  }
   const sites = await contractSiteIdsOf(pool, contract.id, contract.company_id);
   const line = readContractLine(req.body, 0, sites, C.todayIst() > contract.start_date ? C.todayIst() : contract.start_date);
   await assertLineCompany(pool, contract.id, line);

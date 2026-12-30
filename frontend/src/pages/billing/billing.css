@@ -2278,3 +2278,24 @@ button.dc-fstep:focus-visible, button.dc-ring:focus-visible, button.dc-fdrop:foc
 .bl-qpick-opts.is-3 { grid-template-columns: 1fr 1fr 1fr; }
 .nc-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .nc-title-row .nc-title { margin: 0; }
+/* Generate Invoice: a service not on the contract */
+.mi-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 10px; padding: 10px; border: 1.5px dashed #bfdbfe; border-radius: 12px; background: #f8fbff; color: #1d4ed8; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.mi-add:hover { background: #eff6ff; }
+.mi-extra { cursor: default; }
+.mi-extra .mi-line-main { align-items: center; }
+.mi-extra .mi-line-main > .mi-check { align-self: flex-start; margin-top: 10px; }
+.mi-extra .mi-line-txt { flex: 1; }
+.mi-extra .bl-combo-input { height: 40px; border: 1.5px solid #dbe3ee; border-radius: 11px; font-size: 14.5px; }
+.mi-extra .mi-line-txt small { margin-top: 5px; }
+.mi-extra .mi-line-rate, .mi-extra .mi-line-amt { align-self: flex-start; }
+.mi-extra .mi-line-qty { align-self: flex-start; }
+.mi-extra .mi-line-amt { display: flex; align-items: center; justify-content: flex-end; height: 40px; }
+.mi-rate { display: flex; align-items: center; width: 100%; height: 40px; padding: 0 10px; border: 1.5px solid #dbe3ee; border-radius: 11px; background: #fff; cursor: text; transition: border-color .15s, box-shadow .15s; }
+.mi-rate.on { border-color: #93c5fd; }
+.mi-rate:focus-within { border-color: #60a5fa; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.mi-rate span { color: #64748b; font-weight: 600; margin-right: 4px; }
+.mi-rate input { flex: 1; min-width: 0; width: 100%; height: 100%; border: 0; background: transparent; outline: 0; text-align: right; font: inherit; font-weight: 700; font-size: 15px; color: #0f172a; -moz-appearance: textfield; }
+.mi-rate input::placeholder { color: #94a3b8; font-weight: 500; }
+.mi-rate input::-webkit-outer-spin-button, .mi-rate input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.mi-x { margin-left: 8px; padding: 2px; border: 0; background: none; color: #94a3b8; cursor: pointer; vertical-align: middle; }
+.mi-x:hover { color: #dc2626; }

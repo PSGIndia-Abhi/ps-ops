@@ -600,7 +600,7 @@ export default function ContractForm() {
                   </tr>
                 )))}
                 {!isNew && lineEdit && !lineEdit.id && (
-                  <LineRow line={lineEdit} sqmMode={sqmMode} sites={sites} companies={groupContract ? contract.companies || [] : null} usedLines={groupContract ? contract.lines.filter((l) => !l.effective_to) : []} groups={serviceGroups} catalog={catalog} onChange={(patch) => setLineEdit({ ...lineEdit, ...patch })} onSave={() => saveLine(lineEdit)} onCancel={() => setLineEdit(null)} busy={busy} />
+                  <LineRow line={lineEdit} sqmMode={sqmMode} sites={sites} companies={groupContract ? [...(contract.companies || []), ...(contract.group_other_companies || []).map((x) => ({ ...x, notOnContract: true }))] : null} usedLines={groupContract ? contract.lines.filter((l) => !l.effective_to) : []} groups={serviceGroups} catalog={catalog} onChange={(patch) => setLineEdit({ ...lineEdit, ...patch })} onSave={() => saveLine(lineEdit)} onCancel={() => setLineEdit(null)} busy={busy} />
                 )}
               </tbody>
             </table>
@@ -686,7 +686,11 @@ function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, on
       ? c.sites.filter((x) => !usedSite.has(x.site_id)).map((x) => ({ value: `${c.company_id}|${x.site_id}`, name: x.name, company: c.name }))
       : usedCompany.has(c.company_id) ? [] : [{ value: `${c.company_id}|`, name: c.name, company: null }]))
     : [];
-  for (const o of outletChoices) o.label = o.company && outletChoices.filter((x) => x.name === o.name).length > 1 ? `${o.name} (${o.company})` : o.name;
+  for (const o of outletChoices) {
+    o.label = o.company && outletChoices.filter((x) => x.name === o.name).length > 1 ? `${o.name} (${o.company})` : o.name;
+    // a company of the group not on the contract yet: saving the line adds it
+    if (companies?.find((c) => o.value.startsWith(`${c.company_id}|`))?.notOnContract) o.label += " · new to this contract";
+  }
   outletChoices.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
   function chooseOutlet(value) {
     const [cid, sid] = String(value || "").split("|");
