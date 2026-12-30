@@ -19,6 +19,7 @@ const readableMessage = (text) =>
   String(text ?? "").replace(/\b(CREATED|NOT_STARTED|IN_PROGRESS|PAUSED|COMPLETED|CANCELL?ED|SCHEDULED|AWAITING_APPROVAL|MISSED)\b/g, (w) => STATUS_WORDS[w] || w);
 import { API_BASE, apiFetch } from "../api";
 import { formatDateTime } from "../utils/date";
+import useConfirm from "../hooks/useConfirm";
 
 export default function JobTimeline({ history = [] }) {
   const [activeImage, setActiveImage] = useState(null);
@@ -27,6 +28,7 @@ export default function JobTimeline({ history = [] }) {
   const token = localStorage.getItem("token");
   const role = localStorage.getItem("role");
   const [timeline, setTimeline] = useState([]);
+  const [confirm, confirmDialog] = useConfirm();
 
   useEffect(() => {
     setTimeline(history);
@@ -168,11 +170,12 @@ async function changeVisibility(itemId, newValue) {
 
   if (current.visible_to_client === newValue) return;
 
-  const msg = newValue
-    ? "Make this update visible to client?"
-    : "Client may have already seen this. Hide anyway?";
-
-  const ok = window.confirm(msg);
+  const ok = await confirm({
+    title: newValue ? "Make this update visible to the client?" : "Hide this update from the client?",
+    message: newValue ? "The client will be able to see it." : "The client may have already seen it.",
+    confirmText: "Yes",
+    cancelText: "No",
+  });
   if (!ok) return;
 
   const previousValue = current.visible_to_client;
@@ -372,6 +375,8 @@ async function changeVisibility(itemId, newValue) {
           />
         </div>
       )}
+
+      {confirmDialog}
     </>
   );
 }
