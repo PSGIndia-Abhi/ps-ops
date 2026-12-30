@@ -12,6 +12,7 @@ import {
   setImportFixLeftOut,
   startImportFixes,
 } from "./brigadeShared";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 
 // Import fixes (/brigade/import-fixes): the rows of the Excel tracker and the invoice report that the
@@ -334,16 +335,29 @@ export default function BrigadeImportFixes() {
           )}
           <div className="bfx-filter-row">
             <input type="search" className="bfx-search" placeholder="Search flat, PO, invoice…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search rows" />
-            <select value={show} onChange={(e) => setShow(e.target.value)} aria-label="Show">
-              <option value="all">All rows</option>
-              <option value="red">With a problem</option>
-              <option value="ready" disabled={!check}>Ready after check</option>
-              <option value="edited">Edited, not saved</option>
-            </select>
-            <select value={problemFilter} onChange={(e) => setProblemFilter(e.target.value)} aria-label="Problem" className="bfx-problem-select">
-              <option value="">Every problem</option>
-              {problemKinds.map(([k, n]) => <option key={k} value={k}>{n} × {k.length > 90 ? `${k.slice(0, 90)}…` : k}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              ariaLabel="Show"
+              value={show}
+              onChange={setShow}
+              options={[
+                { value: "all", label: "All rows" },
+                { value: "red", label: "With a problem" },
+                { value: "ready", label: "Ready after check", disabled: !check },
+                { value: "edited", label: "Edited, not saved" },
+              ]}
+            />
+            <FilterSelect
+              floating
+              block
+              searchable
+              searchPlaceholder="Search problem…"
+              ariaLabel="Problem"
+              className="bfx-problem-select"
+              value={problemFilter}
+              onChange={setProblemFilter}
+              options={[{ value: "", label: "Every problem" }, ...problemKinds.map(([k, n]) => ({ value: k, label: `${n} × ${k}` }))]}
+            />
           </div>
         </div>
 

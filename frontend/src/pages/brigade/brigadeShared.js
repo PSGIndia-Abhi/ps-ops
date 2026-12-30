@@ -307,3 +307,24 @@ export function poState(poAmount, balance) {
 export function usedPct(used, poAmount) {
   return poAmount ? Math.round((used / poAmount) * 100) : null;
 }
+
+/**
+ * The POs one flat's work is on, best first: a PO with work still open on this flat, then the latest work.
+ * candidates: rows of GET /pos; details: GET /pos/detail of each (null = could not be read).
+ */
+export function rankFlatPos(candidates, details, { companyId, propertyName, flatNumber }) {
+  return candidates
+    .map((p, i) => {
+      const services = (details[i]?.services || []).filter((s) => String(s.company_id) === String(companyId) && s.flat_number === flatNumber);
+      const pending = (details[i]?.pending_flats || []).some((f) => f.property === propertyName && f.flat_number === flatNumber);
+      return {
+        number: p.po_number,
+        found: pending || services.length > 0,
+        open: pending || services.some((s) => s.status !== "COMPLETED"),
+        latest: Math.max(0, ...services.map((s) => new Date(s.start_date || 0).getTime() || 0)),
+      };
+    })
+    .filter((x) => x.found)
+    .sort((a, b) => b.open - a.open || b.latest - a.latest)
+    .map((x) => x.number);
+}

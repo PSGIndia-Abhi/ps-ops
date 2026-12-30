@@ -12,6 +12,7 @@ import {
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusAlertModal from "../../components/StatusAlertModal";
 import { brigadeRequest } from "./brigadeShared";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 
 // Master Settings → Contacts. People at a Brigade property location (site).
@@ -181,16 +182,27 @@ export default function BrigadeContacts() {
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, phone, email or location" aria-label="Search contacts" />
           </label>
           {properties.length > 1 && (
-            <select className="bms-select" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
-              <option value="">All properties</option>
-              {properties.map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              searchable
+              searchPlaceholder="Search property…"
+              ariaLabel="Property"
+              value={property}
+              onChange={setProperty}
+              options={[{ value: "", label: "All properties" }, ...properties.map((p) => ({ value: p, label: p }))]}
+            />
           )}
-          <select className="bms-select" value={onlyStatus} onChange={(e) => setOnlyStatus(e.target.value)} aria-label="Status">
-            <option value="">Active &amp; inactive</option>
-            <option value="active">Active only</option>
-            <option value="inactive">Inactive only</option>
-          </select>
+          <FilterSelect
+            floating
+            ariaLabel="Status"
+            value={onlyStatus}
+            onChange={setOnlyStatus}
+            options={[
+              { value: "", label: "Active & inactive" },
+              { value: "active", label: "Active only" },
+              { value: "inactive", label: "Inactive only" },
+            ]}
+          />
         </div>
 
         {loading && !contacts.length ? (
@@ -257,11 +269,19 @@ export default function BrigadeContacts() {
             </div>
             <div className="bms-dialog-body">
               <label className="wide">
-                Property location {form.id ? "" : <i>*</i>}
-                <select value={form.site_id} disabled={Boolean(form.id)} onChange={(e) => setForm((f) => ({ ...f, site_id: e.target.value }))} autoFocus={!form.id}>
-                  <option value="">Choose a location…</option>
-                  {sites.map((s) => <option key={s.id} value={s.id}>{s.company_name} — {s.name}</option>)}
-                </select>
+                <span>Property location {form.id ? "" : <i>*</i>}</span>
+                <FilterSelect
+                  floating
+                  block
+                  searchable
+                  searchPlaceholder="Search property or location…"
+                  ariaLabel="Property location"
+                  value={form.site_id}
+                  disabled={Boolean(form.id)}
+                  autoFocus={!form.id}
+                  onChange={(v) => setForm((f) => ({ ...f, site_id: v }))}
+                  options={[{ value: "", label: "Choose a location…" }, ...sites.map((s) => ({ value: s.id, label: `${s.company_name} — ${s.name}` }))]}
+                />
                 {form.id && <small>The location of an existing contact cannot be changed.</small>}
               </label>
               <label className="wide">

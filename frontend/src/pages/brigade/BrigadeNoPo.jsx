@@ -322,7 +322,6 @@ function AddToPoDialog({ services, onClose, onDone }) {
     } else {
       if (!fresh.number.trim()) return setError("Enter the PO number.");
       if (typedClash) return setError(`PO ${typedClash.po_number} already exists - choose it under "Existing PO".`);
-      if (!fresh.date) return setError("Enter the PO date.");
       if (toNumber(fresh.amount) === null) return setError("Enter the PO amount (incl. GST).");
       if (!fresh.source.trim()) return setError("Enter where the PO came from (e.g. Email from Brigade purchase team).");
       if (file && poFileProblem(file)) return setError(poFileProblem(file));
@@ -389,7 +388,7 @@ function AddToPoDialog({ services, onClose, onDone }) {
           ) : (
             <div className="bgn-new">
               <label><span>PO number</span><input value={fresh.number} maxLength={100} onChange={(e) => setFresh({ ...fresh, number: e.target.value })} autoFocus /></label>
-              <label><span>PO date</span><input type="date" value={fresh.date} onChange={(e) => setFresh({ ...fresh, date: e.target.value })} /></label>
+              <label><span>PO date (optional)</span><input type="date" value={fresh.date} onChange={(e) => setFresh({ ...fresh, date: e.target.value })} /></label>
               <label><span>PO amount (incl. GST)</span><input type="number" min="0" step="0.01" value={fresh.amount} onChange={(e) => setFresh({ ...fresh, amount: e.target.value })} /></label>
               <label className="wide"><span>Where it came from</span><input value={fresh.source} maxLength={255} placeholder="e.g. Email from Brigade purchase team" onChange={(e) => setFresh({ ...fresh, source: e.target.value })} /></label>
               <label className="wide"><span>PO copy (optional)</span><input type="file" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>

@@ -5855,3 +5855,12 @@ tr.bgx-open:hover .bgb-code-text, .bgf-scard.bgx-open:hover .bgb-code-text { col
 .bpe-filter-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 3px 10px; border: 1px solid #bfdbfe; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; vertical-align: middle; }
 .bpe-filter-chip span { font-size: 15px; line-height: 1; }
 .bpe-filter-chip:hover { background: #dbeafe; }
+
+/* Searchable dropdowns (components/FilterSelect) on the Brigade pages */
+.bnp-toolbar .fsel-btn, .bgb-pick-filters .fsel-btn, .bfx-filter-row .fsel-btn { height: 38px; }
+.bgx-map .fsel { min-width: 150px; max-width: 220px; }
+.bgx-map .fsel-btn { height: 38px; }
+@media (max-width: 768px) {
+  .bpo-tools .fsel, .bnp-toolbar > .fsel, .bms-toolbar > .fsel { width: 100%; }
+  .bpo-tools .fsel-btn, .bnp-toolbar > .fsel .fsel-btn, .bms-toolbar > .fsel .fsel-btn { width: 100%; max-width: none; }
+}

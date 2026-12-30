@@ -20,6 +20,7 @@ import BrigadeBookingModal from "./BrigadeBookingModal";
 import { GstRows, PoCheck } from "./PoCheck";
 import PoFiles from "./PoFiles";
 import PoInvoices from "./PoInvoices";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 import BrandLoader from "../../components/BrandLoader";
 
@@ -920,12 +921,15 @@ function AddServicesModal({ exclude, onAdd, onClose }) {
         </div>
 
         <div className="bgb-pick-filters">
-          <select value={companyId} onChange={(e) => setCompanyId(e.target.value)} aria-label="Property">
-            <option value="">All properties</option>
-            {properties.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
+          <FilterSelect
+            floating
+            searchable
+            searchPlaceholder="Search property…"
+            ariaLabel="Property"
+            value={companyId}
+            onChange={setCompanyId}
+            options={[{ value: "", label: "All properties" }, ...properties.map((p) => ({ value: p.id, label: p.name }))]}
+          />
           <div className="bgb-search slim">
             <SearchIcon />
             <input

@@ -705,10 +705,9 @@ function readPo(body, { strict = true } = {}) {
     if (amount === null) throw withStatus("PO amount must be a number of 0 or more", 400);
   }
 
-  // The PO is optional, but once a PO number is given its details are required.
+  // The PO is optional, but once a PO number is given its source and amount are required (the PO date is not).
   if (number && strict) {
     if (!source) throw withStatus("Enter where the PO comes from", 400);
-    if (!date) throw withStatus("Enter the PO date", 400);
     if (amount === null) throw withStatus("Enter the PO amount", 400);
   }
 

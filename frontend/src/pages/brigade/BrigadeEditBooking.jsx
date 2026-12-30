@@ -5,6 +5,7 @@ import ReassignRescheduleDialog from "../../components/ReassignRescheduleDialog"
 import BrandLoader from "../../components/BrandLoader";
 import { compareDateValues, toDateInputValue, toTimeInputValue } from "../../utils/date";
 import { brigadeRequest, formatDate, formatInr, statusLabel } from "./brigadeShared";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 
 /**
@@ -231,14 +232,17 @@ export default function BrigadeEditBooking({ bookingId, onClose, onSaved }) {
               <div className="bge-row">
                 <div className="bg-field bge-bhk">
                   <label htmlFor="bge-bhk">BHK</label>
-                  <select id="bge-bhk" value={bhk} onChange={(e) => setBhk(e.target.value)} disabled={!base.can_change_bhk || saving}>
-                    {!base.bhk_types.includes(base.bhk) && <option value={base.bhk}>{base.bhk}</option>}
-                    {base.bhk_types.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
+                  <FilterSelect
+                    id="bge-bhk"
+                    floating
+                    block
+                    searchable
+                    searchPlaceholder="Search BHK…"
+                    value={bhk}
+                    onChange={setBhk}
+                    disabled={!base.can_change_bhk || saving}
+                    options={[...(base.bhk_types.includes(base.bhk) ? [] : [base.bhk]), ...base.bhk_types].map((name) => ({ value: name, label: name }))}
+                  />
                   <span className="bg-field-hint">Was {base.bhk} · prices come from the price master; use the pencil to change one for this booking only</span>
                 </div>
                 <div className="bge-total">
