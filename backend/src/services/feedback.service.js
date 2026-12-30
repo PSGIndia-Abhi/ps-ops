@@ -1021,6 +1021,8 @@ async function callList(req) {
              AND NOT EXISTS (SELECT 1 FROM feedback_number_requests onr WHERE onr.request_id = r.id)) AS overdue,
            s.id AS site_id, COALESCE(s.name, '${GROUP_HEAD}') AS site_name, s.city AS site_city,
            co.id AS company_id, COALESCE(co.name, TRIM(g.name)) AS company_name, r.group_id, g.name AS group_name,
+           -- the Group column: the customer's group (a group head call: its group)
+           NULLIF(TRIM(COALESCE(g.name, cg.name)), '') AS row_group_name,
            ${CALL_VISITS("COUNT(DISTINCT v.id)")} AS visit_count,
            ${CALL_VISITS("DATE_FORMAT(MAX(COALESCE(v.completed_at, v.scheduled_date)), '%Y-%m-%d')")} AS last_visit_date,
            ${CALL_VISITS("GROUP_CONCAT(DISTINCT COALESCE(NULLIF(j.sub_service, ''), j.service_type) SEPARATOR ', ')")} AS services,
@@ -1031,6 +1033,7 @@ async function callList(req) {
            r.collector_user_id, cu.name AS collector_name, r.next_call_at, r.updated_at AS last_activity_at
     FROM feedback_requests r
     ${CALL_JOINS}
+    LEFT JOIN group_name cg ON cg.id = co.group_id
     LEFT JOIN users cu ON cu.id = r.collector_user_id
     WHERE ${period.sql} AND ${CALL_LIVE}`;
   const innerParams = period.params;
@@ -1068,6 +1071,7 @@ async function callList(req) {
       status: r.status,
       result: r.result,
       ...callOwner(r),
+      group_name: r.row_group_name || null,
       visit_count: Number(r.visit_count || 0),
       last_visit_date: r.last_visit_date,
       services: r.services,

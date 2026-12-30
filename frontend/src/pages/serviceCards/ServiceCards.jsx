@@ -39,10 +39,6 @@ const monthLabel = (m) => {
   return y && mm ? `${MONTHS[mm - 1]} ${y}` : "—";
 };
 const thisMonth = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
-const lastMonth = () => {
-  const [y, m] = thisMonth().split("-").map(Number);
-  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
-};
 const formatWhen = (iso) => {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -166,7 +162,7 @@ function FilterSelect({ label, value, options, onChange, searchable = false, sea
   }
 
   return (
-    <div className={`scd-select ${open ? "open" : ""}`} ref={wrapRef} onKeyDown={onKey}>
+    <div className={`scd-select ${open ? "open" : ""} ${searchable ? "is-search" : ""}`} ref={wrapRef} onKeyDown={onKey}>
       <button
         type="button"
         ref={buttonRef}
@@ -295,8 +291,8 @@ export default function ServiceCards() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  // The Missing tab is always for one month (default: last month).
-  const missingMonth = month || lastMonth();
+  // The Missing tab is always for one month (default: this month).
+  const missingMonth = month || thisMonth();
 
   // Back to page 1 and no ticks when a filter or the tab changes.
   useEffect(() => {
@@ -476,7 +472,7 @@ export default function ServiceCards() {
           <HiOutlineMagnifyingGlass aria-hidden="true" />
           <input type="search" placeholder="Search customer, outlet, city or technician" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
         </label>
-        {/* The Missing tab always needs one month (last month by default), so no "All months" there. */}
+        {/* The Missing tab always needs one month (this month by default), so no "All months" there. */}
         <FilterSelect
           label="Month"
           value={MONTH_TABS.includes(tab) ? missingMonth : month}

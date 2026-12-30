@@ -155,6 +155,7 @@ export default function DraftInvoices() {
       {issuing && (
         <IssueDialog
           drafts={issuing}
+          qtyChoice
           onDone={() => { setSelected(new Set()); reload(); }}
           onClose={() => setIssuing(null)}
         />

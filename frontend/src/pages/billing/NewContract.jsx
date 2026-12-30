@@ -10,6 +10,7 @@ import { DeliveryFields } from "./InvoiceDelivery";
 import { deliveryBody, deliveryFrom, deliveryProblem } from "./delivery";
 import { STATES } from "./states";
 import { Field, Msg, BackButton } from "./ui";
+import { QtyOneSwitch } from "./IssueDialog";
 import ServiceToField from "./ServiceToField";
 import BillDayField from "./BillDayField";
 import PoAreaField from "./PoAreaField";
@@ -195,6 +196,7 @@ export default function NewContract() {
     billing_type: "AMC", frequency_months: 1, frequency_unit: "MONTH", bill_timing: "ARREARS", bill_day: 31, start_date: today(), end_date: "", first_bill_from: "",
     shortfall_billing: "PRO_RATA", gst_applicable: true, gst_rate: 18, po_required: false, description_template: null, notes: "",
     separate_bills: null, chemical_description_template: null,
+    qty_as_one: true, // "Quantity as 1": invoice lines print amount x 1 (default ✓)
   });
   const setT = (patch) => setTerms((t) => ({ ...t, ...patch }));
   const termite = terms.billing_type === "TERMITE";
@@ -853,6 +855,7 @@ export default function NewContract() {
         separate_bills: separate,
         chemical_description_template: separate ? chemicalDescription : null,
         notes: terms.notes || null,
+        qty_as_one: termite ? false : terms.qty_as_one !== false,
         lines: filledLines.map((l) => {
           const common = { site_id: groupMode ? null : oneSite, item_kind: l.kind, invoice_group: (l.group || "").trim() || null };
           if (groupMode && l.company) {
@@ -1319,7 +1322,10 @@ export default function NewContract() {
 
         {step === 4 && (
           <>
-            <h3 className="nc-title">{termite ? "Price" : "Services and prices"}</h3>
+            <div className="nc-title-row">
+              <h3 className="nc-title">{termite ? "Price" : "Services and prices"}</h3>
+              {!termite && <QtyOneSwitch value={terms.qty_as_one !== false} onChange={(v) => setT({ qty_as_one: v })} />}
+            </div>
             <p className="ac-sub" style={{ margin: "-6px 0 14px" }}>
               {termite ? (poRates.length ? `Name each item and pick its unit; the rate comes from the PO (${poRates.map((r) => `₹${amount(Number(r.rate))} per ${unitText(r.unit)}`).join(", ")}). Each invoice bills the treated area from the monthly SOS × that rate` : `Fix the rate per ${areaLabel} for each item; each invoice bills the treated area from the monthly SOS × the item's rate`) : "Amount = quantity × rate"}
               {residential || terms.gst_applicable === false ? ", no GST." : ", excluding GST (added on the invoice)."}
