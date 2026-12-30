@@ -81,6 +81,11 @@
 .qa-agree { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; border: 1.5px solid var(--qa-line); background: var(--qa-card); cursor: pointer; font-size: 14px; line-height: 1.5; transition: border-color .2s, background .2s; }
 .qa-agree.on { border-color: var(--qa-green); background: #f0faf3; }
 .qa-agree input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--qa-green); flex: none; }
+/* "The service is at this address": unticked, it opens onto the site fields below it as one block. */
+.qa-site-toggle { margin-bottom: 14px; }
+.qa-site-toggle.open { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-color: #c7d8fb; background: #f5f8ff; }
+.qa-site { margin-bottom: 14px; padding: 16px 14px 2px; border: 1.5px solid #c7d8fb; border-top: 0; border-radius: 0 0 14px 14px; background: #fbfcff; animation: qa-site-in .2s ease both; }
+@keyframes qa-site-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .qa-error { margin: 12px 0 0; color: #b42318; font-size: 14px; font-weight: 600; }
 .qa-accept {
   margin-top: 16px; width: 100%; height: 54px; border: 0; border-radius: 14px; background: var(--qa-green); color: #fff; font: inherit; font-size: 17px; font-weight: 800;

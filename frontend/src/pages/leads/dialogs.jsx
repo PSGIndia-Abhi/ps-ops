@@ -47,6 +47,7 @@ import { ExistingLeadPicker } from "./existingLead";
 import { VisitPhotosField } from "./visitPhotos";
 import { LEADS_HOME } from "./access";
 import { ResidentialLeadForm } from "./residential";
+import { TemperatureChip } from "./temperature";
 import { RESIDENTIAL_HOME, useResidentialAccess } from "./residentialData";
 
 /** The reasons offered when a lead is closed: the server's list, or ours if it could not be read. */
@@ -277,11 +278,32 @@ function siteProblems(values, pricing) {
   return found;
 }
 
-/** The expected closing date: it makes the lead Hot, Warm or Cold (Pricing Master > Hot / Warm / Cold). */
-export function ClosingDateField({ value, onChange, error }) {
+/** The Hot / Warm / Cold days of the master; the usual ones until it is read. */
+const temperatureDays = (pricing) => pricing?.temperature || { hot_days: 4, cold_days: 10 };
+
+/**
+ * What a closing date (YYYY-MM-DD) makes a lead today - the server's rule (temperatureForClosing):
+ * within hot_days Hot, within cold_days Warm, later Cold. "" without a date.
+ */
+function closingTemperature(closingDate, days, today = todayYmd()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(closingDate || "")) return "";
+  const left = Math.round((Date.parse(`${closingDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+  if (left <= days.hot_days) return "HOT";
+  return left <= days.cold_days ? "WARM" : "COLD";
+}
+
+/**
+ * The expected closing date: it makes the lead Hot, Warm or Cold (Pricing Master > Hot / Warm / Cold).
+ * With `temperature` the result shows beside the date as it is picked.
+ */
+export function ClosingDateField({ value, onChange, error, temperature = "", wide = false }) {
+  const hint = temperature === "COLD" ? "Cold lead - services and site details are asked when it warms up." : "";
   return (
-    <Field label="Expected Closing Date" required error={error}>
-      <input className={`lm-input${error ? " bad" : ""}`} type="date" value={value} min={todayYmd()} onChange={onChange} />
+    <Field label="Expected Closing Date" required error={error} hint={hint} wide={wide}>
+      <span className="lm-closing">
+        <input className={`lm-input${error ? " bad" : ""}`} type="date" value={value} min={todayYmd()} onChange={onChange} />
+        {!!temperature && <TemperatureChip value={temperature} />}
+      </span>
     </Field>
   );
 }
@@ -718,6 +740,10 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
   // no Hot / Warm / Cold, source or competitor, and the lead is saved already converted to that same
   // company (no duplicate, not counted as a new sale). { id, name } or null.
   const [customer, setCustomer] = useState(null);
+  // Hot / Warm / Cold from the closing date as it is picked. A Cold lead (closing later than the
+  // master's Cold days) is not asked its services or site yet - they are added when it warms up.
+  const closingTemp = provider || customer ? "" : closingTemperature(values.closingDate, temperatureDays(pricing), today);
+  const coldLead = closingTemp === "COLD";
   // Tells the Add Lead window, so its subtitle fits an existing customer.
   useEffect(() => {
     onCustomerChange?.(!!customer);
@@ -814,8 +840,8 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
     if (!values.source && !customer) found.source = "Choose the source of this lead.";
     else if (!provider && values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
     if (!provider && !customer && (!values.closingDate || values.closingDate < today)) found.closingDate = values.closingDate ? "The closing date must be today or later." : "Pick the expected closing date.";
-    if (!provider && values.services.length === 0) found.services = "Select at least one service.";
-    if (!provider) Object.assign(found, siteProblems(values, pricing));
+    if (!provider && !coldLead && values.services.length === 0) found.services = "Select at least one service.";
+    if (!provider && !coldLead) Object.assign(found, siteProblems(values, pricing));
     if (!provider && !customer && values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     if (askLeadDate && (!leadDate || leadDate > today)) found.leadDate = "Choose the lead date - it cannot be in the future.";
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
@@ -842,7 +868,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         ? values
         : {
             ...values,
-            ...siteToSave(values),
+            ...(coldLead ? { siteType: "", serviceAreas: {}, manpower: "" } : siteToSave(values)),
             address: useMine ? myAddress : values.address,
             execLocation: myAddress.trim(), // where the executive was (saved beside the lead's address)
             customerCompanyId: customer?.id || undefined,
@@ -851,7 +877,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
             // An existing customer is not asked the source; the server needs one, so it is saved as "other".
             source: customer ? "other" : sourceToSave(values.source, leadSourceNames()),
             referenceBy: !customer && values.source === "referral" ? values.referenceBy.trim() : "",
-            services: values.services,
+            services: coldLead ? [] : values.services, // a Cold lead: added when it warms up
             // The remarks, with a typed "Other" source and any extra contacts (the server has no fields for them).
             requirement: composeRemarks(values.requirement, !customer && values.source === "other" ? values.sourceOther : "", contacts),
             // an existing customer has no competitor
@@ -1096,6 +1122,16 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
         {!provider && <ExtraContacts contacts={contacts} setContacts={setContacts} errors={contactErrors} setErrors={setContactErrors} designations={designations} />}
       </div>
 
+      {/* Its own block after the contact: the closing date makes the lead Hot / Warm / Cold, and a Cold one skips the services. */}
+      {!provider && !customer && (
+        <section className={`lm-closing-card${closingTemp ? ` t-${closingTemp.toLowerCase()}` : ""}`}>
+          <h3 className="lm-form-title"><FiCalendar /> Expected Closing</h3>
+          <div className="lm-form">
+            <ClosingDateField value={values.closingDate} onChange={set("closingDate")} error={errors.closingDate} temperature={closingTemp} wide />
+          </div>
+        </section>
+      )}
+
       {!provider && <h3 className="lm-form-title"><FiInfo /> Lead details</h3>}
       <div className="lm-form">
         {provider ? (
@@ -1131,7 +1167,6 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
                 <input className={cls("sourceOther")} value={values.sourceOther} onChange={set("sourceOther")} placeholder="Where did this lead come from?" maxLength={100} />
               </Field>
             )}
-            <ClosingDateField value={values.closingDate} onChange={set("closingDate")} error={errors.closingDate} />
           </>
         )}
         {canAssign && (
@@ -1157,7 +1192,7 @@ export function LeadForm({ onSaved, onCancel, submitLabel = "Submit Lead", fixed
           <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder={provider ? "Optional - e.g. Need pest control contract for factory and warehouse." : "Enter text"} />
         </Field>
         {/* Site & Pricing: services, site type, manpower and the sq ft of the site. */}
-        {!provider && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required siteRequired onTouched={clear} servicesOnly />}
+        {!provider && !coldLead && <IndustryServiceFields values={values} setValues={setValues} errors={errors} required siteRequired onTouched={clear} servicesOnly />}
         {/* Competitor last: optional, so it sits at the bottom. */}
         {!provider && !customer && <CompetitorFields values={values} set={set} errors={errors} />}
       </div>
@@ -1610,7 +1645,7 @@ export function CloseLeadModal({ lead, won, onClose }) {
       )}
       {won ? (
         <Note tone="success">
-          A customer record is created for <b>{lead.company}</b> and the lead's full history is kept. A lead can be converted only once.
+          <b>{lead.company}</b> is marked as a customer and the lead closes as won, with its full history kept. A lead can be converted only once.
           {askCredit && <> It counts towards the target of the person chosen above.</>}
         </Note>
       ) : (
@@ -1633,8 +1668,16 @@ export function CloseLeadModal({ lead, won, onClose }) {
 /* ------------------------------------------------------------ edit lead */
 
 /** Corrects a lead's contact and requirement details. The stage, people and source are not edited here. */
-export function EditLeadModal({ lead, onClose }) {
+/**
+ * `warmed` ("HOT" | "WARM"): opened by itself after a Cold lead was given a nearer closing date - its
+ * services start as the segment's defaults (Pricing Master) and the site (site type, sq ft) is needed,
+ * so the quotation can follow. onClose(saved) tells whether it was saved.
+ */
+export function EditLeadModal({ lead, onClose, warmed = "" }) {
   const toast = useToast();
+  const pricing = usePricing();
+  const coldLead = lead.temperature === "COLD" && !warmed;
+  const savedRef = useRef(false);
   const designations = useDesignations();
   // Cold call / Referral / Telecall / Other - or the lead's own older source, kept as it is.
   const ownSource = sourceChoice(lead.sourceRaw);
@@ -1670,6 +1713,23 @@ export function EditLeadModal({ lead, onClose }) {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const clear = (key) => setErrors((er) => (er[key] ? { ...er, [key]: "" } : er));
+  // Warmed up without services: tick the segment's default services once the master is read,
+  // and bring the services into view.
+  useEffect(() => {
+    if (!warmed) return undefined;
+    let alive = true;
+    loadPricing().then((p) => {
+      if (!alive) return;
+      const segment = p?.segments?.find((s) => s.code === lead.industry);
+      const active = new Set((p?.services || []).filter((s) => s.is_active).map((s) => s.id));
+      const defaults = (segment?.services || []).map((s) => s.service_id).filter((id) => active.has(id));
+      if (defaults.length) setValues((v) => (v.services.length ? v : { ...v, services: defaults }));
+      // the form opens as a page or a pop-up: its services grid either way (only this form has one open).
+      // Wait for the fields' slide-in to finish, or the scroll is lost.
+      setTimeout(() => document.querySelector(".lm-svc-grid")?.scrollIntoView({ behavior: "smooth", block: "center" }), 950);
+    });
+    return () => { alive = false; };
+  }, [warmed, lead.industry]);
   const set = (key) => (e) => {
     const value =
       key === "phone" || key === "altPhone"
@@ -1705,15 +1765,18 @@ export function EditLeadModal({ lead, onClose }) {
     if (pincodeProblem(values.pincode)) found.pincode = pincodeProblem(values.pincode);
     if (!values.source) found.source = "Choose the source of this lead.";
     else if (values.source === "other" && !values.sourceOther.trim()) found.sourceOther = "Type where this lead came from.";
-    if (values.services.length === 0) found.services = "Select at least one service.";
+    // A Cold lead may still have no services (not asked while Cold); once Warm or Hot they are needed.
+    if (!coldLead && values.services.length === 0) found.services = "Select at least one service.";
     if (manpowerProblem(values)) found.manpower = manpowerProblem(values);
+    // Warmed up: the site the quotation is priced from is needed now (site type, sq ft).
+    if (warmed) Object.assign(found, siteProblems(values, pricing));
     if (values.competitorName.trim() && !values.competitorEnd) found.competitorEnd = "Pick the date their contract ends.";
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) => extraContactProblems(c, [values.phone, values.altPhone, ...contacts.slice(0, i).flatMap((o) => [o.phone, o.alternatePhone])]));
     setErrors(found);
     setContactErrors(perContact);
     const ok = Object.keys(found).length === 0 && perContact.every((e) => Object.keys(e).length === 0);
-    if (!ok) setTimeout(() => document.querySelector(".lm-modal .bad, .lm-modal .lm-err")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
+    if (!ok) setTimeout(() => document.querySelector(".lm-modal .bad, .lm-modal .lm-err, .lm-pf-scroll .bad, .lm-pf-scroll .lm-err")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30);
     return ok;
   }
 
@@ -1730,7 +1793,8 @@ export function EditLeadModal({ lead, onClose }) {
         referenceBy: values.source === "referral" ? values.referenceBy.trim() : "",
         requirement: composeRemarks(values.requirement, values.source === "other" ? values.sourceOther : "", contacts),
       });
-      toast("Lead details saved");
+      toast(warmed ? "Lead completed - now make the quotation" : "Lead details saved");
+      savedRef.current = true;
       close();
     } catch (err) {
       toast(err.message || "Could not save the lead.", true);
@@ -1742,9 +1806,9 @@ export function EditLeadModal({ lead, onClose }) {
 
   return (
     <Modal
-      title="Edit Lead"
-      sub="Correct the customer's details"
-      onClose={onClose}
+      title={warmed ? "Complete the Lead" : "Edit Lead"}
+      sub={warmed ? `The lead is ${warmed === "HOT" ? "Hot" : "Warm"} now - check the services, add the site, then make the quotation` : "Correct the customer's details"}
+      onClose={() => onClose(savedRef.current)}
       wide
       footer={(close) => (
         <>
@@ -1752,7 +1816,7 @@ export function EditLeadModal({ lead, onClose }) {
             Cancel
           </Button>
           <Button busy={busy} icon={<FiSave />} onClick={() => save(close)}>
-            Save Changes
+            {warmed ? "Save & Continue" : "Save Changes"}
           </Button>
         </>
       )}
@@ -1831,8 +1895,8 @@ export function EditLeadModal({ lead, onClose }) {
           <Field label="Remarks" wide>
             <textarea className="lm-textarea" value={values.requirement} onChange={set("requirement")} placeholder="Enter text" />
           </Field>
-          {/* Site & Pricing: services, site type, manpower and the sq ft of the site. */}
-          <IndustryServiceFields values={values} setValues={setValues} errors={errors} required servicesOnly onTouched={clear} />
+          {/* Site & Pricing: services, site type, manpower and the sq ft of the site (optional while Cold). */}
+          <IndustryServiceFields values={values} setValues={setValues} errors={errors} required={!coldLead} siteRequired={!!warmed} servicesOnly onTouched={clear} />
           {/* Competitor last: optional, so it sits at the bottom. */}
           <CompetitorFields values={values} set={set} errors={errors} />
         </div>

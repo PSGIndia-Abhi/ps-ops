@@ -7,7 +7,6 @@ const {
   uuid, logLeadHistory, nextQuotationNumber, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
   findLeadAssignee, isValidDate, discountLimitProblem, leadCustomerCompanyId, activeCompanyId, readGstNumber, leadTemperatures,
 } = require("../utils/crmLeadManagement");
-const { nextCompanyId } = require("../utils/crmCustomerCompany");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const multer = require("multer");
 const minioClient = require("../lib/minio");
@@ -979,6 +978,8 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     const designation = sent(req.body?.designation, contact.designation);
     if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
     if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
+    // Needed: it is printed under their name in the service agreement's signature block.
+    if (designation.length < 2) return res.status(400).json({ error: "Please enter your designation." });
     if (designation.length > 120) return res.status(400).json({ error: "The designation is too long." });
     const gstNumber = readGstNumber(sent(req.body?.gst_number, contact.gst_number)); // required
     if (gstNumber === null) return res.status(400).json({ error: "Please enter your GST number." });
@@ -1192,7 +1193,9 @@ const CONVERSION_SELECT = `
   SELECT c.id, c.lead_id, c.company_id, c.converted_by, u.name AS converted_by_name,
          DATE_FORMAT(c.converted_at, '%Y-%m-%d %H:%i:%s') AS converted_at,
          DATE_FORMAT(c.recorded_at, '%Y-%m-%d %H:%i:%s') AS recorded_at,
-         c.notes, c.contract_type, c.is_existing_customer, co.name AS company_name,
+         c.notes, c.contract_type, c.is_existing_customer,
+         -- no company since conversions stopped making one: the lead's own name
+         COALESCE(co.name, l.company_name, l.customer_name) AS company_name,
          l.assigned_sales_employee_id AS credited_to, cu.name AS credited_to_name
     FROM crm_lead_conversions c
     LEFT JOIN users u ON u.id = c.converted_by
@@ -1202,11 +1205,12 @@ const CONVERSION_SELECT = `
 
 // ---------------------------------------------------------------------------
 // POST /api/crm/leads/:id/convert-to-customer -- the deliberate conversion
-// action. Creates a real companies row (type CORPORATE, since this is always
-// a commercial/business lead), links it via crm_lead_conversions (UNIQUE on
-// lead_id enforces one conversion per lead), and moves the lead to CONVERTED.
-// Gated by CONVERT_LEAD specifically -- a step up from ordinary lead
-// management, since it creates a real customer record.
+// action. Records it in crm_lead_conversions (UNIQUE on lead_id enforces one
+// conversion per lead) and moves the lead to CONVERTED. It does NOT create a
+// companies row (that made duplicates; customers are set up by billing): the
+// conversion has no company, except a lead made with "Existing customer", which
+// converts into that company (migration 20261231_crm_conversion_company_optional.sql).
+// Gated by CONVERT_LEAD specifically -- a step up from ordinary lead management.
 //
 // credit_to (optional): who the conversion counts for - the sales manager converting a sales
 // executive's lead picks them or themselves. The lead's sales person becomes that person, so their
@@ -1280,8 +1284,8 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
     }
 
     const conversionId = uuid();
-    // A lead for a customer we already have ("Existing? > Customer"): it converts into that company -
-    // no second company is made. Else a new company, as before.
+    // A lead for a customer we already have ("Existing? > Customer"): it converts into that company.
+    // Else no company at all - the companies table is left alone (billing sets customers up).
     const existingCompanyId = await activeCompanyId(pool, await leadCustomerCompanyId(pool, lead.id));
     let companyName = (lead.company_name || lead.customer_name || "Customer").slice(0, 150);
     if (existingCompanyId) {
@@ -1289,17 +1293,8 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
       companyName = (co?.display_name || co?.name || companyName).slice(0, 150);
     }
 
-    const companyId = await inTransaction(async (conn) => {
-      let newCompanyId = existingCompanyId;
-      if (!newCompanyId) {
-        // companies.id is VARCHAR(20), a short readable id (COMP1, COMP2, ...)
-        // -- same convention companies.routes.js already uses, not a UUID.
-        newCompanyId = await nextCompanyId(conn);
-        await conn.query(
-          "INSERT INTO companies (id, name, type, is_active, created_at) VALUES (?, ?, 'CORPORATE', 1, NOW())",
-          [newCompanyId, companyName]
-        );
-      }
+    await inTransaction(async (conn) => {
+      const newCompanyId = existingCompanyId || null;
       if (convertedOn) {
         await conn.query(
           "INSERT INTO crm_lead_conversions (id, lead_id, company_id, converted_by, converted_at, notes, contract_type) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1327,10 +1322,9 @@ router.post("/leads/:id/convert-to-customer", auth, requirePermission("CRM_VIEW_
       const kindNote = contractType ? ` (${contractType === "AMC" ? "AMC" : "one-time"})` : "";
       const dateNote = convertedOn ? ` - converted on ${prettyDate(convertedOn)}` : "";
       await logLeadHistory(conn, lead.id, "CONVERTED", {
-        note: `${existingCompanyId ? "Converted - existing customer" : "Converted to company"} "${companyName}"${kindNote}${amountNote}${creditNote}${dateNote}${notes ? `: ${notes}` : ""}`.slice(0, 500),
+        note: `${existingCompanyId ? "Converted - existing customer" : "Converted to customer"} "${companyName}"${kindNote}${amountNote}${creditNote}${dateNote}${notes ? `: ${notes}` : ""}`.slice(0, 500),
         changedBy: req.user.id,
       });
-      return newCompanyId;
     });
 
     const [[conversion]] = await pool.query(`${CONVERSION_SELECT} WHERE c.id = ?`, [conversionId]);

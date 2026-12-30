@@ -65,7 +65,7 @@ import { industryLabel, industryOptions, RESIDENCE_INDUSTRY, useIndustryTypes } 
 import { useContactDesignations } from '../contactDesignations';
 import { useLeadSources } from '../leadSources';
 import { useQuoteServices } from '../quoteServices';
-import { loadPricingMaster, usePricingMaster, type PricingMaster } from '../pricing';
+import { closingTemperature, loadPricingMaster, usePricingMaster, type PricingMaster } from '../pricing';
 import { ClosingDateField } from '../ui/ClosingDateField';
 import type { CrmStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../theme';
@@ -666,6 +666,9 @@ export function CrmNewCommercialLeadScreen({
   const editLeadId = route.params?.editLeadId;
   const editLead = useRef(editLeadId ? getLead(editLeadId) : undefined).current;
   const editing = !!editLead;
+  // Opened by itself after a Cold lead got a nearer closing date: services and site are needed now.
+  const warmed = editing ? route.params?.warmed : undefined;
+  const thenQuote = !!warmed && !!route.params?.thenQuote;
   const initialValues = useRef(editLead ? valuesOf(editLead) : INITIAL_VALUES).current;
 
   const [step, setStep] = useState<Step>('details');
@@ -784,6 +787,12 @@ export function CrmNewCommercialLeadScreen({
   const pricing = usePricingMaster();
   const manpowerOn = manpowerPicked(values); // a site type choice: one monthly price for everything, no sq ft
   const pricedServices = (quoteServices.services ?? []).filter(s => values.services.includes(s.id) && !!pricing?.rates[s.id]);
+  // Hot / Warm / Cold from the closing date as it is picked (a new lead, not an existing customer).
+  // A Cold lead is not asked its services or site yet - they are added when it warms up; an edit of
+  // a lead that is Cold today may still leave them empty.
+  const closingTemp = editing || customer ? null : closingTemperature(values.expectedClosingDate, pricing?.temperature, today);
+  const coldNew = closingTemp === 'COLD';
+  const coldLead = editing ? editLead?.temperature === 'COLD' && !warmed : coldNew;
   /** The site type, or Manpower. Changing it clears what the other one asked for, so it is never saved by mistake. */
   function pickSite(code: string) {
     setField('siteType', code);
@@ -805,6 +814,24 @@ export function CrmNewCommercialLeadScreen({
     if (pricing) tick(pricing);
     else loadPricingMaster().then(tick).catch(() => {}); // not read yet (slow network)
   }
+  // Warmed up without services: tick the segment's default services and bring them into view.
+  useEffect(() => {
+    if (!warmed) return undefined;
+    let alive = true;
+    loadPricingMaster()
+      .then(p => {
+        if (!alive) return;
+        const code = latest.current.industryType;
+        const defaults = code ? p.segmentServices[code] ?? [] : [];
+        if (defaults.length && latest.current.services.length === 0) setField('services', defaults);
+        setTimeout(() => scrollToFirstError({ services: 'scroll' } as CommercialLeadFormErrors), 400);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the form opens
+  }, [warmed]);
   const servicesLabel = (ids: CommercialService[]) =>
     ids.map(id => quoteServices.services?.find(s => s.id === id)?.name).filter(Boolean).join(', ');
   useEffect(() => {
@@ -1174,6 +1201,7 @@ export function CrmNewCommercialLeadScreen({
     const message = validateCommercialLead(
       latest.current,
       hasLocationRef.current && useMineRef.current,
+      { servicesOptional: coldLead },
     )[key];
     setErrors(prev =>
       prev[key] === message ? prev : { ...prev, [key]: message },
@@ -1224,8 +1252,10 @@ export function CrmNewCommercialLeadScreen({
       // A new lead (not an existing customer) says when it should close: Hot / Warm / Cold comes from it.
       closingFrom: editing || customer ? undefined : todayYmd(),
       // ...and its site type and sq ft, or the manpower. Older leads do not have them: not asked on an edit.
-      site: editing || !pricing?.on ? undefined : { hasTypes: pricing.siteTypes.length > 0, areaFor: pricedServices.map(s => s.id) },
+      site: (editing && !warmed) || !pricing?.on ? undefined : { hasTypes: pricing.siteTypes.length > 0, areaFor: pricedServices.map(s => s.id) },
       manpowerAsked: !!pricing?.on,
+      // A Cold lead: services and site are added when it warms up.
+      servicesOptional: coldLead,
     });
     // A number may appear once on the lead: each contact is checked against the main one and those above it.
     const perContact = contacts.map((c, i) =>
@@ -1292,7 +1322,7 @@ export function CrmNewCommercialLeadScreen({
       source: customer ? 'other' : (sourceToSave(values.source as string, leadSources.sources) as LeadSource),
       // Referred By is asked only for a referral.
       referenceBy: !customer && values.source === 'referral' ? values.referenceBy.trim() : '',
-      servicesRequested: values.services as CommercialService[],
+      servicesRequested: coldNew ? [] : (values.services as CommercialService[]), // Cold: added when it warms up
       // The approximate quote is no longer asked (as on the web): a new lead saves 0, an edit keeps its own.
       amount: editing && Number.isFinite(amountNumber) && amountNumber >= 0 ? amountNumber : 0,
       pincode: values.pincode.trim(),
@@ -1314,7 +1344,9 @@ export function CrmNewCommercialLeadScreen({
       leadDate: askLeadDate && leadDate < today ? leadDate : undefined,
       expectedClosingDate: editing || customer ? undefined : values.expectedClosingDate,
       // An edit of a lead whose saved ones are not known here leaves them as they are.
-      ...(editLead && editLead.serviceAreas === undefined
+      ...(coldNew
+        ? { siteType: '', manpower: null, serviceAreas: {} }
+        : editLead && editLead.serviceAreas === undefined
         ? {}
         : {
             siteType: manpowerOn ? '' : values.siteType,
@@ -1360,7 +1392,13 @@ export function CrmNewCommercialLeadScreen({
         } else {
           showNotice('Changes saved');
         }
-        navigation.goBack();
+        // Completed after warming up: straight on to its quotation.
+        if (thenQuote) {
+          (navigation as unknown as NativeStackNavigationProp<{ LeadQuoteBuild: { leadId: string; name: string } }>).replace('LeadQuoteBuild', {
+            leadId: editLead.id,
+            name: values.companyName.trim(),
+          });
+        } else navigation.goBack();
         return;
       }
       const saved = await addLead(input, photos);
@@ -1447,9 +1485,11 @@ export function CrmNewCommercialLeadScreen({
   return (
     <CrmScreen scroll={false} edges={['top', 'bottom']}>
       <TopBar
-        title={editing ? 'Edit Lead' : 'New Lead'}
+        title={warmed ? 'Complete the Lead' : editing ? 'Edit Lead' : 'New Lead'}
         subtitle={
-          reviewing
+          warmed && !reviewing
+            ? `${warmed === 'HOT' ? 'Hot' : 'Warm'} now - check the services, add the site`
+            : reviewing
             ? 'Check the details, then save'
             : editing
             ? 'Change what you need, then save'
@@ -1576,13 +1616,13 @@ export function CrmNewCommercialLeadScreen({
                   <ReviewRow
                     first={!!customer}
                     label="Service Requested"
-                    value={servicesLabel(values.services as CommercialService[])}
+                    value={coldNew ? 'Cold lead - added when it warms up' : servicesLabel(values.services as CommercialService[])}
                   />
-              {!manpowerOn && !!values.siteType && (
+              {!coldNew && !manpowerOn && !!values.siteType && (
                 <ReviewRow label="Site Type" value={pricing?.siteTypes.find(x => x.code === values.siteType)?.name ?? values.siteType} />
               )}
-              {manpowerOn && <ReviewRow label="Manpower" value={values.manpower} />}
-              {!manpowerOn && pricedServices.length > 0 && !!siteArea(values.serviceAreas) && (
+              {!coldNew && manpowerOn && <ReviewRow label="Manpower" value={values.manpower} />}
+              {!coldNew && !manpowerOn && pricedServices.length > 0 && !!siteArea(values.serviceAreas) && (
                 <ReviewRow label="Area (sq ft)" value={Number(siteArea(values.serviceAreas)).toLocaleString('en-IN')} />
               )}
               {!editing && !customer && !!values.expectedClosingDate && (
@@ -2063,6 +2103,22 @@ export function CrmNewCommercialLeadScreen({
               )}
             </View>
 
+            {/* Its own card after the contact: the closing date makes the lead Hot / Warm / Cold, and a Cold one skips the services. */}
+            {!customer && !editing && (
+              <View style={styles.section} ref={anchor('expectedClosingDate')} collapsable={false}>
+                <SectionHeader
+                  icon={<CalendarIcon size={20} color={theme.accent} />}
+                  title="Expected Closing"
+                />
+                <ClosingDateField
+                  value={values.expectedClosingDate}
+                  onChange={d => setField('expectedClosingDate', d)}
+                  error={errors.expectedClosingDate}
+                  temperature={closingTemp}
+                />
+              </View>
+            )}
+
             <View style={styles.section} ref={anchor('secLeadDetails')} collapsable={false}>
               <SectionHeader
                 icon={<RupeeIcon size={20} color={theme.accent} />}
@@ -2109,15 +2165,6 @@ export function CrmNewCommercialLeadScreen({
                     }}
                   />
                 </>
-              )}
-              {!customer && !editing && (
-                <View ref={anchor('expectedClosingDate')} collapsable={false}>
-                  <ClosingDateField
-                    value={values.expectedClosingDate}
-                    onChange={d => setField('expectedClosingDate', d)}
-                    error={errors.expectedClosingDate}
-                  />
-                </View>
               )}
               {!customer && (
               <>
@@ -2170,8 +2217,10 @@ export function CrmNewCommercialLeadScreen({
               </>
               )}
 
+              {!coldNew && (
+              <>
               <View ref={anchor('services')} collapsable={false}>
-                <Text style={styles.fieldLabel}>Service Requested *</Text>
+                <Text style={styles.fieldLabel}>{coldLead ? 'Service Requested' : 'Service Requested *'}</Text>
               </View>
               <View style={styles.chipsWrap}>
                 {quoteServices.error && !quoteServices.services ? (
@@ -2207,12 +2256,14 @@ export function CrmNewCommercialLeadScreen({
                   <Text style={styles.fieldError}>{errors.services}</Text>
                 )}
               </View>
+              </>
+              )}
 
               {/* What the quotation's price is worked out from (Pricing Master) */}
-              {!!pricing?.on && (
+              {!!pricing?.on && !coldNew && (
                 <>
                   <View ref={anchor('siteType')} collapsable={false}>
-                    <Text style={styles.fieldLabel}>{editing || !pricing.siteTypes.length ? 'Site Type' : 'Site Type *'}</Text>
+                    <Text style={styles.fieldLabel}>{(editing && !warmed) || !pricing.siteTypes.length ? 'Site Type' : 'Site Type *'}</Text>
                   </View>
                   <View style={styles.chipsWrap}>
                     <View style={styles.chips}>
@@ -2242,11 +2293,11 @@ export function CrmNewCommercialLeadScreen({
                 </>
               )}
               {/* One sq ft for the whole site: every service is priced from it. */}
-              {!manpowerOn && pricedServices.length > 0 && (
+              {!coldNew && !manpowerOn && pricedServices.length > 0 && (
                 <View ref={anchor('serviceAreas')} collapsable={false}>
                   <CrmTextField
                     strongLabel
-                    label={`Area (sq ft)${editing ? '' : ' *'}`}
+                    label={`Area (sq ft)${editing && !warmed ? '' : ' *'}`}
                     placeholder="e.g. 5000"
                     value={siteArea(values.serviceAreas)}
                     onChangeText={setArea}
@@ -2256,7 +2307,7 @@ export function CrmNewCommercialLeadScreen({
                   />
                 </View>
               )}
-              {!!pricing?.on && manpowerOn && (
+              {!!pricing?.on && manpowerOn && !coldNew && (
                 <View ref={anchor('manpower')} collapsable={false}>
                   <CrmTextField
                     strongLabel
@@ -2441,7 +2492,7 @@ export function CrmNewCommercialLeadScreen({
               testID="commercial-back"
             />
             <PrimaryButton
-              label={editing ? 'Save Changes' : 'Save Lead'}
+              label={thenQuote ? 'Save & Continue' : editing ? 'Save Changes' : 'Save Lead'}
               onPress={save}
               loading={saving}
               style={styles.footerButtonWide}

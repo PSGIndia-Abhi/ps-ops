@@ -47,7 +47,8 @@ function isoDate(value, label) {
  * Checks and tidies the web form's body. Throws AgreementInputError (a 400) with a readable
  * message. Shape:
  * {
- *   customer: { name, shortName, industryWord, address, representative, representativeDesignation, email?, mobile? },
+ *   customer: { name, shortName, industryWord, address, representative, representativeDesignation, email?, mobile?,
+ *               siteName?, siteAddress? },   // the service site, when it is not the address above (optional)
  *   signatory: { name, designation },          // who signs for BestServe
  *   customerSignatory: { name, designation, date },  // the customer's side (optional - blank = by hand)
  *   termStart, termEnd, signingDate,           // YYYY-MM-DD
@@ -70,7 +71,13 @@ function normalizeAgreementContent(body) {
     // For the Notice clause; left blank (a line to fill by hand) when not known.
     email: text(c.email, "customer email", 200),
     mobile: text(c.mobile, "customer mobile", 40),
+    // The service site, when the service is at a different place from the address above (a group
+    // company's site, say): printed as "SITE NAME - address" as the Premises. Both blank = the usual wording.
+    siteName: text(c.siteName, "site name", 150),
+    siteAddress: text(c.siteAddress, "service site address", 400),
   };
+  if (customer.siteName && !customer.siteAddress) throw new AgreementInputError("Enter the service site address");
+  if (customer.siteAddress && customer.siteAddress.length < 5) throw new AgreementInputError("The service site address looks too short");
   const s = b.signatory || {};
   const signatory = {
     name: text(s.name, "BestServe signatory", 80, { required: true }),
@@ -199,7 +206,16 @@ function representedBy(c) {
   return role ? `${who}, ${role}` : who;
 }
 
+/** The service site as printed ("SITE NAME - address"), or "" when the service is at the customer's address. */
+function serviceSite(customer) {
+  const address = (customer?.siteAddress || "").trim();
+  if (!address) return "";
+  const name = (customer.siteName || "").trim();
+  return name ? `${name} - ${address}` : address;
+}
+
 function agreementBlocks(a, meta) {
+  const SITE = serviceSite(a.customer);
   const S = a.customer.shortName;
   const IND = a.customer.industryWord;
   const start = longDate(a.termStart);
@@ -230,7 +246,7 @@ function agreementBlocks(a, meta) {
     { t: "item", no: "B.", text: `The ${B} has offered to provide “**Pest Management Services**” (as defined hereinafter) by representing to the ${S} that:` },
     { t: "item", no: "a.", level: 2, text: `The ${B} has the experience, expertise and necessary infrastructure to meet the requirement, in providing support and catering to any requests/requirements made by the ${IND}.` },
     { t: "item", no: "b.", level: 2, text: `The ${B} will render the Pest Management Services during the term of this Agreement and any extended period thereof, without any interruption whatsoever to the ${IND}.` },
-    { t: "item", no: "c.", level: 2, text: `Relying on the representations of the ${B}, the ${IND} has agreed to accept the Pest Management Services offered by the ${B} on the terms and subject to the conditions specified hereunder for their above-mentioned office.` },
+    { t: "item", no: "c.", level: 2, text: `Relying on the representations of the ${B}, the ${IND} has agreed to accept the Pest Management Services offered by the ${B} on the terms and subject to the conditions specified hereunder for ${SITE ? `their premises at ${SITE} (the “**Premises**”)` : "their above-mentioned office"}.` },
 
     { t: "label", text: "NOW THIS AGREEMENT WITNESSES AS FOLLOWS:" },
     { t: "heading", no: "1", title: "Definitions and Interpretation" },
@@ -247,6 +263,7 @@ function agreementBlocks(a, meta) {
         (IND && IND !== S ? `“**${IND}**” shall mean the ${S}, and ` : "") +
         `“**Service Provider**” shall mean the ${B}, wherever ${IND && IND !== S ? "those words are" : "that word is"} used in this Agreement.`,
     },
+    ...(SITE ? [{ t: "item", no: "1.7", text: `“**Premises**” shall mean the ${S}’s site at **${SITE}**, where the Pest Management Services are rendered.` }] : []),
 
     { t: "heading", no: "2", title: "Agreement" },
     {
@@ -261,7 +278,7 @@ function agreementBlocks(a, meta) {
     },
 
     { t: "heading", no: "3", title: `Pest Management Services and Scope thereof for ${a.customer.name}` },
-    { t: "item", no: "3.1", text: `The Pest Management Services will cover and provide **${a.pestsCovered}** and as detailed in **Annexure-1** of this Agreement. The ${B} shall bear the cost of the materials and labour used for these services, which is included in the Charges.` },
+    { t: "item", no: "3.1", text: `The Pest Management Services${SITE ? " at the Premises" : ""} will cover and provide **${a.pestsCovered}** and as detailed in **Annexure-1** of this Agreement. The ${B} shall bear the cost of the materials and labour used for these services, which is included in the Charges.` },
     { t: "item", no: "3.2", text: `The ${B} shall ensure to provide **${a.frequencySummary}**.` },
     { t: "item", no: "3.3", text: `In case any additional service is requested by the ${S} to the ${B}, the same may be provided at an additional cost agreed in writing before the work is done, and shall be invoiced and paid in accordance with Clause 4.` },
     { t: "item", no: "3.4", text: `After each visit the ${B} shall submit a service report to the ${S}’s representative at the premises for signature. A visit shall be treated as satisfactorily completed if the report is signed, or if no written complaint is received within 3 (three) days after the report is submitted.` },
@@ -694,7 +711,15 @@ function draw(doc, a, meta) {
     y += 20;
     const title = `CHARGES FOR PEST CONTROL SERVICES AT ${a.customer.name.toUpperCase()} PREMISES`;
     font("B", 9.4, C.red).text(title, L, y, { width: W, characterSpacing: 0.4 });
-    y += doc.heightOfString(title, { width: W, characterSpacing: 0.4 }) + 12;
+    const site = serviceSite(a.customer);
+    if (site) {
+      y += doc.heightOfString(title, { width: W, characterSpacing: 0.4 }) + 5;
+      const siteLine = `Service address: ${site}`;
+      font("SB", 9, C.ink).text(siteLine, L, y, { width: W });
+      y += doc.heightOfString(siteLine, { width: W }) + 12;
+    } else {
+      y += doc.heightOfString(title, { width: W, characterSpacing: 0.4 }) + 12;
+    }
 
     const cols = [
       { label: "Sl. No", w: 0.06, align: "center" },

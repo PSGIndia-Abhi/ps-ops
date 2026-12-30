@@ -180,7 +180,7 @@ export function nextStepLabel(stage: PipelineStage): string {
       return 'Wait for response';
     case 'WON':
     case 'CONVERTED':
-      return 'Customer created';
+      return 'Converted to customer';
     default:
       return 'Closed';
   }

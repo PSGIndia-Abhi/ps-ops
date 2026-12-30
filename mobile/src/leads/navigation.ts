@@ -124,5 +124,12 @@ export type LeadRootStackParamList = {
   CrmLeadDetail: { leadId: string };
   CrmNewLead: { editLeadId?: string } | undefined;
   /** Edit a commercial lead's details (allowed until it is converted to a customer). */
-  CrmNewCommercialLead: { editLeadId?: string } | undefined;
+  CrmNewCommercialLead:
+    | {
+        editLeadId?: string;
+        /** A Cold lead just given a nearer date: complete its services and site; `thenQuote` goes on to the quotation. */
+        warmed?: 'HOT' | 'WARM';
+        thenQuote?: boolean;
+      }
+    | undefined;
 } & LeadStackParamList;

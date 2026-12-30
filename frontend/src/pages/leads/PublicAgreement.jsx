@@ -203,6 +203,10 @@ export default function PublicAgreementAccept() {
   const [company, setCompany] = useState("");
   const [address, setAddress] = useState("");
   const [start, setStart] = useState("");
+  // The service site: at the address above (ticked) or elsewhere (the site they give prints as the Premises).
+  const [sameTicked, setSameTicked] = useState(null);
+  const [siteName, setSiteName] = useState(null);
+  const [siteAddress, setSiteAddress] = useState(null);
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -218,18 +222,28 @@ export default function PublicAgreementAccept() {
 
   const title = a?.state === "ACCEPTED" ? "Agreement accepted" : "Accept your agreement";
   if (!a) return <Waiting a={a} loadError={loadError} title={title} />;
+  // Until they change them: as the agreement has them.
+  const sameSite = sameTicked ?? !a.prefill?.site_address;
+  const site = { name: siteName ?? (a.prefill?.site_name || ""), address: siteAddress ?? (a.prefill?.site_address || "") };
 
   async function accept(e) {
     e.preventDefault();
     if (busy) return;
     if (company.trim().length < 2) return setError("Please enter your company name.");
     if (address.trim().length < 5) return setError("Please enter the full address.");
+    if (!sameSite && site.address.trim().length < 5) return setError("Please enter the full address of the service site.");
     if (!start) return setError("Please pick the service start date.");
     if (!agree) return setError("Please tick the box to confirm you accept the agreement.");
     setError("");
     setBusy(true);
     try {
-      const d = await call("accept", id, sig, { method: "POST", body: JSON.stringify({ company_name: company.trim(), address: address.trim(), start_date: start }) });
+      const d = await call("accept", id, sig, { method: "POST", body: JSON.stringify({
+          company_name: company.trim(),
+          address: address.trim(),
+          start_date: start,
+          same_site: sameSite,
+          ...(sameSite ? {} : { site_name: site.name.trim(), site_address: site.address.trim() }),
+        }) });
       setA(d);
       setJustAccepted(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -275,8 +289,27 @@ export default function PublicAgreementAccept() {
               <span>
                 Address <i>*</i>
               </span>
-              <textarea value={address} onChange={(e) => setAddress(e.target.value)} maxLength={400} autoComplete="street-address" style={{ minHeight: 84 }} placeholder="Premises address" />
+              <textarea value={address} onChange={(e) => setAddress(e.target.value)} maxLength={400} autoComplete="street-address" style={{ minHeight: 84 }} placeholder="Registered / office address" />
             </label>
+            <label className={`qa-agree qa-site-toggle${sameSite ? " on" : " open"}`}>
+              <input type="checkbox" checked={sameSite} onChange={(e) => setSameTicked(e.target.checked)} />
+              <span>The service is at this address</span>
+            </label>
+            {!sameSite && (
+              <div className="qa-site">
+                <label className="qa-field">
+                  <span>Site name</span>
+                  <input value={site.name} onChange={(e) => setSiteName(e.target.value)} maxLength={150} placeholder="Branch or building (optional)" />
+                </label>
+                <label className="qa-field">
+                  <span>
+                    Service site address <i>*</i>
+                  </span>
+                  <textarea value={site.address} onChange={(e) => setSiteAddress(e.target.value)} maxLength={400} autoComplete="street-address" style={{ minHeight: 84 }} placeholder="Where the service will be done" />
+                  <small className="qa-help">Printed in the agreement as the service premises.</small>
+                </label>
+              </div>
+            )}
             <label className="qa-field">
               <span>
                 Service start date <i>*</i>
