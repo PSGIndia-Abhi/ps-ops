@@ -467,6 +467,11 @@
   font-size: 14px;
 }
 
+/* date · time, then the visit's status */
+.job-schedule-visit .jh-visit-status {
+  margin-left: 10px;
+}
+
 .job-schedule-save {
   margin-top: 12px;
   padding: 12px;

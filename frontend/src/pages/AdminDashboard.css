@@ -416,11 +416,11 @@
 .dash-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
 }
 
 .dash .job-row {
-  padding: 14px 16px;
+  padding: 18px 22px;
   border-radius: 12px;
   border-color: var(--border);
   box-shadow: none;
@@ -441,7 +441,7 @@
 }
 
 .dash .job-row-content {
-  gap: 8px;
+  gap: 10px;
 }
 
 .dash .job-row-header {
@@ -466,7 +466,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 28px;
-  padding-top: 8px;
+  padding-top: 12px;
 }
 
 .dash .job-info-block {
@@ -478,6 +478,26 @@
 .dash .job-info-block-right {
   margin-left: auto;
 }
+
+/* Status on a job card: coloured text only, no pill. Same colour family as its status tab. */
+.dash .dash-list .job-row .job-status {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  color: #475569;
+}
+/* brigade.css puts a dot before the status; the same plain text is used in both panels */
+.dash .dash-list .job-row .job-status::before { content: none; }
+.dash .dash-list .job-row .job-status.NOT_STARTED { color: #a16207; }
+.dash .dash-list .job-row .job-status.PENDING { color: #c2410c; }
+.dash .dash-list .job-row .job-status.AWAITING_APPROVAL { color: #6d28d9; }
+.dash .dash-list .job-row .job-status.IN_PROGRESS { color: #15803d; }
+.dash .dash-list .job-row .job-status.COMPLETED { color: #1d4ed8; }
+.dash .dash-list .job-row .job-status.CANCELED { color: #b91c1c; }
 
 .dash .job-supervisor-label {
   margin: 0;
@@ -496,6 +516,9 @@
   }
   .dash-head-actions button {
     flex: 1;
+  }
+  .dash .job-row {
+    padding: 14px 16px;
   }
   .dash .job-row-header {
     flex-direction: column;
@@ -536,6 +559,7 @@
 .dash-tab.s-PAUSED { --tab-bg: #f1f5f9; --tab-fg: #475569; --tab-line: #e2e8f0; --tab-solid: #64748b; }
 .dash-tab.s-COMPLETED { --tab-bg: #dbeafe; --tab-fg: #1d4ed8; --tab-line: #bfdbfe; --tab-solid: #2563eb; }
 .dash-tab.s-CANCELED { --tab-bg: #fee2e2; --tab-fg: #b91c1c; --tab-line: #fecaca; --tab-solid: #dc2626; }
+.dash-tab.s-UPCOMING { --tab-bg: #ccfbf1; --tab-fg: #115e59; --tab-line: #99f6e4; --tab-solid: #0f766e; }
 
 .dash-tab[class*=" s-"] {
   background: var(--tab-bg);

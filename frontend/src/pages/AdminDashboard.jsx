@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { FiCheck, FiChevronDown } from "react-icons/fi";
 import JobRow from "../components/JobRow";
+import DeleteBookingDialog from "../components/DeleteBookingDialog";
+import "../components/DeleteBookingDialog.css";
 import AssignWorkOrderModal from "../components/AssignWorkOrderModal";
 import ReassignRescheduleDialog from "../components/ReassignRescheduleDialog";
 import CreateBookingModal from "../components/CreateBookingModal";
 import BrigadeBookingModal from "./brigade/BrigadeBookingModal";
 import { apiFetch } from "../api";
 import JobFilters from "../components/JobFilters";
-import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptions, STATUS_OPTIONS, jobDisplayStatus, filterList } from "../utils/jobFilters";
+import { filterJobs, getSupervisorOptions, getTechnicianOptions, getCompanyOptions, STATUS_OPTIONS, jobDisplayStatus, sortByServiceDate, isUpcomingJob, filterList } from "../utils/jobFilters";
 import Pagination from "../components/Pagination";
 import { getTotalPages, paginate } from "../utils/pagination";
 import "./AdminDashboard.css";
@@ -115,6 +117,14 @@ const statusLabel = (value) => STATUS_OPTIONS.find((o) => o.value === value)?.la
 
 
 
+// Tomorrow as a date input value (YYYY-MM-DD, local time).
+function tomorrowInput() {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export default function AdminDashboard() {
   const outletContext = useOutletContext();
   const setActionsConfig = outletContext?.setActionsConfig;
@@ -136,8 +146,10 @@ export default function AdminDashboard() {
   // Multiple selection (checkboxes)
   const [selectedJobIds, setSelectedJobIds] = useState([]);
 
-  // A job card has no expanded summary here: clicking it (or "View all") opens the job's page.
-  // Deleting a booking is done from the Bookings page.
+  // A job card has no expanded summary here: clicking it (or "View more") opens the job's page.
+  // The job being deleted: admin roles and the Brigade Executive (Brigade jobs) take back a booking made by mistake (Delete on its card).
+  const [deleting, setDeleting] = useState(null);
+  const canDelete = ["admin", "branch_admin", "admin_assistant", "brigade_executive"].includes(localStorage.getItem("role"));
   // The Brigade Executive sees this same dashboard (backend limits it to Brigade jobs)
   // and books through the Brigade form.
   const isBrigadeExecutive = localStorage.getItem("role") === "brigade_executive";
@@ -305,39 +317,54 @@ export default function AdminDashboard() {
   }, [technicians, jobs]);
 
   // Everything below (tabs, counts, filters, list) works on the jobs of the chosen business only.
-  const sourceJobs = useMemo(() => jobs.filter((job) => matchesSource(job, jobSource)), [jobs, jobSource]);
-  const companyOptions = useMemo(() => getCompanyOptions(sourceJobs), [sourceJobs]);
-  // Filtered by a date range: in job-date order, earliest first - the order the work happens.
-  // Otherwise the newest-created job first, so a just-created booking shows at the top.
+  // Jobs after today (repeat bookings make them ahead) are left out until a date is picked.
   const byDate = !!(filters.startDate || filters.endDate);
+  const allSourceJobs = useMemo(() => jobs.filter((job) => matchesSource(job, jobSource)), [jobs, jobSource]);
+  const sourceJobs = useMemo(
+    () => (byDate ? allSourceJobs : allSourceJobs.filter((job) => !isUpcomingJob(job))),
+    [allSourceJobs, byDate]
+  );
+  const companyOptions = useMemo(() => getCompanyOptions(sourceJobs), [sourceJobs]);
+  // In Date of Service order: today at the top, then back in time; with a date picked, earliest to latest.
   const filteredJobs = useMemo(
     () =>
-      filterJobs(sourceJobs, filters).filter((job) => matchesSearch(job, searchQuery)).sort((a, b) => {
-        if (byDate) {
-          const at = new Date(a.start_date || a.startDate || a.created_at).getTime() || 0;
-          const bt = new Date(b.start_date || b.startDate || b.created_at).getTime() || 0;
-          if (at !== bt) return at - bt;
-          return String(a.code || "").localeCompare(String(b.code || ""), undefined, { numeric: true });
-        }
-        return (
-          (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0) ||
-          String(b.code || "").localeCompare(String(a.code || ""), undefined, { numeric: true })
-        );
-      }),
+      sortByServiceDate(
+        filterJobs(sourceJobs, filters).filter((job) => matchesSearch(job, searchQuery)),
+        { earliestFirst: byDate }
+      ),
     [sourceJobs, filters, byDate, searchQuery]
   );
+
+  // "Upcoming" tab: jobs after today. It is the Start Date filter set to tomorrow (no End Date),
+  // so the date boxes always show what is listed.
+  const tomorrow = tomorrowInput();
+  const upcomingOn = filters.startDate === tomorrow && !filters.endDate;
+  // Jobs after today under the other filters + search (status and dates aside, as the tab clears them).
+  const upcomingCount = useMemo(
+    () =>
+      filterJobs(allSourceJobs, { ...filters, status: [], startDate: "", endDate: "" })
+        .filter((job) => isUpcomingJob(job) && matchesSearch(job, searchQuery)).length,
+    [allSourceJobs, filters, searchQuery]
+  );
+  // Every other tab leaves "Upcoming" (its date goes); a date range the user picked stays.
+  const pickStatusTab = (status) => setFilters({ ...filters, status, ...(upcomingOn ? { startDate: "" } : {}) });
+  const toggleUpcoming = () =>
+    setFilters({ ...filters, status: [], startDate: upcomingOn ? "" : tomorrow, endDate: "" });
 
   // Status tabs: counts under every other filter + search, so each tab shows
   // how many jobs it would list.
   const statusCounts = useMemo(() => {
     const counts = new Map();
-    for (const job of filterJobs(sourceJobs, { ...filters, status: [] })) {
+    // While "Upcoming" is open the other tabs keep counting what they open: jobs up to today.
+    const list = upcomingOn ? allSourceJobs.filter((job) => !isUpcomingJob(job)) : sourceJobs;
+    const under = { ...filters, status: [], ...(upcomingOn ? { startDate: "" } : {}) };
+    for (const job of filterJobs(list, under)) {
       if (!matchesSearch(job, searchQuery)) continue;
       const status = jobDisplayStatus(job);
       counts.set(status, (counts.get(status) || 0) + 1);
     }
     return counts;
-  }, [sourceJobs, filters, searchQuery]);
+  }, [sourceJobs, allSourceJobs, upcomingOn, filters, searchQuery]);
   // Ticked statuses (the Status filter and the tabs share them; [] = all).
   const pickedStatuses = filterList(filters.status);
   const statusTabs = STATUS_OPTIONS.filter((o) => o.value && (statusCounts.get(o.value) || pickedStatuses.includes(o.value)));
@@ -541,9 +568,9 @@ export default function AdminDashboard() {
           <button
             type="button"
             role="tab"
-            aria-selected={!pickedStatuses.length}
-            className={`dash-tab ${!pickedStatuses.length ? "active" : ""}`}
-            onClick={() => setFilters({ ...filters, status: [] })}
+            aria-selected={!pickedStatuses.length && !upcomingOn}
+            className={`dash-tab ${!pickedStatuses.length && !upcomingOn ? "active" : ""}`}
+            onClick={() => pickStatusTab([])}
           >
             All <span>{allCount}</span>
           </button>
@@ -552,17 +579,28 @@ export default function AdminDashboard() {
               key={o.value}
               type="button"
               role="tab"
-              aria-selected={pickedStatuses.includes(o.value)}
-              className={`dash-tab ${pickedStatuses.includes(o.value) ? "active" : ""} s-${o.value}`}
+              aria-selected={!upcomingOn && pickedStatuses.includes(o.value)}
+              className={`dash-tab ${!upcomingOn && pickedStatuses.includes(o.value) ? "active" : ""} s-${o.value}`}
               // A tab shows that status alone; clicking it again goes back to all.
-              onClick={() => setFilters({
-                ...filters,
-                status: pickedStatuses.length === 1 && pickedStatuses[0] === o.value ? [] : [o.value],
-              })}
+              onClick={() =>
+                pickStatusTab(!upcomingOn && pickedStatuses.length === 1 && pickedStatuses[0] === o.value ? [] : [o.value])
+              }
             >
               {statusLabel(o.value)} <span>{statusCounts.get(o.value) || 0}</span>
             </button>
           ))}
+          {(upcomingCount > 0 || upcomingOn) && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={upcomingOn}
+              className={`dash-tab ${upcomingOn ? "active" : ""} s-UPCOMING`}
+              title="Jobs after today"
+              onClick={toggleUpcoming}
+            >
+              Upcoming <span>{upcomingCount}</span>
+            </button>
+          )}
           {!isBrigadeExecutive && <SourcePicker value={jobSource} onChange={setJobSource} />}
         </div>
         )}
@@ -586,6 +624,21 @@ export default function AdminDashboard() {
             showCompany
           />
         </div>
+
+        {/* The Brigade Executive has no status tabs, so "Upcoming" is a button of its own. */}
+        {isBrigadeExecutive && (upcomingCount > 0 || upcomingOn) && (
+          <div className="dash-tabs">
+            <button
+              type="button"
+              aria-pressed={upcomingOn}
+              className={`dash-tab ${upcomingOn ? "active" : ""} s-UPCOMING`}
+              title="Jobs after today"
+              onClick={toggleUpcoming}
+            >
+              Upcoming <span>{upcomingCount}</span>
+            </button>
+          </div>
+        )}
 
         {/* LIST */}
         {loading && !jobs.length ? (
@@ -664,6 +717,7 @@ export default function AdminDashboard() {
                   job={job}
                   isSelected={selectedJobIds.includes(job.id)}
                   onToggleSelect={() => toggleJobSelection(job.id)}
+                  onDelete={canDelete ? setDeleting : undefined}
                 />
               ))}
             </div>
@@ -718,6 +772,16 @@ export default function AdminDashboard() {
         showVisitAndReason
         showVisit={assignMode !== "reassign"}
       />
+      {deleting && (
+        <DeleteBookingDialog
+          job={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            fetchJobs();
+          }}
+        />
+      )}
       {toast && (
         <div
           style={{

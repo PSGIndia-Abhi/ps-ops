@@ -123,9 +123,10 @@
   min-width: 0;
 }
 
-/* Date of Service, then the "View all" button, on one line */
+/* Date of Service, then the "View more" button, on one line */
 .job-date-block {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -152,6 +153,32 @@
 
 .job-view-btn:hover {
   background: #0369a1;
+}
+
+/* Delete, left of "View more" (admin roles and Brigade Executive, jobs not started yet) */
+.job-delete-btn {
+  flex-shrink: 0;
+  margin-left: 8px;
+  padding: 5px 13px;
+  border: 1px solid #fca5a5;
+  border-radius: 10px;
+  background: #fff;
+  color: #b91c1c;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.job-delete-btn:hover {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+
+.job-delete-btn + .job-view-btn {
+  margin-left: 0;
 }
 
 .job-supervisor-label {

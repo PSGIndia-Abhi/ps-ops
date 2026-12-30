@@ -3,9 +3,9 @@ import "./JobHeader.css";
 import { useState } from "react";
 import RequesterPopover from "./RequesterPopover";
 
-// visitSummary: { date, time, statusKey, statusLabel } - the job's visit, shown under the title.
+// The visit's date, time and status are in the job page's Schedule section, not here.
 // visitAction:  { label, onClick, busy, busyLabel } - "Mark completed" / "Approve" (office roles).
-export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSummary, visitAction }) {
+export default function JobHeader({ job, setIsAssignOpen, onReassign, visitAction }) {
   const [showRequester, setShowRequester] = useState(false);
   if (!job) return null;
 
@@ -36,13 +36,6 @@ export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSumma
         <span className={`job-status ${displayStatus}`}>
           {displayStatus ? displayStatus.replace(/_/g, " ") : "-"}
         </span>
-        {/* Booking code here, since the job page's Booking section is hidden. */}
-        {/* Brigade executives work by flat and PO, so the booking code is not shown to them. */}
-        {role !== "brigade_executive" && (job.booking_code || job.booking_id) && (
-          <span className="jh-booking" title="Booking code">
-            Booking <strong>{job.booking_code || job.booking_id}</strong>
-          </span>
-        )}
         {/* Same two actions as the Jobs list: Reassign (supervisor / technician) and Reschedule
             (visit date & time). onReassign(mode) opens the dialog in that mode (JobPage). */}
         {onReassign && (
@@ -76,22 +69,6 @@ export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSumma
       <div className="jh-sub">
         {companyLabel && companyLabel !== companyName ? `${companyLabel} · ${companyName}` : companyName}
       </div>
-
-      {visitSummary && (
-        <div className="jh-visit">
-          <span className="jh-label">Visit</span>
-          <span className="jh-visit-date">
-            {visitSummary.date}
-            {visitSummary.time ? ` · ${visitSummary.time}` : ""}
-          </span>
-          {/* Booked with a date only (stored as 00:00): say so, the time can be set from Reschedule. */}
-          {!visitSummary.time && <span className="jh-visit-notime">Time not set</span>}
-          <span className={`jh-visit-status ${visitSummary.statusKey}`}>
-            <i aria-hidden="true" />
-            {visitSummary.statusLabel}
-          </span>
-        </div>
-      )}
 
       {/* PEOPLE */}
       <div className="jh-people">

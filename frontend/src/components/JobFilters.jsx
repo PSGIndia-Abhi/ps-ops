@@ -20,6 +20,8 @@ export default function JobFilters({
     setFilters((prev) => ({ ...prev, [key]: value }));
   }
 
+  const datesReversed = !!(filters.startDate && filters.endDate && filters.endDate < filters.startDate);
+
   return (
     <div className="job-filters">
       <div className="job-filter-field">
@@ -53,6 +55,7 @@ export default function JobFilters({
         <input
           type="date"
           value={filters.startDate}
+          max={filters.endDate || undefined}
           onChange={(e) => update("startDate", e.target.value)}
         />
       </div>
@@ -62,8 +65,13 @@ export default function JobFilters({
         <input
           type="date"
           value={filters.endDate}
+          min={filters.startDate || undefined}
+          aria-invalid={datesReversed}
           onChange={(e) => update("endDate", e.target.value)}
         />
+        {datesReversed && (
+          <small role="alert" style={{ color: "#b91c1c" }}>End date is before the start date</small>
+        )}
       </div>
 
       {showSupervisor && (
