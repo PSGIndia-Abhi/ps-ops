@@ -16,19 +16,17 @@ const NOT_USAGE = new Set(["audit_logs"]);
 const CUSTOMER_FOLLOWUP = "PAYMENT_CUSTOMER"; // work_tasks.source_module when source_id is a company
 
 // Table -> what the "Used in" column calls it. `detail` tables count only when the label's
-// main table has nothing (so contract lines do not inflate the number of contracts).
+// main table has nothing.
 const LABELS = {
   companies: ["Companies"],
   jobs: ["Jobs"],
   bookings: ["Bookings"],
   contacts: ["Contacts"],
   crm_leads: ["Leads"],
-  crm_lead_conversions: ["Leads"],
   tenders: ["Tenders"],
   audits: ["Audits"],
   invoices: ["Invoices"],
   billing_invoices: ["Generated invoices"],
-  billing_invoice_lines: ["Generated invoices", "detail"],
   invoice_import_rows: ["Invoice uploads"],
   invoice_return_copies: ["Return copies"],
   payments: ["Payments"],
@@ -36,16 +34,12 @@ const LABELS = {
   customer_payment_contacts: ["Collection contacts"],
   customer_pos: ["POs"],
   billing_contracts: ["Contracts"],
-  billing_contract_companies: ["Contracts", "detail"],
-  billing_contract_lines: ["Contracts", "detail"],
   billing_profiles: ["Billing profile"],
   billing_outlet_settings: ["Billing profile", "detail"],
   billing_late_alerts: ["Billing profile", "detail"],
   billing_service_plans: ["Service plans"],
-  billing_service_plan_lines: ["Service plans", "detail"],
   billing_service_months: ["Service plans", "detail"],
   billing_sos: ["SOS"],
-  billing_sos_lines: ["SOS", "detail"],
   billing_sos_files: ["SOS", "detail"],
   service_cards: ["Service cards"],
   billing_group_profiles: ["Billing profile"],
@@ -61,11 +55,27 @@ const LABELS = {
   brigade_import_held: ["Brigade", "detail"],
   job_tickets: ["Tickets"],
   client_documents: ["Client documents"],
-  client_document_sites: ["Client documents", "detail"],
   client_service_requests: ["Service requests"],
   work_tasks: ["Payment follow-ups"],
   work_task_series: ["Payment follow-ups", "detail"],
   user_scopes: ["Client logins"],
+};
+// A record can be linked in several places: a contract by itself, by its lines and by its
+// companies. Table -> [the record's own table, column with the record's id]; each record counts once.
+const RECORD_OF = {
+  crm_leads: ["crm_leads", "id"],
+  crm_lead_conversions: ["crm_leads", "lead_id"],
+  billing_contracts: ["billing_contracts", "id"],
+  billing_contract_companies: ["billing_contracts", "contract_id"],
+  billing_contract_lines: ["billing_contracts", "contract_id"],
+  billing_invoices: ["billing_invoices", "id"],
+  billing_invoice_lines: ["billing_invoices", "invoice_id"],
+  billing_service_plans: ["billing_service_plans", "id"],
+  billing_service_plan_lines: ["billing_service_plans", "plan_id"],
+  billing_sos: ["billing_sos", "id"],
+  billing_sos_lines: ["billing_sos", "sos_id"],
+  client_documents: ["client_documents", "id"],
+  client_document_sites: ["client_documents", "document_id"],
 };
 const LABEL_ORDER = ["Sites", ...new Set(Object.values(LABELS).map(([label]) => label))];
 
@@ -153,18 +163,27 @@ async function readLinks(db) {
 // All usage functions return { id: { items: [{ label, count }], total, hidden_sites } }, only for
 // ids that have something. Pass an id for one record, leave it out for all.
 
-// Collects one COUNT per linked table and runs them as a single query.
+// Collects one COUNT per linked table (the table is always `x`) and runs them as a single query.
 function usageQuery(db, onlyId) {
   const parts = [];
-  const params = [];
+  const records = {}; // record table -> SELECTs of (id, record id), counted without repeats
+  const params = []; // always the same id, so the order of the parts does not matter
   return {
     push(table, idExpr, from, where = null) {
       const conditions = [`${idExpr} IS NOT NULL`, where, onlyId ? `${idExpr} = ?` : null].filter(Boolean);
-      parts.push(`SELECT '${table}' AS t, ${idExpr} AS id, COUNT(*) AS n FROM ${from} WHERE ${conditions.join(" AND ")} GROUP BY ${idExpr}`);
       if (onlyId) params.push(onlyId);
+      if (RECORD_OF[table]) {
+        const [record, key] = RECORD_OF[table];
+        (records[record] ||= []).push(`SELECT ${idExpr} AS id, x.\`${key}\` AS record_id FROM ${from} WHERE ${conditions.join(" AND ")}`);
+        return;
+      }
+      parts.push(`SELECT '${table}' AS t, ${idExpr} AS id, COUNT(*) AS n FROM ${from} WHERE ${conditions.join(" AND ")} GROUP BY ${idExpr}`);
     },
     async run(labels) {
-      const [rows] = await db.query(parts.join("\nUNION ALL\n"), params);
+      const recordParts = Object.entries(records).map(
+        ([record, selects]) => `SELECT '${record}' AS t, r.id AS id, COUNT(DISTINCT r.record_id) AS n FROM (${selects.join(" UNION ALL ")}) r GROUP BY r.id`
+      );
+      const [rows] = await db.query([...parts, ...recordParts].join("\nUNION ALL\n"), params);
       return summarize(rows, labels);
     },
   };
@@ -203,16 +222,11 @@ async function getCompanyUsage(db, companyId = null, links = null) {
   push("hidden_sites", "x.company_id", "sites x", "COALESCE(x.is_active, 0) = 0");
 
   const companyColumn = {};
-  const leadParts = [];
   for (const { t, c } of L.companies) {
     companyColumn[t] ||= c;
     if (t === "sites" || NOT_USAGE.has(t)) continue;
-    // A lead can be linked in two ways; count it once.
-    if (t === "crm_leads") leadParts.push(`SELECT \`${c}\` AS cid, id AS lead_id FROM crm_leads WHERE \`${c}\` IS NOT NULL`);
-    else if (t === "crm_lead_conversions") leadParts.push(`SELECT \`${c}\` AS cid, lead_id FROM crm_lead_conversions`);
-    else push(t, `x.\`${c}\``, `\`${t}\` x`);
+    push(t, `x.\`${c}\``, `\`${t}\` x`);
   }
-  if (leadParts.length) push("crm_leads", "x.cid", `(${leadParts.join(" UNION ")}) x`);
 
   for (const { t, c } of L.sites) {
     // Tables that also hold the company are counted above; here only rows filed under another company.
@@ -284,6 +298,37 @@ async function findClashes(db, L, kind, keepId, dupId, where = "") {
 }
 const SCHEDULE_KIND = { EVERY_N_DAYS: "every few days", MONTH_DAYS: "dates of the month", AFTER_EACH_SERVICE: "after each service" };
 
+// Contract services both sides are billed for today. A merge keeps every contract line, so the
+// same service could be charged twice: the admin must see it before merging.
+async function contractNotes(db, L, kind, dup, keep) {
+  if (!L.tables.has("billing_contract_lines")) return [];
+  const side = kind === "site" ? "l.site_id" : "COALESCE(s.company_id, l.company_id, bc.company_id)";
+  const [lines] = await db.query(
+    `SELECT bc.contract_code, ${side} AS side, l.item_name, l.unit, l.rate + 0 AS rate, s.name AS site
+       FROM billing_contract_lines l JOIN billing_contracts bc ON bc.id = l.contract_id LEFT JOIN sites s ON s.id = l.site_id
+      WHERE ${side} IN (?, ?) AND bc.status <> 'ENDED' AND l.is_active = 1
+        AND (l.effective_to IS NULL OR l.effective_to >= CURDATE())
+      ORDER BY bc.contract_code, l.item_name, l.sort_order`,
+    [dup.id, keep.id]
+  );
+  const codes = (id) => [...new Set(lines.filter((l) => l.side === id).map((l) => l.contract_code))];
+  const both = codes(dup.id).filter((code) => codes(keep.id).includes(code));
+  const notes = both.map((code) => {
+    const services = lines
+      .filter((l) => l.contract_code === code)
+      .map((l) => `${l.item_name} at ${Number(l.rate).toLocaleString("en-IN")} (${l.site || "all sites"})`);
+    return `Contract ${code} has services for both: ${services.join("; ")}. All of them stay in the contract. If it is the same service, remove one from the contract, or it will be charged twice.`;
+  });
+  // Two companies normally have their own contracts; two entries of one site should not.
+  if (kind === "site") {
+    const own = (id) => codes(id).filter((code) => !both.includes(code));
+    if (codes(dup.id).length && codes(keep.id).length && (own(dup.id).length || own(keep.id).length)) {
+      notes.push(`They are billed by different contracts: ${codes(dup.id).join(", ")} / ${codes(keep.id).join(", ")}. All of them stay and will bill the kept site. Check that the same service is not in both.`);
+    }
+  }
+  return notes;
+}
+
 async function loadCompanyPair(db, dupId, keepId, lock = false) {
   if (!keepId || dupId === keepId) throw fail(400, "Choose a different company to keep");
   const [rows] = await db.query(
@@ -333,6 +378,7 @@ async function planCompanyMerge(db, L, dup, keep) {
   if (Number(dup.tds_applicable) && !Number(keep.tds_applicable)) {
     notes.push("TDS is on for the duplicate but off for the kept company. It stays off; change it after the merge if needed.");
   }
+  notes.push(...(await contractNotes(db, L, "company", dup, keep)));
   return { combine, rename, clashes, notes, bothProfiles };
 }
 
@@ -461,9 +507,12 @@ async function mergeCompany(pool, req, dupId, keepId) {
     }
 
     // 3. The kept company takes over what it does not have
+    const hasPhone = "phone" in keep; // not every database has companies.phone
     await conn.query(
-      `UPDATE companies SET group_id = COALESCE(group_id, ?), gst_number = COALESCE(NULLIF(gst_number, ''), ?), phone = COALESCE(NULLIF(phone, ''), ?) WHERE id = ?`,
-      [dup.group_id, dup.gst_number, dup.phone, keepId]
+      `UPDATE companies SET group_id = COALESCE(group_id, ?), gst_number = COALESCE(NULLIF(gst_number, ''), ?)${
+        hasPhone ? ", phone = COALESCE(NULLIF(phone, ''), ?)" : ""
+      } WHERE id = ?`,
+      [dup.group_id, dup.gst_number, ...(hasPhone ? [dup.phone] : []), keepId]
     );
 
     // 4. Nothing may be left behind; then the duplicate goes
@@ -520,6 +569,7 @@ async function planSiteMerge(db, L, dup, keep) {
     const [[row]] = await db.query("SELECT COUNT(DISTINCT site_id) AS n FROM billing_outlet_settings WHERE site_id IN (?, ?)", [keep.id, dup.id]);
     if (Number(row.n) === 2) notes.push(`Both have billing settings (prints, emails). Those of "${keep.name}" stay.`);
   }
+  notes.push(...(await contractNotes(db, L, "site", dup, keep)));
   return { notes, clashes: await findClashes(db, L, "site", keep.id, dup.id) };
 }
 
