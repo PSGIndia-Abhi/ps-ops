@@ -34,6 +34,7 @@ const LABELS = {
   customer_payment_contacts: ["Collection contacts"],
   customer_pos: ["POs"],
   billing_contracts: ["Contracts"],
+  ended_contracts: ["Ended contracts"], // billing_contracts with status ENDED
   billing_profiles: ["Billing profile"],
   billing_outlet_settings: ["Billing profile", "detail"],
   billing_late_alerts: ["Billing profile", "detail"],
@@ -181,7 +182,13 @@ function usageQuery(db, onlyId) {
     },
     async run(labels) {
       const recordParts = Object.entries(records).map(
-        ([record, selects]) => `SELECT '${record}' AS t, r.id AS id, COUNT(DISTINCT r.record_id) AS n FROM (${selects.join(" UNION ALL ")}) r GROUP BY r.id`
+        ([record, selects]) => {
+          const rows = `(${selects.join(" UNION ALL ")}) r`;
+          if (record !== "billing_contracts") return `SELECT '${record}' AS t, r.id AS id, COUNT(DISTINCT r.record_id) AS n FROM ${rows} GROUP BY r.id`;
+          // An ended contract is history: shown apart from the running one, but still "used".
+          return `SELECT IF(bc.status = 'ENDED', 'ended_contracts', 'billing_contracts') AS t, r.id AS id, COUNT(DISTINCT r.record_id) AS n
+                    FROM ${rows} LEFT JOIN billing_contracts bc ON bc.id = r.record_id GROUP BY 1, 2`;
+        }
       );
       const [rows] = await db.query([...parts, ...recordParts].join("\nUNION ALL\n"), params);
       return summarize(rows, labels);
@@ -329,6 +336,28 @@ async function contractNotes(db, L, kind, dup, keep) {
   return notes;
 }
 
+// Billing allows one contract per customer that is not ended (assertNoOtherContract in
+// billing/masters.controller.js). A merge must not leave the kept company with two.
+// One group contract that covers both companies is fine.
+async function contractClash(db, L, dup, keep) {
+  if (!L.tables.has("billing_contracts")) return [];
+  const covered = L.tables.has("billing_contract_companies")
+    ? " OR EXISTS (SELECT 1 FROM billing_contract_companies cc WHERE cc.contract_id = bc.id AND cc.company_id = c.id)"
+    : "";
+  const [rows] = await db.query(
+    `SELECT c.id AS company_id, bc.contract_code FROM companies c JOIN billing_contracts bc ON bc.status <> 'ENDED' AND (bc.company_id = c.id${covered})
+      WHERE c.id IN (?, ?) ORDER BY bc.contract_code`,
+    [dup.id, keep.id]
+  );
+  const codes = (id) => rows.filter((r) => r.company_id === id).map((r) => r.contract_code);
+  const kept = codes(keep.id);
+  const extra = codes(dup.id).filter((code) => !kept.includes(code));
+  if (!kept.length || !extra.length) return [];
+  return [
+    `Both have a running contract: ${extra.join(", ")} (${dup.name}, ${dup.id}) and ${kept.join(", ")} (${keep.name}, ${keep.id}). A customer can have only one. End the wrong one in Billing first, then merge.`,
+  ];
+}
+
 async function loadCompanyPair(db, dupId, keepId, lock = false) {
   if (!keepId || dupId === keepId) throw fail(400, "Choose a different company to keep");
   const [rows] = await db.query(
@@ -355,7 +384,7 @@ async function planCompanyMerge(db, L, dup, keep) {
   const combine = pairs.filter((p) => !Number(p.other_branch));
   const rename = pairs.filter((p) => Number(p.other_branch));
 
-  const clashes = await findClashes(db, L, "company", keep.id, dup.id);
+  const clashes = [...(await contractClash(db, L, dup, keep)), ...(await findClashes(db, L, "company", keep.id, dup.id))];
   for (const p of combine) {
     clashes.push(...(await findClashes(db, L, "site", p.to_id, p.from_id, ` (site ${p.name})`)));
   }
