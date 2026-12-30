@@ -38,8 +38,7 @@ export function SendQuotationDialog({
   return (
     <Card onClose={onCancel}>
       <Badge color={theme.primary} icon={<DocumentIcon size={24} color="#fff" />} />
-      <Text style={styles.title}>Save & send quotation?</Text>
-      <Text style={styles.kindLabel}>It is saved and emailed to the customer straight away, with you in copy.</Text>
+      <Text style={styles.title}>Save quotation?</Text>
       {!!name && <NameChip name={name} />}
       <Text style={styles.kindLabel}>Is this for a one-time service or an AMC?</Text>
       <View style={styles.kindRow}>
@@ -73,7 +72,7 @@ export function SendQuotationDialog({
           accessibilityState={{ disabled: !kind }}
         >
           <CheckCircleIcon size={16} color="#fff" />
-          <Text style={styles.btnPrimaryText}>Save & Send</Text>
+          <Text style={styles.btnPrimaryText}>Save</Text>
         </Pressable>
       </View>
     </Card>
@@ -99,7 +98,6 @@ export function QuotationPdfDialog({
   sendEmail,
   emailed,
   onEmailed,
-  emailResult,
 }: {
   name: string;
   saved?: boolean;
@@ -116,8 +114,6 @@ export function QuotationPdfDialog({
   emailed?: string;
   /** After an email went, so the list can show it. */
   onEmailed?: () => void;
-  /** The email already sent with Save & Send (ok) or why it failed (Email then tries again). */
-  emailResult?: { ok: boolean; text: string } | null;
   /** Downloads the PDF to the phone and returns its path. */
   getFile: () => Promise<string>;
   /** After the PDF opened in the viewer. */
@@ -132,9 +128,9 @@ export function QuotationPdfDialog({
 }) {
   const { styles, theme } = useCrmStyles(factory);
   const [busy, setBusy] = useState<'' | 'share' | 'email' | 'open' | 'save' | 'wordShare' | 'wordOpen'>('');
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(emailResult ?? null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [downloaded, setDownloaded] = useState(false);
-  const [justSent, setJustSent] = useState(!!emailResult?.ok);
+  const [justSent, setJustSent] = useState(false);
   const emailedLine = justSent ? 'Emailed just now' : emailed;
 
   // Email / Resend: the server sends it straight away - no file is needed on the phone.

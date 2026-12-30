@@ -18,9 +18,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiSend, FiTrash2, FiX } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiChevronUp, FiDownload, FiEye, FiFileText, FiPlus, FiPrinter, FiSave, FiTrash2, FiX } from "react-icons/fi";
 import { money } from "./format";
-import { serviceArea, siteArea, calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName, sendQuotationEmail } from "./leadsApi";
+import { serviceArea, siteArea, calculatePricing, generateQuotation, getActiveQuoteMaster, getPricingMaster, getQuotationContent, previewQuotation, proposalFileName } from "./leadsApi";
 import { useToast } from "./hooks";
 import { PriceTableEditor } from "./PriceTable";
 import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
@@ -900,22 +900,10 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
     const content = { ...built, contractType };
     setBusy("send");
     try {
-      const saved = await generateQuotation(lead.id, content, editing ? { replacesQuotationId: from.id } : {});
-      // Save & Send: the quotation is emailed to the customer straight away. If the email fails the
-      // quotation stays saved; it can be emailed again from the Quotations tab.
-      let mailed = "";
-      let mailProblem = "";
-      try {
-        const sent = await sendQuotationEmail(lead.id, saved.id);
-        mailed = ` and emailed to ${sent.to.join(", ")}`;
-      } catch (err) {
-        mailProblem = ` The email was not sent (${err.message || "try again"}) - send it from the Quotations tab.`;
-      }
+      await generateQuotation(lead.id, content, editing ? { replacesQuotationId: from.id } : {});
+      // Only saved: it is emailed to the customer separately, with Email in the Quotations tab.
       const what = editing || from ? "Revised quotation" : "Quotation";
-      toast(
-        `${what} for ${content.customer.name} saved${mailed}.${editing ? " The previous one is marked Cancelled." : ""}${mailProblem}`,
-        !!mailProblem,
-      );
+      toast(`${what} for ${content.customer.name} saved.${editing ? " The previous one is marked Cancelled." : ""} Send it from the Quotations tab.`);
       closeConfirm();
       onClose();
     } catch (err) {
@@ -949,7 +937,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       </div>
       <span style={{ display: "flex", gap: 10 }}>
         <Button variant="ghost" icon={<FiEye />} busy={busy === "preview"} disabled={!!busy || !master} onClick={preview}>Preview PDF</Button>
-        <Button icon={<FiSend />} disabled={!!busy || !master} onClick={askToSend}>Save &amp; Send</Button>
+        <Button icon={<FiSave />} disabled={!!busy || !master} onClick={askToSend}>Save</Button>
       </span>
     </div>
   );
@@ -1301,13 +1289,13 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       )}
       {confirming && (
         <Alert
-          icon={<FiSend />}
-          title={editing ? "Save & send the new quotation and cancel the current one?" : from ? "Save & send this revised quotation?" : "Save & send this quotation?"}
+          icon={<FiFileText />}
+          title={editing ? "Save the new quotation and cancel the current one?" : from ? "Save this revised quotation?" : "Save this quotation?"}
           onClose={() => setConfirming(false)}
           actions={(close) => (
             <>
               <Button variant="ghost" onClick={close} disabled={busy === "send"}>Back</Button>
-              <Button icon={<FiSend />} busy={busy === "send"} disabled={!contractType} onClick={() => send(close)}>Save &amp; Send</Button>
+              <Button icon={<FiSave />} busy={busy === "send"} disabled={!contractType} onClick={() => send(close)}>Save</Button>
             </>
           )}
         >

@@ -501,9 +501,9 @@ function Builder({
     if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
   };
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
-  const [askSend, setAskSend] = useState<quote.QuotationContent | null>(null); // "Save and send?" open
-  // just saved (and emailed: Save & Send)
-  const [sent, setSent] = useState<{ id: string; number: string; name: string; fileName: string; email: { ok: boolean; text: string } } | null>(null);
+  const [askSend, setAskSend] = useState<quote.QuotationContent | null>(null); // "Save quotation?" open
+  // just saved
+  const [sent, setSent] = useState<{ id: string; number: string; name: string; fileName: string } | null>(null);
 
   // ---- keep the unfinished quotation on the phone (a moment after each change), so a call or the
   // app closing loses nothing. An untouched form is not kept; saving the quotation clears it.
@@ -844,18 +844,10 @@ function Builder({
       const q = await quote.generateQuotation(leadId, content, from?.editing ? from.id : undefined);
       savedQuote.current = true;
       clearQuoteDraft(draft.scope, draft.key);
-      // Save & Send: emailed to the customer straight away. A failed email leaves it saved; the
-      // card's Email button tries again.
-      let email: { ok: boolean; text: string };
-      try {
-        const mail = await quote.sendQuotationEmail(leadId, q.id);
-        email = { ok: true, text: `Sent to ${mail.to.join(', ')}` };
-      } catch (err) {
-        email = { ok: false, text: `Saved, but the email was not sent: ${errorMessage(err, 'try again')}. Tap Email to send it.` };
-      }
+      // Only saved: it is emailed to the customer when they tap Email, on this card or in the list.
       setBusy('');
       // Done / Open PDF on this card go back to the lead.
-      setSent({ id: q.id, number: q.number, name: content.customer.name, fileName: q.fileName, email });
+      setSent({ id: q.id, number: q.number, name: content.customer.name, fileName: q.fileName });
     } catch (err) {
       setBusy('');
       setProblem(errorMessage(err, 'Could not save the quotation. Check your connection and try again.'));
@@ -1352,7 +1344,7 @@ function Builder({
           </View>
           <View style={styles.footerButtons}>
             <LeadButton label="Preview" variant="secondary" onPress={onPreview} loading={busy === 'preview'} disabled={!!busy} style={{ flex: 1 }} />
-            <LeadButton label="Save & Send" onPress={onSend} loading={busy === 'send'} disabled={!!busy} style={{ flex: 1.4 }} />
+            <LeadButton label="Save" onPress={onSend} loading={busy === 'send'} disabled={!!busy} style={{ flex: 1.4 }} />
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -1384,14 +1376,13 @@ function Builder({
       )}
 
       {/* The branded loader while the PDF is drawn or the quotation is saved. */}
-      <BrandLoaderOverlay visible={busy === 'preview' || busy === 'send'} message={busy === 'send' ? 'Saving and emailing the quotation' : 'Making the preview'} />
+      <BrandLoaderOverlay visible={busy === 'preview' || busy === 'send'} message={busy === 'send' ? 'Saving the quotation' : 'Making the preview'} />
 
       {sent && (
         <QuotationPdfDialog
           saved
           name={sent.name}
           sendEmail={() => quote.sendQuotationEmail(leadId, sent.id)}
-          emailResult={sent.email}
           getFile={() => quote.savedQuotationPdf(leadId, sent.id, sent.fileName)}
           onOpened={() => navigation.goBack()}
           onClose={() => navigation.goBack()}

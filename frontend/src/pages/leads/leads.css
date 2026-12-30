@@ -1355,7 +1355,7 @@
   .lm-reminder-row .lm-input { max-width: 260px; }
 }
 
-/* Save & Send: One-time or AMC (QuotationBuilder.jsx) */
+/* Save quotation: One-time or AMC (QuotationBuilder.jsx) */
 .lm-root, body {
   /* A service on Create Quotation: name + buttons, then Plan | Frequency x Rate = Price */
   .lm-qs { border: 1px solid var(--lm-border); border-radius: 14px; padding: 14px 16px 16px; margin-bottom: 12px; background: #fff; }
