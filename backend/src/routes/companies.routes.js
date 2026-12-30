@@ -9,7 +9,8 @@ const PERMISSIONS = require("../access/permissions");
 const { v4: uuid } = require("uuid");
 const { resolveGroupTable } = require("../utils/groupTable");
 const { isBrigadeExecutive, getBrigadeGroupId, isBrigadeCompany } = require("../services/brigade.service");
-const { getUsage, previewMerge, mergeCompany, deleteUnusedCompany } = require("../services/companyMerge.service");
+const { getCompanyUsage, previewCompanyMerge, mergeCompany, deleteUnused } = require("../services/groupManagement.service");
+const { adminOnly, sendError } = require("../utils/adminAction");
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -376,30 +377,20 @@ router.delete("/:id", auth, requirePermission(PERMISSIONS.DELETE_CONTACT), async
 
 // ---- Group Management: where a company is used, merge duplicates, delete for good ----
 
-// Merging and deleting for good cannot be undone, so only the admin may do it.
-const adminOnly = (req, res, next) =>
-  req.user?.role === "admin" ? next() : res.status(403).json({ error: "Only the admin can do this" });
-
-function sendError(res, err, message) {
-  if (err.status) return res.status(err.status).json({ error: err.message, ...err.extra });
-  console.error(`${message}:`, err);
-  return res.status(500).json({ error: message });
-}
-
-// GET /api/companies/usage - { companyId: { items: [{ label, count }], total } }; a company that is not in it is not used
+// GET /api/companies/usage - { id: { items: [{ label, count }], total } }; a company that is not in it is not used
 router.get("/usage", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, res) => {
   if (isBrigadeExecutive(req.user)) return res.status(403).json({ error: "Not allowed" });
   try {
-    res.json(await getUsage(pool));
+    res.json(await getCompanyUsage(pool));
   } catch (err) {
     sendError(res, err, "Failed to load where companies are used");
   }
 });
 
-// GET /api/companies/:id/merge-preview?into=COMP1 - what would move, and what blocks the merge
+// GET /api/companies/:id/merge-preview?into=<id> - what would move, and what blocks the merge
 router.get("/:id/merge-preview", auth, adminOnly, async (req, res) => {
   try {
-    res.json(await previewMerge(pool, req.params.id, String(req.query.into || "")));
+    res.json(await previewCompanyMerge(pool, req.params.id, String(req.query.into || "")));
   } catch (err) {
     sendError(res, err, "Failed to check the merge");
   }
@@ -417,7 +408,7 @@ router.post("/:id/merge", auth, adminOnly, async (req, res) => {
 // DELETE /api/companies/:id/permanent - only a company that is not used anywhere
 router.delete("/:id/permanent", auth, adminOnly, async (req, res) => {
   try {
-    res.json(await deleteUnusedCompany(pool, req, req.params.id));
+    res.json(await deleteUnused(pool, req, "company", req.params.id));
   } catch (err) {
     sendError(res, err, "Failed to delete company");
   }

@@ -7,6 +7,8 @@ const PERMISSIONS = require("../access/permissions");
 const { v4: uuid } = require("uuid");
 const { resolveGroupTable } = require("../utils/groupTable");
 const { isBrigadeExecutive, getBrigadeGroupId, isBrigadeCompany, isBrigadeSite } = require("../services/brigade.service");
+const { getSiteUsage, previewSiteMerge, mergeSite, deleteUnused } = require("../services/groupManagement.service");
+const { adminOnly, sendError } = require("../utils/adminAction");
 
 function siteDetailQuery(groupRef) {
   return `
@@ -299,6 +301,49 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       return res.status(409).json({ error: "Site already exists for this company" });
     }
     res.status(500).json({ error: "Failed to create site" });
+  }
+});
+
+// ---- Group Management: where a site is used, merge duplicates, delete for good ----
+
+// GET /api/sites/usage - { id: { items: [{ label, count }], total } }; a site that is not in it is not used
+router.get("/usage", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, res) => {
+  if (isBrigadeExecutive(req.user)) return res.status(403).json({ error: "Not allowed" });
+  try {
+    const usage = await getSiteUsage(pool);
+    if (req.user.role === "admin") return res.json(usage);
+    // Other roles only see the sites of their own branch, as in the list above.
+    const [own] = await pool.query("SELECT s.id FROM sites s JOIN users u ON u.branch_id = s.branch_id WHERE u.id = ?", [req.user.id]);
+    res.json(Object.fromEntries(own.filter((s) => usage[s.id]).map((s) => [s.id, usage[s.id]])));
+  } catch (err) {
+    sendError(res, err, "Failed to load where sites are used");
+  }
+});
+
+// GET /api/sites/:id/merge-preview?into=<id> - what would move, and what blocks the merge
+router.get("/:id/merge-preview", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await previewSiteMerge(pool, req.params.id, String(req.query.into || "")));
+  } catch (err) {
+    sendError(res, err, "Failed to check the merge");
+  }
+});
+
+// POST /api/sites/:id/merge { into } - move everything of :id to `into`, then remove :id
+router.post("/:id/merge", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await mergeSite(pool, req, req.params.id, String(req.body?.into || "")));
+  } catch (err) {
+    sendError(res, err, "Merge failed, nothing was changed");
+  }
+});
+
+// DELETE /api/sites/:id/permanent - only a site that is not used anywhere
+router.delete("/:id/permanent", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await deleteUnused(pool, req, "site", req.params.id));
+  } catch (err) {
+    sendError(res, err, "Failed to delete site");
   }
 });
 

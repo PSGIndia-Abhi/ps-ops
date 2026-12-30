@@ -14,7 +14,7 @@ import Pagination from "../components/Pagination";
 import { paginate } from "../utils/pagination";
 import "./AdminGroupManagement.css";
 import BrandLoader from "../components/BrandLoader";
-import CompanyMergeDialog from "./CompanyMergeDialog";
+import GroupManagementMergeDialog from "./GroupManagementMergeDialog";
 
 const SUB_TABS = [
   { key: "groups", label: "Groups" },
@@ -34,6 +34,44 @@ function sortRows(rows, sortOrder, sortKey) {
     sorted.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   }
   return sorted;
+}
+
+// Never merged away or deleted: the Brigade panel finds its group by this name (the API refuses it too).
+const BRIGADE_GROUP = "Brigade Group";
+const NO_USAGE = { group: null, company: null, site: null };
+const USAGE_PATHS = { group: "groups", company: "companies", site: "sites" };
+
+// Keeps the rows that are used / not used; everything while the usage is not loaded.
+function filterByUsage(rows, usage, filter) {
+  if (filter === "all" || !usage) return rows;
+  return rows.filter((row) => Boolean(usage[row.id]?.total) === (filter === "used"));
+}
+
+function UsageFilter({ label, value, onChange, disabled }) {
+  return (
+    <select aria-label="Filter by use" value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+      <option value="all">{label}</option>
+      <option value="unused">Not used</option>
+      <option value="used">Used</option>
+    </select>
+  );
+}
+
+// "Used in" cell. usage: { id: { items: [{ label, count }], total } }; null until loaded.
+function UsageCell({ usage, failed, id }) {
+  return (
+    <div className="group-mgmt-cell group-mgmt-usage" data-label="Used in">
+      {!usage ? (
+        <span className="muted">{failed ? "Could not load" : "Checking..."}</span>
+      ) : usage[id]?.total ? (
+        usage[id].items.map((item) => (
+          <span key={item.label}>{item.label} <b>{item.count}</b></span>
+        ))
+      ) : (
+        <span className="unused">Not used</span>
+      )}
+    </div>
+  );
 }
 
 const emptyCompanyForm = { name: "", display_name: "", group_id: "", code: "", gst_number: "", type: "" };
@@ -58,6 +96,56 @@ export default function AdminGroupManagement() {
   useEffect(() => {
     return subscribePendingGroupManagementCounts(setPendingCounts);
   }, []);
+
+  /* ---------------- Used in, merge, permanent delete (all tabs) ---------------- */
+  // Merging and permanent delete are admin only (the API refuses other roles).
+  const isAdmin = localStorage.getItem("role")?.trim() === "admin";
+  const [usage, setUsage] = useState(NO_USAGE);
+  const [usageFailed, setUsageFailed] = useState({});
+  const [usageFilter, setUsageFilter] = useState({ group: "all", company: "all", site: "all" }); // all | used | unused
+  const [merging, setMerging] = useState(null); // null | { kind, item }: the duplicate to merge
+
+  async function loadUsage(kind) {
+    try {
+      const res = await apiFetch(`/api/${USAGE_PATHS[kind]}/usage`);
+      const data = await safeJson(res);
+      if (!res?.ok || !data) throw new Error(data?.error || "Failed to load where it is used");
+      setUsage((prev) => ({ ...prev, [kind]: data }));
+      setUsageFailed((prev) => ({ ...prev, [kind]: false }));
+    } catch (err) {
+      console.error(err);
+      setUsage((prev) => ({ ...prev, [kind]: null }));
+      setUsageFailed((prev) => ({ ...prev, [kind]: true }));
+      setUsageFilter((prev) => ({ ...prev, [kind]: "all" }));
+    }
+  }
+
+  // A change in one tab also changes the counts in the others.
+  function loadAllUsage() {
+    Object.keys(USAGE_PATHS).forEach(loadUsage);
+  }
+
+  function handleMerged(result) {
+    setMerging(null);
+    setStatus({ type: "success", message: `"${result.removed.name}" merged into "${result.kept.name}".` });
+    loadGroups();
+    loadCompanies();
+    loadSites();
+    loadAllUsage();
+  }
+
+  // Admin delete: for good, and only when nothing uses it.
+  function confirmPermanentDelete(kind, item, performDelete) {
+    const used = usage[kind]?.[item.id];
+    if (used?.total) {
+      setStatus({
+        type: "error",
+        message: `"${item.name}" is used in ${used.items.map((i) => `${i.label} ${i.count}`).join(", ")}. If it is a duplicate, merge it into the correct ${kind}.`,
+      });
+      return;
+    }
+    requestConfirm(`Delete "${item.name}" completely? This cannot be undone.`, () => performDelete(item));
+  }
 
   /* ---------------- Groups ---------------- */
   const [groups, setGroups] = useState([]);
@@ -92,12 +180,12 @@ export default function AdminGroupManagement() {
   const filteredGroups = useMemo(() => {
     const query = search.trim().toLowerCase();
     const matches = query ? groups.filter((group) => (group.name || "").toLowerCase().includes(query)) : groups;
-    return sortRows(matches, sortOrder, "name");
-  }, [groups, search, sortOrder]);
+    return sortRows(filterByUsage(matches, usage.group, usageFilter.group), sortOrder, "name");
+  }, [groups, search, sortOrder, usage.group, usageFilter.group]);
 
   useEffect(() => {
     setPage(1);
-  }, [search, sortOrder]);
+  }, [search, sortOrder, usageFilter.group]);
 
   const pagedGroups = useMemo(() => paginate(filteredGroups, page), [filteredGroups, page]);
 
@@ -143,6 +231,14 @@ export default function AdminGroupManagement() {
   }
 
   function handleDelete(group) {
+    if (isAdmin) {
+      if (group.name === BRIGADE_GROUP) {
+        setStatus({ type: "error", message: `"${BRIGADE_GROUP}" is used by the Brigade panel and cannot be deleted.` });
+        return;
+      }
+      confirmPermanentDelete("group", group, performDeleteGroup);
+      return;
+    }
     requestConfirm(
       `Delete "${group.name}"? Companies still assigned to this group will block the delete.`,
       () => performDeleteGroup(group)
@@ -153,12 +249,13 @@ export default function AdminGroupManagement() {
     closeConfirm();
     try {
       setDeletingId(group.id);
-      const res = await apiFetch(`/api/groups/${group.id}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/groups/${group.id}${isAdmin ? "/permanent" : ""}`, { method: "DELETE" });
       const data = await safeJson(res);
       if (!res?.ok) {
         throw new Error(data?.error || "Failed to delete group");
       }
       setGroups((prev) => prev.filter((g) => g.id !== group.id));
+      loadAllUsage();
       setError(null);
       setStatus({ type: "success", message: `Group "${group.name}" deleted successfully.` });
     } catch (err) {
@@ -184,37 +281,6 @@ export default function AdminGroupManagement() {
   const [companySaving, setCompanySaving] = useState(false);
   const [deletingCompanyId, setDeletingCompanyId] = useState(null);
 
-  // Where each company is used: { companyId: { items: [{ label, count }], total } }; null until loaded.
-  const [companyUsage, setCompanyUsage] = useState(null);
-  const [companyUsageError, setCompanyUsageError] = useState(false);
-  const [companyUsageFilter, setCompanyUsageFilter] = useState("all"); // all | used | unused
-  const [mergingCompany, setMergingCompany] = useState(null); // null | the duplicate company row
-  // Merging and permanent delete are admin only (the API refuses other roles).
-  const isAdmin = localStorage.getItem("role")?.trim() === "admin";
-
-  async function loadCompanyUsage() {
-    try {
-      const res = await apiFetch("/api/companies/usage");
-      const data = await safeJson(res);
-      if (!res?.ok || !data) throw new Error(data?.error || "Failed to load where companies are used");
-      setCompanyUsage(data);
-      setCompanyUsageError(false);
-    } catch (err) {
-      console.error(err);
-      setCompanyUsage(null);
-      setCompanyUsageError(true);
-      setCompanyUsageFilter("all");
-    }
-  }
-
-  function handleCompanyMerged(result) {
-    setMergingCompany(null);
-    setStatus({ type: "success", message: `"${result.removed.name}" merged into "${result.kept.name}".` });
-    loadCompanies();
-    loadCompanyUsage();
-    loadSites();
-  }
-
   async function loadCompanies() {
     try {
       setCompaniesLoading(true);
@@ -234,8 +300,8 @@ export default function AdminGroupManagement() {
   useEffect(() => {
     loadGroups();
     loadCompanies();
-    loadCompanyUsage();
     loadSites();
+    Object.keys(USAGE_PATHS).forEach((kind) => loadUsage(kind));
   }, []);
 
   const filteredCompanies = useMemo(() => {
@@ -246,16 +312,12 @@ export default function AdminGroupManagement() {
           return haystack.includes(query);
         })
       : companies;
-    const shown =
-      companyUsageFilter === "all" || !companyUsage
-        ? matches
-        : matches.filter((company) => Boolean(companyUsage[company.id]?.total) === (companyUsageFilter === "used"));
-    return sortRows(shown, companySortOrder, "name");
-  }, [companies, companySearch, companySortOrder, companyUsage, companyUsageFilter]);
+    return sortRows(filterByUsage(matches, usage.company, usageFilter.company), companySortOrder, "name");
+  }, [companies, companySearch, companySortOrder, usage.company, usageFilter.company]);
 
   useEffect(() => {
     setCompanyPage(1);
-  }, [companySearch, companySortOrder, companyUsageFilter]);
+  }, [companySearch, companySortOrder, usageFilter.company]);
 
   const pagedCompanies = useMemo(
     () => paginate(filteredCompanies, companyPage),
@@ -311,6 +373,7 @@ export default function AdminGroupManagement() {
       }
       closeCompanyModal();
       await loadCompanies();
+      loadAllUsage();
       setStatus({ type: "success", message: `Company "${trimmed}" updated successfully.` });
     } catch (err) {
       console.error(err);
@@ -323,15 +386,7 @@ export default function AdminGroupManagement() {
 
   function handleDeleteCompany(company) {
     if (isAdmin) {
-      const usage = companyUsage?.[company.id];
-      if (usage?.total) {
-        setStatus({
-          type: "error",
-          message: `"${company.name}" is used in ${usage.items.map((i) => `${i.label} ${i.count}`).join(", ")}. If it is a duplicate, merge it into the correct company.`,
-        });
-        return;
-      }
-      requestConfirm(`Delete "${company.name}" completely? This cannot be undone.`, () => performDeleteCompany(company));
+      confirmPermanentDelete("company", company, performDeleteCompany);
       return;
     }
     requestConfirm(
@@ -350,6 +405,7 @@ export default function AdminGroupManagement() {
         throw new Error(data?.error || "Failed to delete company");
       }
       setCompanies((prev) => prev.filter((c) => c.id !== company.id));
+      loadAllUsage();
       setCompaniesError(null);
       setStatus({ type: "success", message: `Company "${company.name}" deleted successfully.` });
     } catch (err) {
@@ -406,12 +462,12 @@ export default function AdminGroupManagement() {
         })
       : sites;
     // A-Z here sorts by company name specifically, per how this section is used.
-    return sortRows(matches, siteSortOrder, "company_name");
-  }, [sites, siteSearch, siteSortOrder]);
+    return sortRows(filterByUsage(matches, usage.site, usageFilter.site), siteSortOrder, "company_name");
+  }, [sites, siteSearch, siteSortOrder, usage.site, usageFilter.site]);
 
   useEffect(() => {
     setSitePage(1);
-  }, [siteSearch, siteSortOrder]);
+  }, [siteSearch, siteSortOrder, usageFilter.site]);
 
   const pagedSites = useMemo(() => paginate(filteredSites, sitePage), [filteredSites, sitePage]);
 
@@ -477,6 +533,7 @@ export default function AdminGroupManagement() {
       }
       closeSiteModal();
       await loadSites();
+      loadAllUsage();
       setStatus({ type: "success", message: `Site "${trimmedName}" updated successfully.` });
     } catch (err) {
       console.error(err);
@@ -488,6 +545,10 @@ export default function AdminGroupManagement() {
   }
 
   function handleDeleteSite(site) {
+    if (isAdmin) {
+      confirmPermanentDelete("site", site, performDeleteSite);
+      return;
+    }
     const contactCount = Number(site.contact_count) || 0;
     const jobCount = Number(site.job_count) || 0;
     const parts = [];
@@ -505,12 +566,13 @@ export default function AdminGroupManagement() {
     closeConfirm();
     try {
       setDeletingSiteId(site.id);
-      const res = await apiFetch(`/api/sites/${site.id}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/sites/${site.id}${isAdmin ? "/permanent" : ""}`, { method: "DELETE" });
       const data = await safeJson(res);
       if (!res?.ok) {
         throw new Error(data?.error || "Failed to delete site");
       }
       setSites((prev) => prev.filter((s) => s.id !== site.id));
+      loadAllUsage();
       setSitesError(null);
       setStatus({ type: "success", message: `Site "${site.name}" deleted successfully.` });
     } catch (err) {
@@ -594,6 +656,12 @@ export default function AdminGroupManagement() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            <UsageFilter
+              label="All groups"
+              value={usageFilter.group}
+              onChange={(value) => setUsageFilter((prev) => ({ ...prev, group: value }))}
+              disabled={!usage.group}
+            />
             <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
               <option value="latest">Latest</option>
               <option value="az">A-Z</option>
@@ -601,10 +669,11 @@ export default function AdminGroupManagement() {
           </div>
 
           <div className="group-mgmt-card">
-            <div className="group-mgmt-row group-mgmt-row-header">
+            <div className="group-mgmt-row group-mgmt-row-header group-mgmt-row-groups">
               <div>Name</div>
               <div>Created</div>
               <div>Actions</div>
+              <div>Used in</div>
             </div>
 
             {loading ? (
@@ -613,7 +682,7 @@ export default function AdminGroupManagement() {
               <div className="group-mgmt-empty">No groups match your search.</div>
             ) : (
               pagedGroups.map((group) => (
-                <div key={group.id} className="group-mgmt-row">
+                <div key={group.id} className="group-mgmt-row group-mgmt-row-groups">
                   <div className="group-mgmt-cell" data-label="Name">
                     {group.name || "Unnamed group"}
                   </div>
@@ -624,6 +693,11 @@ export default function AdminGroupManagement() {
                     <button type="button" className="edit" title="Edit" aria-label="Edit" onClick={() => openEditModal(group)}>
                       <FiEdit2 />
                     </button>
+                    {isAdmin && group.name !== BRIGADE_GROUP && (
+                      <button type="button" className="view" title="Merge duplicate" aria-label="Merge duplicate" onClick={() => setMerging({ kind: "group", item: group })}>
+                        <FiGitMerge />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="danger"
@@ -635,6 +709,7 @@ export default function AdminGroupManagement() {
                       <FiTrash2 />
                     </button>
                   </div>
+                  <UsageCell usage={usage.group} failed={usageFailed.group} id={group.id} />
                 </div>
               ))
             )}
@@ -662,16 +737,12 @@ export default function AdminGroupManagement() {
               value={companySearch}
               onChange={(e) => setCompanySearch(e.target.value)}
             />
-            <select
-              aria-label="Filter by use"
-              value={companyUsageFilter}
-              onChange={(e) => setCompanyUsageFilter(e.target.value)}
-              disabled={!companyUsage}
-            >
-              <option value="all">All companies</option>
-              <option value="unused">Not used</option>
-              <option value="used">Used</option>
-            </select>
+            <UsageFilter
+              label="All companies"
+              value={usageFilter.company}
+              onChange={(value) => setUsageFilter((prev) => ({ ...prev, company: value }))}
+              disabled={!usage.company}
+            />
             <select value={companySortOrder} onChange={(e) => setCompanySortOrder(e.target.value)}>
               <option value="latest">Latest</option>
               <option value="az">A-Z</option>
@@ -716,7 +787,7 @@ export default function AdminGroupManagement() {
                       <FiEdit2 />
                     </button>
                     {isAdmin && (
-                      <button type="button" className="view" title="Merge duplicate" aria-label="Merge duplicate" onClick={() => setMergingCompany(company)}>
+                      <button type="button" className="view" title="Merge duplicate" aria-label="Merge duplicate" onClick={() => setMerging({ kind: "company", item: company })}>
                         <FiGitMerge />
                       </button>
                     )}
@@ -731,17 +802,7 @@ export default function AdminGroupManagement() {
                       <FiTrash2 />
                     </button>
                   </div>
-                  <div className="group-mgmt-cell group-mgmt-usage" data-label="Used in">
-                    {!companyUsage ? (
-                      <span className="muted">{companyUsageError ? "Could not load" : "Checking..."}</span>
-                    ) : companyUsage[company.id]?.total ? (
-                      companyUsage[company.id].items.map((item) => (
-                        <span key={item.label}>{item.label} <b>{item.count}</b></span>
-                      ))
-                    ) : (
-                      <span className="unused">Not used</span>
-                    )}
-                  </div>
+                  <UsageCell usage={usage.company} failed={usageFailed.company} id={company.id} />
                 </div>
               ))
             )}
@@ -769,6 +830,12 @@ export default function AdminGroupManagement() {
               value={siteSearch}
               onChange={(e) => setSiteSearch(e.target.value)}
             />
+            <UsageFilter
+              label="All sites"
+              value={usageFilter.site}
+              onChange={(value) => setUsageFilter((prev) => ({ ...prev, site: value }))}
+              disabled={!usage.site}
+            />
             <select value={siteSortOrder} onChange={(e) => setSiteSortOrder(e.target.value)}>
               <option value="latest">Latest</option>
               <option value="az">A-Z (Company Name)</option>
@@ -782,6 +849,7 @@ export default function AdminGroupManagement() {
               <div>Site Name</div>
               <div className="group-mgmt-address-cell">Address</div>
               <div>Actions</div>
+              <div>Used in</div>
             </div>
 
             {sitesLoading ? (
@@ -816,6 +884,11 @@ export default function AdminGroupManagement() {
                       <button type="button" className="edit" title="Edit" aria-label="Edit" onClick={() => openEditSiteModal(site)}>
                         <FiEdit2 />
                       </button>
+                      {isAdmin && (
+                        <button type="button" className="view" title="Merge duplicate" aria-label="Merge duplicate" onClick={() => setMerging({ kind: "site", item: site })}>
+                          <FiGitMerge />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="danger"
@@ -827,6 +900,7 @@ export default function AdminGroupManagement() {
                         <FiTrash2 />
                       </button>
                     </div>
+                    <UsageCell usage={usage.site} failed={usageFailed.site} id={site.id} />
                   </div>
                 );
               })
@@ -940,13 +1014,18 @@ export default function AdminGroupManagement() {
         </div>
       )}
 
-      {mergingCompany && (
-        <CompanyMergeDialog
-          company={mergingCompany}
-          companies={companies}
-          usage={companyUsage || {}}
-          onClose={() => setMergingCompany(null)}
-          onMerged={handleCompanyMerged}
+      {merging && (
+        <GroupManagementMergeDialog
+          kind={merging.kind}
+          item={merging.item}
+          options={
+            merging.kind === "group" ? groups
+              : merging.kind === "company" ? companies
+                : sites.filter((site) => site.company_id === merging.item.company_id)
+          }
+          usage={usage[merging.kind] || {}}
+          onClose={() => setMerging(null)}
+          onMerged={handleMerged}
         />
       )}
 
