@@ -77,7 +77,13 @@ const sendInviteEmail = async ({ toEmail, name, inviteLink }) => {
 // An issued invoice emailed to the customer with its PDF attached (Invoice Generation ->
 // Share). Unlike the emails above it throws on failure, so the caller can record it as FAILED.
 // The sender name can be set with BILLING_MAIL_FROM_NAME (default "BestServe Accounts").
+// TESTING IN PRODUCTION: invoice emails to customers are OFF - nothing is sent, everything else
+// (issuing, PDFs, the share log) works as before. Set BILLING_EMAIL_ENABLED=true to send them again.
 const sendBillingInvoiceEmail = async ({ to = [], cc = [], subject, text, attachments = [] }) => {
+  if (process.env.BILLING_EMAIL_ENABLED !== "true") {
+    console.log(`[billing email OFF] not sent: "${subject}" to ${to.join(", ")}${cc.length ? ` cc ${cc.join(", ")}` : ""}`);
+    return;
+  }
   const fromName = process.env.BILLING_MAIL_FROM_NAME || "BestServe Accounts";
   await transporter.sendMail({
     from: `"${fromName}" <${process.env.SMTP_USER}>`,

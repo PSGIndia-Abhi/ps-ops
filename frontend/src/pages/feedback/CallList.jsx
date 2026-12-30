@@ -299,7 +299,7 @@ export default function CallList() {
                 <tr>
                   <th>Due</th>
                   <th>Customer · Site</th>
-                  <th>Visits</th>
+                  <th>Group</th>
                   <th>Last visit</th>
                   <th>Services</th>
                   <th>Status</th>
@@ -335,7 +335,7 @@ export default function CallList() {
                           {row.site.city ? ` · ${row.site.city}` : ""}
                         </div>
                       </td>
-                      <td className="fb-num">{row.visit_count}</td>
+                      <td>{row.group_name ? <span className="fb-strong">{row.group_name}</span> : <span className="fb-muted">—</span>}</td>
                       {/* No service in the period: the last one before it, marked "earlier". */}
                       <td style={{ whiteSpace: "nowrap" }}>
                         {row.last_visit_date ? (

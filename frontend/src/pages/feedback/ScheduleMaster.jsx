@@ -164,6 +164,8 @@ function previewText(f, mode) {
 function TargetPicker({ customers, groups = [], value, onChange, single, taken = [], onDone, inline = false }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  // Customers under a group whose outlets are opened ("Choose outlets"), by customer id.
+  const [opened, setOpened] = useState(() => new Set());
   const box = useRef(null);
   const inputRef = useRef(null);
   const fieldRef = useRef(null);
@@ -290,6 +292,18 @@ function TargetPicker({ customers, groups = [], value, onChange, single, taken =
     if (fromList && !onDone) closeList();
   }
 
+  // An outlet ticked / unticked under "Choose outlets". With the whole customer ticked, unticking one
+  // outlet keeps the others (the whole-customer pick becomes its other outlets).
+  function toggleOutlet(c, sid) {
+    if (!single && wholeCustomer(c.id)) {
+      const rest = value.filter((t) => t.group_id || t.company_id !== c.id);
+      onChange([...rest, ...c.sites.filter((st) => st.id !== sid).map((st) => ({ company_id: c.id, site_id: st.id }))]);
+      return;
+    }
+    toggle(c.id, sid, { fromList: false });
+  }
+  const flipOpened = (cid) => setOpened((prev) => { const next = new Set(prev); if (next.has(cid)) next.delete(cid); else next.add(cid); return next; });
+
   // One customer in the list: a one-site customer is one row; a customer with several outlets is
   // its head row (tick = all its outlets) with the outlets indented below.
   function renderCustomer({ c, sites, showAll }) {
@@ -384,16 +398,51 @@ function TargetPicker({ customers, groups = [], value, onChange, single, taken =
           {items.flatMap(({ c, sites, showAll }) => {
             if (showAll) {
               const on = wholeCustomer(c.id);
+              const many = c.sites.length > 1;
+              // "Choose outlets": some of the customer's outlets instead of all of them.
+              const picked = many ? c.sites.filter((st) => has(c.id, st.id)) : [];
+              const searchHit = !!q.trim() && sites.length < c.sites.length; // the search matched some outlets only
+              const show = many && (opened.has(c.id) || picked.length > 0 || searchHit);
+              const outlets = searchHit && !opened.has(c.id) ? sites : c.sites;
               return [
-                <label key={c.id} className={`fb-tp-opt fb-tp-sub ${on ? "is-on" : ""}`}>
-                  <input type={single ? "radio" : "checkbox"} checked={on} onChange={() => toggle(c.id, null)} />
-                  <span className="fb-tp-text">
-                    <span className="fb-tp-name">{c.name}</span>
-                    <span className="fb-tp-meta">
-                      {c.sites.length > 1 ? `All ${c.sites.length} outlets` : [c.sites[0]?.name, c.sites[0]?.city].filter(Boolean).join(" · ")}
+                <div key={c.id} className="fb-tp-subrow">
+                  <label className={`fb-tp-opt fb-tp-sub ${on ? "is-on" : picked.length ? "is-part" : ""}`}>
+                    <input type={single ? "radio" : "checkbox"} checked={on} onChange={() => toggle(c.id, null)} />
+                    <span className="fb-tp-text">
+                      <span className="fb-tp-name">{c.name}</span>
+                      <span className="fb-tp-meta">
+                        {!many
+                          ? [c.sites[0]?.name, c.sites[0]?.city].filter(Boolean).join(" · ")
+                          : !on && picked.length
+                          ? `${picked.length} of ${c.sites.length} outlets`
+                          : `All ${c.sites.length} outlets`}
+                      </span>
                     </span>
-                  </span>
-                </label>,
+                  </label>
+                  {many && (
+                    <button type="button" className="fb-tp-more" aria-expanded={show} onClick={() => flipOpened(c.id)}>
+                      {show ? "Hide outlets" : "Choose outlets"} <FiChevronDown aria-hidden="true" className={show ? "is-up" : ""} />
+                    </button>
+                  )}
+                </div>,
+                ...(show
+                  ? [
+                      <div key={`${c.id}:outlets`} className="fb-tp-subs fb-tp-outlets">
+                        {outlets.map((st) => {
+                          const stOn = on || has(c.id, st.id);
+                          return (
+                            <label key={st.id} className={`fb-tp-opt fb-tp-sub ${stOn ? "is-on" : ""}`}>
+                              <input type={single ? "radio" : "checkbox"} checked={stOn} onChange={() => toggleOutlet(c, st.id)} />
+                              <span className="fb-tp-text">
+                                <span className="fb-tp-name">{st.name || st.id}</span>
+                                {st.city && <span className="fb-tp-meta">{st.city}</span>}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>,
+                    ]
+                  : []),
               ];
             }
             return sites.map((st) => {
@@ -478,6 +527,17 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Editing an "all sites" schedule of a customer with several sites: untick sites to stop calling
+  // them (saved as one schedule per kept site). keep = the ticked site ids.
+  const editCustomer = useMemo(() => {
+    if (!schedule || renew || schedule.group || schedule.site) return null;
+    const c = options.customers.find((x) => x.id === schedule.customer?.id);
+    return c && c.sites.length > 1 ? c : null;
+  }, [schedule, renew, options.customers]);
+  const [keep, setKeep] = useState(() => new Set(editCustomer ? editCustomer.sites.map((st) => st.id) : []));
+  const showKeep = Boolean(editCustomer) && f.targets.length === 1 && f.targets[0].company_id === editCustomer.id && !f.targets[0].site_id;
+  const cutDown = showKeep && keep.size < editCustomer.sites.length;
+  const flipKeep = (sid) => setKeep((prev) => { const next = new Set(prev); if (next.has(sid)) next.delete(sid); else next.add(sid); return next; });
   // New schedule: customers and sites first; OK in their list shows the rest (editing shows all at once).
   const [picked, setPicked] = useState(Boolean(schedule));
   const showRest = picked && f.targets.length > 0;
@@ -488,11 +548,23 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
     if (!f.targets.length) return setError("Pick at least one customer or site");
     if (!f.modes.length) return setError("Pick when to call");
     if (f.modes.includes("MONTH_DAYS") && !f.month_days.length) return setError("Pick at least one date of the month");
+    if (cutDown && !keep.size) return setError("Keep at least one site - to stop all of them, delete the schedule");
     setSaving(true);
     setError("");
     try {
-      await saveSchedule(schedule?.id, bodyOf(f));
-      onSaved(renew ? `Scheduled again from ${formatDay(f.start_date)}${f.end_date ? ` to ${formatDay(f.end_date)}` : ""}.` : schedule ? "Schedule saved." : `${f.targets.length > 1 ? `${f.targets.length} schedules` : "Schedule"} added. Calls due today are on the Home page.`);
+      // Sites unticked: one schedule per kept site, in the customer's site order.
+      const kept = cutDown ? editCustomer.sites.filter((st) => keep.has(st.id)).map((st) => ({ company_id: editCustomer.id, site_id: st.id })) : null;
+      const res = await saveSchedule(schedule?.id, kept ? { ...bodyOf(f), targets: kept } : bodyOf(f));
+      const removedText = res?.removed_calls ? ` ${res.removed_calls} waiting call${res.removed_calls === 1 ? " was" : "s were"} removed from the Home page.` : "";
+      onSaved(
+        renew
+          ? `Scheduled again from ${formatDay(f.start_date)}${f.end_date ? ` to ${formatDay(f.end_date)}` : ""}.`
+          : kept
+          ? `Schedule saved for ${kept.length} of ${editCustomer.sites.length} sites${kept.length > 1 ? " (one schedule per site)" : ""}.${removedText}`
+          : schedule
+          ? "Schedule saved."
+          : `${f.targets.length > 1 ? `${f.targets.length} schedules` : "Schedule"} added. Calls due today are on the Home page.`
+      );
     } catch (err) {
       setError(err.message);
       setSaving(false);
@@ -511,7 +583,7 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
             Cancel
           </button>
           <button type="button" className="fb-btn fb-btn-primary" onClick={save} disabled={saving || !showRest}>
-            {saving ? "Saving…" : f.targets.length > 1 ? `Save ${f.targets.length} schedules` : "Save schedule"}
+            {saving ? "Saving…" : f.targets.length > 1 ? `Save ${f.targets.length} schedules` : cutDown && keep.size > 1 ? `Save ${keep.size} site schedules` : "Save schedule"}
           </button>
         </>
       }
@@ -529,6 +601,28 @@ function ScheduleForm({ schedule, options, onSaved, onClose, renew = false, sche
           </div>
           <TargetPicker customers={options.customers} groups={options.groups || []} value={f.targets} onChange={(targets) => setF((x) => ({ ...x, targets }))} single={Boolean(schedule)} taken={taken}
             onDone={schedule ? undefined : () => setPicked(true)} inline={!schedule && !showRest} />
+          {showKeep && (
+            <div className="fb-keep">
+              <div className="fb-keep-head">
+                <b>Sites to call</b>
+                <span className="fb-muted">
+                  {cutDown ? `${keep.size} of ${editCustomer.sites.length} sites · the others get no more calls` : `All ${editCustomer.sites.length} sites · untick a site to stop its calls`}
+                </span>
+              </div>
+              {editCustomer.sites.map((st) => {
+                const on = keep.has(st.id);
+                const busy = (schedule.started_sites || []).includes(st.id); // its call is being worked on: stays
+                return (
+                  <label key={st.id} className={`fb-keep-opt ${on ? "is-on" : "is-off"} ${busy ? "is-busy" : ""}`} title={busy ? "Its call is being worked on - it stays until that call is done" : undefined}>
+                    <input type="checkbox" checked={on} disabled={busy} onChange={() => flipKeep(st.id)} />
+                    <span className="fb-strong">{st.name || st.id}</span>
+                    {st.city && <span className="fb-muted">{st.city}</span>}
+                    {busy ? <span className="fb-keep-tag is-busy">Call in progress</span> : !on && <span className="fb-keep-tag">Removed</span>}
+                  </label>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {!showRest && (
@@ -915,6 +1009,8 @@ export default function ScheduleMaster() {
   // Not scheduled rows ticked for a new schedule (keys); "Add schedule" shows only with some ticked
   const [picked, setPicked] = useState(() => new Set());
   const [removing, setRemoving] = useState(null);
+  // Deleting an "all sites" schedule: the sites to delete it for (all ticked = the whole schedule).
+  const [dropSites, setDropSites] = useState(() => new Set());
   const [q, setQ] = useState("");
 
   const load = useCallback(() => {
@@ -949,11 +1045,40 @@ export default function ScheduleMaster() {
   const pick = (key, on) => setPicked((prev) => { const next = new Set(prev); if (on) next.add(key); else next.delete(key); return next; });
   const pickAllShown = (on) => setPicked((prev) => { const next = new Set(prev); pageNot.forEach((r) => (on ? next.add(r.key) : next.delete(r.key))); return next; });
 
+  // The customer's sites when the schedule being deleted is for all its sites (several sites only).
+  const removingSites = (() => {
+    if (!removing || removing.group || removing.site) return null;
+    const c = (options.customers || []).find((x) => x.id === removing.customer?.id);
+    return c && c.sites.length > 1 ? c.sites : null;
+  })();
+  const askRemove = (s) => {
+    const c = !s.group && !s.site ? (options.customers || []).find((x) => x.id === s.customer?.id) : null;
+    // sites whose call someone has acted on can't be deleted: not ticked
+    setDropSites(new Set(c ? c.sites.filter((st) => !(s.started_sites || []).includes(st.id)).map((st) => st.id) : []));
+    setRemoving(s);
+  };
+  const busySites = new Set(removing?.started_sites || []);
+  const partRemove = Boolean(removingSites) && dropSites.size < removingSites.length;
+  // Not at all while a call of it is being worked on (a one-site / group schedule, or every site busy-or-kept).
+  const blockRemove = Boolean(removing?.started_call) && (!removingSites || !partRemove);
+
   async function remove() {
     setError("");
     try {
-      setSchedules((await deleteSchedule(removing.id)).schedules);
-      setNotice("Schedule deleted. Its calls stay on the Home page.");
+      if (partRemove) {
+        // Some sites only: the schedule stays for the other sites (one schedule per site).
+        const keep = removingSites.filter((st) => !dropSites.has(st.id));
+        const out = await saveSchedule(removing.id, { ...bodyOf(formOf(removing)), targets: keep.map((st) => ({ company_id: removing.customer.id, site_id: st.id })) });
+        setSchedules(out.schedules);
+        const n = Number(out.removed_calls || 0);
+        setNotice(`Schedule deleted for ${dropSites.size} site${dropSites.size === 1 ? "" : "s"}; it stays for ${keep.map((st) => st.name).join(", ")}.${n ? ` ${n} waiting call${n === 1 ? " was" : "s were"} removed from the Home page.` : ""}`);
+        setRemoving(null);
+        return;
+      }
+      const out = await deleteSchedule(removing.id);
+      setSchedules(out.schedules);
+      const n = Number(out.removed_calls || 0);
+      setNotice(`Schedule deleted.${n ? ` ${n} waiting call${n === 1 ? " was" : "s were"} removed from the Home page.` : ""}`);
     } catch (err) {
       setError(err.message);
     }
@@ -965,6 +1090,12 @@ export default function ScheduleMaster() {
       <PageHead
         title="Call schedule"
         sub="Only the customers and sites set here get feedback calls. Each call shows on the Home page on its due date."
+        actions={
+          // Always here: with rows ticked it opens Add schedule with them picked, else an empty one.
+          <button type="button" className="fb-btn fb-btn-primary" onClick={() => { setNewTargets(pickedRows.length ? pickedRows.flatMap((r) => r.targets) : null); setEditing("new"); }}>
+            <FiPlus aria-hidden="true" /> Add schedule{pickedRows.length ? ` (${pickedRows.length})` : ""}
+          </button>
+        }
       />
       <Toast notice={notice ? { text: notice } : null} onClose={clearNotice} />
       <ErrorBox error={error} />
@@ -1080,7 +1211,7 @@ export default function ScheduleMaster() {
                       <button type="button" className="fb-btn fb-btn-sm" onClick={() => setEditing(s)} aria-label="Edit">
                         <FiEdit2 aria-hidden="true" /> Edit
                       </button>{" "}
-                      <button type="button" className="fb-btn fb-btn-sm fb-btn-danger-outline" onClick={() => setRemoving(s)} aria-label="Delete">
+                      <button type="button" className="fb-btn fb-btn-sm fb-btn-danger-outline" onClick={() => askRemove(s)} aria-label="Delete">
                         <FiTrash2 aria-hidden="true" />
                       </button>
                     </td>
@@ -1168,16 +1299,45 @@ export default function ScheduleMaster() {
               <button type="button" className="fb-btn" onClick={() => setRemoving(null)}>
                 Cancel
               </button>
-              <button type="button" className="fb-btn fb-btn-danger" onClick={remove}>
-                Delete
+              <button type="button" className="fb-btn fb-btn-danger" onClick={remove} disabled={blockRemove || (Boolean(removingSites) && !dropSites.size)}>
+                {partRemove ? `Delete for ${dropSites.size} site${dropSites.size === 1 ? "" : "s"}` : "Delete"}
               </button>
             </>
           }
         >
           <p>
             {removing.customer.name}
-            {removing.site ? ` · ${removing.site.name}` : " · all sites"}: {removing.text}. No new calls will be made for it; the calls already made stay.
+            {removing.site ? ` · ${removing.site.name}` : " · all sites"}: {removing.text}. No new calls will be made for {removingSites ? "the sites ticked below" : "it"}. Their calls nobody has started yet are removed from the Home page; calls already taken or worked on stay.
           </p>
+          {removing.started_call && (
+            <div className="fb-keep-block">
+              {removingSites
+                ? `Sites with a call someone has already worked on can't be deleted until that call is done.`
+                : `Can't delete: someone has already worked on its call (due ${formatDay(removing.started_call.due_date)}${removing.started_call.by ? `, with ${removing.started_call.by}` : ""}). Delete it after that call is done.`}
+            </div>
+          )}
+          {removingSites && (
+            <div className="fb-keep">
+              <div className="fb-keep-head">
+                <b>Delete for</b>
+                <span className="fb-muted">
+                  {partRemove ? `${dropSites.size} of ${removingSites.length} sites · the others keep their calls` : `All ${removingSites.length} sites · untick a site to keep its calls`}
+                </span>
+              </div>
+              {removingSites.map((st) => {
+                const on = dropSites.has(st.id);
+                const busy = busySites.has(st.id);
+                return (
+                  <label key={st.id} className={`fb-keep-opt ${on ? "is-drop" : ""} ${busy ? "is-busy" : ""}`}>
+                    <input type="checkbox" checked={on} disabled={busy} onChange={() => setDropSites((prev) => { const next = new Set(prev); if (next.has(st.id)) next.delete(st.id); else next.add(st.id); return next; })} />
+                    <span className="fb-strong">{st.name || st.id}</span>
+                    {st.city && <span className="fb-muted">{st.city}</span>}
+                    {busy ? <span className="fb-keep-tag is-busy">Call in progress</span> : on ? <span className="fb-keep-tag">Delete</span> : <span className="fb-keep-tag is-keep">Keeps calls</span>}
+                  </label>
+                );
+              })}
+            </div>
+          )}
         </Modal>
       )}
     </>

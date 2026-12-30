@@ -359,7 +359,7 @@ export default function AccountsDashboard() {
         </section>
       </div>
 
-      {issuing && <IssueDialog drafts={issuing} onDone={() => reload()} onClose={() => { setIssuing(null); reload(); }} />}
+      {issuing && <IssueDialog drafts={issuing} qtyChoice onDone={() => reload()} onClose={() => { setIssuing(null); reload(); }} />}
     </div>
   );
 }

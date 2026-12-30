@@ -1,3 +1,4 @@
+import { QtyOneSwitch } from "./IssueDialog";
 import { useState } from "react";
 import { useNavigate, useOutletContext, useParams } from "react-router-dom";
 import {
@@ -33,7 +34,10 @@ const emptyLine = (siteId = "", type = "", kind = "SERVICE") => ({
   key: `n${Date.now()}${Math.random()}`, site_id: siteId, sac_code: kind === "CHEMICAL" ? "" : "998531", rate: "", default_qty: "", plan_service_type: "", plan_sub_service: "",
   item_kind: kind, invoice_group: "",
   // Termite work is priced per square meter or square foot (Bill structure): area x rate, set for each customer.
-  ...(type === "TERMITE" && kind === "SERVICE" ? { item_name: "Termite Post-Construction Treatment", pricing_basis: "PER_UNIT", unit: SQM } : { item_name: "", pricing_basis: "FIXED", unit: "Nos", default_qty: 1 }),
+  // A service is billed per service done (as on New contract), so the SOS lists it; a chemical is a fixed amount.
+  ...(type === "TERMITE" && kind === "SERVICE" ? { item_name: "Termite Post-Construction Treatment", pricing_basis: "PER_UNIT", unit: SQM }
+    : kind === "SERVICE" ? { item_name: "", pricing_basis: "PER_SERVICE", unit: "Service", default_qty: 1 }
+      : { item_name: "", pricing_basis: "FIXED", unit: "Nos", default_qty: 1 }),
 });
 const isSqm = (l) => l.pricing_basis === "PER_UNIT" && /^sq/i.test(l.unit || "");
 const lineTotal = (l) => (l.rate === "" || l.default_qty === "" || l.default_qty === null || l.default_qty === undefined ? null : Number(l.rate) * Number(l.default_qty));
@@ -107,10 +111,15 @@ export default function ContractForm() {
       separate_bills: Boolean(form.separate_bills),
       chemical_description_template: form.separate_bills ? form.chemical_description_template?.trim() || null : null,
       notes: form.notes || null,
+      // "Quantity as 1" (Services & prices): invoice lines print amount x 1; Termite never
+      qty_as_one: form.billing_type === "TERMITE" ? false : form.qty_as_one !== false,
     };
   }
   const lineBody = (l) => ({
-    site_id: l.site_id || (sites.length === 1 ? sites[0].site_id : null), item_name: (l.item_name || "").trim(), item_kind: l.item_kind || "SERVICE",
+    // group based: the company the line is for (a new line picks it; a saved line keeps its own)
+    ...(l.company_id ? { company_id: l.company_id } : {}),
+    // group based: only the outlet chosen (never the main company's own outlet by default)
+    site_id: l.company_id || groupContract ? l.site_id || null : l.site_id || (sites.length === 1 ? sites[0].site_id : null), item_name: (l.item_name || "").trim(), item_kind: l.item_kind || "SERVICE",
     invoice_group: (l.invoice_group || "").trim() || null, service_id: l.service_id || null, sac_code: l.item_kind === "CHEMICAL" ? l.sac_code || null : l.sac_code || "998531", pricing_basis: l.pricing_basis, unit: l.unit || "nos",
     rate: l.rate, default_qty: l.default_qty === "" || l.default_qty === null ? null : l.default_qty,
     plan_service_type: l.plan_sub_service ? l.plan_service_type || null : null, plan_sub_service: l.plan_sub_service || null,
@@ -510,6 +519,9 @@ export default function ContractForm() {
             <span className="ac-sub">
               {typeIs("TERMITE") ? `Rate per ${areaLabel} × treated area. Excluding GST.` : `Amount for each service. ${noGst ? "No GST is added." : `Excluding GST (${form.gst_rate ?? 18}% is added on the invoice).`}`}
             </span>
+            {!typeIs("TERMITE") && (readOnly
+              ? <span className="ac-sub">Quantity as 1: <b>{form.qty_as_one !== false ? "Yes" : "No"}</b></span>
+              : <QtyOneSwitch value={form.qty_as_one !== false} onChange={(v) => set({ qty_as_one: v })} />)}
             {!readOnly && companyId && bulk && (
               <div className="ac-actions">
                 <button type="button" className="ac-btn sm" disabled={busy} onClick={() => { setBulk(null); setMsg({}); }}>Cancel</button>
@@ -588,7 +600,7 @@ export default function ContractForm() {
                   </tr>
                 )))}
                 {!isNew && lineEdit && !lineEdit.id && (
-                  <LineRow line={lineEdit} sqmMode={sqmMode} sites={sites} groups={serviceGroups} catalog={catalog} onChange={(patch) => setLineEdit({ ...lineEdit, ...patch })} onSave={() => saveLine(lineEdit)} onCancel={() => setLineEdit(null)} busy={busy} />
+                  <LineRow line={lineEdit} sqmMode={sqmMode} sites={sites} companies={groupContract ? [...(contract.companies || []), ...(contract.group_other_companies || []).map((x) => ({ ...x, notOnContract: true }))] : null} usedLines={groupContract ? contract.lines.filter((l) => !l.effective_to) : []} groups={serviceGroups} catalog={catalog} onChange={(patch) => setLineEdit({ ...lineEdit, ...patch })} onSave={() => saveLine(lineEdit)} onCancel={() => setLineEdit(null)} busy={busy} />
                 )}
               </tbody>
             </table>
@@ -642,7 +654,11 @@ function buildServiceGroups(jobServices, catalog) {
   ].filter(([, names]) => names.length);
 }
 
-function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, onSave, onCancel, busy, original = null }) {
+// companies (a new line on a group based contract): the ticked companies with their outlets - the
+// line is for one company (its name prints on the invoice), the service is what is done there.
+function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, onSave, onCancel, busy, original = null, companies = null, usedLines = [] }) {
+  const pickCompany = Boolean(companies) && !original;
+  const company = pickCompany ? companies.find((c) => c.company_id === line.company_id) : null;
   const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
   const { data: chemicals } = useBilling(line.item_kind === "CHEMICAL" ? "/chemicals" : null);
   const sqm = isSqm(line);
@@ -656,7 +672,31 @@ function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, on
   const link = (name) => ({ plan_service_type: "", plan_sub_service: name || "" });
   function pick(name) {
     const svc = catalog.find((c) => same(c.name, name));
+    // group based: the line keeps the company's name; the service is what is done there
+    if (pickCompany) return onChange({ service_id: svc?.id || null, ...link(name) });
     onChange({ item_name: name, service_id: svc?.id || null, site_id: siteId || null, ...link(name) });
+  }
+  // One choice per outlet ("company|site"); a company without an outlet is one choice by its name.
+  // An outlet name used by two companies shows its company too. Outlets that already have a line on
+  // the contract are not offered. Choosing one is optional (the line is then the main company's).
+  const usedSite = new Set(usedLines.map((l) => l.site_id).filter(Boolean));
+  const usedCompany = new Set(usedLines.filter((l) => !l.site_id && l.company_id).map((l) => l.company_id));
+  const outletChoices = pickCompany
+    ? companies.flatMap((c) => (c.sites.length
+      ? c.sites.filter((x) => !usedSite.has(x.site_id)).map((x) => ({ value: `${c.company_id}|${x.site_id}`, name: x.name, company: c.name }))
+      : usedCompany.has(c.company_id) ? [] : [{ value: `${c.company_id}|`, name: c.name, company: null }]))
+    : [];
+  for (const o of outletChoices) {
+    o.label = o.company && outletChoices.filter((x) => x.name === o.name).length > 1 ? `${o.name} (${o.company})` : o.name;
+    // a company of the group not on the contract yet: saving the line adds it
+    if (companies?.find((c) => o.value.startsWith(`${c.company_id}|`))?.notOnContract) o.label += " · new to this contract";
+  }
+  outletChoices.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
+  function chooseOutlet(value) {
+    const [cid, sid] = String(value || "").split("|");
+    const c = companies.find((x) => x.company_id === cid);
+    const wasName = !line.item_name || line.item_name === company?.name;
+    onChange({ company_id: cid || null, site_id: sid || null, ...(wasName ? { item_name: c?.name || "" } : {}) });
   }
   const total = sqm ? lineTotal(line) : line.rate === "" ? null : Number(line.rate) * (Number(line.default_qty) || 1);
   const qtyMin = line.item_kind === "CHEMICAL" ? 0 : 1;
@@ -668,10 +708,30 @@ function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, on
   return (
     <tr className="bl-sel bl-price-edit">
       <td>
-        <span className="bl-outlet">{outletName}</span>
+        {pickCompany ? (
+          // the outlets of the ticked companies, named like the rows above (a company without an outlet by its name)
+          <select className="bl-cell-input" value={line.company_id ? `${line.company_id}|${line.site_id || ""}` : ""} onChange={(e) => chooseOutlet(e.target.value)} aria-label="Outlet">
+            <option value="">{outletChoices.length ? "Choose an outlet (optional)…" : "No outlet left to choose"}</option>
+            {outletChoices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        ) : (
+          <span className="bl-outlet">{outletName}</span>
+        )}
       </td>
       <td>
-        {original ? (
+        {pickCompany ? (
+          <>
+            <select className="bl-cell-input" value={line.plan_sub_service || ""} onChange={(e) => pick(e.target.value)} aria-label="Service">
+              <option value="">Choose a service…</option>
+              {groups.map(([label, names]) => (
+                <optgroup key={label} label={label}>
+                  {names.map((n) => <option key={n} value={n}>{n}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <input className="bl-cell-input" style={{ marginTop: 6 }} value={line.item_name || ""} maxLength={255} placeholder="Name on the invoice" onChange={(e) => onChange({ item_name: e.target.value })} aria-label="Name on the invoice" />
+          </>
+        ) : original ? (
           // editing a saved line: the name is typed, no list
           <input className="bl-cell-input" value={line.item_name || ""} maxLength={255} placeholder={line.item_kind === "CHEMICAL" ? "Chemical name" : "Service name"} onChange={(e) => onChange({ item_name: e.target.value })} aria-label={line.item_kind === "CHEMICAL" ? "Chemical" : "Service"} />
         ) : line.item_kind === "CHEMICAL" ? (
@@ -720,7 +780,7 @@ function LineRow({ line, sqmMode, sites, groups, catalog, onChange, onRemove, on
       <td>
         {onSave ? (
           <div className="ac-actions" style={{ justifyContent: "flex-end" }}>
-            <button type="button" className="ac-btn sm ac-btn-primary" disabled={busy || !String(line.item_name || "").trim() || line.rate === "" || (sqm && !line.default_qty) || (repriced && !line.price_from)} onClick={onSave}>Save</button>
+            <button type="button" className="ac-btn sm ac-btn-primary" disabled={busy || !String(line.item_name || "").trim() || (pickCompany && !line.plan_sub_service) || line.rate === "" || (sqm && !line.default_qty) || (repriced && !line.price_from)} onClick={onSave}>Save</button>
             <button type="button" className="ac-btn sm" onClick={onCancel}>Cancel</button>
           </div>
         ) : onRemove ? <div style={{ textAlign: "right" }}><button type="button" className="bl-x" style={{ fontSize: 15 }} onClick={onRemove} aria-label="Remove">✕</button></div> : null}

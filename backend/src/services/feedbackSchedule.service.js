@@ -51,12 +51,16 @@ const callDayFor = (due, today) => workDay(maxDate(due, today));
 const callDayNote = (due, callDay) =>
   workDay(due) === callDay ? sundayNote(due) : ` (its schedule date ${dayText(due)} had passed - the call is made on ${dayText(callDay)})`;
 
-// A call (r) someone has started on: taken by a collector, tried, a form sent or the right number
-// asked for. A schedule whose open call is started can't have its start date changed until it is done.
+// A call (r) someone has started on: taken by a collector, tried, a form sent, the right number
+// asked for, or any other action a person saved on it (a contact added or corrected, a change...) -
+// only opening it doesn't count. A schedule whose open call is started can't have its start date
+// changed until it is done, and deleting the schedule leaves the call in place.
 const CALL_STARTED = `(r.collector_user_id IS NOT NULL OR r.status <> 'TO_CALL'
   OR EXISTS (SELECT 1 FROM feedback_call_attempts a WHERE a.request_id = r.id)
   OR EXISTS (SELECT 1 FROM feedback_form_links l WHERE l.request_id = r.id)
-  OR EXISTS (SELECT 1 FROM feedback_number_requests n WHERE n.request_id = r.id))`;
+  OR EXISTS (SELECT 1 FROM feedback_number_requests n WHERE n.request_id = r.id)
+  OR EXISTS (SELECT 1 FROM feedback_history h WHERE h.request_id = r.id AND h.changed_by IS NOT NULL
+             AND h.event NOT IN ('SCHEDULED', 'OPENED')))`;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // The schedule's first open call someone has started, as "YYYY-MM-DD|collector name" (or null).
 const startedCallSql = (scheduleId) => `(SELECT CONCAT(DATE_FORMAT(r.due_date, '%Y-%m-%d'), '|', COALESCE(cu.name, ''))
@@ -134,6 +138,8 @@ function scheduleRow(r) {
     waiting_calls: Number(r.waiting_calls || 0),
     waiting_due_date: r.waiting_due_date || null,
     started_call: r.started_call ? { due_date: r.started_call.slice(0, 10), by: r.started_call.slice(11) || null } : null,
+    // The sites whose open call someone has acted on: the schedule can't be deleted for them.
+    started_sites: r.started_sites ? String(r.started_sites).split(",") : [],
     // The start date can be changed only until the first call is acted on (then this is set).
     locked_call: lockedCall(r.locked_call),
     updated_at: r.updated_at,
@@ -152,6 +158,7 @@ async function listSchedules() {
             (SELECT COUNT(*) FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND NOT ${CALL_STARTED}) AS waiting_calls,
             (SELECT DATE_FORMAT(MIN(r.due_date), '%Y-%m-%d') FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND NOT ${CALL_STARTED}) AS waiting_due_date,
             ${startedCallSql("fs.id")} AS started_call,
+            (SELECT GROUP_CONCAT(DISTINCT r.site_id) FROM feedback_requests r WHERE r.schedule_id = fs.id AND r.status <> 'DONE' AND ${CALL_STARTED}) AS started_sites,
             ${lockedCallSql("fs.id")} AS locked_call
      FROM feedback_schedules fs
      LEFT JOIN companies co ON co.id = fs.company_id
@@ -346,8 +353,26 @@ async function moveWaitingCalls(conn, scheduleId, s, userId) {
 async function saveSchedule(req, id, body) {
   const raw = Array.isArray(body?.targets) && body.targets.length ? body.targets : [{ company_id: body?.company_id, site_id: body?.site_id, group_id: body?.group_id }];
   if (raw.length > 200) throw new HttpError(400, "Pick at most 200 customers and sites at once");
-  if (id && raw.length > 1) throw new HttpError(400, "A schedule is for one customer, site or group - add the others as new schedules");
-  await inTransaction(async (conn) => {
+  // A change is for one target - or several sites of the schedule's own customer: an "all sites"
+  // schedule cut down to some of its sites, split into one schedule per kept site.
+  const split = id && raw.length > 1;
+  if (split && (raw.some((t) => t?.group_id || !t?.site_id) || new Set(raw.map((t) => t?.company_id)).size !== 1))
+    throw new HttpError(400, "A schedule is for one customer, site or group - add the others as new schedules");
+  return inTransaction(async (conn) => {
+    let before = null;
+    if (id) {
+      [[before]] = await conn.query("SELECT company_id, site_id, group_id FROM feedback_schedules WHERE id = ?", [id]);
+      if (!before) throw new HttpError(404, "Schedule not found");
+      if (split && (before.company_id !== raw[0].company_id || before.site_id))
+        throw new HttpError(400, "Only a schedule for all of a customer's sites can be split into its sites");
+    }
+    // An "all sites" schedule cut down to some sites: not for a left-out site whose call is being worked on.
+    if (before && before.company_id && !before.site_id && raw.every((t) => t?.site_id && t.company_id === before.company_id)) {
+      const kept = raw.map((t) => t.site_id);
+      const [dropped] = await conn.query("SELECT id FROM sites WHERE company_id = ? AND id NOT IN (?)", [before.company_id, kept]);
+      await refuseIfStarted(conn, Number(id), dropped.map((x) => x.id), "That site can't be taken off the schedule");
+    }
+    const newBySite = new Map(); // a kept site's new schedule (its first rule), for its calls
     const rules = cleanRules(body);
     const targets = [];
     const seen = new Set();
@@ -360,10 +385,10 @@ async function saveSchedule(req, id, body) {
     }
     // Each target gets one schedule per way of calling. A change (PUT) keeps its schedule for the
     // first rule; any other rules picked while editing are added as new schedules for the same target.
-    for (const target of targets) for (const [n, rule] of rules.entries()) {
+    for (const [ti, target] of targets.entries()) for (const [n, rule] of rules.entries()) {
       const s = { ...target, ...rule };
       const keys = Object.keys(s);
-      if (id && n === 0) {
+      if (id && ti === 0 && n === 0) {
         const [[found]] = await conn.query(
           `SELECT id, DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date, (end_date IS NOT NULL AND end_date < CURDATE()) AS ended
            FROM feedback_schedules WHERE id = ? FOR UPDATE`,
@@ -381,20 +406,77 @@ async function saveSchedule(req, id, body) {
         if (found.start_date !== s.start_date) await moveWaitingCalls(conn, Number(id), s, req.user.id);
       } else {
         await checkOneRule(conn, s, null);
-        await conn.query(
+        const [ins] = await conn.query(
           `INSERT INTO feedback_schedules (${keys.join(", ")}, created_by, updated_by) VALUES (${keys.map(() => "?").join(", ")}, ?, ?)`,
           [...keys.map((k) => s[k]), req.user.id, req.user.id]
         );
+        if (id && n === 0 && s.site_id) newBySite.set(s.site_id, ins.insertId);
       }
     }
+    // An "all sites" schedule changed to some of its sites: the kept sites' calls go with their own
+    // schedule; the left-out sites' calls nobody has started are removed (as on delete), the started
+    // ones stay.
+    let removed = 0;
+    if (before && before.company_id && !before.site_id && targets[0].company_id === before.company_id && targets[0].site_id) {
+      for (const [siteId, newId] of newBySite) {
+        await conn.query("UPDATE feedback_requests SET schedule_id = ? WHERE schedule_id = ? AND site_id = ?", [newId, id, siteId]);
+      }
+      const kept = targets.map((t) => t.site_id);
+      const [calls] = await conn.query(
+        `DELETE r FROM feedback_requests r
+         WHERE r.schedule_id = ? AND r.site_id NOT IN (?) AND r.status = 'TO_CALL' AND NOT ${CALL_STARTED}
+           AND NOT EXISTS (SELECT 1 FROM feedback_tickets t WHERE t.request_id = r.id)
+           AND NOT EXISTS (SELECT 1 FROM feedback_submissions s WHERE s.request_id = r.id)`,
+        [id, kept]
+      );
+      removed = calls.affectedRows;
+    }
+    return { removed_calls: removed };
+  }).then(async (out) => {
+    await generateDueCalls();
+    return out;
   });
-  await generateDueCalls();
+}
+
+// A schedule's open calls someone has acted on (optionally only these sites'): while one is open the
+// schedule can't be deleted (for that site). Throws 409 naming the call.
+async function refuseIfStarted(conn, id, siteIds = null, what = "This schedule can't be deleted") {
+  if (siteIds && !siteIds.length) return;
+  const [[r]] = await conn.query(
+    `SELECT DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due, COALESCE(s.name, 'Group head') AS site, cu.name AS by_name,
+            (SELECT COUNT(*) FROM feedback_requests r2 WHERE r2.schedule_id = r.schedule_id AND r2.status <> 'DONE'
+               AND ${CALL_STARTED.replace(/\br\./g, "r2.")} ${siteIds ? "AND r2.site_id IN (?)" : ""}) AS n
+     FROM feedback_requests r LEFT JOIN sites s ON s.id = r.site_id LEFT JOIN users cu ON cu.id = r.collector_user_id
+     WHERE r.schedule_id = ? AND r.status <> 'DONE' AND ${CALL_STARTED} ${siteIds ? "AND r.site_id IN (?)" : ""}
+     ORDER BY r.due_date LIMIT 1`,
+    siteIds ? [siteIds, id, siteIds] : [id]
+  );
+  if (!r) return;
+  const more = Number(r.n) > 1 ? ` and ${Number(r.n) - 1} more` : "";
+  throw new HttpError(409, `${what}: someone has already acted on its call for ${r.site} (due ${dayText(r.due)}${r.by_name ? `, with ${r.by_name}` : ""})${more}. Delete it after that call is done.`);
 }
 
 // DELETE /schedules/:id - the calls it made stay.
+// Deleting a schedule also removes its calls nobody has acted on yet (still To call: not taken, no
+// call tried, no form link, no number asked for) - they would otherwise stay on the Home page with
+// no schedule. Calls someone has started stay, as before. Returns how many calls were removed.
 async function deleteSchedule(id) {
-  const [result] = await pool.query("DELETE FROM feedback_schedules WHERE id = ?", [id]);
-  if (!result.affectedRows) throw new HttpError(404, "Schedule not found");
+  return inTransaction(async (conn) => {
+    const [[found]] = await conn.query("SELECT id FROM feedback_schedules WHERE id = ? FOR UPDATE", [id]);
+    if (!found) throw new HttpError(404, "Schedule not found");
+    // Not while a call of it is being worked on (taken, tried, form sent, number asked for...).
+    await refuseIfStarted(conn, id);
+    // (their history, attempts, links... go with them: ON DELETE CASCADE)
+    const [calls] = await conn.query(
+      `DELETE r FROM feedback_requests r
+       WHERE r.schedule_id = ? AND r.status = 'TO_CALL' AND NOT ${CALL_STARTED}
+         AND NOT EXISTS (SELECT 1 FROM feedback_tickets t WHERE t.request_id = r.id)
+         AND NOT EXISTS (SELECT 1 FROM feedback_submissions s WHERE s.request_id = r.id)`,
+      [id]
+    );
+    await conn.query("DELETE FROM feedback_schedules WHERE id = ?", [id]);
+    return calls.affectedRows;
+  });
 }
 
 /* ------------------------------------------------------------ making the calls */
@@ -743,14 +825,17 @@ async function upcomingCallList(req) {
   const groupKeys = forecast.map((f) => f.siteId).filter(isGroupKey).map(groupOfKey);
   const [sites] = siteKeys.length
     ? await pool.query(
-        `SELECT s.id, s.name, s.city, co.id AS company_id, co.name AS company_name
-         FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id WHERE s.id IN (?)`,
+        `SELECT s.id, s.name, s.city, co.id AS company_id, co.name AS company_name, NULLIF(TRIM(cg.name), '') AS group_name
+         FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
+         LEFT JOIN group_name cg ON cg.id = co.group_id
+         WHERE s.id IN (?)`,
         [siteKeys]
       )
     : [[]];
   const [heads] = groupKeys.length
     ? await pool.query(
-        `SELECT CONCAT('g:', id) AS id, 'Group head' AS name, NULL AS city, NULL AS company_id, TRIM(name) AS company_name, id AS group_id
+        `SELECT CONCAT('g:', id) AS id, 'Group head' AS name, NULL AS city, NULL AS company_id, TRIM(name) AS company_name, id AS group_id,
+                TRIM(name) AS group_name
          FROM group_name WHERE id IN (?)`,
         [groupKeys]
       )
@@ -797,6 +882,7 @@ async function upcomingCallList(req) {
       group: s.group_id ? { id: s.group_id, name: s.company_name } : null,
       customer: { id: s.company_id, name: s.company_name },
       site: { id: s.id, name: s.name, city: s.city },
+      group_name: s.group_name || null,
       visit_count: Number(v.n || 0),
       last_visit_date: v.last_date,
       services: v.services,
