@@ -46,6 +46,8 @@ import {
    the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
 // Feedback Log menu item (Audits group) is hidden for now; set true to show it again for admin.
 const SHOW_FEEDBACK_LOG = false;
+// Bookings menu item is hidden (sidebar and mobile menu); /admin/bookings itself still opens. true = show it again.
+const SHOW_BOOKINGS = false;
 
 const ASSISTANT_PATHS = [
   /^\/admin\/?$/,
@@ -261,12 +263,14 @@ export default function AdminLayout() {
                 <span className="nav-ico"><HiOutlineWrenchScrewdriver aria-hidden="true" /></span>Jobs
               </button>
 
-              <button
-                className={`nav-btn ${isActive("/admin/bookings") ? "active" : ""}`}
-                onClick={() => navigate("/admin/bookings")}
-              >
-                <span className="nav-ico"><HiOutlineCalendarDays aria-hidden="true" /></span>Bookings
-              </button>
+              {SHOW_BOOKINGS && (
+                <button
+                  className={`nav-btn ${isActive("/admin/bookings") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/bookings")}
+                >
+                  <span className="nav-ico"><HiOutlineCalendarDays aria-hidden="true" /></span>Bookings
+                </button>
+              )}
 
               {/* Admin and Admin Assistant (the assistant sees its own branch's requests only). */}
               <button
@@ -532,14 +536,16 @@ export default function AdminLayout() {
               Dashboard
             </button>
           )}
-          <button
-            onClick={() => {
-              setMobilePanel(null);
-              navigate("/admin/bookings");
-            }}
-          >
-            Bookings
-          </button>
+          {SHOW_BOOKINGS && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/bookings");
+              }}
+            >
+              Bookings
+            </button>
+          )}
           <button
             onClick={() => {
               setMobilePanel(null);

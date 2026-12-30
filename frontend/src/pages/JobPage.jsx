@@ -313,7 +313,7 @@ export default function JobPage() {
       .filter((v) => !["COMPLETED", "CANCELED"].includes(String(v.status || "").toUpperCase()))
       .sort((a, b) => compareDateValues(a.scheduled_date, b.scheduled_date))[0] || null;
 
-  // Office roles see the visit at the top (date, status, one-step "Mark completed" / "Approve") and no
+  // Office roles see the visit in Schedule (date, status) and act at the top (one-step "Mark completed" / "Approve") and no
   // Visits section; technicians and supervisors keep the Visits section with Start / Submit / Approve.
   const isOfficeRole = ["admin", "admin_assistant", "brigade_executive"].includes(role);
   const summaryVisit =
@@ -336,6 +336,13 @@ export default function JobPage() {
           statusLabel: VISIT_STATUS_LABEL[summaryKey] || summaryKey.replace(/_/g, " "),
         }
       : null;
+  // The visit's status (Scheduled, Missed, ...), shown next to its date in the Schedule section.
+  const visitStatus = visitSummary && (
+    <span className={`jh-visit-status ${visitSummary.statusKey}`}>
+      <i aria-hidden="true" />
+      {visitSummary.statusLabel}
+    </span>
+  );
   // Every top action asks first (confirmAction -> ConfirmDialog at the end of the page).
   const visitAction = (() => {
     if (!isOfficeRole) return null;
@@ -1093,7 +1100,6 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
             // dialog, AssignWorkOrderModal, stays mounted below for when it is needed again.)
             setIsAssignOpen={null}
             onReassign={canAssign && !["COMPLETED", "CANCELED"].includes(String(job.status || "").toUpperCase()) ? (mode) => setReassignOpen(mode || "both") : null}
-            visitSummary={visitSummary}
             visitAction={visitAction}
           />
 
@@ -1113,7 +1119,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
               </button>
               {openAccordions.schedule && (
                 <div id="accordion-schedule" className="job-accordion-content">
-                  {!job.start_date ? (
+                  {!job.start_date && !summaryVisit ? (
                     <div className="job-schedule-empty">
                       Schedule not set
                     </div>
@@ -1132,18 +1138,29 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
                           {formatDate(job.dueDate)}
                         </div>
                       </div>
+
+                      {visitSummary && (
+                        <div className="job-schedule-field">
+                          <span>Visit</span>
+                          <div className="job-schedule-value job-schedule-visit">
+                            {visitSummary.date} · {visitSummary.time || "Time not set"}
+                            {visitStatus}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="job-schedule-grid">
                       <div className="job-schedule-field">
                         <span>Date of service</span>
-                        <div className="job-schedule-value">
+                        <div className="job-schedule-value job-schedule-visit">
                           {formatDate(summaryVisit?.scheduled_date || job.start_date)}
                           {" · "}
                           {(() => {
                             const t = formatTime(summaryVisit?.scheduled_date || job.start_date);
                             return t && t !== "-" ? t : "Time not set";
                           })()}
+                          {visitStatus}
                         </div>
                       </div>
                     </div>
@@ -1155,7 +1172,7 @@ console.log("Map ID:", import.meta.env.VITE_GOOGLE_MAP_ID);
 
           {/* Visits------------------------------------------------------------------------------------------------------------------------------------- */}
 
-          {/* Office roles see the visit at the top of the page instead (JobHeader). */}
+          {/* Office roles see the visit in the Schedule section above instead. */}
           {!isOfficeRole && (
           <div className="job-visits">
             <h3>Visits</h3>

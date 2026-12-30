@@ -862,7 +862,7 @@ router.get("/:jobId", auth, requirePermission(PERMISSIONS.VIEW_JOB), async (req,
   }
 });
 
-// POST /api/jobs/:jobId/delete { whole_booking? } -- admin / branch admin take back a booking made
+// POST /api/jobs/:jobId/delete { whole_booking? } -- admin / branch admin / Brigade Executive take back a booking made
 // by mistake. Only work that has not started is removed: the job(s) become CANCELED and archived
 // (gone from every list and from the technician / supervisor apps) and their scheduled visits are
 // cancelled. Nothing is erased, so history, comments and invoices stay intact. `whole_booking`
@@ -873,8 +873,9 @@ const STARTED_VISIT_STATUSES = ["IN_PROGRESS", "AWAITING_APPROVAL", "COMPLETED"]
 
 router.post("/:jobId/delete", auth, requirePermission(PERMISSIONS.UPDATE_JOB), async (req, res) => {
   const { jobId } = req.params;
-  if (!["admin", "branch_admin"].includes(req.user?.role)) {
-    return res.status(403).json({ error: "Only an admin can delete a booking" });
+  // The Brigade Executive too, for Brigade Group jobs only (ensureJobAccess below checks the job).
+  if (!["admin", "branch_admin"].includes(req.user?.role) && !isBrigadeExecutive(req.user)) {
+    return res.status(403).json({ error: "You are not allowed to delete a booking" });
   }
   const wholeBooking = req.body?.whole_booking === true;
 

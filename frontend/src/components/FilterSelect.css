@@ -46,3 +46,14 @@
   flex: none; width: 16px; height: 16px; min-width: 16px; margin: 0; padding: 0; border: 0; border-radius: 0;
   background: none; accent-color: #2563eb; cursor: pointer; pointer-events: none;
 }
+
+/* block: fills its form field. */
+.fsel-block { width: 100%; }
+.fsel-block .fsel-btn { display: flex; width: 100%; min-width: 0; max-width: none; }
+.fsel-btn:disabled { background: #f3f4f6; cursor: not-allowed; }
+.fsel-btn:disabled b { color: #9ca3af; }
+/* floating: its own layer over dialogs (they go up to z-index 1200); placed by FilterSelect.jsx. */
+.fsel-pop.fsel-floating { position: fixed; top: auto; left: auto; z-index: 1500; max-width: none; }
+.fsel-floating .fsel-list { max-height: var(--fsel-room, 296px); }
+.fsel-hint { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: #64748b; }
+.fsel-list li.fsel-off { color: #94a3b8; cursor: not-allowed; }

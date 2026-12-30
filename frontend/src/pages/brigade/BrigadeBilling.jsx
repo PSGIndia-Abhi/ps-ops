@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { brigadeRequest, formatDate, formatInr, poState, round2, usedPct } from "./brigadeShared";
 import PoSheet, { Money, SearchIcon } from "./PoSheet";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 import BrigadePager from "./BrigadePager";
 
@@ -141,10 +142,15 @@ function PoList({ onOpen, inBilling }) {
             ))}
           </div>
           {properties.length > 1 && (
-            <select className="bpo-sort" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
-              <option value="">All properties</option>
-              {properties.map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              searchable
+              searchPlaceholder="Search property…"
+              ariaLabel="Property"
+              value={property}
+              onChange={setProperty}
+              options={[{ value: "", label: "All properties" }, ...properties.map((p) => ({ value: p, label: p }))]}
+            />
           )}
           <form className="bnp-search" onSubmit={submit} role="search">
             <SearchIcon />

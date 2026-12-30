@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { brigadeRequest, formatDate, formatInr } from "./brigadeShared";
 import PoSheet, { NewPoDialog, SearchIcon } from "./PoSheet";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 import BrigadePager from "./BrigadePager";
 
@@ -166,14 +167,23 @@ function PoTable({ onOpen }) {
           </div>
           <div className="bpo-tools">
             {properties.length > 1 && (
-              <select className="bpo-sort" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
-                <option value="">All properties</option>
-                {properties.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
+              <FilterSelect
+                floating
+                searchable
+                searchPlaceholder="Search property…"
+                ariaLabel="Property"
+                value={property}
+                onChange={setProperty}
+                options={[{ value: "", label: "All properties" }, ...properties.map((p) => ({ value: p, label: p }))]}
+              />
             )}
-            <select className="bpo-sort" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
-              {Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              ariaLabel="Sort"
+              value={sort}
+              onChange={setSort}
+              options={Object.entries(SORTS).map(([k, [l]]) => ({ value: k, label: l }))}
+            />
             <form
               className="bnp-search"
               role="search"

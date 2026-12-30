@@ -149,21 +149,41 @@ function matchesCompany(job, companyId) {
   return ids.includes(toStringSafe(value));
 }
 
-function getJobDate(job) {
-  return (
-    job?.start_date ||
-    job?.startDate ||
-    job?.dueDate ||
-    job?.end_date ||
-    job?.endDate ||
-    job?.created_at ||
-    job?.createdAt
+// The job's Date of Service: the one date the card shows, the date filter checks and the list sorts by.
+// start_date first - a reschedule moves start_date only, so dueDate can still hold the old day.
+export function jobServiceDate(job) {
+  return job?.start_date || job?.startDate || job?.dueDate || null;
+}
+
+// A job dated after today. The Jobs list leaves these out until a date is picked.
+export function isUpcomingJob(job, now = new Date()) {
+  const value = jobServiceDate(job);
+  if (!value) return false;
+  return new Date(value).getTime() >= new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+}
+
+// Jobs in Date of Service order (a new array).
+//   earliestFirst (a date range is picked): straight through, earliest to latest.
+//   otherwise: latest first (today at the top, then yesterday, ...).
+// Same date and time: the newest booking first. Jobs with no date go last.
+export function sortByServiceDate(jobs, { earliestFirst = false } = {}) {
+  const keyed = jobs.map((job) => {
+    const value = jobServiceDate(job);
+    const time = value ? new Date(value).getTime() : NaN;
+    return { job, time, undated: Number.isNaN(time), created: new Date(job.created_at).getTime() || 0 };
+  });
+  keyed.sort((a, b) =>
+    a.undated - b.undated ||
+    (a.undated ? 0 : earliestFirst ? a.time - b.time : b.time - a.time) ||
+    b.created - a.created ||
+    String(b.job.code || "").localeCompare(String(a.job.code || ""), undefined, { numeric: true })
   );
+  return keyed.map((k) => k.job);
 }
 
 function matchesDateRange(job, startDate, endDate) {
   if (!startDate && !endDate) return true;
-  const jobDateValue = getJobDate(job);
+  const jobDateValue = jobServiceDate(job);
   if (!jobDateValue) return false;
   const jobDate = new Date(jobDateValue);
   if (Number.isNaN(jobDate.getTime())) return false;
@@ -210,7 +230,7 @@ export function filterJobs(jobs, filters) {
     if (!matchesSupervisor(job, filters.supervisorId)) return false;
     if (!matchesTechnician(job, filters.technicianId)) return false;
     if (!matchesCompany(job, filters.companyId)) return false;
-    if (status !== "PENDING" && !matchesDateRange(job, filters.startDate, filters.endDate)) return false;
+    if (!matchesDateRange(job, filters.startDate, filters.endDate)) return false;
     return true;
   });
 }

@@ -1,5 +1,5 @@
 import "./JobRow.css";
-import { jobDisplayStatus } from "../utils/jobFilters";
+import { jobDisplayStatus, jobServiceDate } from "../utils/jobFilters";
 //updated
 import { useNavigate } from "react-router-dom";
 import { formatDate } from "../utils/date";
@@ -11,6 +11,7 @@ export default function JobRow({
   isExpanded,
   onToggleSelect,
   onToggleExpand,
+  onDelete, // set for roles that may delete a booking (Admin Jobs page)
 }) {
   const companyLabel = job.companyname;
   const requestedByName =
@@ -35,10 +36,13 @@ export default function JobRow({
   // Same status as the job page (Pending once the date has passed, Awaiting Approval, ...).
   const displayStatus = job.display_status || jobDisplayStatus(job) || "";
   const location = job.site || job.company_site || job.address || "Not Available";
-  const workType = job.companyname ? "Corporate Work Order" : "Individual Customer";
+  // Company jobs carry no tag; only a customer without a company is marked.
+  const workType = job.companyname ? "" : "Individual Customer";
   // Set only on the Brigade Executive dashboard, for Brigade booking jobs.
   const brigadeFlat = job.brigade_flat;
-  const scheduleDate = job.dueDate || job.start_date;
+  const scheduleDate = jobServiceDate(job);
+  // Only work that has not started can be deleted (the server checks too).
+  const canDelete = !!onDelete && ["NOT_STARTED", "PENDING"].includes(displayStatus);
   const navigate = useNavigate();
   // The job's technicians, by name (the jobs list sends team as [{ id, name }]).
   const technicianNames = (Array.isArray(job.team) ? job.team : [])
@@ -65,7 +69,7 @@ export default function JobRow({
       ? last.old_supervisor_name
       : null;
 
-  // "View all": straight to the job's page (same as View / Update in the expanded card).
+  // "View more": straight to the job's page (same as View / Update in the expanded card).
   function openJob(event) {
     event.stopPropagation();
     navigate(`${roleBasePath(localStorage.getItem("role"))}/jobs/${job.id}`);
@@ -101,13 +105,13 @@ export default function JobRow({
               <div className="job-companyname">{title}</div>
               <div className="job-meta-line">
                 <span className="job-location">{location}</span>
-                <span className="job-meta-separator" />
+                {(brigadeFlat || workType) && <span className="job-meta-separator" />}
                 {brigadeFlat ? (
                   <span className="job-tag job-tag-flat">
                     Flat {brigadeFlat.flat_number} · {brigadeFlat.bhk}
                   </span>
                 ) : (
-                  <span className="job-tag">{workType}</span>
+                  workType && <span className="job-tag">{workType}</span>
                 )}
               </div>
             </div>
@@ -154,8 +158,21 @@ export default function JobRow({
             <div className="job-info-block job-info-block-right job-date-block">
               <div className="job-supervisor-label">Date of Service</div>
               <div className="job-date">{formatScheduleDate(scheduleDate)}</div>
+              {canDelete && (
+                <button
+                  type="button"
+                  className="job-delete-btn"
+                  aria-label={`Delete booking ${job.code || title}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDelete(job);
+                  }}
+                >
+                  Delete
+                </button>
+              )}
               <button type="button" className="job-view-btn" onClick={openJob}>
-                {localStorage.getItem("role") === "brigade_executive" ? "View details" : "View all"}
+                View more
               </button>
             </div>
           </div>
