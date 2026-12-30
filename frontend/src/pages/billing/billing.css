@@ -2249,3 +2249,26 @@ button.dc-fstep:focus-visible, button.dc-ring:focus-visible, button.dc-fdrop:foc
 .scf-n { min-width: 28px; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #334155; font-size: 12px; font-weight: 700; text-align: center; }
 .scf-row.on .scf-n { background: #2563eb; color: #fff; }
 .scf-tick { width: 16px; color: #2563eb; display: grid; place-items: center; flex-shrink: 0; }
+
+/* Draft invoice: "Quantity as 1" ✓ / ✗ - a small two-button switch */
+.bl-qty1-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bl-qty1 { display: inline-flex; align-items: center; gap: 10px; height: 36px; padding: 0 4px 0 14px; border: 1px solid #e2e8f0; border-radius: 999px; background: #fff; font-size: 13px; font-weight: 600; color: #334155; line-height: 1; }
+.bl-qty1-seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: #f1f5f9; }
+.bl-qty1 .bl-qty1-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 26px; height: 26px; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #94a3b8; cursor: pointer; line-height: 0; box-shadow: none; transition: background .15s, color .15s; }
+.bl-qty1 .bl-qty1-btn svg { display: block; width: 14px; height: 14px; margin: 0; stroke-width: 3; }
+.bl-qty1 .bl-qty1-btn:hover { color: #475569; }
+.bl-qty1 .bl-qty1-btn.yes.on { background: #16a34a; color: #fff; box-shadow: 0 1px 2px rgba(22, 163, 74, .35); }
+.bl-qty1 .bl-qty1-btn.no.on { background: #dc2626; color: #fff; box-shadow: 0 1px 2px rgba(220, 38, 38, .35); }
+.bl-qty1-note { margin: -4px 0 10px; font-size: 12.5px; color: #475569; }
+.bl-qty1-box { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+/* Issue dialog: "Print quantity as" - two choice cards */
+.bl-qpick-title { margin-bottom: 8px; font-size: 13px; font-weight: 600; color: #334155; }
+.bl-qpick-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bl-qpick .bl-qpick-opt { display: flex; align-items: center; gap: 10px; margin: 0; padding: 12px 14px; border: 1.5px solid #e2e8f0; border-radius: 12px; background: #fff; cursor: pointer; text-align: left; font: inherit; color: inherit; box-shadow: none; }
+.bl-qpick .bl-qpick-opt:hover { border-color: #cbd5e1; }
+.bl-qpick .bl-qpick-opt.on { border-color: #2563eb; background: #eff6ff; }
+.bl-qpick-dot { flex: none; width: 16px; height: 16px; border-radius: 999px; border: 2px solid #cbd5e1; background: #fff; box-sizing: border-box; }
+.bl-qpick-opt.on .bl-qpick-dot { border: 5px solid #2563eb; }
+.bl-qpick-text { display: flex; flex-direction: column; gap: 2px; line-height: 1.2; }
+.bl-qpick-text b { font-size: 14px; color: #0f172a; }
+.bl-qpick-text small { font-size: 12px; color: #64748b; }

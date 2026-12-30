@@ -46,7 +46,10 @@ const EPS = 0.005;
 const accountsLinkOn = () => /^(1|true|on|yes)$/i.test(String(process.env.BILLING_ACCOUNTS_LINK || "").trim());
 
 /** What the PDF prints, frozen on issue. */
-function buildContent(inv, number) {
+// qtyAsOne ("Quantity as 1" on the draft, ticked by default there): every printed line shows its
+// amount as the Bill Value and quantity 1 (e.g. 450 x 4 prints as 1,800 x 1). Amounts and totals
+// don't change. Not for termite invoices (their quantity is the treated area, no Bill Value column).
+function buildContent(inv, number, { qtyAsOne = false } = {}) {
   const multiSite = new Set(inv.lines.map((l) => l.site_id).filter(Boolean)).size > 1;
   const lines = inv.lines.map((l) => {
     let name = l.item_name;
@@ -82,6 +85,8 @@ function buildContent(inv, number) {
     const total = calc.round2(row.amount);
     printed[k] = { name: row.name, sac_code: [...row.sacs].join(", ") || null, unit: "Nos", bill_value: total, qty: 1, amount: total };
   }
+  const asOne = qtyAsOne && inv.contract.billing_type !== "TERMITE";
+  if (asOne) for (const [k, row] of printed.entries()) printed[k] = { ...row, bill_value: calc.round2(Number(row.amount || 0)), qty: 1 };
   const address = String(inv.bill_to.address || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   return {
     title: inv.customer.category === "RESIDENTIAL" ? "Invoice" : "Tax Invoice",
@@ -117,7 +122,7 @@ function buildContent(inv, number) {
 }
 
 /** Issues one draft inside its own transaction. Returns the issued summary. */
-async function issueOne(pool, id, req, { confirmWarnings = false } = {}) {
+async function issueOne(pool, id, req, { confirmWarnings = false, qtyAsOne = false } = {}) {
   const userId = req.user.id;
   const result = await C.inTransaction(pool, async (conn) => {
     await conn.query("SELECT id FROM billing_invoices WHERE id = ? FOR UPDATE", [id]);
@@ -196,7 +201,7 @@ async function issueOne(pool, id, req, { confirmWarnings = false } = {}) {
     }
 
     // 5. freeze the content and move the contract on
-    const content = buildContent(inv, number);
+    const content = buildContent(inv, number, { qtyAsOne });
     await conn.query(
       `UPDATE billing_invoices
           SET status = 'ISSUED', invoice_number = ?, fy = ?, seq = ?, receivable_invoice_id = ?, advance_adjusted = ?,

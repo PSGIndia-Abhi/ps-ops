@@ -3,8 +3,8 @@ import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom
 import { billingPost, billingPut, openPdf, qs, useBilling } from "./billingApi";
 import { amountInWords, gstRateOf, lineAmount, totalsFor } from "./calc";
 import { CATEGORY_LABEL, amount, dmy, monthLabel, periodLabel, rupees, today as todayIso, typeLabel } from "./format";
-import IssueDialog from "./IssueDialog";
-import { Field, Msg, ServicesChip, BackButton } from "./ui";
+import IssueDialog, { QtyOneSwitch, QtyPick } from "./IssueDialog";
+import { Field, Modal, Msg, ServicesChip, BackButton } from "./ui";
 import { InvoiceSkeleton } from "./Skeletons";
 import SosFiles from "./SosFiles";
 
@@ -47,6 +47,10 @@ export default function DraftEditor() {
   const [issuing, setIssuing] = useState(false);
   const [issuedNow, setIssuedNow] = useState(null); // issued with nothing to confirm: the success message
   const issued = useRef(false);
+  // "Quantity as 1" (ticked by default): the printed invoice shows each line's amount as its Bill
+  // Value with quantity 1 (450 x 4 -> 1,800 x 1). Crossed: rate x quantity as before. Totals are the same.
+  const [qtyOne, setQtyOne] = useState(true);
+  const [confirmIssue, setConfirmIssue] = useState(false); // the alert before issuing
 
   const editable = inv?.status === "DRAFT" && me.can("GENERATE_INVOICE");
   const form = edits || (inv ? formFrom(inv) : null);
@@ -108,14 +112,20 @@ export default function DraftEditor() {
   async function preview() {
     if (dirty && !(await save())) return;
     try {
-      await openPdf(`/invoices/${id}/preview`);
+      await openPdf(`/invoices/${id}/preview${qs({ qty_one: qtyOneOn ? "1" : "0" })}`);
     } catch (err) {
       setMsg({ error: err.message });
     }
   }
 
+  // Issue invoice: first the alert (how the quantity prints), then the checks and the issue.
   async function startIssue() {
     if (dirty && !(await save())) return;
+    setConfirmIssue(true);
+  }
+
+  async function doIssue() {
+    setConfirmIssue(false);
     setBusy(true);
     try {
       const r = await billingPost(`/invoices/${id}/check`);
@@ -132,7 +142,7 @@ export default function DraftEditor() {
       // Nothing to confirm: issue now, then the success message prints (the server emailed it when the
       // customer has automatic email on). confirm_warnings stays false, so a
       // warning that appears in the meantime stops the issue instead of being accepted unseen.
-      const res = await billingPost("/invoices/issue", { ids: [id], confirm_warnings: false });
+      const res = await billingPost("/invoices/issue", { ids: [id], confirm_warnings: false, qty_as_one: qtyOneOn });
       if (res.issued?.length) {
         issued.current = true;
         setIssuedNow(res);
@@ -151,6 +161,8 @@ export default function DraftEditor() {
   if (!inv) return null;
 
   const sites = options?.sites || [];
+  const termite = inv.contract.billing_type === "TERMITE"; // its quantity is the treated area: always as it is
+  const qtyOneOn = qtyOne && !termite;
   const pos = [...inv.pos, ...inv.available_pos.filter((p) => !inv.pos.some((x) => x.id === p.id))];
 
   return (
@@ -236,8 +248,18 @@ export default function DraftEditor() {
           <div className="ac-card">
             <div className="ac-card-head">
               <h3 className="ac-card-title">Invoice lines</h3>
-              <span className="bl-lock-note">🔒 From the contract and the SOS</span>
+              <div className="bl-qty1-wrap">
+                {!termite && inv.status === "DRAFT" && (
+                  <QtyOneSwitch value={qtyOne} onChange={setQtyOne} />
+                )}
+                <span className="bl-lock-note">🔒 From the contract and the SOS</span>
+              </div>
             </div>
+            {!termite && inv.status === "DRAFT" && (
+              <div className="bl-qty1-note">
+                On the invoice: {qtyOne ? "each line prints its amount as the Bill Value, quantity 1 (e.g. ₹1,800.00 × 1)." : "each line prints its rate as the Bill Value and its quantity (e.g. ₹450.00 × 4)."}
+              </div>
+            )}
             <div className="ac-table-wrap">
               <table className="ac-table ac-stack">
                 <thead>
@@ -337,8 +359,22 @@ export default function DraftEditor() {
         </div>
       </div>
 
+      {confirmIssue && (
+        <Modal narrow label="Issue invoice" onClose={() => setConfirmIssue(false)}>
+          <div className="bl-m-head"><div><h3>Issue this invoice?</h3><div className="ac-sub">{inv.customer.name} · {rupees(inv.total)}</div></div><button type="button" className="bl-x" onClick={() => setConfirmIssue(false)} aria-label="Close">✕</button></div>
+          <div className="bl-m-body">
+            {!termite && <QtyPick value={qtyOne} onChange={setQtyOne} />}
+            <div className="ac-sub" style={{ marginTop: 12 }}>Once issued, the invoice gets its number and can no longer be changed.</div>
+          </div>
+          <div className="bl-m-foot"><span /><div className="ac-actions">
+            <button type="button" className="ac-btn" onClick={() => setConfirmIssue(false)}>Cancel</button>
+            <button type="button" className="ac-btn ac-btn-primary" onClick={doIssue}>OK</button>
+          </div></div>
+        </Modal>
+      )}
       {issuing && (
         <IssueDialog
+          qtyAsOne={qtyOneOn}
           drafts={[{ id: inv.id, customer: inv.customer.name, total: inv.total }]}
           warnings={check?.warnings || []}
           onDone={(r) => {

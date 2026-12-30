@@ -39,12 +39,11 @@ export default function SosList() {
   const canFill = me.can("MANAGE_SERVICE_PLANS");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  // Date view (always the default): customers whose contract Bill date is that date. With only
-  // ?month= it opens today in the current month, else the 1st of that month.
-  // Whole month (?view=month, from the "Whole month" button): every customer of the month.
+  // Whole month (the default; ?view=month): every customer of the month (this month, or ?month=).
+  // Date view (?date=, from the "Date" button): customers whose contract Bill date is that date.
   const monthParam = /^\d{4}-\d{2}$/.test(params.get("month") || "") ? params.get("month") : thisMonth();
-  const wholeMonth = params.get("view") === "month";
   const dateParam = params.get("date");
+  const wholeMonth = params.get("view") === "month" || (!DATE_RE.test(dateParam || "") && params.get("view") !== "date");
   const date = wholeMonth ? "" : DATE_RE.test(dateParam || "") ? dateParam : monthParam === thisMonth() ? today() : `${monthParam}-01`;
   const month = date ? date.slice(0, 7) : monthParam;
   // Up to the end of next month: an SOS is due after its month ends (November SOS, day 10 -> 10 Dec).

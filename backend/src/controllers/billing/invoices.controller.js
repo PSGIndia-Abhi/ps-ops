@@ -186,7 +186,8 @@ const check = C.handle("Failed to check the invoice", async (req, res) => {
 const preview = C.handle("Failed to preview the invoice", async (req, res) => {
   const inv = await D.loadInvoice(pool, req.params.id);
   if (inv.status !== "DRAFT") throw C.bad("Only drafts have a preview - open the issued PDF instead");
-  sendPdf(res, I.buildContent(inv, ""), "Invoice preview.pdf", { preview: true });
+  // ?qty_one=1: "Quantity as 1" ticked on the draft
+  sendPdf(res, I.buildContent(inv, "", { qtyAsOne: req.query.qty_one === "1" }), "Invoice preview.pdf", { preview: true });
 });
 
 // POST /invoices/issue { ids, confirm_warnings }
@@ -194,7 +195,8 @@ const issue = C.handle("Failed to issue the invoices", async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
   if (!ids.length) throw C.bad("Select the drafts to issue");
   if (ids.length > 200) throw C.bad("Too many invoices in one go (max 200)");
-  const result = await I.issueMany(pool, ids, req, { confirmWarnings: C.bool(req.body?.confirm_warnings) });
+  // qty_as_one: "Quantity as 1" on the draft (lines print amount x 1); left out = as before
+  const result = await I.issueMany(pool, ids, req, { confirmWarnings: C.bool(req.body?.confirm_warnings), qtyAsOne: C.bool(req.body?.qty_as_one) });
   // Delivered as the customer's billing profile says: emailed to the outlet / customer addresses.
   // Invoices issued together for exactly the same addresses go in one email (one PDF each).
   const emails = await delivery.emailIssuedMany(pool, result.issued.map((it) => it.id), req.user.id);

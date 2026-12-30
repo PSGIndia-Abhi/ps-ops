@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowUp, FiCalendar, FiCheckCircle, FiChevronLeft, FiChevronRight, FiClipboard, FiClock, FiInfo,
-  FiArrowDown, FiLayers, FiLock, FiMessageSquare, FiMinus, FiMinusCircle, FiPlus, FiPlusCircle, FiRotateCcw, FiSend, FiUsers, FiX,
+  FiArrowDown, FiLayers, FiLock, FiMessageSquare, FiMinus, FiMinusCircle, FiPlus, FiPlayCircle, FiPlusCircle, FiRotateCcw, FiSend, FiUsers, FiX,
 } from "react-icons/fi";
 import { billingPost, billingPut, qs, useBilling } from "./billingApi";
 import { dmy, monthLabel, periodLabel, rupees, thisMonth } from "./format";
@@ -51,6 +51,11 @@ export default function SosEntry() {
   // Opened from Monthly SOS on a date: the back arrow returns to that date (an SOS is due after its
   // month, so the date is often in the next month: November SOS opened on 10 Dec).
   const backDate = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "") ? params.get("date") : null;
+  // Opened from a Bill Run row that can be generated: "Generate draft" makes that contract's draft
+  // (gen_month: the run's month; gen_sos: this SOS's month - another month shown here has no button).
+  const genContract = fromRun ? params.get("gen_contract") : null;
+  const genMonth = params.get("gen_month");
+  const genHere = Boolean(genContract) && /^\d{4}-\d{2}$/.test(genMonth || "") && params.get("gen_sos") === month;
   const { me } = useOutletContext();
   const canFill = me.can("MANAGE_SERVICE_PLANS");
   const canSendBack = me.can("GENERATE_INVOICE");
@@ -73,6 +78,31 @@ export default function SosEntry() {
   const [msg, setMsg] = useState({});
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [generating, setGenerating] = useState(false);
+
+  // Generate draft (opened from the Bill Run): the same as ticking this contract there and pressing
+  // Generate drafts. An extra service without a rate: its rate is entered on Before generating first.
+  async function generateDraft() {
+    if (params.get("gen_rate") === "1") {
+      navigate(`/billing/run/generate${qs({ month: genMonth, ids: genContract })}`);
+      return;
+    }
+    setGenerating(true);
+    setMsg({});
+    try {
+      const r = await billingPost("/runs", { month: genMonth, contract_ids: [genContract] });
+      if (r.drafts.length) {
+        navigate(`/billing/drafts/${r.drafts[0].id}`);
+        return;
+      }
+      const why = r.skipped?.[0]?.reason || r.skipped?.[0]?.error || r.skipped?.[0]?.message;
+      setMsg({ error: `The draft was not made${why ? `: ${why}` : ""}. Check it on the Bill Run.` });
+    } catch (err) {
+      setMsg({ error: err.message });
+    } finally {
+      setGenerating(false);
+    }
+  }
   const [reopening, setReopening] = useState(false);
   const [reason, setReason] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
@@ -649,6 +679,9 @@ export default function SosEntry() {
           {editable && <button type="button" className="ac-btn ac-btn-primary" disabled={busy || totals.missing > 0 || areasMissing > 0 || nothingToReport} onClick={() => setConfirm(true)}><FiSend /> Submit to Accounts</button>}
           {data.status === "SUBMITTED" && !data.invoiced?.length && canFill && <button type="button" className="ac-btn" onClick={() => setReopening(true)}><FiRotateCcw /> Reopen to correct</button>}
           {data.status === "SUBMITTED" && !data.invoiced?.length && !canFill && canSendBack && <button type="button" className="ac-btn" onClick={() => setReopening(true)}><FiRotateCcw /> Send back</button>}
+          {data.status === "SUBMITTED" && !data.invoiced?.length && genHere && canSendBack && (
+            <button type="button" className="ac-btn ac-btn-primary" disabled={generating} onClick={generateDraft}><FiPlayCircle /> {generating ? "Generating…" : "Generate draft"}</button>
+          )}
         </div>
       </div>
 

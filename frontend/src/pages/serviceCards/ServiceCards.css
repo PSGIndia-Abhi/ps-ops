@@ -70,11 +70,13 @@
 .scd-select-caret { flex: none; font-size: 15px; color: var(--scd-muted); transition: transform .15s ease; }
 .scd-select.open .scd-select-caret { transform: rotate(180deg); }
 .scd-select-pop {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; width: max(100%, 300px); max-width: min(420px, 92vw);
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; width: 100%; max-width: min(420px, 92vw);
   background: #fff; border: 1px solid var(--scd-border); border-radius: 12px; overflow: hidden;
   box-shadow: 0 12px 32px rgba(15, 23, 42, .14); animation: scd-drop .12s ease-out;
 }
 @keyframes scd-drop { from { transform: translateY(-4px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* a list with a search box (customer, technician) may be wider than its field */
+.scd-select.is-search .scd-select-pop { width: max(100%, 300px); }
 .scd-select-search {
   display: flex; align-items: center; gap: 8px; margin: 8px; padding: 0 10px; height: 36px;
   border: 1px solid var(--scd-border); border-radius: 9px; background: var(--scd-soft); color: #94a3b8; font-size: 15px;
