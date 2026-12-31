@@ -1049,13 +1049,22 @@ async function createManual(pool, body, userId) {
     const lines = body.lines.map((raw, i) => {
       const at = `Line ${i + 1}`;
       // A service not on the contract (Generate Invoice > Add another service): typed or picked, with
-      // its own rate and quantity. It is billed on this invoice only; the contract is not changed.
+      // its own amount and quantity. It is billed on this invoice only; the contract is not changed.
+      // The amount entered is the line total; the rate per service is amount / quantity (4 decimals,
+      // like the rate column), so rate x quantity gives the amount back. A rate alone is still accepted.
       if (!raw?.contract_line_id) {
         const name = C.str(raw?.item_name, `${at}: service name`, { required: true, max: 255 });
-        const rate = C.num(raw.rate, `${name}: rate`, { required: true, min: 0, max: 99999999 });
-        if (!(rate > 0)) throw C.bad(`${name}: enter a rate more than 0`);
         const qty = C.num(raw.quantity, `${name}: quantity`, { required: true, min: 0, max: 9999999 });
         if (!(qty > 0)) throw C.bad(`${name}: enter a quantity more than 0`);
+        let rate;
+        if (raw.amount !== undefined && raw.amount !== null && raw.amount !== "") {
+          const total = C.num(raw.amount, `${name}: amount`, { required: true, min: 0, max: 9999999999 });
+          if (!(total > 0)) throw C.bad(`${name}: enter an amount more than 0`);
+          rate = Math.round((total / qty) * 10000) / 10000;
+        } else {
+          rate = C.num(raw.rate, `${name}: rate`, { required: true, min: 0, max: 99999999 });
+        }
+        if (!(rate > 0)) throw C.bad(`${name}: enter an amount more than 0`);
         const extra = {
           contract_line_id: null, site_id: null, item_name: name, invoice_group: null,
           sac_code: C.str(raw.sac_code, `${name}: SAC code`, { max: 10 }) || "998531", unit: "Service", pricing_basis: "PER_SERVICE", rate, quantity: qty,

@@ -2296,3 +2296,9 @@ button.dc-fstep:focus-visible, button.dc-ring:focus-visible, button.dc-fdrop:foc
 .mi-rate input::-webkit-outer-spin-button, .mi-rate input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .mi-x { margin-left: 8px; padding: 2px; border: 0; background: none; color: #94a3b8; cursor: pointer; vertical-align: middle; }
 .mi-x:hover { color: #dc2626; }
+/* Generate Invoice: amount entered on an added service; Quantity as 1 */
+.mi-amt-in { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.mi-amt-in .mi-rate { flex: 1; min-width: 0; }
+.mi-amt-in .mi-x { margin-left: 0; }
+.mi-qty1 { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 12px; }
+.mi-qty1 small { color: #64748b; font-size: 12px; }
