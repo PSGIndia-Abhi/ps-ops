@@ -17,7 +17,7 @@ const {
   readCompetitor, COMPETITOR_SET_SQL, loadQuoteServices, quoteServiceNames, resolveLeadServices, isValidDate,
   isAllowedIndustryType,
   leadTemperatures, temperatureFields, readClosingDate, saveLeadClosingDate, readPincode, saveLeadPincode, saveLeadExecLocation, readGstNumber, saveLeadGstNumber,
-  canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement, leadAgreementStatuses,
+  canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadsAwaitingAgreement, leadAgreementStatuses, leadsWithAcceptedQuotation,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
 const {
@@ -280,7 +280,8 @@ router.get("/leads", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) 
       const temps = await leadTemperatures(pool, rows.map((r) => r.id)); // Hot / Warm / Cold
       const awaiting = await leadsAwaitingAgreement(pool, rows.map((r) => r.id)); // quotation accepted, no agreement yet
       const agreements = await leadAgreementStatuses(pool, rows.map((r) => r.id)); // online agreement: SENT / INFO / ACCEPTED
-      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, agreement_pending: awaiting.has(r.id), agreement_status: agreements.get(r.id) || null, ...temperatureFields(temps, r.id) })));
+      const acceptedQuotes = await leadsWithAcceptedQuotation(pool, rows.map((r) => r.id)); // customer accepted a quotation online
+      return res.json(rows.map((r) => ({ ...toLead(r), contract_type: kinds.get(r.id) || null, latest_quoted_amount: quoted.get(r.id) ?? null, agreement_pending: awaiting.has(r.id), agreement_status: agreements.get(r.id) || null, quotation_accepted: acceptedQuotes.has(r.id), ...temperatureFields(temps, r.id) })));
     }
 
     const where = [];
@@ -391,13 +392,17 @@ router.get("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req, r
       const kinds = await contractTypesFor([row.id]);
       const temps = await leadTemperatures(pool, [row.id]); // Hot / Warm / Cold
       // Pricing Master details from the lead form: the quotation starts from them.
-      const [siteTypes, areas, manpower] = await Promise.all([
+      // ... and where the customer stands on the quotation / agreement, as the lead list gives it.
+      const [siteTypes, areas, manpower, awaiting, agreements, acceptedQuotes] = await Promise.all([
         leadSiteTypes(pool, [row.id]), leadServiceAreas(pool, [row.id]), leadManpower(pool, [row.id]),
+        leadsAwaitingAgreement(pool, [row.id]), leadAgreementStatuses(pool, [row.id]), leadsWithAcceptedQuotation(pool, [row.id]),
       ]);
       return res.json({
         ...toLead(row), contract_type: kinds.get(row.id) || null, ...temperatureFields(temps, row.id),
         site_type: siteTypes.get(row.id) || null, service_areas: areas.get(row.id) || {},
         manpower: manpower.get(row.id) ?? null,
+        agreement_pending: awaiting.has(row.id), agreement_status: agreements.get(row.id) || null,
+        quotation_accepted: acceptedQuotes.has(row.id),
       });
     } else if (!canViewAllLeads(req) && Number(row.created_by_user_id) !== Number(req.user.id)) {
       return res.status(404).json({ error: "Lead not found" });

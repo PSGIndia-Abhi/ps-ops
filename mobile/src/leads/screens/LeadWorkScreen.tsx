@@ -49,7 +49,7 @@ import type { LeadRootStackParamList, LeadStackParamList } from '../navigation';
 import { SiteVisitsCard } from '../SiteVisitsCard';
 import { ClosingDateField } from '../../crm/ui/ClosingDateField';
 import { TEMPERATURE_LABEL } from '../Temperature';
-import { actionLabel, isCold, isConvertedStage, isOwnLead, isTerminal, leadActions, STAGE_META, type LeadAction } from '../stage';
+import { actionLabel, isCold, isConvertedStage, isOwnLead, isTerminal, leadActions, leadStatus, type LeadAction } from '../stage';
 import type { PipelineLead, PipelineStage, TimelineEntry } from '../types';
 import { errorMessage, GradientFill, meetingWhen, personTone, useLoad, useMe, LeadButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { LeadPageSkeleton, RowListSkeleton } from '../skeletons';
@@ -359,6 +359,8 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   CONVERSION_CREDIT_CHANGED: { title: 'Conversion counted for someone else', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_EMAILED: { title: 'Agreement emailed to customer', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
   AGREEMENT_SIGNED: { title: 'Signed agreement uploaded', tone: 'success', icon: (c) => <UploadIcon size={15} color={c} /> },
+  AGREEMENT_ACCEPTED: { title: 'Agreement accepted by customer', tone: 'success', icon: (c) => <CheckCircleIcon size={15} color={c} /> },
+  AGREEMENT_INFO_REQUESTED: { title: 'Customer asked about the agreement', tone: 'warning', icon: (c) => <AlertCircleIcon size={15} color={c} /> },
   MARK_LOST: { title: 'Marked lost', tone: 'danger', icon: (c) => <CloseIcon size={15} color={c} /> },
   // Hot / Warm / Cold - the note says which ("Hot", "Warm (was Hot)", "Cleared (was Cold)"); see historyMeta.
   TEMPERATURE_SET: { title: 'Hot / Warm / Cold changed', tone: 'warning', icon: (c) => <SparkleIcon size={15} color={c} /> },
@@ -712,7 +714,9 @@ export function LeadWorkScreen() {
   const closed = isTerminal(lead.stage);
   // A customer already: no "next step" block on the page.
   const isCustomer = isConvertedStage(lead.stage);
-  const stageTone = toneColors(theme, STAGE_META[lead.stage]?.tone ?? 'neutral');
+  // An open lead shows where the customer stands (quotation accepted, agreement sent / accepted).
+  const status = leadStatus(lead);
+  const stageTone = toneColors(theme, status.tone);
 
   // Who has it (sales managers).
   const holderId = lead.salesEmployeeId || lead.telecallerId;
@@ -764,7 +768,7 @@ export function LeadWorkScreen() {
           <View style={styles.journeyTop}>
             <View style={styles.statusRow}>
               <View style={[styles.statusDot, { backgroundColor: stageTone.fg }]} />
-              <Text style={[styles.statusText, { color: stageTone.fg }]}>{STAGE_META[lead.stage]?.label ?? lead.stage}</Text>
+              <Text style={[styles.statusText, { color: stageTone.fg }]}>{status.label}</Text>
             </View>
           </View>
           <View style={styles.bar}>
@@ -882,7 +886,7 @@ export function LeadWorkScreen() {
                     <Text style={styles.rowTitle}>Quotations</Text>
                     <Text style={styles.rowHint} numberOfLines={1}>
                       {latestQuote
-                        ? [`Latest: ${formatINR(latestQuote.total)}`, latestQuote.contractType ? (latestQuote.contractType === 'AMC' ? 'AMC' : 'One-time') : '', actionLabel(latestQuote.status)]
+                        ? [`Latest: ${formatINR(latestQuote.total)}`, latestQuote.contractType ? (latestQuote.contractType === 'AMC' ? 'AMC' : 'One-time') : '', latestQuote.acceptedAt ? 'Accepted' : actionLabel(latestQuote.status)]
                             .filter(Boolean)
                             .join(' · ')
                         : 'All cancelled'}

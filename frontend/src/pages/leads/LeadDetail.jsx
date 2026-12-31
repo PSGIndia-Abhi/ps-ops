@@ -43,7 +43,7 @@ import {
   ClosingDateField, SiteTypeName,
   VisitModal,
 } from "./dialogs";
-import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, needsAgreement, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, siteArea, todayYmd, useLeadData, userName } from "./leadsApi";
+import { canSetConversionDate, fetchQuotationPdf, getConversion, getQuotationContent, listQuotations, quotationAccepted, providerName, sendQuotationEmail, setConversionContractType, needsQuotation, setLeadClosingDate, siteArea, todayYmd, useLeadData, userName } from "./leadsApi";
 import QuotationBuilder, { PreviewOverlay } from "./QuotationBuilder";
 import { downloadQuotationWord } from "./quotationWord";
 import { AgreementsTab } from "./Agreements";
@@ -881,7 +881,7 @@ export default function LeadDetail() {
           <div>
             {!provider && (
               <div className="lm-hero-badges">
-                <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} agreement={lead.agreementStatus} />
+                <StageBadge stage={lead.stage} accepted={quotationAccepted(lead)} agreement={lead.agreementStatus} />
                 {/* Hot / Warm / Cold: click for when it was marked and when it cooled; "?" for what they mean. */}
                 <TemperatureBadge lead={lead} history={timeline} />
               </div>

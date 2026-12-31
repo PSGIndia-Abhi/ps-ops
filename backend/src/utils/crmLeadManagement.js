@@ -634,6 +634,23 @@ async function leadsAwaitingAgreement(executor, leadIds) {
   }
 }
 /**
+ * The leads whose customer accepted a quotation online (one still standing): a Set of lead ids.
+ * Shown as "Quotation accepted" until the agreement is emailed. Read-only.
+ */
+async function leadsWithAcceptedQuotation(executor, leadIds) {
+  if (!leadIds.length) return new Set();
+  try {
+    const [rows] = await executor.query(
+      "SELECT DISTINCT lead_id FROM crm_lead_quotations WHERE lead_id IN (?) AND status <> 'CANCELLED' AND accepted_at IS NOT NULL",
+      [leadIds]
+    );
+    return new Set(rows.map((r) => r.lead_id));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || err?.code === "ER_NO_SUCH_TABLE") return new Set();
+    throw err;
+  }
+}
+/**
  * Where each lead's online service agreement stands - its newest agreement that still stands:
  * "ACCEPTED" (the customer accepted it online), "INFO" (they asked for more information) or "SENT"
  * (emailed for online acceptance, no answer yet). A Map of lead id -> status; leads with none are
@@ -784,7 +801,7 @@ const notExistingCustomerSql = (alias = "l") =>
 
 module.exports = {
   notExistingCustomerSql,
-  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, leadAgreementStatuses, saveLeadExecLocation, leadExecLocations, readGstNumber, saveLeadGstNumber, leadGstNumbers, loadQuoteSettings, discountLimitProblem,
+  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, leadAgreementStatuses, leadsWithAcceptedQuotation, saveLeadExecLocation, leadExecLocations, readGstNumber, saveLeadGstNumber, leadGstNumbers, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   loadTemperatureDays, temperatureForClosing, temperatureToday, readClosingDate, saveLeadClosingDate,

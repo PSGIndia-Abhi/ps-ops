@@ -31,7 +31,7 @@ import { StatusBadge, toneColors, type Tone } from '../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime, initials, todayStr } from '../tasks/format';
 import { radii, spacing, typography } from '../theme';
 import { formatDate } from '../utils/date';
-import { isConvertedStage, isTerminal, leadPersonaForRole, STAGE_META } from './stage';
+import { isConvertedStage, isTerminal, leadPersonaForRole, leadStatus, STAGE_META } from './stage';
 import { FlameIcon, NeedsQuotationChip, needsAgreement, SendAgreementChip, SnowIcon, TemperatureChip } from './Temperature';
 import type { LeadPersona, Meeting, PipelineLead, PipelineStage } from './types';
 
@@ -237,8 +237,15 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-/** `accepted`: the customer accepted a quotation online - shown in place of an open stage (the stage itself is not changed). */
-export function StageBadge({ stage, accepted }: { stage: PipelineStage; accepted?: boolean }) {
+/**
+ * `lead`: the whole lead - an open one shows where the customer stands (quotation accepted, agreement
+ * sent / accepted) in place of its stage (see leadStatus). `accepted`: the older flag for the same.
+ */
+export function StageBadge({ stage, accepted, lead }: { stage: PipelineStage; accepted?: boolean; lead?: PipelineLead }) {
+  if (lead) {
+    const s = leadStatus(lead);
+    return <StatusBadge label={s.label} tone={s.tone} />;
+  }
   if (accepted && !isTerminal(stage)) return <StatusBadge label="Quotation accepted" tone="success" />;
   const meta = STAGE_META[stage] ?? { label: stage, tone: 'neutral' as Tone };
   return <StatusBadge label={meta.label} tone={meta.tone} />;
@@ -471,7 +478,7 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${company}, ${STAGE_META[lead.stage]?.label ?? lead.stage}, ${formatINR(lead.amount)}${kind ? `, ${kind === 'AMC' ? 'AMC' : 'one-time'}` : ''}`}
+      accessibilityLabel={`${company}, ${leadStatus(lead).label}, ${formatINR(lead.amount)}${kind ? `, ${kind === 'AMC' ? 'AMC' : 'one-time'}` : ''}`}
       style={({ pressed }) => [styles.card, !!kind && styles.cardTagged, pressed && styles.pressed]}
     >
       {!!kind && (
@@ -520,7 +527,7 @@ export function LeadRow({ lead, onPress }: { lead: PipelineLead; onPress: () => 
         )}
         <View style={styles.badges}>
           <TemperatureChip value={lead.temperature} />
-          <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} />
+          <StageBadge stage={lead.stage} lead={lead} />
         </View>
       </View>
     </Pressable>
