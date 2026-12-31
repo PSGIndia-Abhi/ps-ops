@@ -42,6 +42,16 @@ export type AuthenticatedStackParamList = {
   StaffEmployeeReference: undefined;
   /** Every staff login's More: bring a new customer (app-only form for now - see staffForms/). */
   StaffNewLead: undefined;
+  /** Supervisor: the team's monthly service cards, and one card's review (Approve / Reject). */
+  TeamCards: undefined;
+  TeamCardReview: { cardId: string };
+  /** Supervisor: team visits waiting for approval (Approve / Send back). */
+  Approvals: undefined;
+  /** Supervisor site visits: pick a site / today's team job and punch in; the open visit; history. */
+  SiteVisitStart: undefined;
+  SiteVisit: { visitId: string; justStarted?: boolean };
+  MySiteVisits: undefined;
+  SiteVisitDetail: { visitId: string; justClosed?: boolean };
 };
 
 /**

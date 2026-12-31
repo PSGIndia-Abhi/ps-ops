@@ -170,3 +170,21 @@
 .sv-hero-kpi.sv-hero-link { cursor: pointer; border-radius: 14px; transition: background .15s ease, transform .15s ease; }
 .sv-hero-kpi.sv-hero-link:hover { background: rgba(255, 255, 255, .1); transform: translateY(-2px); }
 .sv-hero-kpi.sv-hero-link:focus-visible { outline: 3px solid rgba(255, 255, 255, .7); outline-offset: 2px; }
+
+/* Supervisor site visits report (SupervisorSiteVisitsReport.jsx) */
+.ssv-away { color: #e11d48; font-weight: 600; }
+.ssv-open { border: 1px solid #c7d2fe; background: #eef2ff; color: #4338ca; border-radius: 8px; padding: 4px 12px; font-weight: 600; cursor: pointer; }
+.ssv-open:hover { background: #e0e7ff; }
+.ssv-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 1000; display: flex; justify-content: flex-end; }
+.ssv-drawer { position: relative; width: min(560px, 100%); height: 100%; overflow-y: auto; background: #fff; padding: 24px; box-shadow: -8px 0 24px rgba(15, 23, 42, 0.15); }
+.ssv-drawer h3 { margin: 0 32px 4px 0; font-size: 1.15rem; }
+.ssv-drawer h4 { margin: 20px 0 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+.ssv-close { position: absolute; top: 16px; right: 16px; border: 0; background: #f1f5f9; border-radius: 999px; width: 32px; height: 32px; display: grid; place-items: center; cursor: pointer; }
+.ssv-dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; margin: 16px 0 0; }
+.ssv-dl dt { color: #64748b; font-size: 0.85rem; }
+.ssv-dl dd { margin: 0; white-space: pre-wrap; }
+.ssv-photos { display: flex; flex-wrap: wrap; gap: 8px; }
+.ssv-photo { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; cursor: zoom-in; background: #f1f5f9; display: inline-block; }
+.ssv-photo-loading { cursor: default; }
+.ssv-zoom { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.85); display: grid; place-items: center; z-index: 1001; cursor: zoom-out; }
+.ssv-zoom img { max-width: 92vw; max-height: 92vh; border-radius: 8px; }

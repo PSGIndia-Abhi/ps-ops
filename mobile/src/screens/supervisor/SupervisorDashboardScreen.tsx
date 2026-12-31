@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { AppHeader } from '../../components/AppHeader';
@@ -16,8 +16,13 @@ import {
   BriefcaseIcon,
   CheckCircleIcon,
   ClockIcon,
+  DocumentIcon,
+  PinIcon,
   UsersIcon,
 } from '../../components/icons';
+import * as supervisorApi from '../../api/supervisor';
+import type { SiteVisit } from '../../api/supervisor';
+import { durationLabel, istTime } from './supervisorShared';
 import { useAuth } from '../../auth/AuthContext';
 import { roleLabel, useUserRole } from '../../auth/role';
 import { dashboardApi, jobsApi, teamsApi, ApiError } from '../../api';
@@ -85,6 +90,23 @@ export function SupervisorDashboardScreen() {
     load();
   }, [load]);
 
+  // Approvals, Service cards and the open site visit: refreshed whenever Home is shown again
+  // (after approving or punching out on another screen). Each one on its own - a failure hides
+  // only its count.
+  const [approvalCount, setApprovalCount] = useState<number | null>(null);
+  const [cardCount, setCardCount] = useState<number | null>(null);
+  const [openVisit, setOpenVisit] = useState<SiteVisit | null | undefined>(undefined);
+  const loadWork = useCallback(() => {
+    supervisorApi.listApprovals().then((v) => setApprovalCount(v.length)).catch(() => setApprovalCount(null));
+    supervisorApi.teamCardCount().then(setCardCount).catch(() => setCardCount(null));
+    supervisorApi.currentSiteVisit().then(setOpenVisit).catch(() => setOpenVisit(null));
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      loadWork();
+    }, [loadWork]),
+  );
+
   const overdue = summary?.calendar.overdue ?? 0;
   const pendingWork = summary?.status.created ?? 0;
   const showNeedsAttention = !!summary && (overdue > 0 || pendingWork > 0);
@@ -104,13 +126,55 @@ export function SupervisorDashboardScreen() {
         onProfilePress={() => navigation.navigate('Profile')}
         onNotificationsPress={() => navigation.navigate('Notifications')}
       />
-      <ScreenContainer onRefresh={() => load(true)} refreshing={refreshing}>
+      <ScreenContainer onRefresh={() => { load(true); loadWork(); }} refreshing={refreshing}>
         <Text style={styles.greeting}>
           {getGreeting()}, {firstName(user?.name)}
         </Text>
         <Text style={styles.subtitle}>Here's how your team is doing today.</Text>
 
         {!!error && <Banner message={error} variant="error" />}
+
+        {/* Supervisor work: approvals, service cards, site visit */}
+        <Pressable
+          style={[styles.visitCard, openVisit ? styles.visitCardOpen : null]}
+          onPress={() => (openVisit ? navigation.navigate('SiteVisit', { visitId: openVisit.id }) : navigation.navigate('SiteVisitStart'))}
+          accessibilityRole="button"
+        >
+          <View style={styles.workIcon}>
+            <PinIcon size={20} color={openVisit ? colors.success : colors.primary} />
+          </View>
+          <View style={styles.workBody}>
+            {openVisit ? (
+              <>
+                <Text style={styles.workTitle}>Site visit in progress</Text>
+                <Text style={styles.workMeta} numberOfLines={1}>
+                  {openVisit.site_name || openVisit.company_name} · since {istTime(openVisit.punch_in_at)} ({durationLabel(openVisit.punch_in_at)})
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={styles.workTitle}>Start site visit</Text>
+                <Text style={styles.workMeta}>Punch in at a site; your location is saved every 15 minutes</Text>
+              </>
+            )}
+          </View>
+          <Text style={styles.workAction}>{openVisit ? 'Punch out' : 'Punch in'}</Text>
+        </Pressable>
+        <View style={styles.workRow}>
+          <Pressable style={styles.workTile} onPress={() => navigation.navigate('Approvals')} accessibilityRole="button">
+            <CheckCircleIcon size={18} color={colors.primary} />
+            <Text style={styles.workCount}>{approvalCount ?? '–'}</Text>
+            <Text style={styles.workLabel}>Approvals</Text>
+          </Pressable>
+          <Pressable style={styles.workTile} onPress={() => navigation.navigate('TeamCards')} accessibilityRole="button">
+            <DocumentIcon size={18} color={colors.primary} />
+            <Text style={styles.workCount}>{cardCount ?? '–'}</Text>
+            <Text style={styles.workLabel}>Service cards</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.myVisitsLink} onPress={() => navigation.navigate('MySiteVisits')}>
+          My site visits →
+        </Text>
 
         {/* Today's team workload */}
         <View style={styles.heroCard}>
@@ -300,6 +364,55 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     marginTop: 2,
     marginBottom: spacing.lg,
+  },
+  visitCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    minHeight: 72,
+    ...shadows.card,
+  },
+  visitCardOpen: {
+    borderColor: colors.success,
+    backgroundColor: colors.successBg,
+  },
+  workIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  workBody: { flex: 1 },
+  workTitle: { ...typography.bodyMedium, color: colors.textPrimary },
+  workMeta: { ...typography.caption, color: colors.textMuted, marginTop: 1 },
+  workAction: { ...typography.captionMedium, color: colors.primary },
+  workRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xs },
+  workTile: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    minHeight: 88,
+    ...shadows.card,
+  },
+  workCount: { ...typography.title, color: colors.textPrimary, marginTop: spacing.xs },
+  workLabel: { ...typography.caption, color: colors.textMuted },
+  myVisitsLink: {
+    ...typography.captionMedium,
+    color: colors.primary,
+    alignSelf: 'flex-end',
+    paddingVertical: spacing.xs,
+    marginBottom: spacing.md,
   },
   heroCard: {
     backgroundColor: colors.surface,

@@ -357,6 +357,17 @@ async function getJobVisits(req, res) {
 
     });
 
+    // A visit a supervisor sent back (IN_PROGRESS again): the latest reason, shown to the technician.
+    try {
+      const sentBack = await require("./supervisorApprovals.controller").sentBackReasons(jobId);
+      for (const [id, info] of Object.entries(sentBack)) {
+        const v = visitMap.get(id);
+        if (v) v.sent_back = info;
+      }
+    } catch (e) {
+      console.error("Sent-back reasons failed:", e?.message || e);
+    }
+
     res.json(Array.from(visitMap.values()));
 
   } catch (err) {
@@ -977,6 +988,16 @@ async function approveVisit(req, res) {
   const visitId = String(req.params.visitId || "").trim();
 
   try {
+
+    // A supervisor approves only their own visits (a team technician on it, or they supervise the
+    // job), and only one waiting for approval. Other roles: unchanged.
+    const team = require("../services/supervisorTeam.service");
+    if (team.isSupervisor(req)) {
+      const [[cur]] = await pool.query("SELECT status FROM job_visits WHERE id = ?", [visitId]);
+      if (!cur || !(await team.canActOnVisit(req.user.id, visitId))) return res.status(404).json({ error: "Visit not found" });
+      if (cur.status === "COMPLETED") return res.status(409).json({ error: "This visit is already approved" });
+      if (cur.status !== "AWAITING_APPROVAL") return res.status(409).json({ error: "This visit is not waiting for approval" });
+    }
 
     // 1️⃣ Get visit + technicians (v.id = ? so the primary key index is used)
     const [rows] = await pool.query(

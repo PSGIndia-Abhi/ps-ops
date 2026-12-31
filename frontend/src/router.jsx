@@ -83,6 +83,7 @@ const SalesReport = lazy(() => import("./pages/reports/SalesReport"));
 const AccountsReport = lazy(() => import("./pages/reports/AccountsReport"));
 const BrigadeReport = lazy(() => import("./pages/reports/BrigadeReport"));
 const SupervisorReport = lazy(() => import("./pages/reports/SupervisorReport"));
+const SupervisorSiteVisitsReport = lazy(() => import("./pages/reports/SupervisorSiteVisitsReport"));
 const AdminUserHierarchy = lazy(() => import("./pages/AdminUserHierarchy"));
 const AdminDepartments = lazy(() => import("./pages/AdminDepartments"));
 const AdminUserActivity = lazy(() => import("./pages/AdminUserActivity"));
@@ -263,6 +264,8 @@ const router = createBrowserRouter([
       { path: "reports/brigade", element: <ProtectedRoute allowedRoles={["admin"]}><BrigadeReport /></ProtectedRoute> },
       // Supervisor: admin, and admin assistant (own branch; the server also allows the Managing Director).
       { path: "reports/supervisors", element: <ProtectedRoute allowedRoles={["admin", "admin_assistant"]}><SupervisorReport /></ProtectedRoute> },
+      // Supervisor site visits (staff app, with GPS): admin (the server checks VIEW_SUPERVISOR_SITE_VISIT too).
+      { path: "reports/supervisor-site-visits", element: <ProtectedRoute allowedRoles={["admin"]}><SupervisorSiteVisitsReport /></ProtectedRoute> },
       // Collection Executive: the Accountant Panel's Collection Report and Set Targets, admin only.
       { path: "reports/collection-executives", element: <ProtectedRoute allowedRoles={["admin"]}><CollectionReport admin /></ProtectedRoute> },
       { path: "reports/collection-executives/targets", element: <ProtectedRoute allowedRoles={["admin"]}><SetTargets admin /></ProtectedRoute> },

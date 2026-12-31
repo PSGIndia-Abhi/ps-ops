@@ -46,4 +46,9 @@ router.post("/:visitId/start-anyway", auth, requireTemporaryVisitScope("visitId"
 
 router.get("/my", auth, requirePermission(PERMISSIONS.VIEW_VISIT), getMyVisits);
 
+// Supervisor app: team visits awaiting approval, and Send back with a reason.
+const { getApprovals, sendBackVisit } = require("../controllers/supervisorApprovals.controller");
+router.get("/approvals", auth, requirePermission(PERMISSIONS.APPROVE_VISIT), getApprovals);
+router.patch("/:visitId/send-back", auth, requirePermission(PERMISSIONS.APPROVE_VISIT), sendBackVisit);
+
 module.exports = router;

@@ -21,6 +21,9 @@
 //   GET    /sos?month=&company_ids= approved outlets per customer
 //   GET    /sos/:companyId?month=   the customer's outlets with their cards
 //
+// Supervisor (staff app, their team's cards only - see the "Supervisor" section):
+//   GET /team/count, GET /team, GET /team/:id, POST /team/approve-bulk, POST /team/:id/approve | reject
+//
 // All:   GET /photos/:photoId/file  (VIEW_SERVICE_CARD / SOS viewers, or the card's own technician)
 //
 // Rules and helpers: services/serviceCards.service.js. Client portal: service-cards.client.routes.js.
@@ -33,6 +36,8 @@ const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const auth = require("../middleware/auth.middleware");
 const PERMISSIONS = require("../access/permissions");
 const sc = require("../services/serviceCards.service");
+const team = require("../services/supervisorTeam.service");
+const { notifyUsers } = require("../services/notifications.service");
 
 const router = express.Router();
 const { CardError } = sc;
@@ -102,6 +107,48 @@ async function ownCard(req, id, conn = pool, lock = false) {
     throw new CardError(403, "FORBIDDEN", "This is another technician's card");
   }
   return card;
+}
+
+// ---------- notifications (best effort; never affect the request) ----------
+
+// A team technician uploaded (or re-uploaded) a card: their supervisor reviews it in the app.
+function notifyCardUploaded(cardId, technicianId) {
+  (async () => {
+    const supervisors = await team.supervisorsOfTechnicians([technicianId]);
+    if (!supervisors.length) return;
+    const [[c]] = await pool.query(
+      `SELECT s.name AS site_name, u.name AS technician_name, ${sc.ymSql("c.period_month")} AS month
+       FROM service_cards c LEFT JOIN sites s ON s.id = c.site_id JOIN users u ON u.id = c.technician_id WHERE c.id = ?`,
+      [cardId]
+    );
+    if (!c) return;
+    await notifyUsers(supervisors, {
+      type: "SERVICE_CARD_UPLOADED",
+      title: "Service card waiting for approval",
+      message: `${c.technician_name}: ${c.site_name || "outlet"}, ${sc.monthLabel(c.month)}`,
+      entityType: "service_card",
+      entityId: cardId,
+    });
+  })().catch((err) => console.error("Service card upload notification failed:", err?.message || err));
+}
+
+// A card was rejected (web or supervisor app): the technician sees the reason and uploads again.
+function notifyCardRejected(cardId, reason) {
+  (async () => {
+    const [[c]] = await pool.query(
+      `SELECT c.technician_id, s.name AS site_name, ${sc.ymSql("c.period_month")} AS month
+       FROM service_cards c LEFT JOIN sites s ON s.id = c.site_id WHERE c.id = ?`,
+      [cardId]
+    );
+    if (!c) return;
+    await notifyUsers([c.technician_id], {
+      type: "SERVICE_CARD_REJECTED",
+      title: "Service card rejected",
+      message: `${c.site_name || "Outlet"}, ${sc.monthLabel(c.month)}: ${reason}`,
+      entityType: "service_card",
+      entityId: cardId,
+    });
+  })().catch((err) => console.error("Service card reject notification failed:", err?.message || err));
 }
 
 // =====================================================================================
@@ -240,6 +287,7 @@ router.post("/", sc.needTechnician, acceptPhotos, async (req, res) => {
       throw err;
     }
     res.status(201).json({ card: await cardObject(id) });
+    notifyCardUploaded(id, req.user.id);
   } catch (err) {
     sc.sendError(res, err, "upload the card");
   }
@@ -275,6 +323,7 @@ router.put("/:id", sc.needTechnician, acceptPhotos, async (req, res) => {
       throw err;
     }
     res.json({ card: await cardObject(card.id) });
+    notifyCardUploaded(card.id, req.user.id);
   } catch (err) {
     sc.sendError(res, err, "replace the photos");
   }
@@ -870,14 +919,18 @@ router.get("/admin/:id", sc.need(VIEW), async (req, res) => {
 
 // One status change: from -> to, with a history row, in one transaction.
 // branchId: the Admin Assistant's branch - a card of another branch's outlet is NOT_FOUND.
-async function review(id, from, to, action, reviewerId, reason = null, branchId = null) {
+// supervisorId: the supervisor app - only a card of a technician in their team (others NOT_FOUND).
+async function review(id, from, to, action, reviewerId, reason = null, branchId = null, supervisorId = null) {
   return sc.inTransaction(async (conn) => {
     const [[card]] = await conn.query(
-      `SELECT c.id, c.status, c.site_id, s.branch_id FROM service_cards c LEFT JOIN sites s ON s.id = c.site_id
+      `SELECT c.id, c.status, c.site_id, c.technician_id, s.branch_id FROM service_cards c LEFT JOIN sites s ON s.id = c.site_id
        WHERE c.id = ? FOR UPDATE`,
       [id]
     );
     if (!card || (branchId && card.site_id && String(card.branch_id) !== String(branchId))) {
+      throw new CardError(404, "NOT_FOUND", "Service card not found");
+    }
+    if (supervisorId && !(await team.isTeamTechnician(supervisorId, card.technician_id, conn))) {
       throw new CardError(404, "NOT_FOUND", "Service card not found");
     }
     if (card.status !== from) throw new CardError(409, "WRONG_STATUS", wrongStatusMessage(card.status, action));
@@ -1039,6 +1092,7 @@ router.post("/admin/:id/reject", sc.need(APPROVE), async (req, res) => {
     const reason = sc.parseReason(req.body?.reason);
     await review(req.params.id, "PENDING", "REJECTED", "REJECTED", req.user.id, reason, await sc.branchScope(req));
     res.json({ card: await reviewedCard(req.params.id) });
+    notifyCardRejected(req.params.id, reason);
   } catch (err) {
     sc.sendError(res, err, "reject the card");
   }
@@ -1052,6 +1106,211 @@ router.post("/admin/:id/withdraw", sc.need(APPROVE), async (req, res) => {
     res.json({ card: await reviewedCard(req.params.id) });
   } catch (err) {
     sc.sendError(res, err, "withdraw the approval");
+  }
+});
+
+// =====================================================================================
+// Supervisor (staff app): their team's cards only - technicians mapped to them in
+// supervisor_technicians. Approve / reject / approve all, as on the web; no withdraw or upload.
+//   GET  /team/count                      pending cards of the team (Home badge)
+//   GET  /team?status=PENDING|APPROVED|REJECTED|ALL&month=YYYY-MM
+//   GET  /team/:id                        one card: photos, that month's visits, history
+//   POST /team/approve-bulk { ids }       up to 50
+//   POST /team/:id/approve | /team/:id/reject { reason }
+// =====================================================================================
+
+function needSupervisor(req, res, next) {
+  if (!team.isSupervisor(req) || !req.user.id) {
+    return res.status(403).json({ error: "You do not have access to this", code: "FORBIDDEN" });
+  }
+  return next();
+}
+
+const TEAM_JOIN = "JOIN supervisor_technicians st ON st.technician_id = c.technician_id AND st.supervisor_id = ?";
+
+router.get("/team/count", needSupervisor, async (req, res) => {
+  try {
+    const [[{ pending }]] = await pool.query(
+      `SELECT COUNT(*) AS pending FROM service_cards c ${TEAM_JOIN}
+       WHERE c.status = 'PENDING' AND ${liveCustomer("c.company_id")} AND ${liveSite("c.site_id")}`,
+      [req.user.id]
+    );
+    res.json({ pending: Number(pending) });
+  } catch (err) {
+    sc.sendError(res, err, "count the cards");
+  }
+});
+
+router.get("/team", needSupervisor, async (req, res) => {
+  try {
+    const status = String(req.query.status || "PENDING").toUpperCase();
+    if (![...STATUSES, "ALL"].includes(status)) throw new CardError(400, "BAD_REQUEST", "Unknown status");
+    const where = [`${liveCustomer("c.company_id")}`, `${liveSite("c.site_id")}`];
+    const params = [req.user.id];
+    if (req.query.month) {
+      where.push("c.period_month = ?");
+      params.push(sc.monthStart(sc.parseAnyMonth(req.query.month)));
+    }
+    const [countRows] = await pool.query(
+      `SELECT c.status, COUNT(*) AS n FROM service_cards c ${TEAM_JOIN} WHERE ${where.join(" AND ")} GROUP BY c.status`,
+      params
+    );
+    const counts = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
+    for (const r of countRows) counts[r.status] = Number(r.n);
+    if (status !== "ALL") {
+      where.push("c.status = ?");
+      params.push(status);
+    }
+    const order = status === "PENDING" ? "c.uploaded_at ASC" : "c.uploaded_at DESC";
+    const [rows] = await pool.query(
+      `SELECT c.id, ${sc.ymSql("c.period_month")} AS month, c.status, c.company_id, co.name AS company_name,
+              c.site_id, s.name AS site_name, s.city, u.id AS technician_id, u.name AS technician_name,
+              c.reject_reason, ${sc.isoSql("c.uploaded_at")} AS uploaded_at,
+              (SELECT COUNT(*) FROM service_card_photos p WHERE p.card_id = c.id AND p.is_active = 1) AS photo_count,
+              (SELECT p.id FROM service_card_photos p WHERE p.card_id = c.id AND p.is_active = 1 ORDER BY p.sort_order LIMIT 1) AS thumb_id
+       FROM service_cards c ${TEAM_JOIN}
+       LEFT JOIN sites s ON s.id = c.site_id
+       JOIN companies co ON co.id = c.company_id
+       JOIN users u ON u.id = c.technician_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY ${order}, c.id
+       LIMIT 200`,
+      params
+    );
+    res.json({
+      counts,
+      cards: rows.map((r) => ({
+        id: r.id,
+        month: r.month,
+        label: sc.monthLabel(r.month),
+        status: r.status,
+        company_id: r.company_id,
+        company_name: r.company_name,
+        site_id: r.site_id,
+        site_name: r.site_name,
+        city: r.city,
+        technician: { id: r.technician_id, name: r.technician_name },
+        photo_count: Number(r.photo_count),
+        thumb_path: r.thumb_id ? cardPhotoPath(r.thumb_id) : null,
+        reject_reason: r.reject_reason,
+        uploaded_at: sc.iso(r.uploaded_at),
+      })),
+    });
+  } catch (err) {
+    sc.sendError(res, err, "load the service cards");
+  }
+});
+
+router.post("/team/approve-bulk", needSupervisor, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
+    if (!ids.length || ids.length > 50) throw new CardError(400, "TOO_MANY_IDS", "Choose 1 to 50 cards");
+    const approved = [];
+    const skipped = [];
+    for (const id of ids) {
+      try {
+        await review(id, "PENDING", "APPROVED", "APPROVED", req.user.id, null, null, req.user.id);
+        approved.push(id);
+      } catch (err) {
+        if (!(err instanceof CardError)) throw err;
+        skipped.push({ id, reason: err.code === "NOT_FOUND" ? "Card not found" : "Card is not waiting for approval" });
+      }
+    }
+    res.json({ approved, skipped });
+  } catch (err) {
+    sc.sendError(res, err, "approve the cards");
+  }
+});
+
+router.get("/team/:id", needSupervisor, async (req, res) => {
+  try {
+    const [[c]] = await pool.query(
+      `SELECT c.id, ${sc.ymSql("c.period_month")} AS month, c.status, c.note, c.reject_reason,
+              c.company_id, co.name AS company_name, c.site_id, s.name AS site_name, s.city,
+              u.id AS technician_id, u.name AS technician_name,
+              ${sc.isoSql("c.uploaded_at")} AS uploaded_at, rv.name AS reviewed_by, ${sc.isoSql("c.reviewed_at")} AS reviewed_at
+       FROM service_cards c ${TEAM_JOIN}
+       LEFT JOIN sites s ON s.id = c.site_id
+       JOIN companies co ON co.id = c.company_id
+       JOIN users u ON u.id = c.technician_id
+       LEFT JOIN users rv ON rv.id = c.reviewed_by
+       WHERE c.id = ?`,
+      [req.user.id, req.params.id]
+    );
+    if (!c) throw new CardError(404, "NOT_FOUND", "Service card not found");
+    const photos = await activePhotos([c.id]);
+    const [visits] = c.site_id
+      ? await pool.query(
+          `SELECT v.id AS visit_id, j.code AS job_code, j.sub_service AS service, v.visit_number,
+                  DATE_FORMAT(${sc.VISIT_DATE}, '%Y-%m-%d') AS date,
+                  MAX(vt.technician_id = ?) AS by_this_technician,
+                  GROUP_CONCAT(DISTINCT tu.name ORDER BY tu.name SEPARATOR ', ') AS technicians
+           ${sc.SERVED_FROM}
+           LEFT JOIN users tu ON tu.id = vt.technician_id
+           WHERE j.company_id = ? AND ${sc.SERVED_WHERE}
+           GROUP BY v.id, j.code, j.sub_service, v.visit_number, date
+           ORDER BY date, v.id`,
+          [c.technician_id, c.site_id, ...sc.servedParams(sc.monthStart(c.month), sc.nextMonthStart(c.month))]
+        )
+      : [[]];
+    const [history] = await pool.query(
+      `SELECT h.action, u.name AS by_name, ${sc.isoSql("h.created_at")} AS at, h.reason
+       FROM service_card_history h LEFT JOIN users u ON u.id = h.actor_id
+       WHERE h.card_id = ? ORDER BY h.created_at, h.id`,
+      [c.id]
+    );
+    res.json({
+      card: {
+        id: c.id,
+        month: c.month,
+        label: sc.monthLabel(c.month),
+        status: c.status,
+        note: c.note,
+        reject_reason: c.reject_reason,
+        company_id: c.company_id,
+        company_name: c.company_name,
+        site_id: c.site_id,
+        site_name: c.site_name,
+        city: c.city,
+        technician: { id: c.technician_id, name: c.technician_name },
+        uploaded_at: sc.iso(c.uploaded_at),
+        reviewed_by: c.reviewed_by,
+        reviewed_at: sc.iso(c.reviewed_at),
+        photos: photos.get(c.id) || [],
+        visits: visits.map((v) => ({
+          visit_id: v.visit_id,
+          job_code: v.job_code,
+          service: v.service,
+          visit_number: v.visit_number,
+          date: v.date,
+          technicians: v.technicians,
+          by_this_technician: !!Number(v.by_this_technician),
+        })),
+        history: history.map((h) => ({ action: h.action, by: h.by_name, at: sc.iso(h.at), reason: h.reason })),
+      },
+    });
+  } catch (err) {
+    sc.sendError(res, err, "load the card");
+  }
+});
+
+router.post("/team/:id/approve", needSupervisor, async (req, res) => {
+  try {
+    await review(req.params.id, "PENDING", "APPROVED", "APPROVED", req.user.id, null, null, req.user.id);
+    res.json({ card: await reviewedCard(req.params.id) });
+  } catch (err) {
+    sc.sendError(res, err, "approve the card");
+  }
+});
+
+router.post("/team/:id/reject", needSupervisor, async (req, res) => {
+  try {
+    const reason = sc.parseReason(req.body?.reason);
+    await review(req.params.id, "PENDING", "REJECTED", "REJECTED", req.user.id, reason, null, req.user.id);
+    res.json({ card: await reviewedCard(req.params.id) });
+    notifyCardRejected(req.params.id, reason);
+  } catch (err) {
+    sc.sendError(res, err, "reject the card");
   }
 });
 
@@ -1229,6 +1488,10 @@ router.get("/photos/:photoId/file", async (req, res) => {
     );
     if (!photo) throw new CardError(404, "NOT_FOUND", "Photo not found");
     const own = req.user.id && String(photo.technician_id) === String(req.user.id);
+    // The technician's supervisor (staff app card review) sees the team's card photos.
+    if (!own && team.isSupervisor(req) && req.user.id && (await team.isTeamTechnician(req.user.id, photo.technician_id))) {
+      return await sc.streamPhoto(res, photo);
+    }
     if (!SOS_VIEW.some((p) => sc.can(req, p)) && !own) throw new CardError(403, "FORBIDDEN", "You do not have access to this photo");
     // The Admin Assistant (and the Service Coordinator on the Service cards page): only photos of its
     // own branch's outlets. The Monthly SOS screens (VIEW_SERVICE_TRACKER / VIEW_BILLING) show every
