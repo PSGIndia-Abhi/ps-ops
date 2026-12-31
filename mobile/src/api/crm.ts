@@ -35,6 +35,8 @@ interface ApiLead {
   latitude?: number | null;
   longitude?: number | null;
   created_by_name?: string;
+  created_by_user_id?: string | null;
+  paid_at?: string | null;
   competitor_name?: string;
   competitor_amount?: number | null;
   competitor_contract_end?: string | null;
@@ -84,6 +86,8 @@ function toLead(row: ApiLead): Lead {
     latitude: row.latitude ?? null,
     longitude: row.longitude ?? null,
     createdByName: row.created_by_name ?? '',
+    createdById: row.created_by_user_id ?? null,
+    paidAt: row.paid_at ?? null,
     phone: row.phone,
     alternatePhone: row.alternate_phone ?? '',
     email: row.email ?? '',

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useNavigation, useRoute, type NavigationProp } from '@react-navigation/native';
 import { useAuth } from '../../auth/AuthContext';
 import { displayRole, roleLabel, useRawRole, useUserRole } from '../../auth/role';
 import { BellIcon, ChartIcon, ChevronRightIcon, ClockIcon, LogoutIcon, PersonIcon, SettingsIcon } from '../../components/icons';
@@ -11,6 +11,7 @@ import { radii, spacing, typography } from '../../theme';
 import { initialsOf } from '../format';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import { CrmScreen } from '../ui/CrmScreen';
+import { TopBar } from '../ui/TopBar';
 import { toneColors, type Tone } from '../ui/StatusBadge';
 import { GlossyBadge } from '../../components/GlossyBadge';
 import { MyAvatar } from '../../components/ProfilePhoto';
@@ -19,6 +20,7 @@ import { ClipboardListIcon } from '../ui/crmIcons';
 import { useAppSwitch, type AppKind } from '../../navigation/AppSwitchContext';
 import { useTicketsTab } from '../../feedback/ticketsTabContext';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 
 // The "More" tab of the sales apps (Commercial, Residential and CRM): who is signed in, in a
 // coloured header, then the options in sections - each with its own colour icon and a one-line
@@ -178,7 +180,10 @@ export function CrmMoreScreen() {
   const performance = !telecaller && !residentialApp;
   const openProfile = () => leadNavigation.navigate('LeadProfile');
   const tickets = useTicketsTab();
+  // Opened as a page (the sales executive's avatar) rather than as a tab: a back arrow.
+  const asPage = useRoute().name === 'LeadMore';
   const help = useHelpRow(`More menu · ${APP_NAMES[current] ?? 'Sales'}`);
+  const staffForms = useStaffFormRows();
 
   // The Work section, in order; dividers go between the rows that are shown.
   const work: Omit<MenuRowProps, 'divider'>[] = [];
@@ -232,7 +237,7 @@ export function CrmMoreScreen() {
 
   return (
     <CrmScreen>
-      <Text style={styles.title}>More</Text>
+      {asPage ? <TopBar title="More" onBack={() => leadNavigation.goBack()} /> : <Text style={styles.title}>More</Text>}
 
       {/* Who is signed in */}
       <View style={styles.hero}>
@@ -288,6 +293,18 @@ export function CrmMoreScreen() {
           <View style={styles.group}>
             {work.map((row, i) => (
               <MenuRow key={row.label} {...row} divider={i > 0} />
+            ))}
+          </View>
+        </>
+      )}
+
+      {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
+      {staffForms.length > 0 && (
+        <>
+          <Text style={styles.section}>REFER</Text>
+          <View style={styles.group}>
+            {staffForms.map((row, i) => (
+              <MenuRow key={row.key} icon={row.Icon} tone={row.key === 'reference' ? 'success' : 'warning'} label={row.label} hint={row.hint} divider={i > 0} onPress={row.open} />
             ))}
           </View>
         </>

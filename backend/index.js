@@ -68,6 +68,7 @@ const auditsRoutes = require("./src/routes/audits.routes");
 const userActivityRoutes = require("./src/routes/user-activity.routes");
 const salesFieldTrackingRoutes = require("./src/routes/sales-field-tracking.routes");
 const { startSalesShiftAutoEndCron } = require("./src/jobs/salesShiftAutoEnd.cron");
+const { startSupervisorShiftAutoEndCron } = require("./src/jobs/supervisorShiftAutoEnd.cron");
 const { startSalesFieldAlertsCron } = require("./src/jobs/salesFieldAlerts.cron");
 const brigadeRoutes = require("./src/routes/brigade.routes");
 const feedbackRoutes = require("./src/routes/feedback.routes");
@@ -143,6 +144,8 @@ app.use("/api/shifts", shiftRoutes);
 app.use("/api/invoices", invoicesRoutes);
 app.use("/api/payments", paymentsRoutes);
 app.use("/api/audit-logs", auditRoutes);
+app.use("/api/reassign-log", require("./src/routes/reassign-log.routes")); // Admin > Reassign Log
+app.use("/api/feedback-log", require("./src/routes/feedback-log.routes")); // Admin > Logs > Feedback Log
 // Accountant Panel > Reports (Collection Report, monthly collection targets).
 app.use("/api/reports", reportsRoutes);
 app.use("/api/tasks", tasksRoutes);
@@ -175,6 +178,13 @@ app.use("/api/work-task-series", workTaskSeriesRoutes);
 app.use("/api/user-activity", userActivityRoutes);
 // Sales Executive Field Tracking (shift, background GPS, manager's day review).
 app.use("/api/field-tracking", salesFieldTrackingRoutes);
+// Supervisor app: shifts (attendance + GPS), site visits, complaints to operations, technician feedback;
+// technician leave (supervisor -> Service Coordinator -> Operations Manager).
+app.use("/api/supervisor-shifts", require("./src/routes/supervisor-shifts.routes"));
+app.use("/api/supervisor-site-visits", require("./src/routes/supervisor-site-visits.routes"));
+app.use("/api/supervisor-complaints", require("./src/routes/supervisor-complaints.routes"));
+app.use("/api/technician-feedback", require("./src/routes/technician-feedback.routes"));
+app.use("/api/technician-leaves", require("./src/routes/technician-leaves.routes"));
 // Site Audits (supervisor inspections + Option B report)
 app.use("/api/audits", auditsRoutes);
 // Customer Feedback Tickets (feedback_* tables): questions master, tickets, desk.
@@ -184,6 +194,11 @@ app.use("/api/public/feedback", feedbackPublicRoutes); // customer's form (no lo
 app.use("/api/helpdesk", helpdeskRoutes);
 // Client Portal: admin manages company/outlet logins; clients see only their company's data.
 app.use("/api/client-accounts", clientAccountsRoutes);
+// Monthly service cards: technician upload + admin review (staff), approved cards for clients.
+// The client route is mounted before /api/client-portal so it is matched first.
+app.use("/api/service-cards", require("./src/routes/service-cards.routes"));
+app.use("/api/client-portal/service-cards", require("./src/routes/service-cards.client.routes"));
+app.use("/api/return-copies", require("./src/routes/return-copies.routes"));
 app.use("/api/client-portal", clientPortalRoutes);
 app.use("/api/complaint-desk", complaintDeskRoutes);
 app.use("/api/service-requests", serviceRequestsRoutes);
@@ -213,6 +228,7 @@ const PORT = process.env.PORT || 3000;
     startLeadTemperatureCron(); // Hot / Warm / Cold: "turns Warm tomorrow", "is now Cold" (9:30 AM)
     startTaskReminderCron();
     startSalesShiftAutoEndCron();
+    startSupervisorShiftAutoEndCron(); // supervisor shifts (and their open site visits) left running: ended at 23:59 IST
     startSalesFieldAlertsCron();
     startUserActivityCleanupCron();
     startAuditQueueCron();

@@ -33,8 +33,12 @@
   border-radius: 10px;
   background: transparent;
   color: #0f172a;
+  /* The one sidebar font used in every staff area (see styles/admin.css). */
+  font-family: inherit;
   font-size: 14px;
   font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: normal;
   text-align: left;
   cursor: pointer;
 }
@@ -99,7 +103,7 @@
 
 .acc-child {
   padding: 10px 14px;
-  font-size: 13.5px;
+  font-size: 14px;
   color: #0f172a;
 }
 

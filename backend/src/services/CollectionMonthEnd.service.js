@@ -44,7 +44,7 @@ async function paidRows(db, date, withBilling) {
                        WHERE bi.receivable_invoice_id = i.id AND bp.deleted_at IS NULL AND bp.paid_on <= ?), 0)` : ""}
             AS paid
      FROM invoices i
-     JOIN companies co ON co.id = i.customer_id
+     JOIN companies co ON co.is_active = 1 AND co.id = i.customer_id
      WHERE i.status <> 'CANCELLED' AND i.invoice_date <= ?`,
     withBilling ? [date, date, date] : [date, date]
   );

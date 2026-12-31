@@ -121,3 +121,243 @@
   border-radius: 10px;
   border-color: #e5e9f0;
 }
+
+/* Photos of one entry: a grid of thumbnails. Admin / supervisor tick photos and
+   show them to (or hide them from) the client. */
+.job-timeline .tl-photos {
+  margin-top: 10px;
+}
+.job-timeline .tl-photo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.job-timeline .tl-photo-selectall {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1b1c1f;
+  cursor: pointer;
+  user-select: none;
+}
+.job-timeline .tl-photo-selectall input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #0b57d0;
+  cursor: pointer;
+}
+.job-timeline .tl-photo-count {
+  font-weight: 500;
+  color: #8a93a2;
+}
+.job-timeline .tl-photo-actions {
+  display: flex;
+  gap: 8px;
+}
+.job-timeline .tl-photo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid #e2e6ee;
+  border-radius: 10px;
+  background: #fff;
+  color: #3c4250;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.job-timeline .tl-photo-btn:hover:not(:disabled) {
+  background: #f5f7fb;
+}
+.job-timeline .tl-photo-btn-primary {
+  border-color: #0b57d0;
+  background: #0b57d0;
+  color: #fff;
+}
+.job-timeline .tl-photo-btn-primary:hover:not(:disabled) {
+  background: #0a4cb6;
+}
+.job-timeline .tl-photo-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.job-timeline .tl-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+}
+.job-timeline .tl-photo {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  background: #f2f4f8;
+}
+.job-timeline .tl-photo.is-selected {
+  border-color: #0b57d0;
+}
+.job-timeline .tl-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: zoom-in;
+}
+.job-timeline .tl-photo-loading {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #f2f4f8 25%, #e8ebf1 50%, #f2f4f8 75%);
+  background-size: 200% 100%;
+  animation: tl-photo-shimmer 1.2s linear infinite;
+}
+@keyframes tl-photo-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.job-timeline .tl-photo-missing {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: #f5f6f9;
+  color: #9aa3b2;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  padding: 8px;
+  cursor: pointer;
+}
+.job-timeline .tl-photo-missing svg {
+  font-size: 22px;
+}
+.job-timeline .tl-photo-check {
+  position: absolute;
+  z-index: 2;
+  top: 7px;
+  left: 7px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #0b57d0;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+.job-timeline .tl-photo img.is-pickable {
+  cursor: pointer;
+}
+.job-timeline .tl-photo-tools {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+}
+/* padding: 0 overrides the global button padding (index.css), which hid the icons */
+.job-timeline .tl-photo-tool {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dbe3f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #0b57d0;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+.job-timeline .tl-photo-tool svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.job-timeline .tl-photo-tool:hover:not(:disabled) {
+  background: #0b57d0;
+  border-color: #0b57d0;
+  color: #fff;
+}
+.job-timeline .tl-photo-tool:disabled {
+  color: #b6bdc9;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.job-timeline .tl-photo-client {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: #0b57d0;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  pointer-events: none;
+}
+
+/* Full-size viewer when the photo file is not available */
+.tl-preview-empty {
+  width: min(420px, 90vw);
+  aspect-ratio: 4 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  border-radius: 16px;
+  background: #fff;
+  color: #64748b;
+  text-align: center;
+  cursor: default;
+}
+.tl-preview-empty svg {
+  font-size: 44px;
+  color: #b6bdc9;
+}
+.tl-preview-empty strong {
+  font-size: 16px;
+  color: #1b1c1f;
+}
+.tl-preview-empty span {
+  font-size: 13px;
+  word-break: break-word;
+}
+.tl-preview-empty button {
+  margin-top: 8px;
+  height: 34px;
+  padding: 0 18px;
+  border: 1px solid #e2e6ee;
+  border-radius: 10px;
+  background: #fff;
+  color: #3c4250;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Save error for the photo Show / Hide buttons */
+.job-timeline .tl-photo-error {
+  margin: -2px 0 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fdecea;
+  color: #b3261e;
+  font-size: 13px;
+}

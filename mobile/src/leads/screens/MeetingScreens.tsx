@@ -1,37 +1,40 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, Linking, Pressable, RefreshControl, Text, View } from 'react-native';
+import { FlatList, LayoutAnimation, Linking, Pressable, RefreshControl, Text, View } from 'react-native';
 import { appAlert } from '../AppDialog';
 import { useFocusEffect, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
-  AlertTriangleIcon,
   CalendarIcon,
-  CheckCircleIcon,
+  CameraIcon,
   ClockIcon,
-  CloseIcon,
   DocumentIcon,
-  ExternalLinkIcon,
+  SendIcon,
   PersonIcon,
   PhoneIcon,
   PinIcon,
-  UsersIcon,
+  TrashIcon,
+  TrophyIcon,
 } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import type { Option } from '../../crm/types';
 import { CrmEmptyState, CrmErrorBanner, CrmScreen, NoticeBanner } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
-import { StatusBadge, type Tone } from '../../crm/ui/StatusBadge';
+import type { Tone } from '../../crm/ui/StatusBadge';
 import { fmtTimestamp, todayStr } from '../../tasks/format';
+import { TONE_GRADIENT } from '../../tasks/theme';
 import { radii, spacing, typography } from '../../theme';
 import { getCurrentLocation } from '../../utils/location';
 import { refreshReminders } from '../../reminders-engine/useReminders';
 import * as api from '../api';
 import type { LeadStackParamList } from '../navigation';
-import { PlaceLine } from '../PlaceLine';
+import { mapsPoint, usePlace } from '../PlaceLine';
+import { CheckIcon, ChevronDownIcon, StarIcon } from '../../crm/ui/crmIcons';
+import { BanIcon, RepeatIcon } from '../../tasks/ui/taskIcons';
 import { VISIT_OUTCOMES, visitOutcomeText, type VisitNext } from '../stage';
 import type { Coords, Meeting, PipelineLead } from '../types';
-import { errorMessage, MEETING_STATUS_META, MeetingRow, meetingWhen, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { errorMessage, GradientFill, MEETING_STATUS_META, MeetingRow, meetingWhen, useLoad, useMe, LeadButton as PrimaryButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
+import { VisitPhotosCard, VisitPhotoStrip, type VisitPhotoState } from '../VisitPhotos';
 import { BlockSkeleton, RowListSkeleton } from '../skeletons';
 
 type Nav = NativeStackNavigationProp<LeadStackParamList>;
@@ -53,128 +56,141 @@ const factory = (t: CrmTheme) => ({
     ...t.cardShadow,
   },
   cardTitle: { ...typography.overline, color: t.textMuted, marginBottom: spacing.sm },
+  flexText: { flex: 1 },
 
-  // Who and when
-  hero: { borderLeftWidth: 5, borderLeftColor: t.primary, ...t.raisedShadow },
-  heroTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
-  heroIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: radii.lg,
-    backgroundColor: t.primarySoftBg,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
+  // Who and when: a light-blue header with the actions on it
+  hero: {
+    borderRadius: radii.xl,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+    backgroundColor: t.isDark ? t.primarySoftBg : '#DCEBFF',
+    borderWidth: 1,
+    borderColor: t.isDark ? t.border : '#BCD6FF',
   },
-  heroText: { flex: 1 },
-  kind: { ...typography.overline, color: t.primary },
-  company: { ...typography.title, color: t.textPrimary, marginTop: 2 },
+  heroTop: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, justifyContent: 'space-between' as const, gap: spacing.sm },
+  kind: { ...typography.overline, color: t.primary, letterSpacing: 1 },
+  pill: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+  },
+  pillDot: { width: 7, height: 7, borderRadius: 4 },
+  pillText: { ...typography.captionMedium, fontWeight: '700' as const },
+  company: { ...typography.display, fontSize: 26, color: t.textPrimary, marginTop: spacing.xs },
   metaRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6, marginTop: 4 },
   metaText: { ...typography.body, color: t.textSecondary, flex: 1 },
-  whenBox: {
-    marginTop: spacing.md,
-    borderRadius: radii.lg,
-    backgroundColor: t.surfaceAlt,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'space-between' as const,
-  },
-  whenLeft: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.xs },
-  whenText: { ...typography.bodyMedium, color: t.textPrimary },
-
-  // Progress: Scheduled -> Visit started -> Visit ended
-  steps: { flexDirection: 'row' as const, alignItems: 'flex-start' as const },
-  step: { flex: 1, alignItems: 'center' as const },
-  stepLine: { position: 'absolute' as const, top: 16, left: '50%' as const, width: '100%' as const, height: 2, backgroundColor: t.border },
-  stepLineDone: { backgroundColor: t.success },
-  stepDot: {
-    width: 34,
-    height: 34,
-    borderRadius: radii.pill,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    backgroundColor: t.surface,
-    borderWidth: 2,
-    borderColor: t.border,
-  },
-  stepDotDone: { backgroundColor: t.success, borderColor: t.success },
-  stepDotNow: { backgroundColor: t.primarySoftBg, borderColor: t.primary },
-  stepNum: { ...typography.captionMedium, color: t.textMuted },
-  stepNumNow: { color: t.primary },
-  stepLabel: { ...typography.captionMedium, color: t.textPrimary, marginTop: spacing.xs, textAlign: 'center' as const },
-  stepSub: { ...typography.caption, color: t.textMuted, marginTop: 1, textAlign: 'center' as const },
-
-  // Where
-  addrRow: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: spacing.sm },
-  addrIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: t.dangerBg,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-  },
-  addrText: { ...typography.bodyMedium, color: t.textPrimary, flex: 1, lineHeight: 22, marginTop: spacing.xs },
-  addrEmpty: { color: t.textMuted },
-  meetingNotes: { ...typography.body, color: t.textSecondary, lineHeight: 22, marginTop: spacing.sm },
-  quickRow: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.md },
-  quick: {
+  heroBottom: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, marginTop: spacing.lg },
+  whenChip: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: radii.lg,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    justifyContent: 'center' as const,
     gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    height: 44,
+    borderRadius: radii.pill,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.isDark ? t.border : '#BCD6FF',
   },
-  quickNav: { backgroundColor: t.primary },
-  quickCall: { backgroundColor: t.success },
-  quickOff: { opacity: 0.4 },
-  quickPressed: { opacity: 0.85 },
-  quickLabel: { ...typography.captionMedium, color: '#FFFFFF' },
+  whenText: { ...typography.captionMedium, color: t.textPrimary, flex: 1 },
+  heroBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.isDark ? t.border : '#BCD6FF',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  heroBtnOff: { opacity: 0.45 },
+  pressed: { opacity: 0.75, transform: [{ scale: 0.95 }] },
 
-  // What was recorded
-  gpsRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, paddingVertical: spacing.sm },
-  gpsDivider: { borderTopWidth: 1, borderTopColor: t.border },
-  placeRow: { paddingVertical: spacing.sm },
-  gpsText: { flex: 1 },
-  gpsLabel: { ...typography.caption, color: t.textMuted },
-  gpsValue: { ...typography.bodyMedium, color: t.textPrimary, marginTop: 1 },
-  gpsChip: {
+  // The follow-up's notes
+  notesLabel: { ...typography.overline, color: t.textMuted, marginBottom: spacing.xs },
+  meetingNotes: { ...typography.body, color: t.textSecondary, lineHeight: 21 },
+
+  // What was recorded: folds open
+  recordHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
+  recordIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: t.successBg,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  recordTitle: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
+  recordSub: { ...typography.caption, color: t.textMuted, marginTop: 1 },
+  chevron: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: t.surfaceAlt,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  chevronOpen: { transform: [{ rotate: '180deg' }], backgroundColor: t.primarySoftBg },
+  timeline: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: t.border },
+  tStep: { flexDirection: 'row' as const, gap: spacing.md },
+  tRail: { alignItems: 'center' as const, width: 28 },
+  tDot: { width: 28, height: 28, borderRadius: 14, alignItems: 'center' as const, justifyContent: 'center' as const },
+  tLine: { flex: 1, width: 2, backgroundColor: t.border, marginVertical: 4 },
+  tBody: { flex: 1, paddingBottom: spacing.md },
+  tTitleRow: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, gap: spacing.sm },
+  tTitle: { ...typography.captionMedium, fontWeight: '700' as const, color: t.textPrimary },
+  tTime: { ...typography.caption, color: t.textMuted },
+  tPlace: { ...typography.caption, color: t.textSecondary, lineHeight: 18, marginTop: 3 },
+  tMuted: { color: t.textMuted },
+  tMap: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     gap: 4,
+    marginTop: spacing.xs,
+    alignSelf: 'flex-start' as const,
     paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
+    paddingVertical: 4,
     borderRadius: radii.pill,
-    backgroundColor: t.successBg,
+    backgroundColor: t.primarySoftBg,
   },
-  gpsChipOff: { backgroundColor: t.warningBg },
-  gpsChipText: { ...typography.captionMedium, color: t.successText },
-  gpsChipTextOff: { color: t.warningText },
-  outcomeText: { ...typography.body, color: t.textSecondary, lineHeight: 22, marginTop: 1 },
+  tMapText: { ...typography.captionMedium, color: t.primary },
+  outcomeText: { ...typography.body, color: t.textSecondary, lineHeight: 21, marginTop: 3 },
 
   // How it went
+  sectionTitle: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary, marginBottom: spacing.md },
   outcomeGrid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm },
   outcome: {
     width: '48.5%' as const,
-    minHeight: 64,
-    borderRadius: radii.lg,
+    minHeight: 68,
+    borderRadius: 16,
     borderWidth: 1.5,
     borderColor: t.border,
     backgroundColor: t.surface,
-    padding: spacing.sm,
+    padding: spacing.sm + 2,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    gap: spacing.xs,
+    gap: spacing.sm,
   },
   outcomeOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
-  outcomeIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center' as const, justifyContent: 'center' as const },
+  outcomeIcon: { width: 38, height: 38, borderRadius: 12, overflow: 'hidden' as const, alignItems: 'center' as const, justifyContent: 'center' as const },
   outcomeLabel: { ...typography.captionMedium, color: t.textPrimary, flex: 1 },
-  outcomeLabelOn: { color: t.primary },
+  outcomeLabelOn: { color: t.primary, fontWeight: '700' as const },
+  outcomeTick: {
+    position: 'absolute' as const,
+    top: 6,
+    right: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: t.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
   outcomeMissing: { borderColor: t.danger },
-  outcomeError: { ...typography.caption, color: t.danger, marginTop: -spacing.xs, marginBottom: spacing.sm },
+  outcomeError: { ...typography.caption, color: t.danger, marginTop: -spacing.sm, marginBottom: spacing.sm },
 
   linkBtn: { alignSelf: 'center' as const, padding: spacing.sm, marginTop: spacing.xs },
   link: { ...typography.bodyMedium, color: t.primary },
@@ -278,13 +294,13 @@ export function MeetingsScreen({ embedded = false }: { embedded?: boolean } = {}
 // ---------------------------------------------------------------------------
 
 /** How each visit outcome reads on its card. */
-const OUTCOME_LOOK: Record<string, { tone: Tone; icon: (c: string) => React.ReactNode }> = {
-  quotation: { tone: 'info', icon: (c) => <DocumentIcon size={18} color={c} /> },
-  interested: { tone: 'success', icon: (c) => <CheckCircleIcon size={18} color={c} /> },
-  not_interested: { tone: 'danger', icon: (c) => <CloseIcon size={18} color={c} /> },
-  follow_up: { tone: 'warning', icon: (c) => <ClockIcon size={18} color={c} /> },
-  close: { tone: 'success', icon: (c) => <UsersIcon size={18} color={c} /> },
-  cancel: { tone: 'danger', icon: (c) => <AlertTriangleIcon size={18} color={c} /> },
+const OUTCOME_LOOK: Record<string, { gradient: [string, string]; icon: React.ReactNode }> = {
+  quotation: { gradient: TONE_GRADIENT.info, icon: <DocumentIcon size={19} color="#FFFFFF" /> },
+  interested: { gradient: TONE_GRADIENT.success, icon: <StarIcon size={19} color="#FFFFFF" /> },
+  not_interested: { gradient: ['#FB923C', '#EA580C'], icon: <BanIcon size={19} color="#FFFFFF" /> },
+  follow_up: { gradient: TONE_GRADIENT.warning, icon: <RepeatIcon size={19} color="#FFFFFF" /> },
+  close: { gradient: TONE_GRADIENT.accent, icon: <TrophyIcon size={19} color="#FFFFFF" /> },
+  cancel: { gradient: TONE_GRADIENT.danger, icon: <TrashIcon size={19} color="#FFFFFF" /> },
 };
 
 function toneColors(t: CrmTheme, tone: Tone): { fg: string; bg: string } {
@@ -302,9 +318,47 @@ function toneColors(t: CrmTheme, tone: Tone): { fg: string; bg: string } {
   }
 }
 
-/** "2026-10-13 11:34:00" -> its time of day, for the progress steps. */
+/** "2026-10-13 11:34:00" -> its time of day. */
 function clock(at: string): string {
   return fmtTimestamp(at.replace(' ', 'T')).split(', ').pop() ?? at;
+}
+
+/** One stop on the visit record: when, and where (the place name, with a Map link). */
+function TimelineStep({ title, at, coords, tone, last }: { title: string; at: string; coords: Coords | null | undefined; tone: { fg: string; bg: string }; last: boolean }) {
+  const { styles } = useCrmStyles(factory);
+  const { place, looking } = usePlace(coords);
+  const placeText = !coords ? 'Location not captured' : place ?? (looking ? 'Finding the place…' : `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`);
+  return (
+    <View style={styles.tStep}>
+      <View style={styles.tRail}>
+        <View style={[styles.tDot, { backgroundColor: tone.bg }]}>
+          <PinIcon size={14} color={tone.fg} />
+        </View>
+        {!last && <View style={styles.tLine} />}
+      </View>
+      <View style={styles.tBody}>
+        <View style={styles.tTitleRow}>
+          <Text style={styles.tTitle}>{title}</Text>
+          <Text style={styles.tTime}>{fmtTimestamp(at.replace(' ', 'T'))}</Text>
+        </View>
+        <Text style={[styles.tPlace, (!coords || (!place && looking)) && styles.tMuted]} numberOfLines={2}>
+          {placeText}
+        </Text>
+        {!!coords && (
+          <Pressable
+            onPress={() => Linking.openURL(mapsPoint(coords)).catch(() => {})}
+            accessibilityRole="button"
+            accessibilityLabel={`${title} location, open in Maps`}
+            hitSlop={6}
+            style={({ pressed }) => [styles.tMap, pressed && styles.pressed]}
+          >
+            <PinIcon size={12} color={styles.tMapText.color} />
+            <Text style={styles.tMapText}>View on map</Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
 }
 
 /** Google Maps for a point or a place; opens the Maps app when it is installed. */
@@ -326,6 +380,11 @@ export function MeetingScreen() {
   const [endingEarly, setEndingEarly] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  // Visit record: folded to one line until tapped.
+  const [recordOpen, setRecordOpen] = useState(false);
+  // Site photos: at least one before a started site visit can end (the server checks it too).
+  const [photos, setPhotos] = useState<VisitPhotoState>({ saved: 0, uploading: false });
+  const [photosMissing, setPhotosMissing] = useState(false);
 
   const loader = useCallback(async () => {
     const meeting = await api.getMeeting(meetingId);
@@ -385,7 +444,13 @@ export function MeetingScreen() {
 
   const onComplete = async () => {
     const picked = VISIT_OUTCOMES.find((o) => o.key === outcomeKey);
-    if (!picked) return setOutcomeMissing(true);
+    const visit = data?.meeting;
+    const needsPhoto = !!visit?.checkInAt && visit.type !== 'OFFICE';
+    if (needsPhoto && photos.uploading) return setActionError('Wait for the photos to finish uploading.');
+    const noPhoto = needsPhoto && photos.saved < 1;
+    setPhotosMissing(noPhoto);
+    if (!picked) setOutcomeMissing(true);
+    if (!picked || noPhoto) return;
     const currentLead = data?.lead ?? null;
     const saved = await run(
       'complete',
@@ -420,15 +485,14 @@ export function MeetingScreen() {
   const office = meeting?.type === 'OFFICE';
   const address = meeting?.address || lead?.address || '';
   const phone = lead?.phone || '';
-
-  const doneFlags = [true, checkedIn, ended];
-  const firstOpen = doneFlags.indexOf(false);
-  const stepState = (i: number): 'done' | 'now' | 'todo' => (doneFlags[i] ? 'done' : i === firstOpen && open ? 'now' : 'todo');
-  const steps = [
-    { label: 'Scheduled', sub: meeting ? meetingWhen(meeting) : '' },
-    { label: 'Visit started', sub: meeting?.checkInAt ? clock(meeting.checkInAt) : 'Not yet' },
-    { label: 'Visit ended', sub: meeting?.checkOutAt ? clock(meeting.checkOutAt) : 'Not yet' },
-  ];
+  // Visit record, folded: "Started 4:41 PM" / "4:41 PM - 5:10 PM".
+  const recordSummary = meeting?.checkInAt
+    ? meeting.checkOutAt
+      ? `${clock(meeting.checkInAt)} - ${clock(meeting.checkOutAt)}`
+      : `Started ${clock(meeting.checkInAt)} · in progress`
+    : meeting?.checkOutAt
+    ? `Ended ${clock(meeting.checkOutAt)}`
+    : 'Outcome recorded';
 
   return (
     <LeadScreen edges={['top', 'bottom']}>
@@ -448,133 +512,87 @@ export function MeetingScreen() {
 
         {meeting && (
           <>
-            {/* Who and when */}
-            <View style={[styles.card, styles.hero]}>
+            {/* Who and when - with Directions and Call on it */}
+            <View style={styles.hero}>
               <View style={styles.heroTop}>
-                <View style={styles.heroIcon}>
-                  {office ? <UsersIcon size={26} color={theme.primary} /> : <PinIcon size={26} color={theme.primary} />}
-                </View>
-                <View style={styles.heroText}>
-                  <Text style={styles.kind}>{office ? 'OFFICE FOLLOW-UP' : 'SITE VISIT'}</Text>
-                  <Text style={styles.company} numberOfLines={2}>
-                    {lead?.companyName || 'Follow-up'}
+                <Text style={styles.kind}>{office ? 'OFFICE FOLLOW-UP' : 'SITE VISIT'}</Text>
+                {statusMeta && (
+                  <View style={[styles.pill, { backgroundColor: toneColors(theme, statusMeta.tone).bg }]}>
+                    <View style={[styles.pillDot, { backgroundColor: toneColors(theme, statusMeta.tone).fg }]} />
+                    <Text style={[styles.pillText, { color: toneColors(theme, statusMeta.tone).fg }]}>{statusMeta.label}</Text>
+                  </View>
+                )}
+              </View>
+              <Text style={styles.company} numberOfLines={2}>
+                {lead?.companyName || 'Follow-up'}
+              </Text>
+              {!!lead?.contactPerson && (
+                <View style={styles.metaRow}>
+                  <PersonIcon size={15} color={theme.textMuted} />
+                  <Text style={styles.metaText} numberOfLines={1}>
+                    {lead.contactPerson}
                   </Text>
-                  {!!lead?.contactPerson && (
-                    <View style={styles.metaRow}>
-                      <PersonIcon size={15} color={theme.textMuted} />
-                      <Text style={styles.metaText} numberOfLines={1}>
-                        {lead.contactPerson}
-                      </Text>
-                    </View>
-                  )}
                 </View>
-              </View>
-              <View style={styles.whenBox}>
-                <View style={styles.whenLeft}>
-                  <CalendarIcon size={17} color={theme.primary} />
-                  <Text style={styles.whenText}>{meetingWhen(meeting)}</Text>
+              )}
+              <View style={styles.heroBottom}>
+                <View style={styles.whenChip}>
+                  <CalendarIcon size={16} color={theme.primary} />
+                  <Text style={styles.whenText} numberOfLines={1}>
+                    {meetingWhen(meeting)}
+                  </Text>
                 </View>
-                {statusMeta && <StatusBadge label={statusMeta.label} tone={statusMeta.tone} />}
-              </View>
-            </View>
-
-            {/* Progress */}
-            {meeting.status !== 'CANCELLED' && (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>VISIT PROGRESS</Text>
-                <View style={styles.steps}>
-                  {steps.map((st, i) => {
-                    const state = stepState(i);
-                    return (
-                      <View key={st.label} style={styles.step}>
-                        {i < steps.length - 1 && <View style={[styles.stepLine, stepState(i + 1) === 'done' && styles.stepLineDone]} />}
-                        <View style={[styles.stepDot, state === 'done' && styles.stepDotDone, state === 'now' && styles.stepDotNow]}>
-                          {state === 'done' ? (
-                            <CheckCircleIcon size={18} color={theme.textOnPrimary} />
-                          ) : (
-                            <Text style={[styles.stepNum, state === 'now' && styles.stepNumNow]}>{i + 1}</Text>
-                          )}
-                        </View>
-                        <Text style={styles.stepLabel}>{st.label}</Text>
-                        <Text style={styles.stepSub} numberOfLines={1}>
-                          {st.sub}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
-
-            {/* Where - with directions and a call button */}
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>LOCATION</Text>
-              <View style={styles.addrRow}>
-                <View style={styles.addrIcon}>
-                  <PinIcon size={20} color={theme.danger} />
-                </View>
-                <Text style={[styles.addrText, !address && styles.addrEmpty]}>{address || 'No address on this follow-up'}</Text>
-              </View>
-              {!!meeting.notes && <Text style={styles.meetingNotes}>{meeting.notes}</Text>}
-              <View style={styles.quickRow}>
                 <Pressable
                   onPress={() => openUrl(mapsDirections(address))}
                   disabled={!address}
+                  hitSlop={4}
                   accessibilityRole="button"
                   accessibilityLabel="Get directions in Maps"
-                  style={({ pressed }) => [styles.quick, styles.quickNav, !address && styles.quickOff, pressed && styles.quickPressed]}
+                  style={({ pressed }) => [styles.heroBtn, !address && styles.heroBtnOff, pressed && styles.pressed]}
                 >
-                  <ExternalLinkIcon size={17} color="#FFFFFF" />
-                  <Text style={styles.quickLabel}>Directions</Text>
+                  <SendIcon size={18} color={theme.primary} />
                 </Pressable>
                 <Pressable
                   onPress={() => openUrl(`tel:${phone}`)}
                   disabled={!phone}
+                  hitSlop={4}
                   accessibilityRole="button"
                   accessibilityLabel={lead?.contactPerson ? `Call ${lead.contactPerson}` : 'Call'}
-                  style={({ pressed }) => [styles.quick, styles.quickCall, !phone && styles.quickOff, pressed && styles.quickPressed]}
+                  style={({ pressed }) => [styles.heroBtn, !phone && styles.heroBtnOff, pressed && styles.pressed]}
                 >
-                  <PhoneIcon size={17} color="#FFFFFF" />
-                  <Text style={styles.quickLabel}>Call</Text>
+                  <PhoneIcon size={18} color={theme.success} />
                 </Pressable>
               </View>
             </View>
 
-            {/* What was recorded */}
-            {(checkedIn || ended) && (
+            {/* The follow-up's notes (where the address is: the directions button above) */}
+            {!!meeting.notes && (
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>VISIT RECORD</Text>
-                {!!meeting.checkInAt && (
-                  <View style={styles.placeRow}>
-                    <PlaceLine label="Visit started" time={fmtTimestamp(meeting.checkInAt.replace(' ', 'T'))} coords={meeting.checkInCoords} tone={toneColors(theme, 'success')} />
-                  </View>
-                )}
-                {!!meeting.checkOutAt && (
-                  <View style={[styles.placeRow, !!meeting.checkInAt && styles.gpsDivider]}>
-                    <PlaceLine label="Visit ended" time={fmtTimestamp(meeting.checkOutAt.replace(' ', 'T'))} coords={meeting.checkOutCoords} tone={toneColors(theme, 'info')} />
-                  </View>
-                )}
-                {!!meeting.outcomeNotes && (
-                  <View style={[styles.gpsRow, styles.gpsDivider]}>
-                    <View style={styles.gpsText}>
-                      <Text style={styles.gpsLabel}>Outcome</Text>
-                      <Text style={styles.outcomeText}>{meeting.outcomeNotes}</Text>
-                    </View>
-                  </View>
-                )}
+                <Text style={styles.notesLabel}>NOTES</Text>
+                <Text style={styles.meetingNotes}>{meeting.notes}</Text>
               </View>
+            )}
+
+            {/* Site photos - needed before a started site visit can end */}
+            {runsVisit && checkedIn && !office && (
+              <VisitPhotosCard
+                meetingId={meetingId}
+                missing={photosMissing}
+                onChange={(state) => {
+                  setPhotos(state);
+                  if (state.saved > 0) setPhotosMissing(false);
+                }}
+              />
             )}
 
             {/* How it went */}
             {showOutcome && (
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>{checkedIn ? 'HOW DID THE VISIT GO?' : 'COULD NOT VISIT - RECORD THE OUTCOME'}</Text>
+                <Text style={styles.sectionTitle}>{checkedIn ? 'How did the visit go?' : 'Could not visit?'}</Text>
                 {outcomeMissing && <Text style={styles.outcomeError}>Choose how the visit went</Text>}
                 <View style={styles.outcomeGrid}>
                   {VISIT_OUTCOMES.map((o) => {
                     const on = outcomeKey === o.key;
-                    const look = OUTCOME_LOOK[o.key] ?? OUTCOME_LOOK.interested;
-                    const c = toneColors(theme, look.tone);
+                    const ol = OUTCOME_LOOK[o.key] ?? OUTCOME_LOOK.interested;
                     return (
                       <Pressable
                         key={o.key}
@@ -584,20 +602,28 @@ export function MeetingScreen() {
                         }}
                         accessibilityRole="radio"
                         accessibilityState={{ selected: on }}
-                        style={[styles.outcome, outcomeMissing && styles.outcomeMissing, on && styles.outcomeOn]}
+                        style={({ pressed }) => [styles.outcome, outcomeMissing && styles.outcomeMissing, on && styles.outcomeOn, pressed && styles.pressed]}
                       >
-                        <View style={[styles.outcomeIcon, { backgroundColor: c.bg }]}>{look.icon(c.fg)}</View>
+                        <View style={styles.outcomeIcon}>
+                          <GradientFill from={ol.gradient[0]} to={ol.gradient[1]} />
+                          {ol.icon}
+                        </View>
                         <Text style={[styles.outcomeLabel, on && styles.outcomeLabelOn]}>{o.label}</Text>
+                        {on && (
+                          <View style={styles.outcomeTick}>
+                            <CheckIcon size={11} color="#FFFFFF" />
+                          </View>
+                        )}
                       </Pressable>
                     );
                   })}
                 </View>
                 <View style={styles.gap} />
                 <CrmTextField
-                  label="Notes"
+                  label="Remarks"
                   value={outcome}
                   onChangeText={setOutcome}
-                  placeholder="Site visited, requirement confirmed..."
+                  placeholder="What was discussed, next steps..."
                   multiline
                   maxLength={2000}
                   style={styles.notes}
@@ -633,6 +659,71 @@ export function MeetingScreen() {
               <Pressable onPress={() => setEndingEarly(true)} style={styles.linkBtn} accessibilityRole="button">
                 <Text style={styles.link}>Could not visit? Record the outcome</Text>
               </Pressable>
+            )}
+
+            {/* What was recorded - a summary line; tap to see where and when */}
+            {(checkedIn || ended) && (
+              <View style={styles.card}>
+                <Pressable
+                  onPress={() => {
+                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                    setRecordOpen((v) => !v);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: recordOpen }}
+                  style={styles.recordHead}
+                >
+                  <View style={styles.recordIcon}>
+                    <ClockIcon size={20} color={theme.success} />
+                  </View>
+                  <View style={styles.flexText}>
+                    <Text style={styles.recordTitle}>Visit record</Text>
+                    <Text style={styles.recordSub} numberOfLines={1}>
+                      {recordSummary}
+                    </Text>
+                  </View>
+                  <View style={[styles.chevron, recordOpen && styles.chevronOpen]}>
+                    <ChevronDownIcon size={16} color={recordOpen ? theme.primary : theme.textMuted} />
+                  </View>
+                </Pressable>
+                {recordOpen && (
+                  <View style={styles.timeline}>
+                    {!!meeting.checkInAt && (
+                      <TimelineStep title="Visit started" at={meeting.checkInAt} coords={meeting.checkInCoords} tone={toneColors(theme, 'success')} last={!meeting.checkOutAt && !meeting.outcomeNotes} />
+                    )}
+                    {!!meeting.checkOutAt && (
+                      <TimelineStep title="Visit ended" at={meeting.checkOutAt} coords={meeting.checkOutCoords} tone={toneColors(theme, 'info')} last={!meeting.outcomeNotes} />
+                    )}
+                    {!office && !!meeting.checkInAt && !runsVisit && (
+                      <View style={styles.tStep}>
+                        <View style={styles.tRail}>
+                          <View style={[styles.tDot, { backgroundColor: theme.primarySoftBg }]}>
+                            <CameraIcon size={14} color={theme.primary} />
+                          </View>
+                          {!!meeting.outcomeNotes && <View style={styles.tLine} />}
+                        </View>
+                        <View style={styles.tBody}>
+                          <Text style={styles.tTitle}>Site photos</Text>
+                          <VisitPhotoStrip meetingId={meetingId} />
+                        </View>
+                      </View>
+                    )}
+                    {!!meeting.outcomeNotes && (
+                      <View style={styles.tStep}>
+                        <View style={styles.tRail}>
+                          <View style={[styles.tDot, { backgroundColor: theme.accentBg }]}>
+                            <DocumentIcon size={14} color={theme.accent} />
+                          </View>
+                        </View>
+                        <View style={styles.tBody}>
+                          <Text style={styles.tTitle}>Outcome</Text>
+                          <Text style={styles.outcomeText}>{meeting.outcomeNotes}</Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                )}
+              </View>
             )}
 
             {!!lead && !runsVisit && (

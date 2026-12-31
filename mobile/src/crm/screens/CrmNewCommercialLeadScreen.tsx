@@ -30,12 +30,14 @@ import {
 } from '../../components/icons';
 import { ApiError, crmApi } from '../../api';
 import { radii, spacing, typography } from '../../theme';
-import { getCurrentLocation } from '../../utils/location';
+import { getCurrentLocation, getQuickLocation } from '../../utils/location';
 import { reverseGeocode } from '../../utils/reverseGeocode';
 import { useAuth } from '../../auth/AuthContext';
 import { loadLastChoices, saveLastChoices } from '../draft';
 import { canSetLeadDate, leadAssignees, roleName, setLeadTemperature, todayYmd } from '../../leads/api';
-import { TEMPERATURES, TEMPERATURE_LABEL } from '../../leads/Temperature';
+import { FlameIcon, SnowIcon, TEMPERATURES, TEMPERATURE_LABEL } from '../../leads/Temperature';
+import { GradientFill } from '../../leads/ui';
+import { SunIcon } from '../../components/icons';
 import {
   designationOptions,
   SOURCE_OPTIONS,
@@ -53,14 +55,13 @@ import { DateSheet } from '../../tasks/ui/sheets';
 import type { Person } from '../../leads/types';
 import { formatINR } from '../format';
 import { useLeads } from '../LeadsContext';
-import { industryLabel, industryOptions, isActiveIndustry, useIndustryTypes } from '../industryTypes';
+import { industryLabel, industryOptions, isActiveIndustry, RESIDENCE_INDUSTRY, useIndustryTypes } from '../industryTypes';
 import { useContactDesignations } from '../contactDesignations';
 import { useLeadSources } from '../leadSources';
 import { useQuoteServices } from '../quoteServices';
 import type { CrmStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../theme';
 import {
-  LEAD_STATUSES,
   LEAD_TYPES,
   MAX_LEAD_PHOTOS,
   optionLabel,
@@ -89,7 +90,8 @@ import {
 } from '../validation';
 import { ContactPickerSheet } from '../ui/ContactPickerSheet';
 import { CrmNewLeadScreen } from './CrmNewLeadScreen';
-import { CheckIcon, ChevronDownIcon, LocateIcon, RupeeIcon } from '../ui/crmIcons';
+import { CheckIcon, ChevronDownIcon, LocateIcon, RupeeIcon, SearchIcon } from '../ui/crmIcons';
+import { ExistingLeadSheet } from '../../leads/ExistingLeadSheet';
 import { CrmErrorBanner, CrmScreen } from '../ui/CrmScreen';
 import { CrmTextField } from '../ui/CrmTextField';
 import { SectionHeader } from '../ui/LeadFormParts';
@@ -266,25 +268,28 @@ const factory = (t: CrmTheme) => ({
   footerButton: { flex: 1 },
   footerButtonWide: { flex: 1.6 },
 
-  // Hot / Warm / Cold: three equal pills at the top of the form.
+  // Hot / Warm / Cold: three tiles at the top of the form - an icon in a soft circle of its colour
+  // and the name; the picked one fills with its colour (a gradient) and glows.
+  tempWrap: { marginBottom: spacing.md },
   tempRow: { flexDirection: 'row' as const, gap: spacing.sm },
   tempPill: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: radii.lg,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    gap: spacing.xs + 2,
+    paddingVertical: spacing.sm,
+    borderRadius: 14,
     borderWidth: 1.5,
     borderColor: t.border,
     backgroundColor: t.surface,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
+    overflow: 'hidden' as const,
   },
-  tempPillText: { ...typography.bodyMedium, color: t.textSecondary },
-  tempHOT: { borderColor: t.dangerText, backgroundColor: t.dangerBg },
-  tempWARM: { borderColor: t.warningText, backgroundColor: t.warningBg },
-  tempCOLD: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
-  tempTextHOT: { color: t.dangerText },
-  tempTextWARM: { color: t.warningText },
-  tempTextCOLD: { color: t.primary },
+  tempPillOn: { borderColor: 'transparent', elevation: 6, shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 5 } },
+  tempIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center' as const, justifyContent: 'center' as const },
+  tempIconOn: { backgroundColor: 'rgba(255,255,255,0.25)' },
+  tempPillText: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
+  tempPillTextOn: { color: '#FFFFFF' },
 
   // A further contact, inside the Contact card.
   extraContact: { borderTopWidth: 1, borderTopColor: t.border, marginTop: spacing.sm, paddingTop: spacing.md },
@@ -318,12 +323,31 @@ const factory = (t: CrmTheme) => ({
   addContactText: { ...typography.captionMedium, color: t.primary },
 });
 
-/** The Industry Type choice that opens the residential form instead (not a master industry). */
-const RESIDENTIAL = '__residential__';
+/** Segment "Residence" (the master's fixed row): opens the residential form instead. */
+const RESIDENTIAL = RESIDENCE_INDUSTRY;
 /** Who may mark Hot / Warm / Cold (the server checks the same - see leads/Temperature). */
 const TEMPERATURE_ROLES = ['Sales Executive', 'sales_manager', 'Managing Director', 'Personal Assistant', 'admin'];
 /** At most this many contacts besides the first. */
 const MAX_EXTRA_CONTACTS = 4;
+
+/** Each Hot / Warm / Cold tile's icon and colours (the picked tile's gradient). */
+const TEMP_LOOK = {
+  HOT: { Icon: FlameIcon, from: '#F87171', to: '#DC2626' },
+  WARM: { Icon: SunIcon, from: '#FDBA74', to: '#EA580C' },
+  COLD: { Icon: SnowIcon, from: '#60A5FA', to: '#2563EB' },
+} as const;
+
+/** A quick location this close needs no second, precise read. */
+const PRECISE_ENOUGH_M = 25;
+/** The precise read moved the spot this far from the quick one: look the address up again. */
+const READDRESS_AFTER_M = 40;
+/** Straight-line metres between two spots (close enough for a few hundred metres). */
+function metersBetween(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {
+  const k = Math.PI / 180;
+  const x = (b.longitude - a.longitude) * k * Math.cos(((a.latitude + b.latitude) / 2) * k);
+  const y = (b.latitude - a.latitude) * k;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
 
 const INITIAL_VALUES: CommercialLeadFormValues = {
   industryType: null,
@@ -459,8 +483,11 @@ export function CrmNewCommercialLeadScreen({
   onCreated,
   onResidential,
   assign,
+  onOpenExisting,
 }: {
   commercialOnly?: boolean;
+  /** The Lead Management app: "Existing lead" in the top bar - find a lead already there and open it. */
+  onOpenExisting?: (leadId: string) => void;
   onCreated?: (lead: Lead) => void;
   /** The Lead Management app: its own residential form for the Residential tab. */
   onResidential?: () => void;
@@ -482,6 +509,7 @@ export function CrmNewCommercialLeadScreen({
   const initialValues = useRef(editLead ? valuesOf(editLead) : INITIAL_VALUES).current;
 
   const [step, setStep] = useState<Step>('details');
+  const [existingOpen, setExistingOpen] = useState(false);
   const [values, setValues] = useState<CommercialLeadFormValues>(initialValues);
   const latest = useRef<CommercialLeadFormValues>(initialValues);
   // The lead source master's names - only to send Cold call / Telecall in the master's own spelling.
@@ -499,15 +527,8 @@ export function CrmNewCommercialLeadScreen({
         : SOURCE_OPTIONS,
     [ownSource],
   );
-  // Industry Type, plus "Residential" on a new lead: it opens the residential form instead.
-  // "Residential" goes just above "Other" (or last, when the master has no Other).
-  const industryChoices = (() => {
-    const list = industryOptions(initialIndustry.current);
-    if (editLead) return list;
-    const at = list.findIndex(o => o.value === 'other');
-    const residential = { value: RESIDENTIAL, label: 'Residential' };
-    return at < 0 ? [...list, residential] : [...list.slice(0, at), residential, ...list.slice(at)];
-  })();
+  // Segment: the master's types, plus "Residence" on a new lead (where the master puts it, while on).
+  const industryChoices = industryOptions(initialIndustry.current, !editLead);
   latest.current = values;
   const [errors, setErrors] = useState<CommercialLeadFormErrors>({});
   // Further contacts (kept in the remarks): the same fields as the first one; email optional.
@@ -525,7 +546,8 @@ export function CrmNewCommercialLeadScreen({
   const isCold = askTemperature && values.temperature === 'COLD';
   // Industry Type "Residential": the residential details continue on this page (its own save).
   const isResidential = !editLead && values.industryType === RESIDENTIAL;
-  const [leadStatus, setLeadStatus] = useState<LeadStatus>(editLead?.leadStatus ?? 'new');
+  // Not editable here: a commercial lead's status follows its pipeline (Convert / Mark as Lost). Saved unchanged.
+  const leadStatus: LeadStatus = editLead?.leadStatus ?? 'new';
   const [location, setLocation] = useState<LocationState>(() => {
     if (!editLead) return { status: 'locating' };
     return typeof editLead.latitude === 'number' && typeof editLead.longitude === 'number'
@@ -548,6 +570,8 @@ export function CrmNewCommercialLeadScreen({
   const [photos, setPhotos] = useState<LocalLeadPhoto[]>([]);
   const [photoProblem, setPhotoProblem] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Which phone the contact picker fills: null = the main contact, a number = that extra contact.
+  const pickerFor = useRef<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   // Competitor details (optional): who serves the customer now, their price, when the contract ends.
@@ -641,34 +665,53 @@ export function CrmNewCommercialLeadScreen({
   const readLocation = useCallback(async (replaceAddress = false) => {
     setHasTriedLocation(true);
     setLocation({ status: 'locating' });
-    try {
-      const fix = await getCurrentLocation();
-      if (!mounted.current) return;
-      setLocation({
-        status: 'ok',
-        latitude: fix.latitude,
-        longitude: fix.longitude,
-        accuracy: fix.accuracy,
-      });
-      setErrors(prev => (prev.address ? { ...prev, address: undefined } : prev));
-
-      // Fill in the written address for this spot - unless the rep has typed their own.
+    // Fill in the written address for a spot - unless the rep has typed their own.
+    const fillAddress = async (latitude: number, longitude: number, replace: boolean) => {
       setFindingAddress(true);
-      const found = await reverseGeocode(fix.latitude, fix.longitude);
+      const found = await reverseGeocode(latitude, longitude);
       if (!mounted.current) return;
       setFindingAddress(false);
       const current = latest.current.address.trim();
-      if (found && (replaceAddress || !current || current === filledAddress.current)) {
+      if (found && (replace || !current || current === filledAddress.current)) {
         const address = found.slice(0, 255);
         filledAddress.current = address;
         latest.current = { ...latest.current, address };
         setValues(prev => ({ ...prev, address }));
         pincodeFromAddress(address);
       }
+    };
+    // 1) A quick fix (a second or two - one the phone already has, or the first within ~100m), so
+    //    the address is there straight away ...
+    let quick: { latitude: number; longitude: number; accuracy?: number | null };
+    try {
+      quick = await getQuickLocation();
     } catch {
       // Permission refused, location switched off, or no fix indoors: the rep types the address instead.
       if (!mounted.current) return;
       setLocation({ status: 'failed' });
+      return;
+    }
+    if (!mounted.current) return;
+    setLocation({ status: 'ok', latitude: quick.latitude, longitude: quick.longitude, accuracy: quick.accuracy ?? null });
+    setErrors(prev => (prev.address ? { ...prev, address: undefined } : prev));
+    await fillAddress(quick.latitude, quick.longitude, replaceAddress);
+    if (!mounted.current) return;
+
+    // 2) ... then, quietly, the precise fix (as before: up to ~15s, within 25m) for the lead's saved
+    //    spot. The address is looked up again only when the spot moved noticeably and the rep has
+    //    not changed the address meanwhile.
+    if ((quick.accuracy ?? Infinity) <= PRECISE_ENOUGH_M) return;
+    try {
+      const fine = await getCurrentLocation();
+      if (!mounted.current) return;
+      if ((fine.accuracy ?? Infinity) >= (quick.accuracy ?? Infinity)) return;
+      setLocation({ status: 'ok', latitude: fine.latitude, longitude: fine.longitude, accuracy: fine.accuracy ?? null });
+      const current = latest.current.address.trim();
+      if (metersBetween(quick, fine) > READDRESS_AFTER_M && current === filledAddress.current) {
+        await fillAddress(fine.latitude, fine.longitude, false);
+      }
+    } catch {
+      // Keep the quick fix.
     }
   }, []);
 
@@ -784,6 +827,14 @@ export function CrmNewCommercialLeadScreen({
   }
 
   function applyContact(contact: { name: string; phone: string }) {
+    const index = pickerFor.current;
+    if (index !== null) {
+      setContacts(list =>
+        list.map((c, i) => (i === index ? { ...c, phone: contact.phone, name: c.name.trim() ? c.name : contact.name } : c)),
+      );
+      setContactErrors(list => list.map((e, i) => (i === index && e ? { ...e, phone: undefined, name: undefined } : e)));
+      return;
+    }
     setValues(prev => ({
       ...prev,
       phone: contact.phone,
@@ -806,7 +857,10 @@ export function CrmNewCommercialLeadScreen({
       competitorName: competitor.name,
       competitorEnd: competitor.contractEnd,
     });
-    const perContact = contacts.map(validateExtraContact);
+    // A number may appear once on the lead: each contact is checked against the main one and those above it.
+    const perContact = contacts.map((c, i) =>
+      validateExtraContact(c, [values.phone, values.alternatePhone, ...contacts.slice(0, i).flatMap(o => [o.phone, o.alternatePhone])]),
+    );
     const contactProblem = perContact.some(e => Object.keys(e).length > 0);
     setErrors(found);
     setContactErrors(perContact);
@@ -950,11 +1004,6 @@ export function CrmNewCommercialLeadScreen({
     }
   }
 
-  const tempOn = {
-    HOT: { pill: styles.tempHOT, text: styles.tempTextHOT },
-    WARM: { pill: styles.tempWARM, text: styles.tempTextWARM },
-    COLD: { pill: styles.tempCOLD, text: styles.tempTextCOLD },
-  };
   const reviewing = step === 'review';
   const savedCount = savedPhotos?.length ?? 0;
   const addressStatus =
@@ -973,11 +1022,11 @@ export function CrmNewCommercialLeadScreen({
   // details back as they were. Hot / Warm / Cold stays on top and is set once the lead is saved.
   // Hot / Warm / Cold, first on the page - for a commercial and a residential lead alike.
   const temperatureCard = askTemperature ? (
-    <View style={styles.section} ref={anchor('temperature')} collapsable={false}>
-      <SectionHeader icon={<TagIcon size={20} color={theme.dangerText} />} title="Hot / Warm / Cold *" />
+    <View style={styles.tempWrap} ref={anchor('temperature')} collapsable={false}>
       <View style={styles.tempRow} accessibilityRole="radiogroup">
         {TEMPERATURES.map(t => {
           const on = values.temperature === t;
+          const look = TEMP_LOOK[t];
           return (
             <Pressable
               key={t}
@@ -986,9 +1035,13 @@ export function CrmNewCommercialLeadScreen({
               accessibilityState={{ checked: on }}
               accessibilityLabel={TEMPERATURE_LABEL[t]}
               testID={`commercial-temp-${t}`}
-              style={({ pressed }) => [styles.tempPill, on && tempOn[t].pill, pressed && styles.chipPressed]}
+              style={({ pressed }) => [styles.tempPill, on && styles.tempPillOn, on && { shadowColor: look.to }, pressed && styles.chipPressed]}
             >
-              <Text style={[styles.tempPillText, on && tempOn[t].text]}>{TEMPERATURE_LABEL[t]}</Text>
+              {on && <GradientFill from={look.from} to={look.to} />}
+              <View style={[styles.tempIcon, on ? styles.tempIconOn : { backgroundColor: `${look.to}1A` }]}>
+                <look.Icon size={15} color={on ? '#FFFFFF' : look.to} />
+              </View>
+              <Text style={[styles.tempPillText, on && styles.tempPillTextOn]}>{TEMPERATURE_LABEL[t]}</Text>
             </Pressable>
           );
         })}
@@ -1057,7 +1110,22 @@ export function CrmNewCommercialLeadScreen({
         }
         icon={reviewing ? 'back' : 'close'}
         onBack={() => (reviewing ? setStep('details') : navigation.goBack())}
+        action={
+          onOpenExisting && !editing && !reviewing
+            ? { label: 'Existing lead', icon: <SearchIcon size={16} color={theme.primary} />, onPress: () => setExistingOpen(true) }
+            : undefined
+        }
       />
+      {!!onOpenExisting && (
+        <ExistingLeadSheet
+          visible={existingOpen}
+          onClose={() => setExistingOpen(false)}
+          onPick={(lead) => {
+            setExistingOpen(false);
+            onOpenExisting(lead.id);
+          }}
+        />
+      )}
 
       <ScrollView
         ref={scrollRef}
@@ -1160,7 +1228,6 @@ export function CrmNewCommercialLeadScreen({
                   value={`${fmtDateShort(leadDate)}${leadDate === today ? ' (today)' : ''}`}
                 />
               )}
-              {editing && <ReviewRow label="Lead Status" value={optionLabel(LEAD_STATUSES, leadStatus)} />}
               {!isCold && <ReviewRow label="Remarks" value={values.notes.trim()} />}
             </ReviewSection>
             )}
@@ -1384,6 +1451,7 @@ export function CrmNewCommercialLeadScreen({
                   <Pressable
                     onPress={() => {
                       Keyboard.dismiss();
+                      pickerFor.current = null;
                       setPickerOpen(true);
                     }}
                     accessibilityRole="button"
@@ -1418,8 +1486,8 @@ export function CrmNewCommercialLeadScreen({
               <View ref={anchor('email')} collapsable={false}>
               <CrmTextField
                 ref={emailRef}
-                label="Email *"
-                placeholder="name@company.com"
+                label="Email"
+                placeholder="name@company.com (optional)"
                 value={values.email}
                 onChangeText={text => setField('email', text)}
                 onBlur={() => checkField('email')}
@@ -1496,6 +1564,21 @@ export function CrmNewCommercialLeadScreen({
                       prefix="+91"
                       keyboardType="phone-pad"
                       testID={`commercial-contact-phone-${i}`}
+                      accessory={
+                        <Pressable
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            pickerFor.current = i;
+                            setPickerOpen(true);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Choose contact ${i + 2} from contacts`}
+                          style={({ pressed }) => [styles.contactsPill, pressed && { opacity: 0.8 }]}
+                        >
+                          <UsersIcon size={15} color={theme.primary} />
+                          <Text style={styles.contactsPillText}>Contacts</Text>
+                        </Pressable>
+                      }
                     />
                     <CrmTextField
                       label="Alternate Number"
@@ -1631,18 +1714,6 @@ export function CrmNewCommercialLeadScreen({
                   maxLength={100}
                   returnKeyType="done"
                   testID="commercial-referred-by"
-                />
-              )}
-
-              {editing && (
-                <SelectField
-                  inline
-                  label="Lead Status"
-                  icon={<TagIcon size={18} color={theme.textMuted} />}
-                  placeholder="Select lead status"
-                  options={LEAD_STATUSES}
-                  value={leadStatus}
-                  onChange={setLeadStatus}
                 />
               )}
 

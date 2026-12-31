@@ -50,10 +50,28 @@ const BUILT_IN_INDUSTRY_TYPES = [
 ];
 let industryTypes = BUILT_IN_INDUSTRY_TYPES;
 
+/** The master's fixed "Residence" row (the app's New Lead form opens the residential form with it). */
+export const RESIDENCE_INDUSTRY = "residential";
+
+/**
+ * The master's Residence row as the lead form shows it: its name, whether it is switched on, and the
+ * type it sits above (null = last). Before the master loads: "Residence", just above Other.
+ */
+let residenceRow = { label: "Residence", active: true, before: "other" };
+export const residenceOption = () => residenceRow;
+
 /** Takes the master's rows ({ code, name, agreement_word, is_active }, already in order). */
 export function setIndustryTypes(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
-  industryTypes = rows.map((r) => ({ value: r.code, label: r.name, word: r.agreement_word, active: r.is_active !== false }));
+  const at = rows.findIndex((r) => r.code === RESIDENCE_INDUSTRY);
+  if (at >= 0) {
+    const next = rows.slice(at + 1).find((r) => r.code !== RESIDENCE_INDUSTRY);
+    residenceRow = { label: rows[at].name || "Residence", active: rows[at].is_active !== false, before: next ? next.code : null };
+  }
+  // "Residence" only opens the residential form - never a commercial lead's industry.
+  industryTypes = rows
+    .filter((r) => r.code !== RESIDENCE_INDUSTRY)
+    .map((r) => ({ value: r.code, label: r.name, word: r.agreement_word, active: r.is_active !== false }));
 }
 
 /** What the lead form offers: the active types, plus `current` if the lead has a switched-off one. */

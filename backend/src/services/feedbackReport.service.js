@@ -1,6 +1,7 @@
 const ExcelJS = require("exceljs");
 const PDFDocument = require("pdfkit");
 const { pool } = require("../../db");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const {
   HttpError, monthRange, monthLabel, csvOf, optionalDate, likeOf, isDesk,
   PRIORITIES, TICKET_STATUSES, ACTION_LABELS, PRIORITY_LABELS,
@@ -63,7 +64,7 @@ async function buildCustomerReport(companyId, query = {}) {
   const [served] = await pool.query(
     `SELECT s.id, s.name, s.city, COUNT(DISTINCT v.id) AS visits,
             COUNT(DISTINCT DATE_FORMAT(COALESCE(v.completed_at, v.scheduled_date), '%Y-%m')) AS months
-     FROM job_visits v JOIN jobs j ON j.id = v.job_id JOIN sites s ON s.id = j.company_id
+     FROM job_visits v JOIN jobs j ON j.id = v.job_id JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
      WHERE s.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED'
        AND COALESCE(v.completed_at, v.scheduled_date) < CURDATE() + INTERVAL 1 DAY
        AND COALESCE(v.completed_at, v.scheduled_date) >= ? AND COALESCE(v.completed_at, v.scheduled_date) < ? ${siteSql}
@@ -77,7 +78,7 @@ async function buildCustomerReport(companyId, query = {}) {
             COALESCE(NULLIF(j.sub_service, ''), j.service_type) AS service,
             (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ')
              FROM visit_technicians vt JOIN users u ON u.id = vt.technician_id WHERE vt.visit_id = v.id) AS technicians
-     FROM job_visits v JOIN jobs j ON j.id = v.job_id JOIN sites s ON s.id = j.company_id
+     FROM job_visits v JOIN jobs j ON j.id = v.job_id JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
      WHERE s.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED'
        AND COALESCE(v.completed_at, v.scheduled_date) < CURDATE() + INTERVAL 1 DAY
        AND COALESCE(v.completed_at, v.scheduled_date) >= ? AND COALESCE(v.completed_at, v.scheduled_date) < ? ${siteSql}
@@ -92,8 +93,8 @@ async function buildCustomerReport(companyId, query = {}) {
   const [calls] = await pool.query(
     `SELECT r.id, r.site_id, s.name AS site_name, s.city AS site_city, r.status, r.result,
             DATE_FORMAT(r.period_month, '%Y-%m') AS month, cu.name AS collector_name
-     FROM feedback_requests r JOIN sites s ON s.id = r.site_id LEFT JOIN users cu ON cu.id = r.collector_user_id
-     WHERE r.company_id = ? AND r.period_month >= ? AND r.period_month < ? ${siteSql}`,
+     FROM feedback_requests r JOIN sites s ON s.is_active = 1 AND s.id = r.site_id LEFT JOIN users cu ON cu.id = r.collector_user_id
+     WHERE ${liveCustomer("r.company_id")} AND ${liveSite("r.site_id")} AND (r.company_id = ? AND r.period_month >= ? AND r.period_month < ? ${siteSql})`,
     [customer.id, ...range, ...siteParam]
   );
   const callIds = calls.map((c) => c.id);
@@ -120,7 +121,7 @@ async function buildCustomerReport(companyId, query = {}) {
         `SELECT t.id, t.ticket_number, t.request_id, t.submission_id, t.status, t.priority, t.action, t.issue_summary,
                 t.action_due_at, t.closed_at, t.created_at, ou.name AS owner_name
          FROM feedback_tickets t LEFT JOIN users ou ON ou.id = t.action_owner_user_id
-         WHERE t.request_id IN (?) ORDER BY t.seq`,
+         WHERE ${liveCustomer("t.company_id")} AND ${liveSite("t.site_id")} AND (t.request_id IN (?)) ORDER BY t.seq`,
         [callIds]
       )
     : [[]];
@@ -546,17 +547,21 @@ async function exportTickets(req) {
   if (from) { where.push("t.created_at >= ?"); params.push(`${from} 00:00:00`); }
   if (to) { where.push("t.created_at < DATE_ADD(?, INTERVAL 1 DAY)"); params.push(to); }
   const q = typeof query.q === "string" ? query.q.trim() : "";
-  if (q) { where.push("(t.ticket_number LIKE ? OR co.name LIKE ? OR s.name LIKE ?)"); params.push(likeOf(q), likeOf(q), likeOf(q)); }
+  if (q) { where.push("(t.ticket_number LIKE ? OR co.name LIKE ? OR s.name LIKE ? OR g.name LIKE ?)"); params.push(likeOf(q), likeOf(q), likeOf(q), likeOf(q)); }
+  // a group head call's ticket: the group as the customer, "Group head" as the site
+  where.push("IF(t.site_id IS NULL, g.id IS NOT NULL, s.id IS NOT NULL AND co.id IS NOT NULL)");
 
   const [rows] = await pool.query(
     `SELECT t.ticket_number, t.status, t.priority, t.action, t.issue_summary, t.action_due_at, t.created_at, t.closed_at, t.close_note,
-            DATE_FORMAT(t.period_month, '%Y-%m') AS month, co.name AS customer, s.name AS site, t.service_label,
+            DATE_FORMAT(t.period_month, '%Y-%m') AS month, COALESCE(co.name, TRIM(g.name)) AS customer, COALESCE(s.name, 'Group head') AS site, t.service_label,
             ou.name AS owner, rb.name AS raised_by, tu.name AS technician,
             (SELECT GROUP_CONCAT(CONCAT(r.question_text, ' ', r.option_label) SEPARATOR '; ')
              FROM feedback_responses r WHERE r.submission_id = t.submission_id AND r.is_bad = 1) AS bad_answers,
             (SELECT sb.spoke_with_name FROM feedback_submissions sb WHERE sb.id = t.submission_id) AS given_by
      FROM feedback_tickets t
-     JOIN companies co ON co.id = t.company_id JOIN sites s ON s.id = t.site_id
+     LEFT JOIN companies co ON co.is_active = 1 AND co.id = t.company_id
+     LEFT JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
+     LEFT JOIN group_name g ON g.id = t.group_id
      LEFT JOIN users ou ON ou.id = t.action_owner_user_id
      LEFT JOIN users rb ON rb.id = t.raised_by
      LEFT JOIN users tu ON tu.id = t.technician_user_id

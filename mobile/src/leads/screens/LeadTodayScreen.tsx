@@ -307,7 +307,6 @@ export function LeadTasksScreen() {
                           {task.description}
                         </Text>
                       )}
-                      {!!task.leadNumber && <Text style={styles.metaText}>{task.leadNumber}</Text>}
                     </View>
                     <Pressable
                       onPress={() => markDone(task)}

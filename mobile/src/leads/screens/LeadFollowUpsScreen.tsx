@@ -30,10 +30,19 @@ import { EditIcon, TrashIcon } from '../../tasks/ui/taskIcons';
 import { MeetingsScreen } from './MeetingScreens';
 import { RowListSkeleton } from '../skeletons';
 
-type Tab = 'followups' | 'meetings' | 'reminders';
-// Commercial: the tab shows only the follow-ups (the renamed meetings: Today / Upcoming); reminders are in
-// the More menu and call backs on each lead. Residential leads
-// have no meetings, so their follow-ups keep the name.
+type Tab = 'followups' | 'meetings' | 'reminders' | 'residential';
+// Commercial: Follow-ups (the visits: Today / Upcoming) and Call backs (the calls promised, listed to
+// see and call - no Start / Done here); reminders are in the More menu. Residential leads have no
+// meetings, so their follow-ups keep the name.
+const COMMERCIAL_TABS: { value: Tab; label: string }[] = [
+  { value: 'meetings', label: 'Follow-ups' },
+  { value: 'followups', label: 'Call backs' },
+];
+// Sales executive / manager: their residential leads' calls in a third tab (no separate Residential app).
+const COMMERCIAL_AND_RESIDENTIAL_TABS: { value: Tab; label: string }[] = [
+  ...COMMERCIAL_TABS,
+  { value: 'residential', label: 'Residential' },
+];
 const RESIDENTIAL_TABS: { value: Tab; label: string }[] = [
   { value: 'followups', label: 'Follow-ups' },
   { value: 'reminders', label: 'Reminders' },
@@ -101,15 +110,14 @@ const factory = (t: CrmTheme) => ({
     padding: spacing.sm,
     marginBottom: spacing.sm,
   },
-  rowLate: { borderColor: t.danger },
+  rowLate: { borderWidth: 1, borderColor: t.danger },
   // One lead's card: its next follow-up; a tap opens all of them (LeadFollowUpHistory)
   card: {
     backgroundColor: t.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: t.border,
-    padding: spacing.sm,
-    marginBottom: spacing.sm,
+    borderRadius: radii.xl,
+    padding: spacing.sm + 2,
+    marginBottom: spacing.sm + 2,
+    ...t.cardShadow,
   },
   cardHead: {
     flexDirection: 'row' as const,
@@ -126,19 +134,31 @@ const factory = (t: CrmTheme) => ({
   },
   countText: { ...typography.captionMedium, color: t.primary },
   badgeRow: { flexDirection: 'row' as const, marginTop: 4 },
-  timeCol: { width: 78, alignItems: 'center' as const },
-  time: { ...typography.bodyMedium, color: t.textPrimary },
-  timeSub: { ...typography.caption, color: t.textMuted },
+  timeCol: {
+    width: 76,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    paddingVertical: spacing.sm,
+    borderRadius: radii.lg,
+    backgroundColor: t.primarySoftBg,
+  },
+  timeColLate: { backgroundColor: t.dangerBg },
+  timeColDone: { backgroundColor: t.successBg },
+  time: { ...typography.captionMedium, fontSize: 14, fontWeight: '700' as const, color: t.primary },
+  timeSub: { ...typography.caption, fontSize: 11.5, color: t.textMuted, marginTop: 1 },
   timeLate: { color: t.danger },
-  text: { flex: 1, gap: 2 },
-  name: { ...typography.bodyMedium, color: t.textPrimary },
+  timeDone: { color: t.successText },
+  phoneRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 5 },
+  note: { ...typography.caption, color: t.textSecondary, fontStyle: 'italic' as const },
+  text: { flex: 1, gap: 3 },
+  name: { ...typography.bodyMedium, fontWeight: '700' as const, color: t.textPrimary },
   meta: { ...typography.caption, color: t.textMuted },
   forWho: { ...typography.captionMedium, color: t.primary },
   done: { ...typography.caption, color: t.successText },
   action: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
@@ -210,17 +230,26 @@ export function LeadFollowUpsScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
   // Pushed from the Residential app's More (leadType 'consumer'); else the Commercial app's tab.
-  const residential =
-    (useRoute().params as { leadType?: string } | undefined)?.leadType ===
+  const route = useRoute();
+  const routeResidential =
+    (route.params as { leadType?: string } | undefined)?.leadType ===
     'consumer';
+  const [tab, setTab] = useState<Tab>(routeResidential ? 'followups' : 'meetings');
+  const residential = routeResidential || tab === 'residential';
+  // Pushed as a page (not the tab): the sales executive's, from Home - a back arrow.
+  const pushed = route.name === 'LeadFollowUpsList';
   const leadType = residential ? 'consumer' : 'commercial';
   // What one of these is called: a commercial lead's are "call backs" (its follow-ups are the visits).
   const one = residential ? 'follow-up' : 'call back';
   const { styles, theme } = useCrmStyles(factory);
-  const { myId } = useMe();
+  const { myId, persona } = useMe();
+  const tabs = routeResidential
+    ? RESIDENTIAL_TABS
+    : persona === 'sales' || persona === 'sales_manager'
+    ? COMMERCIAL_AND_RESIDENTIAL_TABS
+    : COMMERCIAL_TABS;
   // Your own follow-ups only (the team view was more confusing than useful).
   const team = false;
-  const [tab, setTab] = useState<Tab>(residential ? 'followups' : 'meetings');
   const [person, setPerson] = useState<string>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -255,7 +284,7 @@ export function LeadFollowUpsScreen() {
   const groups = useMemo(() => {
     const today = todayStr();
     const rows = (data ?? []).filter(
-      f => person === 'all' || f.assignedTo === person,
+      f => f.leadType === leadType && (person === 'all' || f.assignedTo === person),
     );
     const open = byLead(rows.filter(f => f.status !== 'COMPLETED'));
     return {
@@ -264,7 +293,9 @@ export function LeadFollowUpsScreen() {
       upcoming: open.filter(g => !!g.next.dueDate && g.next.dueDate > today),
       done: byLead(rows.filter(f => f.status === 'COMPLETED')).reverse(),
     };
-  }, [data, person]);
+  }, [data, person, leadType]);
+  // Just switched between Call backs and Residential: the other list is still loading.
+  const stale = !!data && data.some(f => f.leadType !== leadType);
   // A card opens the lead's follow-up page (open ones + history), like the web.
   const openLead = (f: api.FollowUpRow) =>
     navigation.navigate('LeadFollowUpHistory', {
@@ -389,8 +420,8 @@ export function LeadFollowUpsScreen() {
             pressed && { opacity: 0.9 },
           ]}
         >
-          <View style={styles.timeCol}>
-            <Text style={[styles.time, late && styles.timeLate]}>{when}</Text>
+          <View style={[styles.timeCol, late ? styles.timeColLate : done ? styles.timeColDone : null]}>
+            <Text style={[styles.time, late && styles.timeLate, done && styles.timeDone]}>{when}</Text>
             {!!day && (
               <Text style={[styles.timeSub, late && styles.timeLate]}>
                 {day}
@@ -401,16 +432,16 @@ export function LeadFollowUpsScreen() {
             <Text style={styles.name} numberOfLines={1}>
               {f.leadName}
             </Text>
-            <Text style={styles.meta} numberOfLines={1}>
-              {[
-                f.leadType === 'consumer' ? 'Residential' : f.leadNumber,
-                f.phone,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
+            {!!f.phone && (
+              <View style={styles.phoneRow}>
+                <PhoneIcon size={12} color={theme.textMuted} />
+                <Text style={styles.meta} numberOfLines={1}>
+                  {f.phone}
+                </Text>
+              </View>
+            )}
             {!!f.description && (
-              <Text style={styles.meta} numberOfLines={1}>
+              <Text style={styles.note} numberOfLines={1}>
                 {many && !done ? `Next: ${f.description}` : f.description}
               </Text>
             )}
@@ -419,7 +450,7 @@ export function LeadFollowUpsScreen() {
                 {many ? `${g.items.length} ${one}s completed` : 'Completed'}
               </Text>
             )}
-            {!done && f.status !== 'OPEN' && (
+            {residential && !done && f.status !== 'OPEN' && (
               <View style={styles.badgeRow}>
                 <StatusBadge
                   label={f.status === 'PAUSED' ? 'Paused' : 'In progress'}
@@ -434,7 +465,7 @@ export function LeadFollowUpsScreen() {
                 </Text>
               </View>
             )}
-            {!done && mine && !many && actions(f)}
+            {residential && !done && mine && !many && actions(f)}
           </View>
           {!done && !!f.phone && (
             <Pressable
@@ -447,7 +478,7 @@ export function LeadFollowUpsScreen() {
               <PhoneIcon size={18} color={theme.successText} />
             </Pressable>
           )}
-          {!done && mine && !many && (
+          {residential && !done && mine && !many && (
             <Pressable
               onPress={() => step(f)}
               disabled={busy !== null}
@@ -484,28 +515,34 @@ export function LeadFollowUpsScreen() {
     list.reduce((n, g) => n + g.items.length, 0);
 
   return (
-    <LeadScreen edges={residential ? ['top', 'bottom'] : ['top']}>
-      {residential ? (
+    <LeadScreen edges={pushed ? ['top', 'bottom'] : ['top']}>
+      {pushed ? (
         <LeadTopBar
           title="Follow-ups"
-          subtitle="Your residential calls and reminders"
+          subtitle={
+            routeResidential
+              ? 'Your residential calls and reminders'
+              : residential
+              ? 'Calls on your residential leads'
+              : tab === 'followups'
+                ? 'Calls you promised to make'
+                : 'Your visits'
+          }
           onBack={() => navigation.goBack()}
         />
       ) : (
         <>
           <Text style={styles.title}>Follow-ups</Text>
-          <Text style={styles.sub}>Your follow-ups</Text>
+          <Text style={styles.sub}>{residential ? 'Calls on your residential leads' : tab === 'followups' ? 'Calls you promised to make' : 'Your visits'}</Text>
         </>
       )}
-      {residential && (
-        <View style={styles.tabs}>
-          <SegmentedControl
-            options={RESIDENTIAL_TABS}
-            value={tab}
-            onChange={setTab}
-          />
-        </View>
-      )}
+      <View style={styles.tabs}>
+        <SegmentedControl
+          options={tabs}
+          value={tab}
+          onChange={setTab}
+        />
+      </View>
 
       {tab === 'reminders' ? (
         <RemindersScreen embedded />
@@ -555,33 +592,9 @@ export function LeadFollowUpsScreen() {
             </ScrollView>
           )}
 
-          {!!data && (
-            <View style={styles.stats}>
-              <View style={styles.stat}>
-                <Text
-                  style={[
-                    styles.statValue,
-                    groups.overdue.length > 0 && { color: theme.danger },
-                  ]}
-                >
-                  {groups.overdue.length}
-                </Text>
-                <Text style={styles.statLabel}>Overdue</Text>
-              </View>
-              <View style={styles.stat}>
-                <Text style={styles.statValue}>{groups.today.length}</Text>
-                <Text style={styles.statLabel}>Today</Text>
-              </View>
-              <View style={styles.stat}>
-                <Text style={styles.statValue}>{groups.upcoming.length}</Text>
-                <Text style={styles.statLabel}>Upcoming</Text>
-              </View>
-            </View>
-          )}
+          {((loading && !data) || stale) && <RowListSkeleton count={4} />}
 
-          {loading && !data && <RowListSkeleton count={4} />}
-
-          {!!data && total === 0 && !error && (
+          {!!data && !stale && total === 0 && !error && (
             <View style={styles.empty}>
               <Text style={styles.emptyTitle}>
                 {residential ? 'No follow-ups' : 'No call backs'}
@@ -589,7 +602,7 @@ export function LeadFollowUpsScreen() {
               <Text style={styles.emptyText}>
                 {residential
                   ? 'Log a call on a residential lead and set the next call. Turn on "Set a reminder" to have your phone ring.'
-                  : 'Add one from a lead (Call back). Turn on "Set a reminder" to have your phone ring.'}
+                  : 'When you log a call on a lead and schedule a call back, it shows here. Turn on "Set a reminder" to have your phone ring.'}
               </Text>
             </View>
           )}

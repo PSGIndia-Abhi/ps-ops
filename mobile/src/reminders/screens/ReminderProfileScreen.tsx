@@ -14,6 +14,7 @@ import { Avatar, ScreenHeader } from '../../tasks/ui/parts';
 import { Sheet } from '../../tasks/ui/sheets';
 import { radii, spacing, typography } from '../../theme';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
+import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
 import { CountBadge } from '../../helpdesk/ui';
 import { useReminders } from '../RemindersContext';
 
@@ -61,6 +62,7 @@ const factory = (t: CrmTheme) => ({
 /** Profile (opened from the avatar's "View profile") - the accountant's reminder numbers, password and sign out. */
 export function ReminderProfileScreen() {
   const navigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
+  const staffForms = useStaffFormRows();
   const help = useHelpRow('Profile · Payment Reminders');
   const { styles, theme } = useCrmStyles(factory);
   const { user, logout } = useAuth();
@@ -122,6 +124,16 @@ export function ReminderProfileScreen() {
             <Text style={styles.rowLabel}>Change password</Text>
             <ChevronRightIcon size={16} color={theme.textMuted} />
           </Pressable>
+          {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
+          {staffForms.map((row) => (
+            <Pressable key={row.key} onPress={row.open} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button">
+              <View style={styles.rowIcon}>
+                <row.Icon size={18} color={theme.primary} />
+              </View>
+              <Text style={styles.rowLabel}>{row.label}</Text>
+              <ChevronRightIcon size={16} color={theme.textMuted} />
+            </Pressable>
+          ))}
           <Pressable onPress={help.open} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={help.badge ? `${help.label}, ${help.hint}` : help.label}>
             <View style={styles.rowIcon}>
               <help.Icon size={18} color={theme.primary} />

@@ -66,9 +66,7 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               <td>
                 <span className="lm-who-text">
                   <strong>{lead.company}</strong>
-                  <small>
-                    {lead.contact} · {lead.number}
-                  </small>
+                  <small>{lead.contact}</small>
                 </span>
               </td>
               <td className="num">{lead.phone}</td>
@@ -239,7 +237,7 @@ export default function LeadsList() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by company, phone, lead number..."
+              placeholder="Search by company, contact, phone..."
               aria-label="Search leads"
             />
           </label>

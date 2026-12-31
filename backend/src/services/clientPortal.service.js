@@ -46,14 +46,15 @@ async function getClientAccess(userId, executor = pool) {
   const [sites] = await executor.query(
     `SELECT s.id, s.name, s.address, s.city, s.state, s.company_id, s.branch_id
      FROM sites s
+     JOIN companies co ON co.id = s.company_id AND COALESCE(co.is_active, 1) = 1
      WHERE (${conditions.join(" OR ")}) AND COALESCE(s.is_active, 1) = 1
      ORDER BY s.name`,
     params
   );
 
-  const companyIds = Array.from(
-    new Set([...companyScopeIds, ...sites.map((s) => s.company_id).filter(Boolean)])
-  );
+  // Only customers that still have a live outlet here (a deleted customer is not shown).
+  const liveCompanies = new Set(sites.map((s) => s.company_id).filter(Boolean));
+  const companyIds = Array.from(liveCompanies);
 
   return {
     companyIds,
@@ -61,7 +62,7 @@ async function getClientAccess(userId, executor = pool) {
     isCompanyAdmin: companyScopeIds.length > 0,
     // Companies this login is head office for (company-level access): sees invoices and
     // "Head office only" documents of these companies.
-    headOfficeCompanyIds: companyScopeIds,
+    headOfficeCompanyIds: companyScopeIds.filter((id) => liveCompanies.has(id)),
     sites,
   };
 }

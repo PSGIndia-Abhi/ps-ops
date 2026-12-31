@@ -402,7 +402,7 @@ export function PeriodPicker({ value, onChange, withDue = false, hideModes = fal
         options={[
           ...(withDue
             ? [
-                { value: 'today' as const, label: 'Due today' },
+                { value: 'today' as const, label: "Today's calls" },
                 { value: 'all' as const, label: 'All' },
               ]
             : []),

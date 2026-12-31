@@ -77,6 +77,7 @@ import {
   withdrawRequest,
 } from "./tasksApi";
 import NewTaskModal from "./NewTaskModal";
+import BackButton from "../../components/BackButton";
 import { useToast } from "./toastContext";
 import useNow from "./useNow";
 import { useViewer } from "./viewerContext";
@@ -1281,6 +1282,7 @@ export default function TaskDetail() {
 
   return (
     <div className="tp-detail">
+      <BackButton fallback={`${TASKPRO_HOME}/my-tasks`} className="tp-page-back" />
       <section className="tp-card tp-headcard">
         <div className="tp-head-left">
           <span className="tp-head-tile" style={{ background: task.status === "COMPLETED" ? "#16a34a" : "#ef4444" }}>

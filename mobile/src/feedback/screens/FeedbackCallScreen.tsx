@@ -188,7 +188,8 @@ export function FeedbackCallScreen() {
   const [startedAt, setStartedAt] = useState<string | null>(null);
   // ticket = raise with the answers on this screen; later = a ticket on feedback already saved;
   // choice = Raise new ticket (new feedback, or a ticket without feedback).
-  const [sheet, setSheet] = useState<'ticket' | 'later' | 'choice' | 'no-ticket' | 'close' | null>(null);
+  const [sheet, setSheet] = useState<'ticket' | 'later' | 'choice' | 'no-ticket' | 'close' | 'close-wrong' | null>(null);
+  const [wrongReason, setWrongReason] = useState('');
   // New feedback on a call already done (Raise new ticket > Take new feedback).
   const [newRound, setNewRound] = useState(false);
 
@@ -249,7 +250,8 @@ export function FeedbackCallScreen() {
   }
 
   const mine = call.collector?.id === userId;
-  const canWork = call.status !== 'DONE' && (mine || can('FEEDBACK_MANAGE'));
+  // Nobody has taken the call yet: any collector can work on it (the first status saved takes it).
+  const canWork = call.status !== 'DONE' && (mine || can('FEEDBACK_MANAGE') || (!call.collector && can('FEEDBACK_COLLECT')));
   // A wrong number: ask the service coordinator for the right one (web: Feedback Desk > Requests).
   const numberRequests = call.number_requests || [];
   const openRequest = numberRequests.find((q) => q.status === 'OPEN');
@@ -290,6 +292,40 @@ export function FeedbackCallScreen() {
     } finally {
       setSaving(false);
     }
+  }
+  // Wrong number, the other way out: close the feedback with a reason (instead of asking for the
+  // right number, or while waiting for it). The wrong number is saved first when it isn't yet.
+  async function openCloseWrong() {
+    if (call!.status !== 'WRONG_NUMBER' && !openRequest) {
+      if (!contact) {
+        setToast({ message: 'Pick the contact you called', variant: 'error' });
+        return;
+      }
+      setSaving(true);
+      try {
+        await recordAttempt(call!.id, { contact_id: contact.id, outcome: 'WRONG_NUMBER' });
+        await load();
+      } catch (err) {
+        setToast({ message: errorText(err), variant: 'error' });
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    setWrongReason('');
+    setSheet('close-wrong');
+  }
+  function closeWrong() {
+    const reason = wrongReason.trim();
+    if (!reason) {
+      setToast({ message: 'Write the reason for closing the feedback', variant: 'error' });
+      return;
+    }
+    setSheet(null);
+    run(async () => {
+      await finishCall(call!.id, `Wrong number - ${reason}`);
+      return 'The call is done.';
+    });
   }
   // No number saved for the site: the request box shows at the top of Call the customer.
   const siteHasNoNumber = !call.contacts.some((c) => !!c.phone?.trim());
@@ -783,12 +819,16 @@ export function FeedbackCallScreen() {
                         Request sent - waiting for the service coordinator ({requestText(openRequest)}, {formatDateTime(openRequest.requested_at)}).
                       </Text>
                       <PrimaryButton label="Cancel request" variant="secondary" onPress={cancelAsk} loading={saving} style={{ marginTop: spacing.xs }} />
+                      {canWork && openRequest.kind !== 'NUMBER_REQUESTED' && (
+                        <PrimaryButton label="Close feedback" variant="secondary" onPress={openCloseWrong} disabled={saving} style={{ marginTop: spacing.xs }} />
+                      )}
                     </View>
                   ) : canAskNumber && !askPicked ? (
                     <View style={styles.nrAsk}>
-                      <Text style={styles.nrAskText}>Ask the service coordinator for the right number. The call comes back to you when they add it.</Text>
+                      <Text style={styles.nrAskText}>Ask the service coordinator for the right number. The call comes back to you when they add it. Or close the feedback with the reason.</Text>
                       <TextInput style={styles.input} placeholder="Note (optional)" placeholderTextColor={theme.textMuted} value={requestNote} onChangeText={setRequestNote} maxLength={500} />
                       <PrimaryButton label={call.status === 'WRONG_NUMBER' ? 'Send request' : 'Save & send request'} onPress={askNumber} loading={saving} style={{ marginTop: spacing.xs }} />
+                      <PrimaryButton label="Close feedback" variant="secondary" onPress={openCloseWrong} disabled={saving} style={{ marginTop: spacing.xs }} />
                     </View>
                   ) : null}
                   {freshNumber && (
@@ -1060,6 +1100,16 @@ export function FeedbackCallScreen() {
         <View style={styles.row}>
           <PrimaryButton label="Back" variant="secondary" style={{ flex: 1 }} onPress={() => setSheet(null)} />
           <PrimaryButton label="Close the ticket" style={{ flex: 1 }} onPress={closeWithoutFeedback} loading={saving} />
+        </View>
+      </Sheet>
+      <Sheet visible={sheet === 'close-wrong'} onClose={() => setSheet(null)} title="Close the feedback">
+        <Text style={styles.sheetText}>
+          The number was wrong. The call is finished without feedback{openRequest ? ' and the request for the number is cancelled' : ''}.
+        </Text>
+        <TextInput style={styles.noteInput} placeholder="Reason (required), e.g. Customer has no contact person now" placeholderTextColor={theme.textMuted} value={wrongReason} onChangeText={setWrongReason} multiline maxLength={480} />
+        <View style={styles.row}>
+          <PrimaryButton label="Back" variant="secondary" style={{ flex: 1 }} onPress={() => setSheet(null)} />
+          <PrimaryButton label="Close the feedback" style={{ flex: 1 }} onPress={closeWrong} loading={saving} disabled={!wrongReason.trim()} />
         </View>
       </Sheet>
       <Toast toast={toast} onDismiss={() => setToast(null)} />

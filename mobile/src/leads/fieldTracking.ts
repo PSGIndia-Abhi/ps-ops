@@ -53,6 +53,11 @@ const BATCH = 500;
 
 const available = () => Platform.OS === 'android' && !!FieldTracking;
 
+/** A supervisor site visit's tracking id ("ssv:<visitId>") - its points go to its own endpoint. */
+export const SITE_VISIT_PREFIX = 'ssv:';
+const uploadPath = (shiftId: string) =>
+  shiftId.startsWith(SITE_VISIT_PREFIX) ? '/api/supervisor-site-visits/points' : '/api/field-tracking/points';
+
 let uploadTimer: ReturnType<typeof setInterval> | null = null;
 let appStateSub: { remove(): void } | null = null;
 let flushing: Promise<void> | null = null;
@@ -89,7 +94,7 @@ export function flushPoints(): Promise<void> {
         const shiftId = queued[0].shiftId;
         const batch = queued.filter((p) => p.shiftId === shiftId);
         try {
-          await httpClient.post('/api/field-tracking/points', {
+          await httpClient.post(uploadPath(shiftId), {
             shiftId,
             points: batch.map(({ id: _id, shiftId: _s, ...p }) => p),
           });
@@ -137,10 +142,10 @@ export async function forgetUploadAuth(): Promise<void> {
 }
 
 /** Start recording for this shift (Start Shift). The app must be open - Android requires it. */
-export async function startTracking(shiftId: string): Promise<void> {
+export async function startTracking(shiftId: string, intervalMs: number = INTERVAL_MS): Promise<void> {
   if (!available()) return;
   await handOverAuth();
-  await FieldTracking!.start(shiftId, INTERVAL_MS);
+  await FieldTracking!.start(shiftId, intervalMs);
   startUploadLoop();
 }
 
@@ -172,12 +177,12 @@ export async function openBatterySettings(): Promise<void> {
  * Make sure the service is recording for the open shift - after the app was closed, the phone was
  * restarted, or Android stopped the service. Called whenever the shift is (re)loaded.
  */
-export async function ensureTracking(shiftId: string): Promise<void> {
+export async function ensureTracking(shiftId: string, intervalMs: number = INTERVAL_MS): Promise<void> {
   if (!available()) return;
   try {
     await handOverAuth();
     const status = await FieldTracking!.status();
-    if (!status.running || status.shiftId !== shiftId) await FieldTracking!.start(shiftId, INTERVAL_MS);
+    if (!status.running || status.shiftId !== shiftId) await FieldTracking!.start(shiftId, intervalMs);
     startUploadLoop();
     flushPoints();
   } catch {

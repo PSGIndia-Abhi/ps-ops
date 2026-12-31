@@ -6,7 +6,7 @@ const requirePermission = require("../middleware/permission.middleware");
 const {
   uuid, isValidDate, logLeadHistory, hasPerm, isLeadHead, isConvertedLead, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead,
   findLeadAssignee, assignmentFor, LEAD_ASSIGNEE_ROLES, LEAD_OWNER_ROLES, readCompetitor, COMPETITOR_SET_SQL,
-  isAllowedIndustryType, loadIndustryTypes, resolveLeadServices, readPincode, saveLeadPincode,
+  isAllowedIndustryType, loadIndustryTypes, RESIDENCE_INDUSTRY, resolveLeadServices, readPincode, saveLeadPincode,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, istNowSql,
 } = require("../utils/crmLeadManagement");
 const { notifyLead } = require("../utils/crmLeadNotifications");
@@ -197,7 +197,10 @@ const toIndustryType = (r) => ({
 
 router.get("/industry-types", auth, async (req, res) => {
   try {
-    const types = (await loadIndustryTypes(pool)).map(toIndustryType);
+    // "Residence" only for who asks for it (the master screen; the app sends ?residence=1): older
+    // apps would offer it as a plain industry, which the server refuses on save.
+    const withResidence = req.query.all === "1" || req.query.residence === "1";
+    const types = (await loadIndustryTypes(pool)).filter((t) => withResidence || t.code !== RESIDENCE_INDUSTRY).map(toIndustryType);
     if (req.query.all === "1" && hasPerm(req, "MANAGE_LEADS")) {
       const [counts] = await pool.query(
         "SELECT industry_type AS code, COUNT(*) AS n FROM crm_leads WHERE lead_type = 'commercial' AND industry_type IS NOT NULL GROUP BY industry_type"
@@ -230,6 +233,7 @@ async function newIndustryCode(name) {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "industry";
   const [rows] = await pool.query("SELECT code FROM crm_industry_types WHERE code = ? OR code LIKE ?", [base, `${base}\\_%`]);
   const taken = new Set(rows.map((r) => r.code));
+  taken.add(RESIDENCE_INDUSTRY); // kept for the fixed "Residence" row
   if (!taken.has(base)) return base;
   for (let i = 2; i < 1000; i += 1) {
     if (!taken.has(`${base}_${i}`)) return `${base}_${i}`;
@@ -271,6 +275,10 @@ router.patch("/industry-types/:id", auth, async (req, res) => {
     if (!type) throw new HttpError(404, "Industry type not found");
 
     const body = req.body || {};
+    // "Residence" opens the residential form: it can be moved or switched off, not renamed.
+    if (type.code === RESIDENCE_INDUSTRY && ((body.name !== undefined && body.name !== type.name) || (body.agreement_word !== undefined && body.agreement_word !== type.agreement_word))) {
+      throw new HttpError(400, "Residence cannot be renamed - it opens the residential lead form");
+    }
     const name = body.name !== undefined ? industryText(body.name, "Industry name", 60) : type.name;
     const agreementWord = body.agreement_word !== undefined ? industryText(body.agreement_word, "Agreement word", 40) : type.agreement_word;
     const sortOrder = industrySortOrder(body.sort_order, Number(type.sort_order));
@@ -419,6 +427,7 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
       company_name: lead.company_name, customer_name: lead.customer_name, phone: lead.phone,
       alternate_phone: lead.alternate_phone, customer_email: lead.customer_email,
       location: lead.location, notes: lead.notes, amount: lead.amount, lead_source: lead.lead_source,
+      contact_designation: lead.contact_designation ?? null, reference_by: lead.reference_by ?? null,
     };
     if (body.company_name !== undefined) {
       const v = optionalText(body.company_name, 150);
@@ -460,6 +469,28 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
       if (!Number.isFinite(v) || v < 0 || v > 99999999) throw new HttpError(400, "A valid approximate quote is required");
       next.amount = v;
     }
+    // The contact's designation (Contact Designations master, or typed) and who referred the lead -
+    // the same fields the app's lead form saves. Changed only when sent.
+    if (body.contact_designation !== undefined) {
+      const v = optionalText(body.contact_designation, 100);
+      if (v === false) throw new HttpError(400, "Designation is too long (max 100)");
+      next.contact_designation = v;
+    }
+    if (body.reference_by !== undefined) {
+      const v = optionalText(body.reference_by, 100);
+      if (v === false) throw new HttpError(400, "Reference name is too long (max 100)");
+      next.reference_by = v;
+    }
+    // Source by name (as the lead form sends it): a fixed code, or an active lead source master name.
+    if (body.lead_source !== undefined && body.lead_source_id === undefined) {
+      const v = typeof body.lead_source === "string" ? body.lead_source.trim() : "";
+      if (!v) throw new HttpError(400, "Source of lead is required");
+      if (!["google", "website", "referral", "social_media", "other"].includes(v)) {
+        const [[source]] = await pool.query("SELECT id FROM crm_lead_sources WHERE name = ? AND is_active = 1", [v]);
+        if (!source && v !== lead.lead_source) throw new HttpError(400, "Invalid source of lead");
+      }
+      next.lead_source = v;
+    }
     if (body.lead_source_id !== undefined) {
       const [[source]] = await pool.query("SELECT id, name FROM crm_lead_sources WHERE id = ? AND is_active = 1", [body.lead_source_id]);
       if (!source) throw new HttpError(400, "Invalid lead_source_id");
@@ -493,10 +524,12 @@ router.patch("/leads/:id", auth, requirePermission("CRM_VIEW_LEAD"), async (req,
       if (pincode !== undefined) await saveLeadPincode(conn, lead.id, pincode);
       const [upd] = await conn.query(
         `UPDATE crm_leads SET company_name=?, customer_name=?, phone=?, alternate_phone=?, customer_email=?,
-                location=?, notes=?, amount=?, lead_source=?, industry_type=?, services_requested=?, row_version = row_version + 1
+                location=?, notes=?, amount=?, lead_source=?, contact_designation=?, reference_by=?,
+                industry_type=?, services_requested=?, row_version = row_version + 1
          WHERE id = ? AND row_version = ?`,
         [next.company_name, next.customer_name, next.phone, next.alternate_phone, next.customer_email,
-         next.location, next.notes, next.amount, next.lead_source, industryType, services, lead.id, body.row_version]
+         next.location, next.notes, next.amount, next.lead_source, next.contact_designation, next.reference_by,
+         industryType, services, lead.id, body.row_version]
       );
       if (!upd.affectedRows) throw new HttpError(409, "This lead was changed by someone else. Reload and try again.");
       await logLeadHistory(conn, lead.id, "UPDATE", { changedBy: req.user.id });

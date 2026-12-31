@@ -89,12 +89,11 @@ export function BackButton({ fallback }) {
   return (
     <button
       type="button"
-      className="fb-back-btn"
-      aria-label="Back"
-      title="Back"
+      className="page-back fb-back-btn"
       onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate(fallback))}
     >
       <FiArrowLeft aria-hidden="true" />
+      Back
     </button>
   );
 }

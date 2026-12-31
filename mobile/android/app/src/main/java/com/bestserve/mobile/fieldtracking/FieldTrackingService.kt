@@ -112,6 +112,9 @@ class FieldTrackingService : Service() {
       val interval = prefs.getLong(KEY_INTERVAL, DEFAULT_INTERVAL_MS)
       val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
         .setMinUpdateIntervalMillis(interval / 2)
+        // Battery: let the phone hold fixes and hand them over in batches of up to two intervals.
+        // Every fix is still recorded with its own time; the upload runs every few minutes anyway.
+        .setMaxUpdateDelayMillis(interval * 2)
         .setWaitForAccurateLocation(false)
         .build()
       client.removeLocationUpdates(callback)
@@ -163,10 +166,15 @@ class FieldTrackingService : Service() {
     val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
       PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
+    // A supervisor site visit ("ssv:<id>") instead of a sales shift.
+    val siteVisit = currentShift(this)?.startsWith(FieldTrackingUploader.SITE_VISIT_PREFIX) == true
     return NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_stat_location)
-      .setContentTitle("Shift in progress")
-      .setContentText("Your location is being recorded until you end your shift.")
+      .setContentTitle(if (siteVisit) "Site visit in progress" else "Shift in progress")
+      .setContentText(
+        if (siteVisit) "Your location is being recorded until you punch out."
+        else "Your location is being recorded until you end your shift.",
+      )
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -223,7 +231,10 @@ class FieldTrackingService : Service() {
       }
       val notification = NotificationCompat.Builder(context, RESUME_CHANNEL)
         .setSmallIcon(R.drawable.ic_stat_location)
-        .setContentTitle("Shift still running")
+        .setContentTitle(
+          if (currentShift(context)?.startsWith(FieldTrackingUploader.SITE_VISIT_PREFIX) == true) "Site visit still open"
+          else "Shift still running",
+        )
         .setContentText("Location tracking stopped. Tap to resume tracking.")
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setCategory(NotificationCompat.CATEGORY_REMINDER)

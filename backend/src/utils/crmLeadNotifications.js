@@ -43,7 +43,7 @@ function when(value) {
 
 /**
  * event: SUBMITTED | VERIFIED | NOT_GENUINE | MEETING_SCHEDULED | MEETING_RESCHEDULED |
- *        MEETING_CANCELLED | VISIT_COMPLETED | QUOTATION_SENT | CONVERTED | LOST |
+ *        MEETING_CANCELLED | VISIT_COMPLETED | QUOTATION_SENT | QUOTATION_ACCEPTED | CONVERTED | LOST |
  *        FEEDBACK | FOLLOW_UP_ASSIGNED
  * extra: { scheduledAt, salesId, reason, message, assignedTo, dueAt }
  */
@@ -104,6 +104,11 @@ async function notifyLead(leadId, event, { actorId = null, extra = {} } = {}) {
       case "QUOTATION_SENT":
         await send([...(await leadManagers()), staffCreator], "LEAD_QUOTATION", `Quotation sent: ${name}`, `${extra.reason || "A quotation"} was sent to the customer.`);
         await toProvider("Quotation sent", `A quotation has been sent to the customer for ${name}${ref}.`);
+        break;
+      case "QUOTATION_ACCEPTED":
+        // the customer accepted it online: the person who sent it, the lead's sales person and the managers
+        await send([extra.salesId, lead.assigned_sales_employee_id, ...(await leadManagers())], "LEAD_QUOTATION_ACCEPTED",
+          `Quotation accepted: ${name}`, `${extra.reason || "The quotation"} was accepted online${extra.name ? ` by ${extra.name}` : ""}. Call the customer to take it forward.`);
         break;
       case "CONVERTED":
         await send([...(await leadManagers()), lead.assigned_telecaller_id, lead.assigned_sales_employee_id, staffCreator], "LEAD_CONVERTED",

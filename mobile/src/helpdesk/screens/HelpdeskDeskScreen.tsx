@@ -8,6 +8,7 @@ import { ScreenHeader } from '../../tasks/ui/parts';
 import { radii, spacing, typography } from '../../theme';
 import { getSummary, listTickets, type HelpdeskSummary, type HelpdeskTicket, type TicketScope } from '../api';
 import { TicketCard } from '../ui';
+import { useAppActive } from '../../audits/useAppActive';
 
 type Nav = NavigationProp<AuthenticatedStackParamList>;
 
@@ -50,12 +51,16 @@ export function HelpdeskDeskScreen() {
     }
   }, [scope, query]);
 
+  // Refresh every 30 s while in view and the app is on screen (paused when the phone is locked;
+  // coming back reloads at once).
+  const appActive = useAppActive();
   useFocusEffect(
     useCallback(() => {
+      if (!appActive) return undefined;
       load();
       const timer = setInterval(load, 30000);
       return () => clearInterval(timer);
-    }, [load]),
+    }, [load, appActive]),
   );
 
   const onRefresh = async () => {

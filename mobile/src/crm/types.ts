@@ -56,6 +56,9 @@ export interface Lead {
   longitude?: number | null;
   /** Who added the lead - shown to the roles that see everyone's leads. Empty for website leads. */
   createdByName?: string;
+  /** Who added the lead (user id), and when a residential lead was paid (ISO) - for Performance. */
+  createdById?: string | null;
+  paidAt?: string | null;
   /** Commercial only, all optional: who serves the customer now, their price, contract end, notes. */
   competitorName?: string;
   competitorAmount?: number | null;

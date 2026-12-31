@@ -86,8 +86,12 @@ async function nextSortOrder(table, where = "", params = []) {
   return Number(row.next);
 }
 
+// service_price: the price of one service visit (null = not set). A quotation prices a service as
+// Frequency (services in the plan's period) x service_price.
 const toService = (r) => ({
-  id: r.id, name: r.name, description: r.description, sort_order: Number(r.sort_order), is_active: Number(r.is_active) === 1,
+  id: r.id, name: r.name, description: r.description,
+  service_price: r.service_price === null || r.service_price === undefined ? null : Number(r.service_price),
+  sort_order: Number(r.sort_order), is_active: Number(r.is_active) === 1,
 });
 const toPlan = (r) => ({
   id: r.id, name: r.name, billing: r.billing, visits_per_month: r.visits_per_month === null ? null : Number(r.visits_per_month),
@@ -102,7 +106,8 @@ const toTreatment = (r) => ({
 
 // ---------------------------------------------------------------------------
 // GET /api/crm/quote-master
-// -> { services: [{ ..., treatments: [...], prices: [{ plan_id, price }] }], plans: [...], clauses: [...] }
+// -> { services: [{ ..., service_price, treatments: [...], prices: [{ plan_id, price }] }], plans: [...], clauses: [...] }
+// prices is the older per-plan chart, kept for older app builds and for services with no service_price.
 // Active items only. ?all=1 (lead managers) also returns switched-off ones, for the master screen.
 // ---------------------------------------------------------------------------
 router.get("/quote-master", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
@@ -184,7 +189,7 @@ router.post("/quote-services", auth, async (req, res) => {
       [id, name, description, order]
     );
     forgetQuoteServices(); // lead forms and lead pages pick up the new service
-    res.status(201).json({ id, name, description, sort_order: order, is_active: true, treatments: [], prices: [] });
+    res.status(201).json({ id, name, description, service_price: null, sort_order: order, is_active: true, treatments: [], prices: [] });
   } catch (err) {
     sendError(res, err, "Failed to add the service");
   }
@@ -289,6 +294,40 @@ router.put("/quote-prices", auth, async (req, res) => {
         }
       }
     });
+    res.json({ saved: cells.length });
+  } catch (err) {
+    sendError(res, err, "Failed to save the prices");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Price per service
+// PUT /api/crm/quote-service-prices  { prices: [{ service_id, price }] }
+// The price of one service visit for each listed service; price null or "" clears it. Services not
+// listed are left as they are. A quotation multiplies it by the plan's Frequency.
+// ---------------------------------------------------------------------------
+router.put("/quote-service-prices", auth, async (req, res) => {
+  try {
+    requireManager(req);
+    const list = req.body?.prices;
+    if (!Array.isArray(list) || list.length === 0) throw new HttpError(400, "prices must be a non-empty list");
+    if (list.length > 500) throw new HttpError(400, "Too many prices in one request");
+    const [services] = await pool.query("SELECT id FROM crm_quote_services");
+    const serviceIds = new Set(services.map((s) => s.id));
+    const cells = list.map((c) => {
+      if (!serviceIds.has(c?.service_id)) throw new HttpError(400, "Unknown service in the price list");
+      return { service_id: c.service_id, price: c.price === null || c.price === undefined || c.price === "" ? null : price(c.price) };
+    });
+    try {
+      await inTransaction(async (conn) => {
+        for (const c of cells) {
+          await conn.query("UPDATE crm_quote_services SET service_price = ? WHERE id = ?", [c.price, c.service_id]);
+        }
+      });
+    } catch (err) {
+      if (err?.code === "ER_BAD_FIELD_ERROR") throw new HttpError(503, "Price per service is not set up on the server yet");
+      throw err;
+    }
     res.json({ saved: cells.length });
   } catch (err) {
     sendError(res, err, "Failed to save the prices");

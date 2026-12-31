@@ -455,11 +455,17 @@ async function notifyVisitSubmitted({ visitId, actorUserId = null }) {
     getBranchAdminUserIds(pool, visit.branch_id),
   ]);
 
+  // The supervisor the technicians are mapped to (Team screen) reviews it in the app's Approvals.
+  const teamSupervisorIds = await require("./supervisorTeam.service")
+    .supervisorsOfTechnicians(visit.technician_ids)
+    .catch(() => []);
+
   return insertNotifications(
     pool,
     [
       ...branchAdminIds,
       visit.supervisor_id,   // supervisor of job
+      ...teamSupervisorIds,
       ...visit.technician_ids, // optional (remove if not needed)
     ],
     {

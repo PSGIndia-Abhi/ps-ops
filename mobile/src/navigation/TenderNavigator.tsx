@@ -35,7 +35,7 @@ const profileIcon = salesTabIcon(PersonIcon, 'info');
 function TabLabel({ focused, color, children }: { focused: boolean; color: string; children: string }) {
   return (
     <View style={styles.labelWrap}>
-      <Text style={[styles.labelText, { color }]}>{children}</Text>
+      <Text style={[styles.labelText, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.2}>{children}</Text>
       <View style={[styles.activeDot, { backgroundColor: focused ? color : 'transparent' }]} />
     </View>
   );

@@ -114,6 +114,46 @@
   min-width: 0;
 }
 
+/* Supervisor and Technician side by side */
+.job-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 24px;
+  min-width: 0;
+}
+
+/* Date of Service, then the "View all" button, on one line */
+.job-date-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.job-date-block .job-supervisor-label {
+  margin-bottom: 0;
+}
+
+.job-view-btn {
+  flex-shrink: 0;
+  margin-left: 8px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #0284c7;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.job-view-btn:hover {
+  background: #0369a1;
+}
+
 .job-supervisor-label {
   margin-bottom: 6px;
   font-size: 0.68rem;
@@ -442,6 +482,10 @@
 
   .job-info-block-right {
     text-align: right;
+  }
+
+  .job-date-block {
+    justify-content: flex-end;
   }
 
   .job-details-card {
@@ -854,4 +898,19 @@
   background: #e0f2fe;
   color: #075985;
   font-variant-numeric: tabular-nums;
+}
+
+/* Latest reassign on the card: "testcust3 -> Akash" */
+.job-change {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.job-change-old {
+  color: inherit;
+}
+.job-change-arrow {
+  color: #0284c7;
+  font-weight: 800;
 }

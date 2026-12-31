@@ -416,8 +416,9 @@ describe('commercial lead form: temperature, designation, sources, contacts', ()
     pincode: '560068', notes: '',
   };
 
-  it('needs the email of the first contact', () => {
-    expect(validateCommercialLead({ ...base, email: '' }, true).email).toBeDefined();
+  it('leaves the email optional, but checks one that is typed', () => {
+    expect(validateCommercialLead({ ...base, email: '' }, true).email).toBeUndefined();
+    expect(validateCommercialLead({ ...base, email: 'name@' }, true).email).toBeDefined();
   });
 
   it('asks Hot / Warm / Cold only when told to', () => {

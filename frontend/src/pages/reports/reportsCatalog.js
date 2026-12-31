@@ -1,7 +1,7 @@
 // The reports shown on the Reports hub (/admin/reports), one per role.
 // `ready: true` opens a working report; the others open a prepared page that lists what the
 // report will show (their backend report APIs are added one role at a time).
-import { FiTool, FiUsers, FiClipboard, FiFileText, FiDollarSign, FiMessageSquare, FiTrendingUp, FiHome } from "react-icons/fi";
+import { FiTool, FiUsers, FiClipboard, FiFileText, FiDollarSign, FiMessageSquare, FiTrendingUp, FiHome, FiMapPin } from "react-icons/fi";
 
 export const REPORTS = [
   {
@@ -27,6 +27,16 @@ export const REPORTS = [
       ["Approvals", "Visits approved, and how long approvals took"],
       ["Reschedules", "Visits rescheduled or reassigned, with reasons"],
     ],
+  },
+  {
+    // Live: SupervisorSiteVisitsReport (admin). Site visits made in the staff app, with GPS.
+    key: "supervisor-site-visits",
+    title: "Supervisor Site Visits",
+    icon: FiMapPin,
+    tone: "teal",
+    ready: true,
+    summary: "Site visits per supervisor: punch in / out, distance from the site, notes, photos and the GPS route.",
+    metrics: [],
   },
   {
     key: "service-coordinators",

@@ -344,7 +344,6 @@ export default function TeamVisits() {
                                 <strong>{v.company || "Lead"}</strong>
                                 <small>
                                   {v.type === "MEETING" ? "Office follow-up" : "Site visit"}
-                                  {v.leadNumber ? ` · ${v.leadNumber}` : ""}
                                 </small>
                               </span>
                               <span className="lm-tv-chips">

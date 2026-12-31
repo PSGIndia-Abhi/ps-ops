@@ -28,7 +28,10 @@ const factory = (t: CrmTheme) => ({
   spacer: { width: 40 },
   action: {
     minHeight: 40,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     justifyContent: 'center' as const,
+    gap: 6,
     paddingHorizontal: spacing.md,
     borderRadius: radii.pill,
     backgroundColor: t.primarySoftBg,
@@ -44,7 +47,7 @@ interface TopBarProps {
   /** 'close' (X) for the New Lead form, 'back' (chevron) for drill-in screens. */
   icon?: 'back' | 'close';
   /** A text action at the right end, e.g. Edit. */
-  action?: { label: string; onPress: () => void };
+  action?: { label: string; onPress: () => void; icon?: React.ReactNode };
 }
 
 export function TopBar({ title, subtitle, onBack, icon = 'back', action }: TopBarProps) {
@@ -83,6 +86,7 @@ export function TopBar({ title, subtitle, onBack, icon = 'back', action }: TopBa
           testID="topbar-action"
           style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
         >
+          {action.icon}
           <Text style={styles.actionText}>{action.label}</Text>
         </Pressable>
       ) : (

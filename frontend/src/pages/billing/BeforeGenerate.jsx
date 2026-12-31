@@ -78,7 +78,7 @@ export default function BeforeGenerate() {
         <div className="ac-info">
           {missing.length
             ? `ⓘ Enter the rate (and quantity) for ${missing.length} extra service${missing.length === 1 ? "" : "s"} to generate.`
-            : "ⓘ Every rate is entered. Generate creates the draft; it is checked and issued from Draft Invoices."}
+            : "ⓘ Every rate is entered. Generate creates the draft; it is checked and issued from Draft."}
           {others > 0 && ` ${others} other selected contract${others === 1 ? "" : "s"} will be generated as well.`}
         </div>
       )}

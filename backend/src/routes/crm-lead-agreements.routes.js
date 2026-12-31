@@ -9,7 +9,9 @@ const {
   uuid, logLeadHistory, hasPerm, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead, loadIndustryTypes,
 } = require("../utils/crmLeadManagement");
 const { normalizeAgreementContent, renderAgreementPdf, AgreementInputError } = require("../utils/crmAgreementDocument");
-const { loadSignatureImage } = require("../utils/userSignature");
+const { loadSignatureImage, streamToBuffer } = require("../utils/userSignature");
+const { buildAgreementEmail, verifyAgreementLink } = require("../utils/quotationEmail");
+const { sendQuotationEmail: sendClientEmail } = require("../utils/mailer");
 
 // ---------------------------------------------------------------------------
 // Service agreements for converted commercial leads (customers).
@@ -22,6 +24,8 @@ const { loadSignatureImage } = require("../utils/userSignature");
 //   GET  /api/crm/leads/:id/agreements/:agreementId/content-> what went into it (to make another from it)
 //   POST /api/crm/leads/:id/agreements/final               -> upload / replace THE final (signed) agreement
 //   GET  /api/crm/leads/:id/agreements/:agreementId/signed -> a signed copy
+//   POST /api/crm/leads/:id/agreements/:agreementId/send-email -> emails it to the customer (designed email)
+//   GET  /api/crm/public/agreements/:agreementId/pdf       -> PUBLIC signed download link from that email
 //
 // Sales managers (MANAGE_LEADS) and admin only - making, seeing and uploading; sales executives
 // never see agreements. Any number can be made; each new one cancels the older ones (only the
@@ -73,7 +77,12 @@ const AGREEMENT_COLUMNS = `
   a.pdf_object_key IS NOT NULL AS has_pdf, a.signed_object_key IS NOT NULL AS has_signed,
   DATE_FORMAT(a.signed_uploaded_at, '%Y-%m-%d %H:%i:%s') AS signed_uploaded_at, su.name AS signed_uploaded_by_name,
   a.created_by, cu.name AS created_by_name, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
-  JSON_UNQUOTE(JSON_EXTRACT(a.content, '$.customer.name')) AS client_name
+  JSON_UNQUOTE(JSON_EXTRACT(a.content, '$.customer.name')) AS client_name,
+  (SELECT DATE_FORMAT(MAX(h.changed_at), '%Y-%m-%d %H:%i:%s') FROM crm_lead_history h
+    WHERE h.lead_id = a.lead_id AND h.action = 'AGREEMENT_EMAILED' AND h.note LIKE CONCAT(a.agreement_number, ' %')) AS last_emailed_at,
+  (SELECT u.name FROM crm_lead_history h LEFT JOIN users u ON u.id = h.changed_by
+    WHERE h.lead_id = a.lead_id AND h.action = 'AGREEMENT_EMAILED' AND h.note LIKE CONCAT(a.agreement_number, ' %')
+    ORDER BY h.changed_at DESC, h.id DESC LIMIT 1) AS last_emailed_by
 `;
 const AGREEMENT_FROM = `
   FROM crm_lead_agreements a
@@ -443,6 +452,111 @@ router.get("/leads/:id/agreements/:agreementId/signed", auth, requirePermission(
     await streamPdf(res, row.signed_object_key, fileName(row.client_name, row.created_at_text, true));
   } catch (err) {
     sendError(res, err, "Failed to load the signed agreement");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// POST /api/crm/leads/:id/agreements/:agreementId/send-email -- emails the agreement to the customer
+// straight from the company mailbox (info@bestserve.in), in the same designed email as the quotation
+// (utils/quotationEmail.js) with its own wording, the PDF attached and the sender's login email in CC.
+// When the signed copy is on this agreement, that is what goes (for the customer's records); else
+// the agreement to sign. A cancelled (replaced) agreement cannot be sent. Each send is logged in the
+// lead's history (AGREEMENT_EMAILED). Returns { to, cc, emailed_at, emailed_by, signed }.
+// ---------------------------------------------------------------------------
+const EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+
+// Who is sending: name, designation (else role) and phone, for the email's signature.
+async function senderOf(userId) {
+  const [[u]] = await pool.query("SELECT phone FROM users WHERE id = ?", [userId]);
+  const who = await signatoryFor(userId);
+  return { name: who.name, designation: who.designation, phone: u?.phone || "" };
+}
+
+router.post("/leads/:id/agreements/:agreementId/send-email", auth, requirePermission("CRM_VIEW_LEAD"), precheckRead, async (req, res) => {
+  try {
+    const { lead, row } = await loadAgreement(req);
+    if (row.status === "CANCELLED") throw new HttpError(400, "This agreement was replaced by a newer one - email the newest agreement");
+    const signed = !!row.signed_object_key;
+    const objectKey = signed ? row.signed_object_key : row.pdf_object_key;
+    if (!objectKey) throw new HttpError(404, "This agreement has no PDF");
+
+    // The customer's email (one, or several separated by commas / semicolons).
+    const to = String(lead.customer_email || "").split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
+    if (!to.length) throw new HttpError(400, "This customer has no email address. Add it on the lead first.");
+    const bad = to.find((e) => !EMAIL_RE.test(e));
+    if (bad) throw new HttpError(400, `The customer's email address "${bad}" is not valid. Correct it on the lead first.`);
+
+    const [[me]] = await pool.query("SELECT email FROM users WHERE id = ?", [req.user.id]);
+    const myEmail = String(me?.email || "").trim();
+    const cc = EMAIL_RE.test(myEmail) && !to.some((e) => e.toLowerCase() === myEmail.toLowerCase()) ? [myEmail] : [];
+
+    const clientName = row.client_name || lead.company_name || lead.customer_name || "Customer";
+    const name = fileName(row.client_name, row.created_at_text, signed);
+    const pdf = await minioClient
+      .getObject(process.env.MINIO_BUCKET, objectKey)
+      .then(streamToBuffer)
+      .catch((err) => {
+        if (err?.code === "NoSuchKey") throw new HttpError(404, "This agreement's PDF file could not be found, so it cannot be emailed.");
+        throw err;
+      });
+    const sender = await senderOf(req.user.id);
+    const { subject, html, text } = buildAgreementEmail({ agreementId: row.id, clientName, fileName: name, sender, signed });
+    try {
+      await sendClientEmail({ to, cc, subject, html, text, attachments: [{ filename: name, content: pdf, contentType: "application/pdf" }] });
+    } catch (err) {
+      console.error("Agreement email failed:", err.message);
+      throw new HttpError(502, "The email could not be sent. Try again in a minute.");
+    }
+
+    // The email is gone; a history problem must not make it look as if it failed.
+    const [[{ now }]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS now");
+    try {
+      await logLeadHistory(pool, lead.id, "AGREEMENT_EMAILED", {
+        note: `${row.agreement_number} ${signed ? "signed copy " : ""}emailed to ${to.join(", ")}${cc.length ? ` (CC ${cc.join(", ")})` : ""}`.slice(0, 500),
+        changedBy: req.user.id,
+      });
+    } catch (err) {
+      console.error("Agreement email history failed:", err.message);
+    }
+    res.json({ to, cc, emailed_at: now, emailed_by: sender.name || "", signed });
+  } catch (err) {
+    sendError(res, err, "Failed to send the agreement email");
+  }
+});
+
+// GET /api/crm/public/agreements/:agreementId/pdf?k=agreement|signed&e=<expiry>&s=<signature> -- PUBLIC:
+// the Download button in the agreement email (the customer has no login). The link is signed for
+// that agreement and kind, works until it expires, and never for a cancelled (replaced) agreement.
+router.get("/public/agreements/:agreementId/pdf", async (req, res) => {
+  const fail = (status, message) => res.status(status).type("text/plain").send(message);
+  try {
+    const kind = req.query.k === "signed" ? "signed" : "agreement";
+    if (!verifyAgreementLink(req.params.agreementId, kind, req.query.e, req.query.s)) {
+      return fail(403, "This download link is not valid or has expired. Please ask Bestserve to send the agreement again.");
+    }
+    const [[row]] = await pool.query(
+      `SELECT status, pdf_object_key, signed_object_key, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at_text,
+              JSON_UNQUOTE(JSON_EXTRACT(content, '$.customer.name')) AS client_name
+         FROM crm_lead_agreements WHERE id = ?`,
+      [req.params.agreementId]
+    );
+    const key = kind === "signed" ? row?.signed_object_key : row?.pdf_object_key;
+    if (!row || !key) return fail(404, "This agreement is no longer available.");
+    if (row.status === "CANCELLED") return fail(410, "This agreement has been replaced. Please contact Bestserve for the latest one.");
+    const stream = await minioClient.getObject(process.env.MINIO_BUCKET, key);
+    const name = fileName(row.client_name, row.created_at_text, kind === "signed");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${name}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    stream.on("error", (err) => {
+      console.error("Public agreement PDF stream failed:", err.message);
+      res.destroy(err);
+    });
+    stream.pipe(res);
+  } catch (err) {
+    console.error("Public agreement PDF failed:", err);
+    if (!res.headersSent) fail(500, "The agreement could not be downloaded. Please try again later.");
   }
 });
 

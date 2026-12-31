@@ -4,6 +4,7 @@ const router = express.Router();
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
+const { liveSite } = require("../utils/softDeleted");
 const {pool} = require("../../db");
 const { createBooking } = require("../controllers/bookings.controller");
 const { generateRecurringJobsForBooking } = require("../services/recurring.service");
@@ -77,6 +78,8 @@ if (role === "supervisor") {
     AND j.branch_id = ?
   )`;
 }
+// Bookings of a deleted outlet / customer are hidden.
+bookingsQuery += `${/\bWHERE\b/.test(bookingsQuery) ? " AND" : " WHERE"} ${liveSite("b.company_id")}`;
 
 bookingsQuery += ` ORDER BY b.created_at DESC`;
 
@@ -151,7 +154,7 @@ const [bookings] = await connection.query(
     }
 
     if (includeUnbooked) {
-      let unbookedWhere = "WHERE j.booking_id IS NULL";
+      let unbookedWhere = `WHERE j.booking_id IS NULL AND ${liveSite("j.company_id")}`;
       let unbookedParams = [];
 
       if (role === "supervisor") {

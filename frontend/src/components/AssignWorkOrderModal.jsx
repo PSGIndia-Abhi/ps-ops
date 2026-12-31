@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { apiFetch } from "../api";
+import { apiFetch, safeJson } from "../api";
+import { compareDateValues, toDateInputValue, toTimeInputValue } from "../utils/date";
 // Shared modal / form styles (bgm-* / bg-*).
 import "../pages/brigade/brigade.css";
 import BrandLoader from "../components/BrandLoader";
@@ -17,7 +18,19 @@ function getLoggedInUser() {
 const loggedUser = getLoggedInUser();
 
 
-export default function AssignWorkOrderModal({
+// Same reasons as Reassign / Reschedule (ReassignRescheduleDialog.jsx).
+const REASONS = ["Client asked", "Technician unavailable", "Weather", "Material not ready", "Site not accessible", "Other"];
+
+// Mounted only while open, so every opening starts fresh and the hooks below always run in order.
+
+// Selected technicians shown as chips above the list; the rest as "+N more".
+const CHIP_LIMIT = 6;
+export default function AssignWorkOrderModal(props) {
+  if (!props.isOpen) return null;
+  return <AssignWorkOrderDialog {...props} />;
+}
+
+function AssignWorkOrderDialog({
   isOpen,
   jobCount,
   onClose,
@@ -25,8 +38,13 @@ export default function AssignWorkOrderModal({
   hideSupervisor = false,
   // Booking forms pass this: there are no existing jobs yet, so no "apply to" choice.
   hideScope = false,
+  // Jobs pages: same layout as the job page's Reassign / Reschedule - visit date & time (one job
+  // only), supervisor, technicians and a required reason. `job` = the one selected job, if any.
+  showVisitAndReason = false,
+  job = null,
+  // false: Jobs-page "Reassign" - no visit date row at all (dates have their own "Reschedule").
+  showVisit = true,
 }) {
-  if (!isOpen) return null;
 
   // Selection state (IDs only)
   const [selectedSupervisorId, setSelectedSupervisorId] = useState("");
@@ -44,6 +62,58 @@ export default function AssignWorkOrderModal({
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [techSearch, setTechSearch] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  // Visit date & time + reason (showVisitAndReason only)
+  const singleJob = showVisitAndReason && jobCount === 1 && job?.id ? job : null;
+  const [visit, setVisit] = useState(null);
+  const [loadingVisit, setLoadingVisit] = useState(false);
+  const [initialDate, setInitialDate] = useState("");
+  const [initialTime, setInitialTime] = useState("");
+  const [visitDate, setVisitDate] = useState("");
+  const [visitTime, setVisitTime] = useState("");
+  const [reasonPick, setReasonPick] = useState("");
+  const [reasonNote, setReasonNote] = useState("");
+  const canReschedule = !!visit && ["SCHEDULED", "MISSED"].includes(String(visit.status || "").toUpperCase());
+
+  // One job: start from its current supervisor and technicians, like Reassign / Reschedule.
+  useEffect(() => {
+    if (!singleJob) return;
+    if (singleJob.supervisor?.id) setSelectedSupervisorId(String(singleJob.supervisor.id));
+    const ids = (Array.isArray(singleJob.team) ? singleJob.team : [])
+      .map((m) => (m && typeof m === "object" ? m.id : m))
+      .filter((id) => id !== null && id !== undefined);
+    setSelectedTechnicianIds(ids);
+  }, [singleJob?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // One job: its open visit (earliest not done or cancelled - same as the job page).
+  useEffect(() => {
+    if (!singleJob) return;
+    let live = true;
+    setLoadingVisit(true);
+    apiFetch(`/api/visits/jobs/${singleJob.id}/visits`)
+      .then(safeJson)
+      .then((rows) => {
+        if (!live) return;
+        const list = Array.isArray(rows) ? rows : Array.isArray(rows?.visits) ? rows.visits : [];
+        const open =
+          [...list]
+            .filter((v) => !["COMPLETED", "CANCELED"].includes(String(v.status || "").toUpperCase()))
+            .sort((a, b) => compareDateValues(a.scheduled_date, b.scheduled_date))[0] || null;
+        setVisit(open);
+        const d = open ? toDateInputValue(open.scheduled_date) : "";
+        const t = open ? toTimeInputValue(open.scheduled_date) : "";
+        setInitialDate(d);
+        setInitialTime(t);
+        setVisitDate(d);
+        setVisitTime(t);
+      })
+      .catch(() => live && setVisit(null))
+      .finally(() => live && setLoadingVisit(false));
+    return () => {
+      live = false;
+    };
+  }, [singleJob?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch supervisors & technicians when modal opens
 useEffect(() => {
@@ -102,7 +172,7 @@ useEffect(() => {
     );
   }
 
-function handleAssign() {
+async function handleAssign() {
 
   let supervisorToSend = selectedSupervisorId;
 
@@ -128,7 +198,48 @@ function handleAssign() {
     }
   }
 
+  // Reason (required) and the visit's new date (one job, before it starts).
+  let reason;
+  const dateChanged = !!singleJob && canReschedule && (visitDate !== initialDate || visitTime !== initialTime);
+  if (showVisitAndReason) {
+    if (dateChanged && (!visitDate || !visitTime)) {
+      setError("Please pick the new date and time.");
+      return;
+    }
+    if (!reasonPick) {
+      setError("Please choose the reason for this change.");
+      return;
+    }
+    if (reasonPick === "Other" && !reasonNote.trim()) {
+      setError("Please write the reason.");
+      return;
+    }
+    // e.g. "Client asked - shop closed on Sunday"; shown in the Timeline and Reports > Technicians.
+    reason = [reasonPick === "Other" ? "" : reasonPick, reasonNote.trim()].filter(Boolean).join(" - ");
+  }
+
   setError("");
+
+  if (dateChanged) {
+    setSaving(true);
+    try {
+      const res = await apiFetch(`/api/visits/${visit.id}/reschedule`, {
+        method: "PATCH",
+        body: JSON.stringify({ scheduled_date: visitDate, scheduled_time: visitTime, reason }),
+      });
+      if (!res?.ok) {
+        const data = await safeJson(res);
+        throw new Error(data?.error || "Could not reschedule the visit");
+      }
+      setInitialDate(visitDate);
+      setInitialTime(visitTime);
+    } catch (err) {
+      setError(err.message || "Could not reschedule the visit");
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+  }
 
   const scopePayload =
     jobCount === 1
@@ -143,6 +254,7 @@ function handleAssign() {
     supervisorId: Number(supervisorToSend),
     technicianIds: selectedTechnicianIds,
     ...scopePayload,
+    ...(reason !== undefined ? { reason } : {}),
   });
 }
   const techLabel = (tech) => (tech.branch_name ? `${tech.name} - ${tech.branch_name}` : tech.name);
@@ -172,7 +284,13 @@ function handleAssign() {
         <div className="bgm-header">
           <div>
             <h3 id="awo-title">{jobCount === 1 ? "Assign team" : `Assign ${jobCount} jobs`}</h3>
-            <p>{hideSupervisor ? "Choose technicians from your team" : "Choose a supervisor and technicians"}</p>
+            <p>
+              {singleJob?.code
+                ? `Job ${singleJob.code}${visit?.visit_number ? ` · Visit #${visit.visit_number}` : ""}`
+                : hideSupervisor
+                  ? "Choose technicians from your team"
+                  : "Choose a supervisor and technicians"}
+            </p>
           </div>
           <button type="button" className="bgm-close" onClick={onClose} aria-label="Close">
             ×
@@ -218,6 +336,35 @@ function handleAssign() {
             </div>
           )}
 
+          {/* Visit date & time - one job, before its visit starts (as in Reassign / Reschedule) */}
+          {showVisitAndReason && showVisit && (
+            singleJob && canReschedule ? (
+              <div className="bg-grid-2">
+                <div className="bg-field">
+                  <label htmlFor="awo-visit-date">Visit date</label>
+                  <input id="awo-visit-date" type="date" value={visitDate} onChange={(e) => setVisitDate(e.target.value)} />
+                </div>
+                <div className="bg-field">
+                  <label htmlFor="awo-visit-time">Visit time</label>
+                  <input id="awo-visit-time" type="time" value={visitTime} onChange={(e) => setVisitTime(e.target.value)} />
+                </div>
+              </div>
+            ) : (
+              <div className="bg-field">
+                <span className="bg-label">Visit date &amp; time</span>
+                <p className="awo-note">
+                  {!singleJob
+                    ? "The date can be changed when one job is selected."
+                    : loadingVisit
+                      ? "Loading the visit…"
+                      : visit
+                        ? "This visit has already started, so its date can't be changed."
+                        : "This job has no visit to reschedule."}
+                </p>
+              </div>
+            )
+          )}
+
           {/* Supervisor select (Admin only) */}
           {!hideSupervisor && (
             <div className="bg-field">
@@ -261,7 +408,7 @@ function handleAssign() {
 
             {selectedTechs.length > 0 && (
               <div className="awo-selected">
-                {selectedTechs.map((t) => (
+                {selectedTechs.slice(0, CHIP_LIMIT).map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -272,10 +419,18 @@ function handleAssign() {
                     {t.name} <span aria-hidden="true">×</span>
                   </button>
                 ))}
+                {selectedTechs.length > CHIP_LIMIT && (
+                  <span className="awo-selected-more">+{selectedTechs.length - CHIP_LIMIT} more</span>
+                )}
+                {selectedTechs.length > 1 && (
+                  <button type="button" className="awo-selected-clear" onClick={() => setSelectedTechnicianIds([])}>
+                    Clear all
+                  </button>
+                )}
               </div>
             )}
 
-            <div className="awo-tech-list">
+            <div className={`awo-tech-list ${showVisitAndReason ? "rr-tech-list" : ""}`}>
               {loadingUsers ? (
                 <div className="bgm-search-empty"><BrandLoader variant="inline" label="Loading technicians" /></div>
               ) : visibleTechnicians.length === 0 ? (
@@ -303,15 +458,43 @@ function handleAssign() {
             </div>
           </div>
 
+          {/* Reason (required) - kept with the change for the Timeline and Reports > Technicians */}
+          {showVisitAndReason && (
+            <div className="bg-field">
+              <span className="bg-label">Reason for the change</span>
+              <div className="bg-filter-chips" role="radiogroup" aria-label="Reason">
+                {REASONS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    role="radio"
+                    aria-checked={reasonPick === r}
+                    className={`bg-filter-chip ${reasonPick === r ? "active" : ""}`}
+                    onClick={() => setReasonPick(r)}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              <input
+                value={reasonNote}
+                onChange={(e) => setReasonNote(e.target.value)}
+                maxLength={300}
+                placeholder={reasonPick === "Other" ? "Write the reason" : "Add a note (optional)"}
+                aria-label="Note"
+              />
+            </div>
+          )}
+
           {error && <div className="bg-error" role="alert">{error}</div>}
         </div>
 
         <div className="awo-footer">
-          <button type="button" onClick={onClose}>
+          <button type="button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="button" className="primary" onClick={handleAssign}>
-            Assign{selectedTechnicianIds.length ? ` (${selectedTechnicianIds.length})` : ""}
+          <button type="button" className="primary" onClick={handleAssign} disabled={saving}>
+            {saving ? "Saving…" : `Assign${selectedTechnicianIds.length ? ` (${selectedTechnicianIds.length})` : ""}`}
           </button>
         </div>
       </div>

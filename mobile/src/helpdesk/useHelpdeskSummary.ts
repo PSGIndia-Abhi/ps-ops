@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { getSummary, type HelpdeskSummary } from './api';
+import { useAppActive } from '../audits/useAppActive';
 
 /**
  * Helpdesk counts for the "Help & Support" / "Helpdesk desk" row on the Profile screens. Loaded when
@@ -10,8 +11,10 @@ import { getSummary, type HelpdeskSummary } from './api';
 export function useHelpdeskSummary(): HelpdeskSummary | null {
   const [summary, setSummary] = useState<HelpdeskSummary | null>(null);
   const alive = useRef(true);
+  const appActive = useAppActive(); // paused while the phone is locked / the app is in the background
   useFocusEffect(
     useCallback(() => {
+      if (!appActive) return undefined;
       alive.current = true;
       const load = () =>
         getSummary()
@@ -23,7 +26,7 @@ export function useHelpdeskSummary(): HelpdeskSummary | null {
         alive.current = false;
         clearInterval(timer);
       };
-    }, []),
+    }, [appActive]),
   );
   return summary;
 }

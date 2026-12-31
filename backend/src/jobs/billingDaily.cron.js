@@ -33,7 +33,7 @@ async function poExpiryAlerts() {
       `SELECT po.id, po.po_number, c.name AS customer, DATE_FORMAT(po.expiry_date, '%d-%m-%Y') AS expiry,
               CASE DATEDIFF(po.expiry_date, CURDATE()) WHEN 15 THEN 'D15' WHEN 7 THEN 'D7' ELSE 'D0' END AS alert_kind,
               DATEDIFF(po.expiry_date, CURDATE()) AS days
-         FROM customer_pos po JOIN companies c ON c.id = po.company_id
+         FROM customer_pos po JOIN companies c ON c.is_active = 1 AND c.id = po.company_id
         WHERE po.status = 'ACTIVE' AND DATEDIFF(po.expiry_date, CURDATE()) IN (15, 7, 0)
           AND NOT EXISTS (SELECT 1 FROM billing_po_alerts a WHERE a.po_id = po.id
                             AND a.alert_kind = CASE DATEDIFF(po.expiry_date, CURDATE()) WHEN 15 THEN 'D15' WHEN 7 THEN 'D7' ELSE 'D0' END)`

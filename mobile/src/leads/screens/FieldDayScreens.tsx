@@ -11,7 +11,7 @@ import { CrmTextField } from '../../crm/ui/CrmTextField';
 import { SearchIcon, TrendUpIcon } from '../../crm/ui/crmIcons';
 import { fmtTime, fmtTimestamp, todayStr } from '../../tasks/format';
 import { radii, spacing, typography } from '../../theme';
-import { getCurrentLocation } from '../../utils/location';
+import { getQuickLocation } from '../../utils/location';
 import { refreshReminders } from '../../reminders-engine/useReminders';
 import * as api from '../api';
 import * as field from '../fieldApi';
@@ -233,10 +233,10 @@ function clock(at: string): string {
   return fmtTimestamp(at.replace(' ', 'T')).split(', ').pop() ?? at;
 }
 
-/** The phone's position for a punch; null when it cannot be had. */
+/** The phone's position for a punch (fast: a few seconds, ~100m); null when it cannot be had. */
 async function readCoords(): Promise<Coords | null> {
   try {
-    const loc = await getCurrentLocation();
+    const loc = await getQuickLocation();
     return { lat: loc.latitude, lng: loc.longitude };
   } catch {
     return null;
@@ -312,15 +312,18 @@ export function ShiftCard({
       }
       const started = await field.startShift(coords);
       setShift(started);
+      setBusy(null); // the shift is on - free the card now; tracking starts behind it
       onChange?.();
-      try {
-        await tracking.startTracking(started.id);
-        // The phone may stop background tracking to save battery: ask once to allow it. Once allowed
-        // it is never asked again.
-        if (!(await tracking.backgroundAllowed())) setAskBattery(true);
-      } catch {
-        setActionError('Shift started, but location tracking could not start. Keep location on and reopen the app.');
-      }
+      (async () => {
+        try {
+          await tracking.startTracking(started.id);
+          // The phone may stop background tracking to save battery: ask once to allow it. Once allowed
+          // it is never asked again.
+          if (!(await tracking.backgroundAllowed())) setAskBattery(true);
+        } catch {
+          setActionError('Shift started, but location tracking could not start. Keep location on and reopen the app.');
+        }
+      })();
     } catch (err) {
       setActionError(errorMessage(err, 'Could not start the shift. Please try again.'));
     } finally {
@@ -334,9 +337,11 @@ export function ShiftCard({
     try {
       await field.endShift(await readCoords());
       setShift(null);
-      // Stop recording and send what is still on the phone, so the manager sees the whole day.
-      await tracking.stopTracking();
+      setBusy(null); // the shift is closed - free the card now
       onChange?.();
+      // Stop recording and send what is still on the phone, so the manager sees the whole day -
+      // behind the scenes, so nobody waits for the upload.
+      tracking.stopTracking().catch(() => {});
     } catch (err) {
       setActionError(errorMessage(err, 'Could not end the shift. Please try again.'));
       reload();

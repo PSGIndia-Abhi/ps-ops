@@ -10,6 +10,8 @@ const { notifyLead } = require("../utils/crmLeadNotifications");
 const { syncReminders } = require("../services/push.service");
 const { logHistory: logTaskHistory } = require("../utils/workTasks");
 const { readLeadReminder, applyLeadReminder, followTask } = require("../utils/taskReminders");
+const multer = require("multer");
+const minioClient = require("../lib/minio");
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -480,6 +482,157 @@ router.post("/leads/:id/unplanned-visit", auth, requirePermission("CRM_VIEW_LEAD
   }
 });
 
+// ---------------------------------------------------------------------------
+// Site visit photos (crm_lead_meeting_photos). The assigned sales person adds them while the
+// visit is open; a started site visit cannot be ended without at least one (see /complete).
+//   GET    /api/crm/meetings/:id/photos                 -> [{ id, file_name, file_type, file_size, created_at }]
+//   POST   /api/crm/meetings/:id/photos                 multipart: one image in "file", optional "client_ref"
+//   GET    /api/crm/meetings/:id/photos/:photoId/view   streams the image
+//   DELETE /api/crm/meetings/:id/photos/:photoId        while the visit is open
+// ---------------------------------------------------------------------------
+const MAX_VISIT_PHOTOS = 5;
+const VISIT_PHOTO_TYPES = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp" };
+const visitPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+const VISIT_PHOTO_SQL = "SELECT id, file_name, file_type, file_size, created_at FROM crm_lead_meeting_photos";
+
+/** The visit, if the requester is the one running it (or admin) and it is still open. */
+async function loadOwnOpenMeeting(req) {
+  const meeting = await loadVisibleMeeting(req, req.params.id);
+  if (req.user.role !== "admin" && Number(meeting.sales_employee_id) !== Number(req.user.id)) {
+    throw new HttpError(403, "Only the assigned sales employee can add photos to this visit");
+  }
+  if (meeting.status !== "SCHEDULED") throw new HttpError(400, "Photos can only be changed while the visit is open");
+  return meeting;
+}
+
+/** How many photos a visit has; null when the photo table is not there yet (migration not run). */
+async function visitPhotoCount(executor, meetingId) {
+  try {
+    const [[{ n }]] = await executor.query("SELECT COUNT(*) AS n FROM crm_lead_meeting_photos WHERE meeting_id = ?", [meetingId]);
+    return Number(n);
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return null;
+    throw err;
+  }
+}
+
+router.get("/meetings/:id/photos", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const meeting = await loadVisibleMeeting(req, req.params.id);
+    const [rows] = await pool.query(`${VISIT_PHOTO_SQL} WHERE meeting_id = ? ORDER BY created_at ASC`, [meeting.id]);
+    res.json(rows);
+  } catch (err) {
+    if (err?.code === "ER_NO_SUCH_TABLE") return res.json([]);
+    sendError(res, err, "Failed to load photos");
+  }
+});
+
+router.post(
+  "/meetings/:id/photos",
+  auth,
+  requirePermission("CRM_VIEW_LEAD"),
+  // The visit is checked before the upload body is read.
+  async (req, res, next) => {
+    try {
+      req.visit = await loadOwnOpenMeeting(req);
+      next();
+    } catch (err) {
+      sendError(res, err, "Failed to check the visit");
+    }
+  },
+  (req, res, next) =>
+    visitPhotoUpload.single("file")(req, res, (err) => {
+      if (!err) return next();
+      if (err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "Photo is too large (max 10 MB)" });
+      return res.status(400).json({ error: "Invalid upload. Send one photo in the 'file' field." });
+    }),
+  async (req, res) => {
+    const meeting = req.visit;
+    let objectKey = null;
+    try {
+      if (!req.file) return res.status(400).json({ error: "file is required" });
+      const ext = VISIT_PHOTO_TYPES[req.file.mimetype];
+      if (!ext) return res.status(400).json({ error: "Only JPG, PNG or WEBP photos can be added" });
+
+      // Sent with every photo, so a retried upload returns the photo already stored.
+      const rawRef = req.body ? req.body.client_ref : null;
+      const clientRef = typeof rawRef === "string" && /^[A-Za-z0-9-]{8,40}$/.test(rawRef) ? rawRef : null;
+      if (clientRef) {
+        const [[already]] = await pool.query(`${VISIT_PHOTO_SQL} WHERE meeting_id = ? AND client_ref = ? LIMIT 1`, [meeting.id, clientRef]);
+        if (already) return res.status(200).json(already);
+      }
+      if ((await visitPhotoCount(pool, meeting.id)) >= MAX_VISIT_PHOTOS) {
+        return res.status(400).json({ error: `A visit can have at most ${MAX_VISIT_PHOTOS} photos` });
+      }
+
+      const fileName = Buffer.from(req.file.originalname || `photo.${ext}`, "latin1").toString("utf8").slice(0, 255);
+      const id = uuid();
+      objectKey = `crm-visits/${meeting.id}/${uuid()}.${ext}`;
+      if (!(await minioClient.bucketExists(process.env.MINIO_BUCKET))) {
+        await minioClient.makeBucket(process.env.MINIO_BUCKET, process.env.MINIO_REGION || "us-east-1");
+      }
+      await minioClient.putObject(process.env.MINIO_BUCKET, objectKey, req.file.buffer, req.file.buffer.length, {
+        "Content-Type": req.file.mimetype,
+      });
+      await pool.query(
+        `INSERT INTO crm_lead_meeting_photos (id, meeting_id, lead_id, object_key, file_name, file_type, file_size, client_ref, uploaded_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, meeting.id, meeting.lead_id, objectKey, fileName, req.file.mimetype, req.file.buffer.length, clientRef, req.user.id]
+      );
+      const [[row]] = await pool.query(`${VISIT_PHOTO_SQL} WHERE id = ?`, [id]);
+      res.status(201).json(row);
+    } catch (err) {
+      // The file is stored but the row failed: don't leave the file behind.
+      if (objectKey) minioClient.removeObject(process.env.MINIO_BUCKET, objectKey).catch(() => {});
+      if (err?.code === "ER_DUP_ENTRY") {
+        const [[winner]] = await pool
+          .query(`${VISIT_PHOTO_SQL} WHERE meeting_id = ? AND client_ref = ? LIMIT 1`, [meeting.id, req.body && req.body.client_ref])
+          .catch(() => [[null]]);
+        if (winner) return res.status(200).json(winner);
+      }
+      sendError(res, err, "Failed to upload photo");
+    }
+  }
+);
+
+router.get("/meetings/:id/photos/:photoId/view", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const meeting = await loadVisibleMeeting(req, req.params.id);
+    const [[photo]] = await pool.query("SELECT object_key, file_type FROM crm_lead_meeting_photos WHERE id = ? AND meeting_id = ? LIMIT 1", [
+      req.params.photoId,
+      meeting.id,
+    ]);
+    if (!photo) throw new HttpError(404, "Photo not found");
+    const stream = await minioClient.getObject(process.env.MINIO_BUCKET, photo.object_key);
+    res.setHeader("Content-Type", photo.file_type);
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    stream.on("error", (err) => {
+      console.error("Visit photo stream failed:", err.message);
+      res.destroy(err);
+    });
+    stream.pipe(res);
+  } catch (err) {
+    sendError(res, err, "Failed to load photo");
+  }
+});
+
+router.delete("/meetings/:id/photos/:photoId", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
+  try {
+    const meeting = await loadOwnOpenMeeting(req);
+    const [[photo]] = await pool.query("SELECT object_key FROM crm_lead_meeting_photos WHERE id = ? AND meeting_id = ? LIMIT 1", [
+      req.params.photoId,
+      meeting.id,
+    ]);
+    if (!photo) throw new HttpError(404, "Photo not found");
+    await pool.query("DELETE FROM crm_lead_meeting_photos WHERE id = ? AND meeting_id = ?", [req.params.photoId, meeting.id]);
+    minioClient.removeObject(process.env.MINIO_BUCKET, photo.object_key).catch((err) => console.error(`Failed to remove visit photo ${photo.object_key}:`, err.message));
+    res.json({ success: true });
+  } catch (err) {
+    sendError(res, err, "Failed to remove photo");
+  }
+});
+
 // POST /api/crm/meetings/:id/complete -- save the visit outcome. Moves the
 // lead's pipeline_stage to VISIT_COMPLETED.
 router.post("/meetings/:id/complete", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res) => {
@@ -489,6 +642,12 @@ router.post("/meetings/:id/complete", auth, requirePermission("CRM_VIEW_LEAD"), 
       throw new HttpError(403, "Only the assigned sales employee can complete this follow-up");
     }
     if (meeting.status !== "SCHEDULED") throw new HttpError(400, `Cannot complete a follow-up that is ${meeting.status}`);
+    // A site visit that was started needs at least one photo from the site (not "Could not visit",
+    // which was never started, nor an office follow-up). Skipped until the photo table exists.
+    if (meeting.meeting_type === "SITE_VISIT" && meeting.check_in_at) {
+      const photos = await visitPhotoCount(pool, meeting.id);
+      if (photos !== null && photos < 1) throw new HttpError(400, "Add at least one photo from the site before ending the visit");
+    }
 
     const outcomeNotes = optionalText(req.body?.outcomeNotes, 2000);
     const lat = req.body?.checkOutLat !== undefined ? Number(req.body.checkOutLat) : null;

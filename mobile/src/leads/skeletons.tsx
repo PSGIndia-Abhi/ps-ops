@@ -101,6 +101,22 @@ export function TeamRowSkeleton() {
   );
 }
 
+/** The Home's plain shortcuts: three icons with a label under each. */
+export function QuickRowSkeleton() {
+  return (
+    <SkeletonGroup>
+      <Row style={{ justifyContent: 'space-around', paddingVertical: spacing.xs }}>
+        {[0, 1, 2].map((i) => (
+          <View key={i} style={{ alignItems: 'center', gap: spacing.xs + 2 }}>
+            <Bone width={44} height={44} radius={14} />
+            <Bone width={64} height={11} radius={5} />
+          </View>
+        ))}
+      </Row>
+    </SkeletonGroup>
+  );
+}
+
 /** Manage lead / Lead details: the lead card, Hot / Warm / Cold, the next step and the action tiles. */
 export function LeadPageSkeleton({ withActions = true }: { withActions?: boolean }) {
   const { styles } = useCrmStyles(factory);

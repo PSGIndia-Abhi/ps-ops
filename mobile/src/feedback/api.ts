@@ -170,9 +170,9 @@ export async function listCalls(params: { month?: string; from?: string; to?: st
   return data;
 }
 
-/** Takes a call from the list (Masters > Call schedule made it). */
+/** Opens a call from the list (Masters > Call schedule made it); it is taken with the first status saved on it. */
 export async function takeCall(requestId: string): Promise<{ id: string }> {
-  const { data } = await httpClient.post<{ id: string }>('/api/feedback/calls', { request_id: requestId });
+  const { data } = await httpClient.post<{ id: string }>('/api/feedback/calls', { request_id: requestId, take_on_save: true });
   return data;
 }
 

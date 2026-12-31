@@ -9,16 +9,15 @@ import { AlertTriangleIcon, ChevronRightIcon, CloseIcon, DownloadIcon, ExternalL
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
 import { useToast } from '../ui/Toast';
-import { DateSheet } from '../../tasks/ui/sheets';
-import { toDateStr, todayStr } from '../../tasks/format';
 import { listDocuments, type ClientDocument, type DocKind } from '../api';
 import { useClientPortal } from '../ClientPortalContext';
 import { downloadPortalFile, openLocalFile, saveLocalFile, shareLocalFile } from '../files';
 import { RISK_STYLE, formatDate, formatMoney, plural } from '../format';
 import type { ClientStackParamList } from '../navigation';
 import { OutletCircles } from '../ui/JobsDashboard';
-import { ClientPage } from '../ui/page';
+import { ClientPage, PhotoViewer } from '../ui/page';
 import { Popup } from '../ui/Popup';
+import { ANY_TIME, DateFilterPopup, rangeLabel as dateRangeLabel, type DateRange } from '../ui/DateFilter';
 import { AuditArt, CertificateArt, DocumentsArt, InvoiceArt, MsdsArt, PhotosArt, QuotationArt } from '../ui/IllustratedIcons';
 import { BrandLoaderOverlay } from '../../components/BrandLoader';
 
@@ -36,12 +35,19 @@ const KIND_TILES: { key: DocKind; label: string; count: DocKind; Art: ArtType; b
   { key: 'msds', label: 'MSDS', count: 'msds', Art: MsdsArt, bg: '#E8F6EE', border: '#0E9F5A', fg: '#0B7A45' },
 ];
 
+/** The Invoices page's two tabs: the invoices, and the return copies (signed / stamped copies) attached to them. */
+const INVOICE_TILES: typeof KIND_TILES = [
+  KIND_TILES[0],
+  { key: 'return_copy', label: 'Return copies', count: 'return_copy', Art: InvoiceArt, bg: '#E6F4EA', border: '#188038', fg: '#188038' },
+];
+
 const EMPTY_TITLE: Partial<Record<DocKind, string>> = {
   invoice: 'No invoices yet',
   agreement: 'No agreement yet',
   bestserve: 'No BestServe documents yet',
   quotation: 'No quotations yet',
   msds: 'No MSDS sheets yet',
+  return_copy: 'No return copies yet',
 };
 
 /** Illustrated icon + soft circle colour per kind (rows and the file popup). */
@@ -53,6 +59,7 @@ const KIND_ART: Record<DocKind, { Art: ArtType; bg: string }> = {
   msds: { Art: MsdsArt, bg: '#E8F6EE' },
   audit: { Art: AuditArt, bg: '#EFF6EE' },
   photos: { Art: PhotosArt, bg: '#ECF3FF' },
+  return_copy: { Art: InvoiceArt, bg: '#E6F4EA' },
 };
 
 const DOC_TYPE_LABELS: Record<string, string> = {
@@ -83,24 +90,6 @@ const INVOICE_STATUS: Record<string, { label: string; tone: PillTone }> = {
 };
 const RISK_PILL: Record<string, PillTone> = { success: 'green', warning: 'amber', danger: 'red', info: 'blue', neutral: 'slate', accent: 'blue' };
 
-// Date filter quick choices.
-type DatePreset = 'any' | 'month' | '3m' | 'year' | 'custom';
-const PRESETS: { key: DatePreset; label: string }[] = [
-  { key: 'any', label: 'Any time' },
-  { key: 'month', label: 'This month' },
-  { key: '3m', label: 'Last 3 months' },
-  { key: 'year', label: 'This year' },
-  { key: 'custom', label: 'Custom' },
-];
-function presetRange(p: DatePreset): { from: string; to: string } {
-  const now = new Date();
-  const today = todayStr();
-  if (p === 'month') return { from: toDateStr(new Date(now.getFullYear(), now.getMonth(), 1)), to: today };
-  if (p === '3m') return { from: toDateStr(new Date(now.getFullYear(), now.getMonth() - 3, now.getDate())), to: today };
-  if (p === 'year') return { from: toDateStr(new Date(now.getFullYear(), 0, 1)), to: today };
-  return { from: '', to: '' };
-}
-const shortDate = (s: string) => formatDate(s, { day: 'numeric', month: 'short' });
 
 const fileSize = (bytes?: number | null) => {
   if (!bytes) return '';
@@ -162,23 +151,6 @@ const factory = (t: CrmTheme) => {
     emptySub: { fontSize: 14.5, color: sub, textAlign: 'center' as const, marginTop: 6, lineHeight: 21 },
     more: { paddingVertical: 20, alignItems: 'center' as const },
     skeletonCard: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 14, marginHorizontal: 16, marginTop: 10, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: line },
-    // date popup
-    presets: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
-    preset: { paddingHorizontal: 14, height: 40, borderRadius: 20, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.isDark ? t.surfaceAlt : '#F2F5FB', borderWidth: 1.5, borderColor: 'transparent' },
-    presetOn: { backgroundColor: t.isDark ? 'rgba(168,199,250,0.16)' : '#E3ECFD', borderColor: blue },
-    presetText: { fontSize: 14, fontWeight: '500' as const, color: ink },
-    presetTextOn: { color: blue, fontWeight: '700' as const },
-    range: { flexDirection: 'row' as const, gap: 10, marginTop: 16 },
-    rangeBox: { flex: 1, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16, backgroundColor: t.isDark ? t.surfaceAlt : '#F2F5FB', borderWidth: 1.5, borderColor: 'transparent' },
-    rangeLabel: { fontSize: 12, fontWeight: '600' as const, color: sub },
-    rangeValue: { fontSize: 15, fontWeight: '700' as const, color: ink, marginTop: 2 },
-    rangePlaceholder: { color: faint, fontWeight: '500' as const },
-    actions: { flexDirection: 'row' as const, gap: 10, marginTop: 20 },
-    ghostBtn: { flex: 1, height: 48, borderRadius: 24, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8, backgroundColor: t.isDark ? t.surfaceAlt : '#F2F5FB' },
-    ghostText: { fontSize: 15, fontWeight: '600' as const, color: ink },
-    primaryBtn: { flex: 1, height: 48, borderRadius: 24, alignItems: 'center' as const, justifyContent: 'center' as const, flexDirection: 'row' as const, gap: 8, backgroundColor: blue },
-    primaryText: { fontSize: 15, fontWeight: '700' as const, color: t.isDark ? '#0B1B3A' : '#FFFFFF' },
-    off: { opacity: 0.4 },
     // file popup
     fileHead: { alignItems: 'center' as const, paddingTop: 4 },
     fileArt: { width: 72, height: 72, borderRadius: 36, alignItems: 'center' as const, justifyContent: 'center' as const },
@@ -187,6 +159,16 @@ const factory = (t: CrmTheme) => {
     iconRow: { flexDirection: 'row' as const, justifyContent: 'center' as const, gap: 22, marginTop: 22 },
     iconBtn: { width: 60, height: 60, borderRadius: 30, alignItems: 'center' as const, justifyContent: 'center' as const, backgroundColor: t.isDark ? 'rgba(168,199,250,0.16)' : '#E8F0FE' },
     iconBtnMain: { backgroundColor: blue, shadowColor: BLUE, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 4 },
+    copyBtn: {
+      marginTop: 20,
+      paddingVertical: 12,
+      paddingHorizontal: 16,
+      borderRadius: 14,
+      alignItems: 'center' as const,
+      backgroundColor: t.isDark ? 'rgba(129,201,149,0.14)' : '#E6F4EA',
+    },
+    copyBtnText: { fontSize: 15, fontWeight: '700' as const, color: t.isDark ? '#81C995' : '#188038' },
+    copyBtnSub: { fontSize: 12.5, color: sub, marginTop: 2 },
   };
 };
 
@@ -230,7 +212,7 @@ function Pill({ tone, label, dot, style }: { tone: PillTone; label: string; dot?
   );
 }
 
-/** Documents (all kinds) or, with `fixedKind="audit"`, the Audit Reports page. */
+/** Documents (all kinds but invoices), or with `fixedKind` the Audit reports / Invoices page. */
 export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documents' }: { fixedKind?: DocKind; initialKind?: DocKind; title?: string }) {
   const navigation = useNavigation<NavigationProp<ClientStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
@@ -241,10 +223,13 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
 
   // Opening the page clears its "new" badge on Home.
   useEffect(() => {
+    if (fixedKind === 'invoice') return; // the Invoices page clears only the invoices badge (below)
     markSectionSeen(seenScope, fixedKind === 'audit' ? 'audits' : 'docs');
   }, [seenScope, fixedKind]);
-  // Invoices are for head-office logins only.
-  const tiles = isCompanyAdmin ? KIND_TILES : KIND_TILES.filter((k) => k.key !== 'invoice');
+  // Invoices have their own page (fixedKind="invoice", head-office logins only), so the Documents tiles leave them out.
+  const tiles = KIND_TILES.filter((k) => k.key !== 'invoice');
+  // The tabs shown: the Documents types, or on the Invoices page "Invoices" and "Return copies".
+  const shownTiles = fixedKind === 'invoice' ? INVOICE_TILES : tiles;
   const blue = theme.isDark ? '#A8C7FA' : BLUE;
 
   const [kind, setKind] = useState<DocKind | ''>(() => {
@@ -258,11 +243,9 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [focused, setFocused] = useState(false);
-  // Date filter: applied range + the popup's draft.
-  const [range, setRange] = useState<{ preset: DatePreset; from: string; to: string }>({ preset: 'any', from: '', to: '' });
+  // Date filter: the applied range (month, year or custom; see DateFilter).
+  const [range, setRange] = useState<DateRange>(ANY_TIME);
   const [dateOpen, setDateOpen] = useState(false);
-  const [draft, setDraft] = useState(range);
-  const [picking, setPicking] = useState<'from' | 'to' | null>(null);
 
   const [items, setItems] = useState<ClientDocument[]>([]);
   const [meta, setMeta] = useState<{ total: number; counts: Partial<Record<DocKind | 'all', number>>; expiring: number }>({ total: 0, counts: {}, expiring: 0 });
@@ -273,6 +256,27 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState<ClientDocument | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The invoice's return copy photos, open full screen.
+  const [copyView, setCopyView] = useState<{ doc: ClientDocument; index: number } | null>(null);
+  const copyPhotos = copyView?.doc.return_copy?.photos || [];
+  const copyPhoto = copyView ? copyPhotos[copyView.index] : null;
+  const openReturnCopy = (d: ClientDocument) => {
+    setSelected(null);
+    // Let the popup finish closing first: opening one modal while another closes can leave the screen stuck on Android.
+    setTimeout(() => setCopyView({ doc: d, index: 0 }), 300);
+  };
+  /** Saves the open return copy photo to Downloads / BestServe. */
+  const downloadCopyPhoto = async () => {
+    if (!copyView || !copyPhoto) return false;
+    try {
+      const base = String(copyView.doc.invoice_number || copyView.doc.id).replace(/[^\w.-]+/g, '-');
+      const local = await downloadPortalFile(copyPhoto.path, copyPhoto.file_name || `return-copy-${base}-${copyView.index + 1}.jpg`);
+      await saveLocalFile(local, copyPhoto.file_type || 'image/jpeg');
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 350);
@@ -341,22 +345,14 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
 
   const onPressItem = (d: ClientDocument) => {
     if (d.kind === 'photos') return navigation.navigate('ClientJobDetail', { jobId: d.id });
+    // Return copies tab: straight to the photos.
+    if (kind === 'return_copy' && d.return_copy?.photos.length) return setCopyView({ doc: d, index: 0 });
     if (d.download) setSelected(d);
   };
 
   // ---- date popup ----
-  const openDates = () => {
-    setDraft(range);
-    setDateOpen(true);
-  };
-  const choosePreset = (p: DatePreset) => setDraft(p === 'custom' ? { preset: 'custom', from: draft.from, to: draft.to } : { preset: p, ...presetRange(p) });
-  const draftReady = draft.preset !== 'custom' || (!!draft.from && !!draft.to);
-  const applyDates = () => {
-    setRange(draft.preset === 'custom' || draft.preset === 'any' ? draft : { preset: draft.preset, ...presetRange(draft.preset) });
-    setDateOpen(false);
-  };
-  const rangeLabel =
-    range.preset === 'any' ? '' : range.preset === 'custom' ? `${shortDate(range.from)} – ${shortDate(range.to)}` : PRESETS.find((p) => p.key === range.preset)!.label;
+  const openDates = () => setDateOpen(true);
+  const rangeLabel = dateRangeLabel(range);
 
   // ---- row text ----
   const describe = (d: ClientDocument) => {
@@ -374,8 +370,12 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
       const r = RISK_STYLE[String(d.risk || '').toUpperCase()];
       if (r) pill = { label: `${r.label} risk`, tone: RISK_PILL[r.tone] || 'slate' };
       sub = [date, d.site_name, d.auditor ? `by ${d.auditor}` : null].filter(Boolean).join(' · ');
+    } else if (d.kind === 'invoice' && kind === 'return_copy' && d.return_copy) {
+      const received = formatDate(d.return_copy.received_on, { day: 'numeric', month: 'short', year: 'numeric' });
+      sub = [`Received ${received}`, plural(d.return_copy.photos.length, 'photo')].join(' · ');
     } else if (d.kind === 'invoice') {
       sub = d.pending && d.status !== 'PAID' && d.due_date ? `${date} · due ${formatDate(d.due_date, { day: 'numeric', month: 'short' })}` : date;
+      if (d.return_copy?.photos.length) pill = { label: '✓ Return copy', tone: 'green' };
     } else if (d.kind === 'photos') {
       sub = [d.site_name, d.photos ? plural(d.photos, 'photo') : null].filter(Boolean).join(' · ');
     }
@@ -385,7 +385,7 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
 
   const firstLoad = loading && page === 1 && items.length === 0;
   const canLoadMore = !loading && items.length < meta.total;
-  const shownKind = tiles.find((k) => k.key === kind);
+  const shownKind = [...KIND_TILES, ...INVOICE_TILES].find((k) => k.key === kind);
   const sectionTitle = fixedKind === 'audit' ? 'Reports' : kind ? shownKind?.label || 'Documents' : 'All documents';
 
   const header = (
@@ -399,7 +399,7 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
             onChangeText={setSearchInput}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={fixedKind === 'audit' ? 'Search audit reports' : 'Search documents'}
+            placeholder={fixedKind === 'audit' ? 'Search audit reports' : fixedKind === 'invoice' ? 'Search invoices' : 'Search documents'}
             placeholderTextColor={theme.textMuted}
             style={styles.searchInput}
             returnKeyType="search"
@@ -425,9 +425,9 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
       )}
 
 
-      {!fixedKind && (
+      {(!fixedKind || fixedKind === 'invoice') && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiles} keyboardShouldPersistTaps="handled">
-          {tiles.map((k) => {
+          {shownTiles.map((k) => {
             const on = kind === k.key;
             const n = meta.counts[k.count] ?? 0;
             return (
@@ -453,7 +453,7 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
                   <k.Art size={34} />
                 </View>
                 <Text style={styles.tileCount}>{n}</Text>
-                <Text style={[styles.tileLabel, { color: theme.isDark ? theme.textSecondary : k.fg }]} numberOfLines={1}>
+                <Text style={[styles.tileLabel, { color: theme.isDark ? theme.textSecondary : k.fg }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
                   {k.label}
                 </Text>
               </Pressable>
@@ -486,7 +486,7 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
     const art = KIND_ART[d.kind] || KIND_ART.bestserve;
     const { sub, pill } = describe(d);
     const tappable = d.kind === 'photos' || !!d.download;
-    const inv = d.kind === 'invoice' ? invoiceStatus(d) : null;
+    const inv = d.kind === 'invoice' && kind !== 'return_copy' ? invoiceStatus(d) : null; // the Return copies tab shows a › instead
     return (
       <Pressable onPress={() => onPressItem(d)} disabled={!tappable} style={({ pressed }) => [styles.card, pressed && styles.pressed]} accessibilityRole={tappable ? 'button' : undefined} accessibilityLabel={d.title}>
         <View style={[styles.art, { backgroundColor: theme.isDark ? 'rgba(255,255,255,0.08)' : art.bg }]}>
@@ -560,10 +560,14 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
               <Text style={styles.emptyTitle}>{emptyFiltered ? 'Nothing found' : fixedKind === 'audit' ? 'No audit reports yet' : (kind && EMPTY_TITLE[kind as DocKind]) || 'No documents yet'}</Text>
               <Text style={styles.emptySub}>
                 {emptyFiltered
-                  ? 'Try another search, type or date.'
+                  ? fixedKind ? 'Try another search or date.' : 'Try another search, type or date.'
                   : fixedKind === 'audit'
                     ? 'Reports from our hygiene and pest audits will appear here.'
-                    : 'When BestServe shares one with you, it will appear here.'}
+                    : kind === 'return_copy'
+                      ? 'Signed or stamped copies of your invoices will appear here once BestServe receives them.'
+                      : fixedKind === 'invoice'
+                      ? 'Invoices from BestServe will appear here.'
+                      : 'When BestServe shares one with you, it will appear here.'}
               </Text>
             </View>
           )
@@ -572,51 +576,7 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
       />
 
       {/* Date filter */}
-      <Popup visible={dateOpen && !picking} onClose={() => setDateOpen(false)} title="Filter by date">
-        <View style={styles.presets}>
-          {PRESETS.map((p) => {
-            const on = draft.preset === p.key;
-            return (
-              <Pressable key={p.key} onPress={() => choosePreset(p.key)} style={({ pressed }) => [styles.preset, on && styles.presetOn, pressed && styles.pressed]} accessibilityRole="radio" accessibilityState={{ selected: on }}>
-                <Text style={[styles.presetText, on && styles.presetTextOn]}>{p.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {draft.preset === 'custom' && (
-          <View style={styles.range}>
-            {(['from', 'to'] as const).map((which) => (
-              <Pressable key={which} onPress={() => setPicking(which)} style={({ pressed }) => [styles.rangeBox, pressed && styles.pressed]} accessibilityRole="button">
-                <Text style={styles.rangeLabel}>{which === 'from' ? 'From' : 'To'}</Text>
-                <Text style={[styles.rangeValue, !draft[which] && styles.rangePlaceholder]}>{draft[which] ? formatDate(draft[which], { day: 'numeric', month: 'short', year: 'numeric' }) : 'Pick date'}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-        <View style={styles.actions}>
-          <Pressable onPress={() => setDraft({ preset: 'any', from: '', to: '' })} style={({ pressed }) => [styles.ghostBtn, pressed && styles.pressed]} accessibilityRole="button">
-            <Text style={styles.ghostText}>Clear</Text>
-          </Pressable>
-          <Pressable onPress={applyDates} disabled={!draftReady} style={({ pressed }) => [styles.primaryBtn, !draftReady && styles.off, pressed && styles.pressed]} accessibilityRole="button">
-            <Text style={styles.primaryText}>Apply</Text>
-          </Pressable>
-        </View>
-      </Popup>
-      <DateSheet
-        visible={!!picking}
-        onClose={() => setPicking(null)}
-        title={picking === 'to' ? 'To date' : 'From date'}
-        value={(picking && draft[picking]) || null}
-        minDate={picking === 'to' && draft.from ? draft.from : undefined}
-        onPick={(d) => {
-          setDraft((cur) => {
-            const next = { ...cur, [picking as 'from' | 'to']: d };
-            if (next.from && next.to && next.from > next.to) next.to = next.from;
-            return next;
-          });
-          setPicking(null);
-        }}
-      />
+      <DateFilterPopup visible={dateOpen} value={range} onClose={() => setDateOpen(false)} onChange={setRange} allOption />
 
       {/* Open / save / share */}
       <Popup visible={!!selected} onClose={() => setSelected(null)}>
@@ -642,9 +602,24 @@ export function ClientDocumentsScreen({ fixedKind, initialKind, title = 'Documen
                 <SendIcon size={23} color={blue} />
               </Pressable>
             </View>
+            {!!selected.return_copy?.photos.length && (
+              <Pressable onPress={() => openReturnCopy(selected)} style={({ pressed }) => [styles.copyBtn, pressed && styles.pressed]} accessibilityRole="button"
+                accessibilityLabel={`View return copy, ${plural(selected.return_copy.photos.length, 'photo')}`}>
+                <Text style={styles.copyBtnText}>View return copy ({plural(selected.return_copy.photos.length, 'photo')})</Text>
+                <Text style={styles.copyBtnSub}>Received {formatDate(selected.return_copy.received_on, { day: 'numeric', month: 'short', year: 'numeric' })}</Text>
+              </Pressable>
+            )}
           </>
         )}
       </Popup>
+      <PhotoViewer
+        path={copyPhoto?.path ?? null}
+        onClose={() => setCopyView(null)}
+        onDownload={downloadCopyPhoto}
+        counter={copyView && copyPhotos.length > 1 ? `${copyView.index + 1} / ${copyPhotos.length}` : undefined}
+        onPrev={copyView && copyView.index > 0 ? () => setCopyView({ ...copyView, index: copyView.index - 1 }) : undefined}
+        onNext={copyView && copyView.index < copyPhotos.length - 1 ? () => setCopyView({ ...copyView, index: copyView.index + 1 }) : undefined}
+      />
       <BrandLoaderOverlay visible={!!busy} message="Preparing the document" />
     </ClientPage>
   );

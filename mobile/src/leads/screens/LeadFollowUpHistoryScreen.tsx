@@ -198,7 +198,7 @@ const dueKey = (t: api.LeadFollowUpTask) => `${t.dueDate ?? '9999-99-99'}T${t.du
  */
 export function LeadFollowUpHistoryScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
-  const { leadId, name, number, phone, leadType } = useRoute<RouteProp<LeadStackParamList, 'LeadFollowUpHistory'>>().params;
+  const { leadId, name, phone, leadType } = useRoute<RouteProp<LeadStackParamList, 'LeadFollowUpHistory'>>().params;
   const residential = leadType === 'consumer';
   // A commercial lead's work-task follow-ups are "call backs" (its follow-ups are the visits); residential keep the name.
   const one = residential ? 'follow-up' : 'call back';
@@ -329,8 +329,31 @@ export function LeadFollowUpHistoryScreen() {
   const later = open.slice(1);
   const status = (t: api.LeadFollowUpTask) => WORK_STATUS[t.status] ?? { label: t.status, tone: 'neutral' as Tone };
 
-  /** The step buttons of the next follow-up: Start, then Pause / Completed, or Resume. */
-  const heroButtons = (t: api.LeadFollowUpTask) => (
+  // A commercial call back is simply marked Done (a paused one is resumed first) - no Start / Pause.
+  const markDone = (t: api.LeadFollowUpTask) =>
+    work(
+      t,
+      async () => {
+        if (t.status === 'PAUSED') await api.resumeFollowUp(t.id);
+        await api.completeFollowUp(t.id);
+      },
+      'Could not mark it done.',
+    );
+
+  /** The step buttons of the next follow-up: Start, then Pause / Completed, or Resume (commercial: just Done). */
+  const heroButtons = (t: api.LeadFollowUpTask) =>
+    !residential ? (
+      <View style={styles.buttons}>
+        <LeadButton
+          label="Mark as done"
+          loading={busy === t.id}
+          disabled={busy !== null}
+          onPress={() => markDone(t)}
+          icon={<CheckCircleIcon size={18} color={theme.textOnPrimary} />}
+          style={styles.button}
+        />
+      </View>
+    ) : (
     <View style={styles.buttons}>
       {t.status === 'OPEN' && (
         <LeadButton
@@ -366,7 +389,7 @@ export function LeadFollowUpHistoryScreen() {
         />
       )}
     </View>
-  );
+    );
 
   const menuActions: SheetAction[] = menu
     ? [
@@ -381,7 +404,7 @@ export function LeadFollowUpHistoryScreen() {
         ...(menu.reminderAt
           ? [{ key: 'unremind', label: 'Remove reminder', icon: <BellIcon size={18} color={theme.danger} />, iconBg: theme.dangerBg, onPress: () => afterMenu(() => removeReminder(menu)) }]
           : []),
-        ...(menu.status === 'IN_PROGRESS'
+        ...(residential && menu.status === 'IN_PROGRESS'
           ? [{ key: 'pause', label: 'Pause', icon: <PauseIcon size={18} color={theme.primary} />, onPress: () => afterMenu(() => askPause(menu)) }]
           : []),
         { key: 'delete', label: `Delete ${one}`, danger: true, icon: <TrashIcon size={18} color={theme.danger} />, iconBg: theme.dangerBg, onPress: () => afterMenu(() => remove(menu)) },
@@ -400,7 +423,7 @@ export function LeadFollowUpHistoryScreen() {
           <Text style={styles.name} numberOfLines={2}>
             {name}
           </Text>
-          <Text style={styles.sub}>{[number, phone].filter(Boolean).join(' · ')}</Text>
+          <Text style={styles.sub}>{phone}</Text>
           <View style={styles.buttons}>
             {!!phone && <LeadButton label="Call" onPress={call} icon={<PhoneIcon size={18} color={theme.textOnPrimary} />} style={styles.button} />}
             <LeadButton
@@ -441,9 +464,9 @@ export function LeadFollowUpHistoryScreen() {
                   </View>
                   {!!next.description && <Text style={styles.heroNote}>{next.description}</Text>}
                   <View style={styles.chips}>
-                    <StatusBadge label={status(next).label} tone={status(next).tone} />
+                    {residential && <StatusBadge label={status(next).label} tone={status(next).tone} />}
                     {isLate(next) && <StatusBadge label="Overdue" tone="danger" />}
-                    {!!next.startedAt && <Text style={styles.worked}>Worked {fmtWorked(workedMs(next))}</Text>}
+                    {residential && !!next.startedAt && <Text style={styles.worked}>Worked {fmtWorked(workedMs(next))}</Text>}
                   </View>
                   {mine(next) &&
                     (next.reminderAt ? (
@@ -505,10 +528,10 @@ export function LeadFollowUpHistoryScreen() {
                             <Text style={styles.rowReminderText}>{reminderText(t)}</Text>
                           </View>
                         )}
-                        {(t.status !== 'OPEN' || !mine(t)) && (
+                        {((residential && t.status !== 'OPEN') || !mine(t)) && (
                           <View style={styles.rowStatus}>
-                            {t.status !== 'OPEN' && <StatusBadge label={status(t).label} tone={status(t).tone} />}
-                            {!!t.startedAt && <Text style={styles.worked}>Worked {fmtWorked(workedMs(t))}</Text>}
+                            {residential && t.status !== 'OPEN' && <StatusBadge label={status(t).label} tone={status(t).tone} />}
+                            {residential && !!t.startedAt && <Text style={styles.worked}>Worked {fmtWorked(workedMs(t))}</Text>}
                             {!mine(t) && <Text style={styles.worked}>For {t.assignedToName}</Text>}
                           </View>
                         )}
@@ -517,7 +540,9 @@ export function LeadFollowUpHistoryScreen() {
                         <>
                           <Pressable
                             onPress={() =>
-                              t.status === 'IN_PROGRESS'
+                              !residential
+                                ? markDone(t)
+                                : t.status === 'IN_PROGRESS'
                                 ? work(t, () => api.completeFollowUp(t.id), 'Could not mark it done.')
                                 : t.status === 'PAUSED'
                                   ? work(t, () => api.resumeFollowUp(t.id), 'Could not resume the follow-up.')
@@ -525,11 +550,11 @@ export function LeadFollowUpHistoryScreen() {
                             }
                             disabled={busy !== null}
                             accessibilityRole="button"
-                            accessibilityLabel={t.status === 'IN_PROGRESS' ? 'Completed' : t.status === 'PAUSED' ? 'Resume' : 'Start'}
+                            accessibilityLabel={!residential || t.status === 'IN_PROGRESS' ? 'Mark as done' : t.status === 'PAUSED' ? 'Resume' : 'Start'}
                             hitSlop={4}
-                            style={[styles.round, t.status === 'IN_PROGRESS' ? styles.roundDone : styles.roundStart, busy === t.id && styles.dim]}
+                            style={[styles.round, !residential || t.status === 'IN_PROGRESS' ? styles.roundDone : styles.roundStart, busy === t.id && styles.dim]}
                           >
-                            {t.status === 'IN_PROGRESS' ? <CheckCircleIcon size={18} color={theme.successText} /> : <PlayIcon size={16} color={theme.primary} />}
+                            {!residential || t.status === 'IN_PROGRESS' ? <CheckCircleIcon size={18} color={theme.successText} /> : <PlayIcon size={16} color={theme.primary} />}
                           </Pressable>
                           <Pressable onPress={() => setMenu(t)} accessibilityRole="button" accessibilityLabel="More" hitSlop={4} style={styles.more}>
                             <DotsIcon size={18} color={theme.textMuted} />

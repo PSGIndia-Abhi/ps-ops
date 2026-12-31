@@ -259,7 +259,7 @@ export default function ReviewImport() {
     <div className="ac-page rv-page">
       <div className="rv-head">
         <div className="rv-head-left">
-          <button type="button" className="rv-back" onClick={backToUpload} aria-label="Back to upload"><FiArrowLeft /></button>
+          <button type="button" className="page-back rv-back" onClick={backToUpload}><FiArrowLeft aria-hidden="true" /> Back to upload</button>
           <div className="rv-head-text">
             <h2 className="rv-title"><FiClipboard /> Review &amp; Validate Import</h2>
             <p className="rv-subtitle">

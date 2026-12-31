@@ -125,6 +125,13 @@ export interface Quotation {
   emailedAt: string | null;
   /** Who emailed it last. */
   emailedBy: string;
+  /** When the customer accepted it on the online Accept page (button in the PDF / email), else null. */
+  acceptedAt: string | null;
+  /** The name (and designation) the customer typed when accepting. */
+  acceptedName: string;
+  acceptedDesignation: string;
+  /** The customer's online Accept link (put in the Word file); empty once accepted or cancelled. */
+  acceptUrl: string;
 }
 
 /** A file picked on this phone, in the shape React Native's FormData uploads from. */

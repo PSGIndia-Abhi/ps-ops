@@ -11,7 +11,6 @@ import {
   FiLayers,
   FiLogOut,
   FiMenu,
-  FiMessageSquare,
   FiPlayCircle,
   FiZap,
 } from "react-icons/fi";
@@ -20,8 +19,7 @@ import useMe from "../../hooks/useMe";
 import useStackedTables from "../../hooks/useStackedTables";
 import NotificationsMenu from "../../components/NotificationsMenu";
 import UserMenu from "../../components/UserMenu";
-import useHasFeedbackAccess from "../feedback/useHasFeedbackAccess";
-import { FEEDBACK_HOME } from "../feedback/access";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import { TASKPRO_HOME, TASKPRO_ROLES } from "../taskpro/access";
 import { billingGet } from "./billingApi";
 import { BILLING_HOME, useBillingMe } from "./access";
@@ -40,6 +38,8 @@ const PAGE_PERMISSION = {
   dashboard: "VIEW_BILLING",
   sos: ["VIEW_SERVICE_TRACKER", "VIEW_BILLING"],
   "my-report": ["MANAGE_SERVICE_PLANS", "VIEW_SERVICE_TRACKER"],
+  // Service cards (Service Coordinator): allowed by role, see navFor; the API checks it on every call.
+  "service-cards": ["MANAGE_SERVICE_PLANS", "VIEW_SERVICE_TRACKER"],
   "my-accounts-report": "VIEW_BILLING",
   run: "VIEW_BILLING",
   generate: "GENERATE_INVOICE",
@@ -73,8 +73,8 @@ function navFor(can, drafts, role = "") {
           // Generate Invoice: a manual (extra) invoice, made and issued in one go - needs both permissions
           ...(can("GENERATE_INVOICE") && can("ISSUE_INVOICE") ? [{ key: "generate", label: "Generate Invoice", icon: FiZap }] : []),
           { key: "run", label: "Bill Run", icon: FiPlayCircle },
-          { key: "drafts", label: "Draft Invoices", icon: FiEdit3, badge: drafts },
-          { key: "invoices", label: "Issued Invoices", icon: FiFileText },
+          { key: "drafts", label: "Draft", icon: FiEdit3, badge: drafts },
+          { key: "invoices", label: "Invoices", icon: FiFileText },
           // Brigade invoices (Brigade POs -> completed services -> BSBR invoices), the same screens as the Brigade panel
           { key: "brigade", label: "Brigade", icon: FiHome },
           { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
@@ -95,6 +95,9 @@ function navFor(can, drafts, role = "") {
       heading: "", // no heading: just the Monthly SOS item
       items: [
         { key: "sos", label: "Monthly SOS", icon: FiCheckSquare },
+        // Technicians' monthly service cards: the same review page as the Admin Assistant (own branch),
+        // to approve what the assistant has not done yet. By role: the API allows it by role too.
+        ...(role === "Service Coordinator" ? [{ key: "service-cards", label: "Service Cards", icon: FiClipboard }] : []),
         // Their own report (SOS, service start / stop) with Excel download.
         { key: "my-report", label: "My report", icon: FiBarChart2 },
       ],
@@ -108,7 +111,8 @@ export default function BillingLayout() {
   const location = useLocation();
   const { user } = useMe();
   const me = useBillingMe();
-  const hasFeedback = useHasFeedbackAccess();
+  // The other areas this user can open, at the bottom of the menu (components/areaSwitch.js).
+  const switches = useAreaSwitches("billing");
   const role = localStorage.getItem("role") || "";
   const mainRef = useRef(null);
   useStackedTables(mainRef);
@@ -123,7 +127,7 @@ export default function BillingLayout() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Number of drafts waiting to be issued (the badge on "Draft Invoices"), refreshed per page.
+  // Number of drafts waiting to be issued (the count on "Draft", shown even at 0), refreshed per page.
   const accounts = me.can("VIEW_BILLING");
   useEffect(() => {
     if (!accounts) return undefined;
@@ -188,31 +192,23 @@ export default function BillingLayout() {
               <button key={item.key} type="button" className={`bl-nav-item ${active ? "active" : ""}`} onClick={() => go(`${BILLING_HOME}/${item.key}`)} aria-current={active ? "page" : undefined}>
                 <Icon className="acc-icon" />
                 <span className="acc-label">{item.label}</span>
-                {item.badge > 0 && <span className="bl-nav-badge">{item.badge}</span>}
+                {typeof item.badge === "number" && <span className={`bl-nav-badge${item.badge ? "" : " is-zero"}`}>{item.badge}</span>}
               </button>
             );
           })}
         </div>
       ))}
       <div className="acc-foot">
-        {role === "admin" && (
-          <button type="button" className="acc-item" onClick={() => go("/admin")}>
-            <FiGrid className="acc-icon" />
-            <span className="acc-label">Admin Panel</span>
-          </button>
-        )}
-        {TASKPRO_ROLES.includes(role) && (
-          <button type="button" className="acc-item" onClick={() => go(TASKPRO_HOME)}>
-            <FiClipboard className="acc-icon" />
-            <span className="acc-label">Task Management</span>
-          </button>
-        )}
-        {hasFeedback && (
-          <button type="button" className="acc-item" onClick={() => go(FEEDBACK_HOME)}>
-            <FiMessageSquare className="acc-icon" />
-            <span className="acc-label">Customer Feedback</span>
-          </button>
-        )}
+        {/* The user's other areas (components/areaSwitch.js). */}
+        {switches.map((area) => {
+          const Icon = area.Icon;
+          return (
+            <button key={area.key} type="button" className="acc-item" onClick={() => go(area.path)}>
+              <Icon className="acc-icon" />
+              <span className="acc-label">{area.label}</span>
+            </button>
+          );
+        })}
         <button type="button" className="acc-item" onClick={logout}>
           <FiLogOut className="acc-icon" />
           <span className="acc-label">Logout</span>

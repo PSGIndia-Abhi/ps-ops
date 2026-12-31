@@ -5,8 +5,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
-import { FiBriefcase, FiCheck, FiEdit2, FiPlus, FiSearch, FiX } from "react-icons/fi";
+import { FiArrowDown, FiArrowUp, FiBriefcase, FiCheck, FiEdit2, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
+import { RESIDENCE_INDUSTRY } from "./constants";
 import { addIndustryType, listAllIndustryTypes, updateIndustryType } from "./leadsApi";
 import { useToast } from "./hooks";
 import { Alert, Badge, Button, Card, Empty, Note, SkeletonRows } from "./ui";
@@ -86,7 +87,7 @@ export default function IndustryTypes() {
   const [version, setVersion] = useState(0); // bumped after every change, to read the list again
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false); // the Add popup is open
-  const [editing, setEditing] = useState(null); // { id, name, word, order }
+  const [editing, setEditing] = useState(null); // { id, name, word }
   const [busyId, setBusyId] = useState(null);
 
   const shown = useMemo(() => {
@@ -123,16 +124,32 @@ export default function IndustryTypes() {
   function saveEdit(row) {
     const name = editing.name.trim();
     const word = editing.word.trim();
-    const order = Number(editing.order);
     if (name.length < 2) return toast("Enter an industry name.", true);
     if (word.length < 2) return toast("Enter the word used in the agreement.", true);
-    if (!Number.isInteger(order) || order < 0 || order > 9999) return toast("Order must be a whole number from 0 to 9999.", true);
     const patch = {};
     if (name !== row.name) patch.name = name;
     if (word !== row.word) patch.word = word;
-    if (order !== row.order) patch.order = order;
     if (Object.keys(patch).length === 0) return setEditing(null);
     change(row, patch, `"${name}" updated`);
+  }
+
+  // Up / down: swap places with the neighbour in the dropdown (as on the Quotation Master) by
+  // exchanging their order numbers. Neighbours are taken from the whole list, not the search result.
+  async function move(row, by) {
+    const at = rows.findIndex((r) => r.id === row.id);
+    const other = rows[at + by];
+    if (!other) return;
+    setBusyId(row.id);
+    try {
+      const rowOrder = row.order === other.order ? Math.max(0, other.order + by) : other.order;
+      await updateIndustryType(row.id, { order: rowOrder });
+      await updateIndustryType(other.id, { order: row.order });
+      setVersion((v) => v + 1);
+    } catch (err) {
+      toast(err.message || "Could not reorder.", true);
+    } finally {
+      setBusyId(null);
+    }
   }
 
   const onKey = (row) => (e) => {
@@ -185,10 +202,9 @@ export default function IndustryTypes() {
             <table className="lm-table">
               <thead>
                 <tr>
+                  <th style={{ width: 90 }}>Order</th>
                   <th>Industry</th>
                   <th>Word in agreement</th>
-                  <th>Order</th>
-                  <th>Leads</th>
                   <th>Status</th>
                   <th aria-label="Actions" />
                 </tr>
@@ -196,8 +212,30 @@ export default function IndustryTypes() {
               <tbody>
                 {shown.map((row, i) => {
                   const isEditing = editing?.id === row.id;
+                  // "Residence": the app's switch to the residential form - moved and switched off here, not renamed.
+                  const fixed = row.code === RESIDENCE_INDUSTRY;
                   return (
-                    <tr key={row.id} style={{ "--i": i, cursor: "default" }}>
+                    <tr key={row.id} style={{ "--i": i, cursor: "default", opacity: row.active ? 1 : 0.6 }}>
+                      <td>
+                        <span style={{ display: "flex", gap: 2 }}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<FiArrowUp />}
+                            disabled={!!busyId || rows[0].id === row.id}
+                            onClick={() => move(row, -1)}
+                            aria-label={`Move ${row.name} up`}
+                          />
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<FiArrowDown />}
+                            disabled={!!busyId || rows[rows.length - 1].id === row.id}
+                            onClick={() => move(row, 1)}
+                            aria-label={`Move ${row.name} down`}
+                          />
+                        </span>
+                      </td>
                       <td>
                         {isEditing ? (
                           <input
@@ -210,7 +248,10 @@ export default function IndustryTypes() {
                             aria-label="Industry name"
                           />
                         ) : (
-                          <strong>{row.name}</strong>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <strong>{row.name}</strong>
+                            {fixed && <Badge tone="info">Opens residential form</Badge>}
+                          </span>
                         )}
                       </td>
                       <td>
@@ -223,28 +264,12 @@ export default function IndustryTypes() {
                             onKeyDown={onKey(row)}
                             aria-label="Word in agreement"
                           />
+                        ) : fixed ? (
+                          <span style={{ color: "var(--lm-muted, #64748b)" }}>-</span>
                         ) : (
                           row.word
                         )}
                       </td>
-                      <td className="num">
-                        {isEditing ? (
-                          <input
-                            className="lm-input"
-                            type="number"
-                            min={0}
-                            max={9999}
-                            style={{ width: 90 }}
-                            value={editing.order}
-                            onChange={(e) => setEditing({ ...editing, order: e.target.value })}
-                            onKeyDown={onKey(row)}
-                            aria-label="Order"
-                          />
-                        ) : (
-                          row.order
-                        )}
-                      </td>
-                      <td className="num">{row.leads}</td>
                       <td>
                         <Badge tone={row.active ? "success" : "neutral"}>{row.active ? "Active" : "Inactive"}</Badge>
                       </td>
@@ -261,14 +286,16 @@ export default function IndustryTypes() {
                             </>
                           ) : (
                             <>
+                              {!fixed && (
                               <Button
                                 size="sm"
                                 variant="ghost"
                                 icon={<FiEdit2 />}
-                                onClick={() => setEditing({ id: row.id, name: row.name, word: row.word, order: String(row.order) })}
+                                onClick={() => setEditing({ id: row.id, name: row.name, word: row.word })}
                               >
                                 Edit
                               </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant={row.active ? "danger" : "ghost"}
@@ -294,8 +321,9 @@ export default function IndustryTypes() {
 
       <Note tone="info">
         An industry type is never deleted, because existing leads keep it. Deactivate it to stop it being offered on new leads; leads
-        that already have it keep showing it. Renaming a type changes its name everywhere, including on existing leads. Lower order
-        numbers come first in the dropdown.
+        that already have it keep showing it. Renaming a type changes its name everywhere, including on existing leads. Use the up and down
+        arrows to set the order in the dropdown. &quot;Residence&quot; is the app&apos;s choice for a residential (home) lead: it opens
+        the residential form, so it can be moved or switched off but not renamed.
       </Note>
 
       {adding && <AddIndustryPopup onClose={() => setAdding(false)} onAdded={() => setVersion((v) => v + 1)} />}

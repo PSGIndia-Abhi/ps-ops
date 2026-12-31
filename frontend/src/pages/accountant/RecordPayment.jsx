@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   FiAlertCircle, FiAlertTriangle, FiCalendar, FiCheck, FiCheckCircle, FiClock, FiCreditCard, FiDollarSign, FiEdit2, FiFileText, FiHash,
-  FiInfo, FiList, FiMessageSquare, FiPieChart, FiPlus, FiShield, FiUser, FiX,
+  FiDownload, FiEye, FiInfo, FiList, FiMessageSquare, FiPaperclip, FiPieChart, FiPlus, FiShield, FiUser, FiX,
 } from "react-icons/fi";
 import { Badge, DataError, EmptyRow } from "./ui";
 import { money } from "./format";
@@ -10,6 +10,9 @@ import { daysOverdue, fetchTdsSettings, groupByCustomer, saveTdsSettingsForRow, 
 import { rescheduleFollowUp, showDue } from "./followups";
 import DateInput from "../../components/accountant/DateInput";
 import BrandLoader from "../../components/BrandLoader";
+import ReturnCopyDialog from "../../components/accountant/ReturnCopyDialog";
+import ReturnCopyViewer from "../../components/accountant/ReturnCopyViewer";
+import { downloadInvoiceReturnCopy, fetchReturnCopyStatus } from "./returnCopies";
 
 const MODES = [
   ["CASH", "Cash"],
@@ -113,6 +116,47 @@ export default function RecordPayment() {
   const unallocated = r2(received - cashTotal);
   const allocatedCount = selectedInvoices.filter((i) => amt(cash[i.id]) + amt(tds[i.id]) > 0).length;
 
+  // Invoice return copies (the customer's signed/stamped copy of the invoice). Optional: a payment
+  // saves without one; the page only shows which picked invoices have one and offers to add it.
+  const [rcStatus, setRcStatus] = useState({}); // { [invoiceId]: { added, received_on, ... } }
+  const [rcKey, setRcKey] = useState(0); // bumped to load the status again
+  const [rcAdding, setRcAdding] = useState(null); // the invoice whose "Attach" dialog is open
+  const [rcNotice, setRcNotice] = useState("");
+  const [rcFailed, setRcFailed] = useState(false); // the status could not be loaded
+  const [rcViewing, setRcViewing] = useState(null); // the invoice whose return copy is open large
+  const [rcSaving, setRcSaving] = useState(null); // id of the invoice whose return copy is downloading
+  async function downloadCopy(inv) {
+    setRcSaving(inv.id);
+    setRcNotice("");
+    try {
+      await downloadInvoiceReturnCopy(inv.id, inv.invoice_number);
+    } catch (err) {
+      window.alert(err.message || "Could not download the return copy.");
+    } finally {
+      setRcSaving(null);
+    }
+  }
+  const rcIds = allInvoices.map((i) => i.id).join(",");
+  useEffect(() => {
+    setRcFailed(false);
+    if (!rcIds) {
+      setRcStatus({});
+      return undefined;
+    }
+    let live = true;
+    fetchReturnCopyStatus(rcIds.split(","))
+      .then((s) => live && setRcStatus(s))
+      .catch(() => {
+        if (!live) return;
+        setRcStatus({});
+        setRcFailed(true);
+      });
+    return () => { live = false; };
+  }, [rcIds, rcKey]);
+  const rcKnown = (inv) => Boolean(rcStatus[inv.id]);
+  // Picked invoices known to have no return copy (for the chips and the reminder line).
+  const rcMissing = selectedInvoices.filter((i) => rcKnown(i) && !rcStatus[i.id].added);
+
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   // Typing (or clearing) a per-invoice Cash Amount box keeps Cash Received in exact step with it: Cash
@@ -170,6 +214,7 @@ export default function RecordPayment() {
     setSaveError("");
     setSaved(false);
     setSavedInvoices(null);
+    setRcNotice("");
   }
 
   // Typing a TDS amount for a row recalculates that row's Amount Received to
@@ -358,6 +403,7 @@ export default function RecordPayment() {
     setSaveError("");
     setSaved(false);
     setSavedInvoices(null);
+    setRcNotice("");
   }
 
   return (
@@ -454,6 +500,13 @@ export default function RecordPayment() {
                 <FiPlus /> Add Previous TDS
               </button>
             </div>
+            {rcNotice && <span className="ac-note ok"><FiCheckCircle /> {rcNotice}</span>}
+            {rcFailed && (
+              <span className="ac-note rc-rp-soft">
+                <FiAlertTriangle /> Return copy status couldn&apos;t be loaded.
+                <button type="button" className="ac-link" onClick={() => setRcKey((k) => k + 1)}>Try again</button>
+              </span>
+            )}
           </div>
           <div className="ac-table-wrap">
             <table className="ac-table ac-stack">
@@ -468,6 +521,7 @@ export default function RecordPayment() {
                   <th className="ac-num">Balance</th>
                   {tdsOn && <th className="ac-num ac-col-lo">Total Allocation</th>}
                   <th className="ac-col-lo">Status</th>
+                  <th>Return Copy</th>
                 </tr>
               </thead>
               <tbody>
@@ -481,7 +535,9 @@ export default function RecordPayment() {
                         <input type="checkbox" aria-label={`Select ${inv.invoice_number}`} checked={on}
                           disabled={saved || !canPick(inv)} onChange={() => toggleInvoice(inv)} />
                       </td>
-                      <td>{inv.invoice_number}{ids.length > 1 && inv.site_name && <div className="ac-sub">{inv.site_name}</div>}</td>
+                      <td>
+                        {inv.invoice_number}{ids.length > 1 && inv.site_name && <div className="ac-sub">{inv.site_name}</div>}
+                      </td>
                       <td className="ac-col-lo">{showDate(inv.invoice_date)}</td>
                       <td className={inv.status === "OVERDUE" ? "ac-money-red" : ""}>{showDate(inv.due_date) || "—"}</td>
                       <td className="ac-num">{money(inv.invoice_amount)}</td>
@@ -510,9 +566,29 @@ export default function RecordPayment() {
                       </td>
                       {tdsOn && <td className="ac-num ac-col-lo">{on ? inr(r2(c + t)) : "0"}</td>}
                       <td className="ac-col-lo"><Badge value={inv.status} /></td>
+                      <td>
+                        {rcStatus[inv.id]?.added ? (
+                          <span className="rc-chip added rc-chip-actions" title={`Return copy added, received ${showDate(rcStatus[inv.id].received_on)}`}>
+                            <FiCheck /> {showDate(rcStatus[inv.id].received_on)}
+                            <button type="button" className="rc-chip-btn" onClick={() => setRcViewing(inv)}
+                              title="View return copy" aria-label={`View return copy of ${inv.invoice_number}`}>
+                              <FiEye />
+                            </button>
+                            <button type="button" className="rc-chip-btn" onClick={() => downloadCopy(inv)} disabled={rcSaving === inv.id}
+                              title="Download return copy" aria-label={`Download return copy of ${inv.invoice_number}`}>
+                              <FiDownload />
+                            </button>
+                          </span>
+                        ) : (rcKnown(inv) || rcFailed) && (
+                          <button type="button" className="ac-btn rc-attach" onClick={() => { setRcNotice(""); setRcAdding(inv); }}
+                            title="Attach the customer's return copy of this invoice" aria-label={`Attach return copy for ${inv.invoice_number}`}>
+                            <FiPaperclip /> Attach
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
-                }) : <EmptyRow cols={tdsOn ? 12 : 9} text={customer ? "No invoices to show" : "Select a customer to see their invoices"} />}
+                }) : <EmptyRow cols={tdsOn ? 13 : 10} text={customer ? "No invoices to show" : "Select a customer to see their invoices"} />}
                 {selectedInvoices.length > 0 && (
                   <tr>
                     <td colSpan={2} style={{ fontWeight: 700 }}>Total ({selectedInvoices.length} selected)</td>
@@ -530,6 +606,7 @@ export default function RecordPayment() {
                     <td className={`ac-num ${balanceTotal < -0.005 ? "ac-money-red" : ""}`} style={{ fontWeight: 700 }}>{money(balanceTotal)}</td>
                     {tdsOn && <td className="ac-num ac-col-lo" style={{ fontWeight: 700 }}>{money(settlement)}</td>}
                     <td className="ac-col-lo" />
+                    <td />
                   </tr>
                 )}
               </tbody>
@@ -590,10 +667,30 @@ export default function RecordPayment() {
               <FiAlertCircle style={{ flexShrink: 0, marginTop: 2 }} /><span>{saveError}</span>
             </div>
           )}
+          {rcMissing.length > 0 && (
+            <div className="ac-note rc-rp-soft" style={{ marginTop: 12 }}>
+              <FiInfo /> {rcMissing.length === 1 ? "1 invoice has" : `${rcMissing.length} invoices have`} no return copy
+              ({rcMissing.slice(0, 3).map((i) => i.invoice_number).join(", ")}{rcMissing.length > 3 ? ", …" : ""}).
+              {!saved && " You can still save this payment."}
+            </div>
+          )}
           <div className="ac-rp-foot">
             <button type="button" className="ac-btn" onClick={() => navigate("/accountant/payments/list")} disabled={saving}>Cancel</button>
             <button type="button" className="ac-btn ac-btn-primary" onClick={() => save()} disabled={saving || saved}><FiCheck /> {saving ? "Saving…" : saved ? "Saved" : "Save Payment"}</button>
           </div>
+          {rcViewing && <ReturnCopyViewer invoice={rcViewing} onClose={() => setRcViewing(null)} />}
+          {rcAdding && (
+            <ReturnCopyDialog
+              invoices={[{ id: rcAdding.id, invoice_number: rcAdding.invoice_number, customer_id: rcAdding.customer_id }]}
+              onClose={() => { setRcAdding(null); setRcKey((k) => k + 1); }}
+              onSaved={(copies) => {
+                const number = copies[0]?.invoices?.[0]?.invoice_number || rcAdding.invoice_number;
+                setRcAdding(null);
+                setRcKey((k) => k + 1);
+                setRcNotice(`Return copy attached to ${number}.`);
+              }}
+            />
+          )}
           {confirmDate && (
             <div className="ac-overlay" onMouseDown={() => setConfirmDate(false)}>
               <div className="ac-modal ac-date-confirm" role="alertdialog" aria-labelledby="ac-date-confirm-title" onMouseDown={(e) => e.stopPropagation()}

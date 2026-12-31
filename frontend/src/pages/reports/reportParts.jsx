@@ -1,4 +1,5 @@
 // Shared pieces for the report pages (Service Coordinator, Feedback, …).
+import { kpiLink } from "./kpiLink";
 import { useEffect, useRef, useState } from "react";
 import { FiCalendar, FiCheck, FiChevronDown, FiDownload, FiFileText, FiFilter, FiGrid, FiSearch, FiUsers, FiX } from "react-icons/fi";
 import { downloadReport, thisMonth, todayYmd } from "./reportUtils";
@@ -100,10 +101,10 @@ export function BarList({ rows, total, empty = "Nothing yet" }) {
  * A dashboard card with a title, an optional icon badge (icon + tone), a note on the right and
  * optional footer actions: actions = [{ label, onClick, primary? }] ("View more", "Open list", …).
  */
-export function Card({ title, sub, icon: Icon = null, tone = "blue", className = "", actions = [], children }) {
+export function Card({ id, title, sub, icon: Icon = null, tone = "blue", className = "", actions = [], children }) {
   const shown = actions.filter(Boolean);
   return (
-    <section className={`fd-card ${className}`}>
+    <section id={id} className={`fd-card ${className}`}>
       <div className="fd-card-head">
         <h3>
           {Icon && <span className={`fd-card-ico ${tone}`} aria-hidden="true"><Icon /></span>}
@@ -133,10 +134,11 @@ export function Card({ title, sub, icon: Icon = null, tone = "blue", className =
  * A summary tile: colored icon badge, label, big value, a note and (optional) a slim bar for the
  * value's share of a total, with the % in a chip. tone: blue | teal | rose | green | amber | violet.
  */
-export function StatTile({ tone = "blue", icon: Icon, label, value, note, share = null }) {
+// `onClick`: the tile opens the list behind its number (a report tab).
+export function StatTile({ tone = "blue", icon: Icon, label, value, note, share = null, onClick = null }) {
   const p = share === null || share === undefined ? null : Math.max(0, Math.min(Math.round(share), 100));
   return (
-    <div className={`rp-tile ${tone}`}>
+    <div className={`rp-tile ${tone}${onClick ? " rp-tile-link" : ""}`} {...(onClick ? kpiLink(onClick, label.toLowerCase()) : {})}>
       <div className="rp-tile-top">
         {Icon && <span className="rp-tile-ico" aria-hidden="true"><Icon /></span>}
         <span className="rp-tile-label">{label}</span>

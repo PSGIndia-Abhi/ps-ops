@@ -152,6 +152,7 @@ const factory = (t: CrmTheme) => ({
     borderColor: t.border,
     ...t.cardShadow,
   },
+  quickPlain: { backgroundColor: 'transparent', borderWidth: 0, elevation: 0, shadowOpacity: 0, paddingVertical: spacing.xs },
   quickLabel: { ...typography.captionMedium, color: t.textPrimary },
   quickCount: {
     position: 'absolute' as const,
@@ -331,11 +332,13 @@ export function HomeTile({ icon, value, label, tone, onPress }: { icon: React.Re
 }
 
 /** One Quick Actions shortcut: gradient icon square (with a count when there is one) and a label, on a white card. */
-export function QuickAction({ icon, label, tone, count, onPress }: { icon: React.ReactNode; label: string; tone: Tone; count?: number; onPress: () => void }) {
+/** `plain`: no card behind it - just the icon and its label (the sales executive's Home). */
+export type QuickActionProps = { icon: React.ReactNode; label: string; tone: Tone; count?: number; plain?: boolean; onPress: () => void };
+export function QuickAction({ icon, label, tone, count, plain = false, onPress }: QuickActionProps) {
   const { styles } = useCrmStyles(factory);
   const colors = TONE_GRADIENT[tone];
   return (
-    <Springy onPress={onPress} label={count === undefined ? label : `${label}, ${count}`} style={styles.quick}>
+    <Springy onPress={onPress} label={count === undefined ? label : `${label}, ${count}`} style={plain ? [styles.quick, styles.quickPlain] : styles.quick}>
       <View>
         <GradientBlock colors={colors} size={44} radius={14} glow>
           {icon}

@@ -17,6 +17,7 @@ import {
   DocumentIcon,
   PhoneIcon,
   PinIcon,
+  HomeIcon,
   SparkleIcon,
   SunIcon,
   TagIcon,
@@ -25,7 +26,7 @@ import {
 import { GlossyBadge } from '../components/GlossyBadge';
 import { formatINR } from '../crm/format';
 import { useCrmStyles, useCrmTheme, type CrmTheme } from '../crm/theme';
-import { ClipboardListIcon } from '../crm/ui/crmIcons';
+import { ClipboardListIcon, RupeeIcon, WalletIcon } from '../crm/ui/crmIcons';
 import { StatusBadge, toneColors, type Tone } from '../crm/ui/StatusBadge';
 import { fmtDateShort, fmtTime, initials, todayStr } from '../tasks/format';
 import { radii, spacing, typography } from '../theme';
@@ -351,6 +352,10 @@ const TILE_ICONS: Record<string, IconType> = {
   'Quotations sent': DocumentIcon,
   'Call backs due': ClockIcon,
   Lost: CloseIcon,
+  // Performance: the residential section
+  'Leads added': HomeIcon,
+  Collected: WalletIcon,
+  'To collect': RupeeIcon,
 };
 
 export function StatTile({ label, value, tone, onPress }: { label: string; value: number | string; tone: Tone; onPress?: () => void }) {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../api";
 import "./ProfilePage.css";
 import BrandLoader from "../components/BrandLoader";
+import BackButton from "../components/BackButton";
 
 function formatRole(role) {
   if (!role) return "User";
@@ -147,6 +148,10 @@ export default function ProfilePage() {
 
   return (
     <div className="profile-page">
+      {/* Opened from the user menu: back to where they were. Brigade's layout has its own Back. */}
+      {!window.location.pathname.startsWith("/brigade") && (
+        <BackButton fallback={window.location.pathname.replace(/\/profile$/, "") || "/"} />
+      )}
       <div className="profile-header">
         <h2>My Profile</h2>
         <p>Manage your account details, contact information, and password.</p>

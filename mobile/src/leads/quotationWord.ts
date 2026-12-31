@@ -1,6 +1,6 @@
 /* eslint-disable no-bitwise */
 import ReactNativeBlobUtil from 'react-native-blob-util';
-import { QUOTATION_LOGO_PNG_BASE64 } from './quotationLogo';
+import { PLAY_BADGE_PNG_BASE64, QUOTATION_LOGO_PNG_BASE64 } from './quotationLogo';
 
 // A saved quotation as a Word document (.doc), so it can be opened and edited in Word or WPS, or
 // shared. The same document as the web's (frontend/src/pages/leads/quotationWord.js) - keep the two
@@ -25,34 +25,33 @@ const COMPANY = {
 const SIGNATORY = { name: "Prashanth Shetty", designation: "Authorised Signatory", phone: "+91 96204 27000" };
 
 // Page 1: the welcome page. The same wording as the PDF (backend/src/utils/crmQuotationDocument.js,
-// WELCOME) and the web's Word copy - keep them alike. `appUrl`: the app download link once there is one.
+// WELCOME) and the web's Word copy - keep them alike.
 const WELCOME = {
   title: "Welcome to Bestserve",
   tagline: "Here To Complete Rather Than Compete",
   intro:
-    "Thank you for considering Bestserve. With 14+ years of experience, we have helped businesses keep their premises clean, safe and pest-free, with care planned around each site and each client.",
-  about:
-    "Bestserve Pest Management Pvt. Ltd. is a professionally managed pest control company with 14+ years of proven experience in integrated pest management (IPM). We serve 400+ corporate clients across healthcare, hospitality, food processing, aviation catering, retail, corporate offices and manufacturing.",
-  values: [
-    "Safety first - for people, food and the environment",
-    "Honest advice and transparent pricing",
-    "On time, every visit",
-    "Respect for your premises and your business",
+    "Thank you for considering us. We are a professionally managed pest control company that keeps commercial premises clean, safe and pest-free - with integrated pest management (IPM) planned around each site and each client.",
+  stats: [
+    ["14+", "Years of experience"],
+    ["400+", "Corporate clients"],
+    ["100+", "Trained technicians"],
   ],
-  mission: [
-    "Keep every client's premises pest-free, all year round",
-    "Use eco-friendly, approved methods wherever we can",
-    "Prevent problems, not only treat them",
-    "Be the partner our clients trust",
-  ],
-  assurance: [
-    "Trained and certified technicians",
-    "Approved, safe chemicals used as per guidelines",
-    "Scheduled visits with a report after each service",
-    "Quick response to every complaint",
+  pillars: [
+    {
+      title: "Our values",
+      items: ["Safety first for people, food and the environment", "Honest advice and transparent pricing", "On time, every visit", "Respect for your premises"],
+    },
+    {
+      title: "Our mission",
+      items: ["Pest-free premises, all year round", "Prevention, not only treatment", "Eco-friendly methods wherever possible", "A partner our clients trust"],
+    },
+    {
+      title: "Our assurance",
+      items: ["Trained, certified technicians", "Approved chemicals, used as per guidelines", "A service report after every visit", "Quick response to every complaint"],
+    },
   ],
   appTitle: "Download the BestServe app",
-  appText: "Everything about your service, in one place.",
+  appText: "Your services, reports and documents - all in one place.",
   // What the customer app (client-app) offers.
   appFeatures: [
     "Track every service visit",
@@ -60,9 +59,10 @@ const WELCOME = {
     "Documents and certificates",
     "Before / after photos",
     "Pest audit reports",
-    "Raise complaints and request services",
+    "Raise complaints and requests",
   ],
-  appUrl: "https://www.bestserve.in",
+  // The customer app on Google Play (com.bestserve.client)
+  appUrl: "https://play.google.com/store/apps/details?id=com.bestserve.client",
 };
 
 const C = {
@@ -196,7 +196,7 @@ function priceTableWidths(t: any): number[] {
 
 // ---- the document ----------------------------------------------------------------
 
-function documentHtml(q: any, meta: { number?: string; leadNumber?: string | null; date: Date }, logoSrc: string) {
+function documentHtml(q: any, meta: { number?: string; leadNumber?: string | null; acceptUrl?: string; date: Date }, logoSrc: string, badgeSrc = "") {
   const date = meta.date;
   const validUntil = new Date(date.getTime() + (q.validDays || 30) * 86400000);
   // The date chosen in the builder is the one printed at the top (Valid Until still counts from the day it was made).
@@ -207,19 +207,22 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   const services = q.services || [];
   const out: string[] = [];
 
-  // The header band with the logo and the company's details (page 1 and the cover letter).
+  // The dark-blue header band with the logo (on a white tile) and the company's details (page 1 and
+  // the cover letter), the red / blue line under it - as on the PDF.
   const header = `
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#ffffff">
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.navy}">
   <tr>
-    <td style="padding:14pt 0;vertical-align:middle;width:45%">
+    <td style="padding:14pt 0 14pt 14pt;vertical-align:middle;width:45%">
+      <table cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr><td style="background:#ffffff;padding:6pt 10pt">
       ${logoSrc ? `<img src="${logoSrc}" width="150" height="59" alt="Bestserve">` : `<p style="margin:0;font-size:14pt;font-weight:bold;color:${C.ink}">BESTSERVE</p>`}
+      </td></tr></table>
     </td>
-    <td style="padding:14pt 0;vertical-align:middle;text-align:right">
-      <p style="margin:0;font-size:11pt;font-weight:bold;color:${C.ink}">${esc(COMPANY.name)}</p>
-      <p style="margin:2pt 0 0 0;font-size:7.5pt;color:${C.muted}">CIN: ${esc(COMPANY.cin)}</p>
-      <p style="margin:0;font-size:7.5pt;color:${C.muted}">${esc(COMPANY.addressLines[0])}</p>
-      <p style="margin:0;font-size:7.5pt;color:${C.muted}">${esc(COMPANY.addressLines[1])}</p>
-      <p style="margin:0;font-size:7.5pt;color:${C.muted}">${esc(COMPANY.contact)}</p>
+    <td style="padding:14pt 14pt 14pt 0;vertical-align:middle;text-align:right">
+      <p style="margin:0;font-size:11pt;font-weight:bold;color:#ffffff">${esc(COMPANY.name)}</p>
+      <p style="margin:2pt 0 0 0;font-size:7.5pt;color:#c9d3e3">CIN: ${esc(COMPANY.cin)}</p>
+      <p style="margin:0;font-size:7.5pt;color:#c9d3e3">${esc(COMPANY.addressLines[0])}</p>
+      <p style="margin:0;font-size:7.5pt;color:#c9d3e3">${esc(COMPANY.addressLines[1])}</p>
+      <p style="margin:0;font-size:7.5pt;color:#c9d3e3">${esc(COMPANY.contact)}</p>
     </td>
   </tr>
 </table>
@@ -232,44 +235,55 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   out.push(header);
   out.push(spacer(16));
   out.push(`<p style="margin:0 0 4pt 0;font-size:24pt;font-weight:bold;color:${C.ink}">${esc(WELCOME.title)}</p>`);
-  out.push(`<p style="margin:0 0 12pt 0;font-size:10.5pt;font-weight:bold;color:${C.red}">&quot;${esc(WELCOME.tagline)}&quot;</p>`);
+  out.push(`<p style="margin:0 0 10pt 0;font-size:11pt;font-weight:bold;color:#0a7fd6;border-left:3pt solid ${C.red};padding-left:6pt">${esc(WELCOME.tagline)}</p>`);
   out.push(p(esc(WELCOME.intro), "margin-bottom:12pt"));
-  out.push(eyebrow("About us"));
-  out.push(p(esc(WELCOME.about), "margin-bottom:12pt"));
-  const ticks = (items: string[]) => items.map((t) => `<p style="margin:0 0 4pt 0;font-size:9.2pt;color:${C.body}"><span style="color:#0a7fd6;font-weight:bold">&#10003;</span>&nbsp; ${esc(t)}</p>`).join("");
-  const boxTitle = (t: string) => `<p style="margin:0 0 6pt 0;font-size:11.5pt;font-weight:bold;color:${C.ink}">${esc(t)}</p>`;
+  // the figures
   out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>
-  <td style="width:49%;vertical-align:top;background:${C.card};border:1px solid #e6e9ef;padding:10pt 14pt">${boxTitle("Our values")}${ticks(WELCOME.values)}</td>
-  <td style="width:2%">&nbsp;</td>
-  <td style="width:49%;vertical-align:top;background:${C.card};border:1px solid #e6e9ef;padding:10pt 14pt">${boxTitle("Our mission")}${ticks(WELCOME.mission)}</td>
-</tr></table>`);
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>${WELCOME.stats
+    .map(
+      ([fig, label]: string[], i: number) =>
+        `${i ? '<td style="width:2%">&nbsp;</td>' : ""}<td style="width:32%;background:${C.card};border:1px solid #e6e9ef;border-left:3pt solid ${i === 1 ? "#0a7fd6" : C.red};padding:8pt 12pt">
+      <p style="margin:0;font-size:20pt;font-weight:bold;color:${C.navy}">${esc(fig)}</p>
+      <p style="margin:0;font-size:8.8pt;color:${C.muted}">${esc(label)}</p></td>`
+    )
+    .join("")}</tr></table>`);
   out.push(spacer(10));
-  const half = Math.ceil(WELCOME.assurance.length / 2);
+  const ticks = (items: string[]) => items.map((t) => `<p style="margin:0 0 4pt 0;font-size:9pt;color:${C.body}"><span style="color:#0a7fd6;font-weight:bold">&#10003;</span>&nbsp; ${esc(t)}</p>`).join("");
+  const boxTitle = (t: string) => `<p style="margin:0 0 6pt 0;font-size:11.5pt;font-weight:bold;color:${C.ink}">${esc(t)}</p>`;
+  const tops = [C.red, "#0a7fd6", C.navy];
   out.push(`
-<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef"><tr>
-  <td colspan="2" style="padding:10pt 14pt 0 14pt">${boxTitle("Assurance & quality")}</td></tr><tr>
-  <td style="width:50%;vertical-align:top;padding:0 14pt 8pt 14pt">${ticks(WELCOME.assurance.slice(0, half))}</td>
-  <td style="width:50%;vertical-align:top;padding:0 14pt 8pt 14pt">${ticks(WELCOME.assurance.slice(half))}</td>
-</tr></table>`);
+<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:0"><tr>${WELCOME.pillars
+    .map(
+      (pl: { title: string; items: string[] }, i: number) =>
+        `${i ? '<td style="width:2%">&nbsp;</td>' : ""}<td style="width:32%;vertical-align:top;border:1px solid #e6e9ef;border-top:3pt solid ${tops[i]};padding:10pt 12pt">${boxTitle(pl.title)}${ticks(pl.items)}</td>`
+    )
+    .join("")}</tr></table>`);
   out.push(spacer(12));
+  // the customer app, with the Google Play badge
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#0a7fd6"><tr>
-  <td style="padding:12pt 16pt">
-    <p style="margin:0;font-size:13pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
-    <p style="margin:2pt 0 0 0;font-size:9.2pt;color:#e6f2fc">${esc(WELCOME.appText)}</p>
+  <td style="padding:12pt 16pt 4pt 16pt">
+    <p style="margin:0;font-size:7.5pt;font-weight:bold;letter-spacing:1.5pt;color:#cfe6fb">CLIENT APP</p>
+    <p style="margin:2pt 0 0 0;font-size:14pt;font-weight:bold;color:#ffffff">${esc(WELCOME.appTitle)}</p>
+    <p style="margin:2pt 0 0 0;font-size:9pt;color:#e3f0fc">${esc(WELCOME.appText)}</p>
   </td>
-  <td style="padding:12pt 16pt;text-align:right;vertical-align:middle"><a href="${esc(WELCOME.appUrl)}" style="background:#ffffff;color:#0a7fd6;font-size:9.6pt;font-weight:bold;padding:4pt 12pt;text-decoration:none">&nbsp;Download now&nbsp;</a></td>
-</tr><tr><td colspan="2" style="padding:0 16pt 12pt 16pt">
-  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border-top:1px solid #5fb0ea">${[0, 2, 4]
+</tr><tr><td style="padding:4pt 16pt 4pt 16pt">
+  <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${[0, 2, 4]
     .map(
       (start) =>
         `<tr>${WELCOME.appFeatures
           .slice(start, start + 2)
-          .map((t) => `<td style="width:50%;padding:6pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff">&#10003;&nbsp; ${esc(t)}</td>`)
+          .map((t) => `<td style="width:50%;padding:3pt 6pt 0 0;font-size:8.6pt;font-weight:bold;color:#ffffff"><span style="color:#ffffff">&#10003;</span>&nbsp; ${esc(t)}</td>`)
           .join("")}</tr>`
     )
     .join("")}</table>
+</td></tr><tr><td style="padding:8pt 16pt 12pt 16pt">
+  <a href="${esc(WELCOME.appUrl)}">${
+    badgeSrc
+      ? `<img src="${badgeSrc}" width="113" height="34" alt="Get it on Google Play" border="0">`
+      : `<span style="background:#000000;color:#ffffff;font-size:9.6pt;font-weight:bold;padding:4pt 12pt">&nbsp;GET IT ON Google Play&nbsp;</span>`
+  }</a>
+  <span style="font-size:8pt;color:#e3f0fc">&nbsp;&nbsp; Available for Android phones</span>
 </td></tr></table>`);
 
   // ================= 1. cover letter =================
@@ -324,10 +338,9 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   out.push(p("We would be glad to serve your premises with an eco-friendly approach to pest control, creating a healthy environment for your staff and customers."));
   out.push(p("Please find our proposal and treatment method on the following pages for your consideration. Feel free to contact us for any further information."));
   out.push(p("We look forward to your favourable reply and to working together towards a pest-free environment.", "margin-bottom:14pt"));
-  out.push(p("Yours faithfully,", "margin-bottom:28pt"));
-  out.push(`<p style="margin:0;width:170pt;border-top:1px solid #9aa1ad;padding-top:6pt;font-size:12pt;font-weight:bold;color:${C.ink}">${esc(by.name)}</p>`);
-  if (by.designation) out.push(`<p style="margin:0;font-size:9.4pt;color:${C.muted}">${esc(by.designation)}</p>`);
-  if (by.phone) out.push(`<p style="margin:0;font-size:9.4pt;color:${C.muted}">${esc(by.phone)}</p>`);
+  // signed off by the company only - no name or designation (as on the PDF)
+  out.push(p("Yours faithfully,", "margin-bottom:6pt"));
+  out.push(`<p style="margin:0;font-size:12pt;font-weight:bold;color:${C.ink}">${esc(COMPANY.name)}</p>`);
 
   // ================= 2. scope & charges =================
   out.push(pageBreak);
@@ -347,9 +360,9 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:${C.card};border:1px solid #e6e9ef">
   <tr><td style="padding:10pt 12pt 6pt 12pt">
     <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
-      <td style="width:26pt;background:${C.pillSoft};text-align:center;vertical-align:middle;padding:5pt 0"><span style="font-size:10.5pt;font-weight:bold;color:#0a7fd6">${pad2(no)}</span></td>
+      <td style="width:26pt;background:${C.navy};text-align:center;vertical-align:middle;padding:5pt 0"><span style="font-size:10.5pt;font-weight:bold;color:${C.sky}">${pad2(no)}</span></td>
       <td style="padding-left:10pt;vertical-align:middle"><span style="font-size:14pt;font-weight:bold;color:${C.ink}">${esc(title)}</span></td>
-      <td style="text-align:right;vertical-align:middle"><span style="background:${C.pillSoft};color:${C.ink};font-size:9.6pt;font-weight:bold;padding:3pt 10pt">&nbsp;${esc(pill)}&nbsp;</span></td>
+      <td style="text-align:right;vertical-align:middle"><span style="background:${dark ? C.navy : C.pillSoft};color:${dark ? "#ffffff" : C.ink};font-size:9.6pt;font-weight:bold;padding:3pt 10pt">&nbsp;${esc(pill)}&nbsp;</span></td>
     </tr></table>
   </td></tr>
   <tr><td style="padding:4pt 8pt 10pt 8pt">${inner}</td></tr>
@@ -475,19 +488,16 @@ function documentHtml(q: any, meta: { number?: string; leadNumber?: string | nul
   // acceptance
   out.push(`<p style="margin:14pt 0 14pt 0;border-bottom:1px solid #e6e9ef;font-size:2pt">&nbsp;</p>`);
   out.push(eyebrow("Acceptance"));
-  out.push(spacer(30));
+  out.push(spacer(6));
+  const acceptBtn = `<span style="background:#16a34a;color:#ffffff;font-size:9.5pt;font-weight:bold;padding:4pt 12pt">&nbsp;Accept Quotation&nbsp;</span>`;
+  out.push(spacer(14));
   out.push(`
 <table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr>
-  ${[
-    [`For ${COMPANY.name}`, [by.name, by.designation].filter(Boolean).join("  ·  ")],
-    [`For ${q.customer?.name || ""}`, "Name, signature & date"],
-  ]
-    .map(
-      ([who, sub], i) => `<td style="width:46%;vertical-align:top;border-top:1px solid #9aa1ad;padding-top:6pt">
-      <p style="margin:0;font-size:9.6pt;font-weight:bold;color:${C.ink}">${esc(who)}</p>
-      <p style="margin:2pt 0 0 0;font-size:8.8pt;color:${C.muted}">${esc(sub)}</p></td>${i === 0 ? `<td style="width:8%">&nbsp;</td>` : ""}`
-    )
-    .join("")}
+  <td style="vertical-align:middle">&nbsp;</td>
+  <td style="vertical-align:middle;white-space:nowrap;width:150pt;text-align:right">${
+    meta.acceptUrl ? `<a href="${esc(meta.acceptUrl)}" style="text-decoration:none">${acceptBtn}</a>` : acceptBtn
+  }
+  </td>
 </tr></table>`);
 
   // contact band
@@ -527,18 +537,20 @@ ${out.join("\n")}
 /**
  * Builds the quotation's Word file in the app's cache and returns its path (to share or open).
  *   content: the saved quotation details (getQuotationContent)
- *   meta: { number, sentAt, leadNumber, fileName }
+ *   meta: { number, sentAt, leadNumber, fileName, acceptUrl } - acceptUrl: the customer's online Accept link
  */
 export async function quotationWordFile(
   content: any,
-  meta: { number?: string; sentAt?: string | null; leadNumber?: string | null; fileName?: string },
+  meta: { number?: string; sentAt?: string | null; leadNumber?: string | null; fileName?: string; acceptUrl?: string },
 ): Promise<string> {
   const date = meta.sentAt ? new Date(String(meta.sentAt).slice(0, 10) + 'T00:00:00') : new Date();
   const logoLocation = 'file:///C:/bestserve-quotation/logo.png';
+  const badgeLocation = 'file:///C:/bestserve-quotation/google-play.png';
   const html = documentHtml(
     content,
-    { number: meta.number, leadNumber: meta.leadNumber, date: Number.isNaN(date.getTime()) ? new Date() : date },
+    { number: meta.number, leadNumber: meta.leadNumber, acceptUrl: meta.acceptUrl, date: Number.isNaN(date.getTime()) ? new Date() : date },
     logoLocation,
+    badgeLocation,
   );
 
   const boundary = '----=_BestserveQuotation';
@@ -559,6 +571,13 @@ export async function quotationWordFile(
     `Content-Location: ${logoLocation}`,
     '',
     wrap76(QUOTATION_LOGO_PNG_BASE64),
+    '',
+    `--${boundary}`,
+    'Content-Type: image/png',
+    'Content-Transfer-Encoding: base64',
+    `Content-Location: ${badgeLocation}`,
+    '',
+    wrap76(PLAY_BADGE_PNG_BASE64),
     '',
     `--${boundary}--`,
     '',

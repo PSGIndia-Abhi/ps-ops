@@ -128,15 +128,26 @@ export interface ExtraContact {
 
 export type ExtraContactErrors = Partial<Record<keyof ExtraContact, string>>;
 
-/** Name and phone are needed; email is optional for an extra contact. */
-export function validateExtraContact(c: ExtraContact): ExtraContactErrors {
+const DUPLICATE_PHONE = 'This number is already used for another contact on this lead.';
+
+/**
+ * Name and phone are needed; email is optional for an extra contact. `taken`: numbers already on the
+ * lead (the main contact's and the contacts above this one) - a number may appear only once.
+ */
+export function validateExtraContact(c: ExtraContact, taken: string[] = []): ExtraContactErrors {
   const errors: ExtraContactErrors = {};
   if (c.name.trim().length < 2) errors.name = "Enter the contact person's name.";
+  // Last 10 digits, so "+91 98765 43210" and "9876543210" count as the same number.
+  const key = (p: string) => normalizePhone(p).slice(-10);
+  const used = new Set(taken.map(key).filter(Boolean));
   const phone = phoneError(c.phone);
   if (phone) errors.phone = phone;
+  else if (used.has(key(c.phone))) errors.phone = DUPLICATE_PHONE;
   if (normalizePhone(c.alternatePhone)) {
     const alternate = phoneError(c.alternatePhone);
     if (alternate) errors.alternatePhone = alternate;
+    else if (key(c.alternatePhone) === key(c.phone)) errors.alternatePhone = 'This is the same as the phone number.';
+    else if (used.has(key(c.alternatePhone))) errors.alternatePhone = DUPLICATE_PHONE;
   }
   if (c.designation === 'Other' && !c.designationOther.trim()) errors.designationOther = 'Type the designation.';
   const email = c.email.trim();
@@ -149,7 +160,7 @@ export type CommercialErrorKey = keyof CommercialLeadFormValues | 'competitorEnd
 export type CommercialLeadFormErrors = Partial<Record<CommercialErrorKey, string>>;
 
 /**
- * Required: industry type, company, contact person, phone, email, pincode, source and at least one
+ * Required: industry type, company, contact person, phone, pincode, source and at least one
  * service - plus where the business is: the phone's location (`hasLocation`) or, when that could not
  * be read, a typed address. `extra`: Hot / Warm / Cold when the person may set it, and the
  * competitor's contract end date once a service provider is named.
@@ -184,9 +195,9 @@ export function validateCommercialLead(
     errors.designationOther = 'Type the designation.';
   }
 
+  // Email is optional; when typed it must look like one.
   const email = values.email.trim();
-  if (!email) errors.email = 'Enter the email.';
-  else if (!EMAIL_PATTERN.test(email)) {
+  if (email && !EMAIL_PATTERN.test(email)) {
     errors.email = 'That email looks incomplete - check it (e.g. name@company.com).';
   }
 

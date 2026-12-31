@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
+import { CheckCircleIcon, ChevronRightIcon, DocumentIcon, EmailIcon } from '../../components/icons';
 import { formatINR, formatLeadWhen } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
@@ -96,6 +96,14 @@ export function LeadQuotationsScreen() {
                           {formatLeadWhen(q.sentAt)}
                         </Text>
                       )}
+                      {!!q.acceptedAt && !cancelled && (
+                        <View style={styles.qEmailed}>
+                          <CheckCircleIcon size={13} color={theme.successText} />
+                          <Text style={styles.qEmailedText} numberOfLines={1}>
+                            {`Accepted by ${q.acceptedName}${q.acceptedDesignation ? ` (${q.acceptedDesignation})` : ''} · ${formatLeadWhen(q.acceptedAt)}`}
+                          </Text>
+                        </View>
+                      )}
                       {!!q.emailedAt && (
                         <View style={styles.qEmailed}>
                           <EmailIcon size={13} color={theme.successText} />
@@ -117,7 +125,7 @@ export function LeadQuotationsScreen() {
                       )}
                       <View style={[styles.qChip, cancelled ? styles.qChipCancelled : styles.qChipSent]}>
                         <View style={[styles.qDot, { backgroundColor: cancelled ? theme.textMuted : theme.success }]} />
-                        <Text style={[styles.qChipText, { color: cancelled ? theme.textMuted : theme.successText }]}>{cancelled ? 'Cancelled' : actionLabel(q.status)}</Text>
+                        <Text style={[styles.qChipText, { color: cancelled ? theme.textMuted : theme.successText }]}>{cancelled ? 'Cancelled' : q.acceptedAt ? 'Accepted' : actionLabel(q.status)}</Text>
                       </View>
                     </View>
                   </View>
@@ -149,6 +157,7 @@ export function LeadQuotationsScreen() {
                     sentAt: pdfFor.sentAt,
                     leadNumber: lead.leadNumber,
                     fileName: pdfFor.fileName,
+                    acceptUrl: pdfFor.acceptUrl,
                   })
               : undefined
           }

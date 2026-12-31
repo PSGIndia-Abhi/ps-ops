@@ -143,9 +143,10 @@ async function buildLines(db, contract, period, contractLines) {
       planned = 0;
       done = 0;
       for (const m of monthList) {
-        const s = (sos.get(m) || []).find((x) => x.contract_line_id === cl.id);
-        planned += s ? Number(s.assigned) : Number(cl.default_qty) || 0;
-        done += s && s.completed !== null ? Number(s.completed) : 0;
+        // (a company line of a group contract has one SOS row per service: added up)
+        const rows = (sos.get(m) || []).filter((x) => x.contract_line_id === cl.id);
+        planned += rows.length ? rows.reduce((t, s) => t + Number(s.assigned), 0) : Number(cl.default_qty) || 0;
+        done += rows.reduce((t, s) => t + (s.completed !== null ? Number(s.completed) : 0), 0);
       }
       quantity = fixed ? planned : done;
     } else if (cl.pricing_basis === "FIXED") {
@@ -299,7 +300,7 @@ async function dueList(db, month, { type = null, category = null, q = null } = {
   const [contracts] = await db.query(
     `SELECT bc.*, c.name AS customer, IF(bc.contract_kind = 'GROUP', TRIM(g.name), NULL) AS billing_group
        FROM billing_contracts bc
-       JOIN companies c ON c.id = bc.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
        LEFT JOIN group_name g ON g.id = bc.group_id
       WHERE bc.status = 'ACTIVE' AND bc.next_period_start <= ?
         AND (? IS NULL OR bc.billing_type = ?)
@@ -314,7 +315,7 @@ async function dueList(db, month, { type = null, category = null, q = null } = {
   if (groupIds.length) {
     const [gc] = await db.query(
       `SELECT cc.contract_id, cc.company_id, TRIM(co.name) AS name FROM billing_contract_companies cc
-         JOIN companies co ON co.id = cc.company_id WHERE cc.contract_id IN (?) ORDER BY co.name`,
+         JOIN companies co ON co.is_active = 1 AND co.id = cc.company_id WHERE cc.contract_id IN (?) ORDER BY co.name`,
       [groupIds]
     );
     for (const r of gc) {
@@ -659,7 +660,7 @@ async function generateDrafts(pool, month, contractIds, userId, extras = []) {
     } catch (err) {
       if (!(err instanceof C.HttpError) && err?.code !== "ER_DUP_ENTRY") throw err;
       const [[c]] = await pool.query(
-        "SELECT bc.contract_code, c.name AS customer FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id WHERE bc.id = ?",
+        "SELECT bc.contract_code, c.name AS customer FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id WHERE bc.id = ?",
         [contractId]
       );
       // ER_DUP_ENTRY: the database refused a second invoice for the same contract + outlet + period
@@ -762,7 +763,7 @@ async function loadInvoice(db, id, { lock = false } = {}) {
   if (lock) await db.query("SELECT id FROM billing_invoices WHERE id = ? FOR UPDATE", [id]);
   const [[inv]] = await db.query(
     `SELECT bi.*, DATE_FORMAT(bi.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at_key,
-            bc.contract_code, bc.frequency_months, bc.frequency_unit, bc.po_required, bc.bill_timing, bc.shortfall_billing,
+            bc.contract_code, bc.frequency_months, bc.frequency_unit, bc.po_required, bc.bill_timing, bc.shortfall_billing, bc.qty_as_one,
             c.name AS customer_name, IF(gp.group_id IS NULL, c.gst_number, gp.gst_number) AS gst_number, c.type AS customer_type,
             COALESCE(gp.billing_name, bp.billing_name) AS billing_name, COALESCE(gp.billing_address, bp.billing_address) AS billing_address,
             COALESCE(gp.state_code, bp.state_code) AS state_code, COALESCE(gp.state_name, bp.state_name) AS state_name,
@@ -773,7 +774,7 @@ async function loadInvoice(db, id, { lock = false } = {}) {
             IF(bi.status = 'ISSUED', ${PAY.STATUS_SQL}, NULL) AS receivable_status
        FROM billing_invoices bi
        JOIN billing_contracts bc ON bc.id = bi.contract_id
-       JOIN companies c ON c.id = bi.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
        LEFT JOIN billing_profiles bp ON bp.company_id = bi.company_id
        -- a group based contract is billed to the group's Bill To
        LEFT JOIN billing_group_profiles gp ON gp.group_id = bc.group_id AND bc.contract_kind = 'GROUP'
@@ -828,6 +829,7 @@ async function loadInvoice(db, id, { lock = false } = {}) {
       id: inv.contract_id, contract_code: inv.contract_code, billing_type: inv.billing_type, frequency_months: C.n2(inv.frequency_months),
       frequency_unit: P.unitOf({ billing_type: inv.billing_type, frequency_unit: inv.frequency_unit }), po_required: Boolean(inv.po_required),
       shortfall_billing: inv.shortfall_billing, contract_kind: inv.contract_kind || "SERVICE", group_id: inv.contract_group_id || null,
+      qty_as_one: inv.qty_as_one === null || inv.qty_as_one === undefined ? true : Boolean(inv.qty_as_one),
     },
     customer: { company_id: inv.company_id, name: inv.customer_name, category: inv.customer_category, gst_number: inv.gst_number, state_code: inv.state_code, state_name: inv.state_name },
     bill_to: { name: inv.billing_name || inv.customer_name, address: inv.billing_address || "", gst_number: inv.gst_number, state: inv.state_code ? `${inv.state_code}-${inv.state_name}` : null },
@@ -966,7 +968,7 @@ async function saveDraft(pool, id, body, userId) {
     const [contractLineIds] = await conn.query("SELECT id FROM billing_contract_lines WHERE contract_id = ?", [contract.id]);
     const known = new Set(contractLineIds.map((r) => r.id));
     const [siteRows] = await conn.query(
-      "SELECT id FROM sites WHERE company_id = ? OR company_id IN (SELECT company_id FROM billing_contract_companies WHERE contract_id = ?)",
+      "SELECT id FROM sites WHERE is_active = 1 AND company_id = ? OR company_id IN (SELECT company_id FROM billing_contract_companies WHERE contract_id = ?)",
       [inv.customer.company_id, inv.contract.id]
     );
     const sites = new Set(siteRows.map((r) => r.id));
@@ -1046,6 +1048,22 @@ async function createManual(pool, body, userId) {
     const seen = new Set();
     const lines = body.lines.map((raw, i) => {
       const at = `Line ${i + 1}`;
+      // A service not on the contract (Generate Invoice > Add another service): typed or picked, with
+      // its own rate and quantity. It is billed on this invoice only; the contract is not changed.
+      if (!raw?.contract_line_id) {
+        const name = C.str(raw?.item_name, `${at}: service name`, { required: true, max: 255 });
+        const rate = C.num(raw.rate, `${name}: rate`, { required: true, min: 0, max: 99999999 });
+        if (!(rate > 0)) throw C.bad(`${name}: enter a rate more than 0`);
+        const qty = C.num(raw.quantity, `${name}: quantity`, { required: true, min: 0, max: 9999999 });
+        if (!(qty > 0)) throw C.bad(`${name}: enter a quantity more than 0`);
+        const extra = {
+          contract_line_id: null, site_id: null, item_name: name, invoice_group: null,
+          sac_code: C.str(raw.sac_code, `${name}: SAC code`, { max: 10 }) || "998531", unit: "Service", pricing_basis: "PER_SERVICE", rate, quantity: qty,
+          adjustment_type: "NONE", services_planned: null, services_done: null, missed_dates: null, job_ids: null,
+        };
+        extra.amount = calc.lineAmount(extra);
+        return extra;
+      }
       const id = C.str(raw?.contract_line_id, `${at}: service`, { required: true, max: 36 });
       const cl = inForce.get(id);
       if (!cl) throw C.bad(`${at}: this service is not on the contract's price list on ${C.dmy(invoiceDate)}`);

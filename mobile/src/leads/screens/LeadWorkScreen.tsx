@@ -162,7 +162,7 @@ const factory = (t: CrmTheme) => ({
   // Every other step: one list card
   row: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12, paddingHorizontal: spacing.md, paddingVertical: 10, minHeight: 58 },
   rowDivider: { height: 1, backgroundColor: t.border, marginLeft: spacing.md + 38 + 12 },
-  grid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm },
+  grid: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, justifyContent: 'space-between' as const, rowGap: spacing.sm, marginBottom: spacing.lg },
   tile: {
     width: '48.6%' as const,
     minHeight: 58,
@@ -341,11 +341,13 @@ const HISTORY_META: Record<string, { title: string; tone: Tone; icon: IconFn }> 
   FOLLOW_UP_DELETED: { title: 'Call back cancelled', tone: 'neutral', icon: (c) => <CloseIcon size={15} color={c} /> },
   QUOTATION_SENT: { title: 'Quotation sent', tone: 'info', icon: (c) => <SendIcon size={14} color={c} /> },
   QUOTATION_EMAILED: { title: 'Quotation emailed to client', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
+  QUOTATION_ACCEPTED: { title: 'Quotation accepted by customer', tone: 'success', icon: (c) => <CheckCircleIcon size={15} color={c} /> },
   CONVERTED: { title: 'Converted to customer', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
   AGREEMENT_CREATED: { title: 'Agreement created', tone: 'accent', icon: (c) => <DocumentIcon size={15} color={c} /> },
   CONTRACT_TYPE_SET: { title: 'One-time / AMC set', tone: 'success', icon: (c) => <TagIcon size={15} color={c} /> },
   CONVERSION_DATE_CHANGED: { title: 'Conversion date changed', tone: 'success', icon: (c) => <CalendarIcon size={15} color={c} /> },
   CONVERSION_CREDIT_CHANGED: { title: 'Conversion counted for someone else', tone: 'success', icon: (c) => <UsersIcon size={15} color={c} /> },
+  AGREEMENT_EMAILED: { title: 'Agreement emailed to customer', tone: 'success', icon: (c) => <EmailIcon size={15} color={c} /> },
   AGREEMENT_SIGNED: { title: 'Signed agreement uploaded', tone: 'success', icon: (c) => <UploadIcon size={15} color={c} /> },
   MARK_LOST: { title: 'Marked lost', tone: 'danger', icon: (c) => <CloseIcon size={15} color={c} /> },
   // Hot / Warm / Cold - the note says which ("Hot", "Warm (was Hot)", "Cleared (was Cold)"); see historyMeta.
@@ -563,7 +565,7 @@ export function LeadWorkScreen() {
       ? {
           ...ACTION_META.meeting,
           title: openMeeting.started ? 'Visit in progress' : 'View follow-up',
-          hint: `${fmtDateShort(openMeeting.date)}${openMeeting.time ? `, ${fmtTime(openMeeting.time)}` : ''}${openMeeting.salesName ? ` · ${openMeeting.salesName}` : ''}`,
+          hint: `${fmtDateShort(openMeeting.date)}${openMeeting.time ? `, ${fmtTime(openMeeting.time)}` : ''}`,
         }
       : ACTION_META[action];
   // Every other step - Mark as Lost / Reject last - two to a row under the big card.
@@ -805,8 +807,8 @@ export function LeadWorkScreen() {
           </View>
         )}
 
-        {/* The meeting that is still open */}
-        {!!openMeeting && (
+        {/* The meeting that is still open - only when the Next step card below does not already show it */}
+        {!!openMeeting && (isCustomer || recommended !== 'meeting') && (
           <Pressable onPress={() => navigation.navigate('LeadMeeting', { meetingId: openMeeting.id })} accessibilityRole="button" style={({ pressed }) => [styles.meet, pressed && styles.pressed]}>
             <View style={styles.meetIcon}>
               <CalendarIcon size={20} color="#FFFFFF" />

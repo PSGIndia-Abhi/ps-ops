@@ -62,7 +62,7 @@ router.get("/lead-workspace", auth, requirePermission("CRM_VIEW_LEAD"), async (r
               l.provider_id, l.created_by_user_id, l.assigned_telecaller_id, l.assigned_sales_employee_id,
               l.created_at, l.updated_at, lr.name AS loss_reason,
               l.competitor_name, l.competitor_amount, DATE_FORMAT(l.competitor_contract_end, '%Y-%m-%d') AS competitor_contract_end,
-              l.competitor_notes, l.industry_type, l.services_requested,
+              l.competitor_notes, l.industry_type, l.services_requested, l.contact_designation, l.reference_by,
               -- One-time or AMC: chosen at conversion; for leads converted earlier (or not yet), the
               -- latest quotation that still stands (where it used to be chosen)
               COALESCE((SELECT c.contract_type FROM crm_lead_conversions c WHERE c.lead_id = l.id),

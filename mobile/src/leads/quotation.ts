@@ -22,7 +22,12 @@ const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 export type Billing = 'ONE_TIME' | 'MONTHLY' | 'YEARLY';
 export type ContractType = 'ONE_TIME' | 'AMC';
 export type TreatmentRow = { defense_area: string; material_used: string; treatment_area: string; frequency: string };
-export type MasterService = { id: string; name: string; treatments: TreatmentRow[]; prices: { plan_id: string; price: number }[] };
+/**
+ * servicePrice: one service visit's price (null = not set). A quotation prices a service as
+ * Frequency (services in the plan's period) x servicePrice; `prices` is the older per-plan chart,
+ * used only when servicePrice is not set.
+ */
+export type MasterService = { id: string; name: string; servicePrice: number | null; treatments: TreatmentRow[]; prices: { plan_id: string; price: number }[] };
 export type MasterPlan = { id: string; name: string; billing: Billing; visits_per_month: number | null; sort_order: number };
 export type MasterClause = { id: string; kind: 'VALUE_ADDED' | 'TERMS'; text: string; is_default: boolean };
 export type QuoteMaster = {
@@ -57,13 +62,14 @@ export type QuotationContent = {
   oneTimeService?: boolean;
   contractPeriodText?: string;
   discount: number;
-  services: { name: string; plan: string; billing: Billing; price: number | null; rows: TreatmentRow[] }[];
+  /** visits: the Frequency (services in the plan's period); unitPrice: the master's price per service. Kept for Edit / Duplicate. */
+  services: { name: string; plan: string; billing: Billing; price: number | null; visits?: number; unitPrice?: number; rows: TreatmentRow[] }[];
   pricing: { mode: 'PER_SERVICE' } | { mode: 'PACKAGE'; amount: number; billing: Billing; planLabel: string; description: string };
   /** Optional price table in the client's format (headings first, total row last). */
   priceTable: { rows: string[][]; title?: string; widths?: number[] | null } | null;
   /** The price is for one outlet. */
   perOutlet: boolean;
-  /** One-time or AMC - on older quotations only (it is asked at Convert to customer now). */
+  /** One-time or AMC - asked when the quotation is saved, shown as a tag on the lead (not on the PDF). */
   contractType?: ContractType | null;
   valueAdded: string[];
   terms: string[];
@@ -78,6 +84,7 @@ export async function getQuoteMaster(): Promise<QuoteMaster> {
     services: data.services.map((s) => ({
       id: str(s.id),
       name: str(s.name),
+      servicePrice: s.service_price === null || s.service_price === undefined || s.service_price === '' || !Number.isFinite(Number(s.service_price)) ? null : Number(s.service_price),
       treatments: ((s.treatments as Row[]) || []).map((t) => ({
         defense_area: str(t.defense_area),
         material_used: str(t.material_used),
@@ -98,6 +105,24 @@ export async function getQuoteMaster(): Promise<QuoteMaster> {
     clauses: data.clauses.map((c) => ({ id: str(c.id), kind: str(c.kind) as MasterClause['kind'], text: str(c.text), is_default: !!c.is_default })),
     maxDiscount: max === null || max === undefined || max === '' || !Number.isFinite(Number(max)) ? null : Number(max),
   };
+}
+
+// ---- price = frequency x price per service (the same rules as the web's quoteOptions.js)
+
+/** The Frequency a plan starts with: its services per period, 1 for one-time (or when not set). */
+export const planVisits = (plan?: MasterPlan | null) => (!plan || plan.billing === 'ONE_TIME' ? 1 : plan.visits_per_month || 1);
+
+/** visits x the price per service, else the older chart's price for the plan; undefined when neither is set. */
+export function servicePrice(service: MasterService, plan: MasterPlan | null | undefined, visits: number | string): number | undefined {
+  if (service.servicePrice !== null) return Math.round(service.servicePrice * (Number(visits) || 0) * 100) / 100;
+  const chart = plan ? service.prices.find((x) => x.plan_id === plan.id)?.price : undefined;
+  return chart === undefined ? undefined : Number(chart);
+}
+
+/** The plan a newly picked service starts on: named like its treatment rows' frequency, else the first monthly plan, else the first. */
+export function startPlanFor(service: MasterService, plans: MasterPlan[]): MasterPlan | null {
+  const named = service.treatments.map((t) => t.frequency.trim().toLowerCase()).find(Boolean);
+  return (named && plans.find((p) => p.name.trim().toLowerCase() === named)) || plans.find((p) => p.billing === 'MONTHLY') || plans[0] || null;
 }
 
 /** What a saved quotation was made from (GET .../content) - to open it again for Edit / Duplicate. */
@@ -133,6 +158,10 @@ export async function generateQuotation(leadId: string, content: QuotationConten
     createdBy: str(data.created_by),
     emailedAt: null, // just made - not emailed yet
     emailedBy: '',
+    acceptedAt: null,
+    acceptedName: '',
+    acceptedDesignation: '',
+    acceptUrl: '',
   };
 }
 

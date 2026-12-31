@@ -40,6 +40,7 @@ import {
 } from '../draft';
 import { findLeadByPhone, suggestReferences } from '../leadHelpers';
 import { useRawRole } from '../../auth/role';
+import { leadPersonaForRole } from '../../leads/stage';
 import { useResidentialOnly } from '../../navigation/AppSwitchContext';
 import { useLeads } from '../LeadsContext';
 import { payForLead } from '../payment';
@@ -323,7 +324,10 @@ export function CrmNewLeadScreen({
   const navigation =
     useNavigation<NativeStackNavigationProp<CrmStackParamList>>();
   const route = useRoute<RouteProp<CrmStackParamList, 'CrmNewLead'>>();
-  const residential = useResidentialOnly(useRawRole());
+  const rawRole = useRawRole();
+  const residential = useResidentialOnly(rawRole);
+  // Lead app roles set a residential lead's status on its page, so the form does not ask for it.
+  const statusOnLeadPage = !!leadPersonaForRole(rawRole);
   const {
     leads,
     addLead,
@@ -1084,15 +1088,18 @@ export function CrmNewLeadScreen({
               ))}
             </View>
           )}
-          <SelectField
-            inline
-            label="Lead Status"
-            icon={<SparkleIcon size={18} color={theme.textMuted} />}
-            placeholder="Select lead status"
-            options={LEAD_STATUSES}
-            value={leadStatus}
-            onChange={setLeadStatus}
-          />
+          {/* In the Lead app the status is set on the lead's page (Convert / Mark as lost / calls). */}
+          {!statusOnLeadPage && (
+            <SelectField
+              inline
+              label="Lead Status"
+              icon={<SparkleIcon size={18} color={theme.textMuted} />}
+              placeholder="Select lead status"
+              options={LEAD_STATUSES}
+              value={leadStatus}
+              onChange={setLeadStatus}
+            />
+          )}
           <CrmTextField
             label="Notes"
             icon={<DocumentIcon size={18} color={theme.textMuted} />}

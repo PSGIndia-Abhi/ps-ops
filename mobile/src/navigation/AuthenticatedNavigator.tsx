@@ -17,6 +17,17 @@ import { HelpdeskTicketScreen } from '../helpdesk/screens/HelpdeskTicketScreen';
 import { HelpdeskDeskScreen } from '../helpdesk/screens/HelpdeskDeskScreen';
 import { HelpdeskPushBridge } from '../helpdesk/HelpdeskPushBridge';
 import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
+import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
+import { ServiceCardsScreen } from '../screens/technician/ServiceCardsScreen';
+import { EmployeeReferenceScreen, NewLeadScreen } from '../staffForms/StaffFormScreens';
+import { ServiceCardReminder } from '../screens/technician/ServiceCardReminder';
+import { TeamCardsScreen } from '../screens/supervisor/TeamCardsScreen';
+import { TeamCardReviewScreen } from '../screens/supervisor/TeamCardReviewScreen';
+import { ApprovalsScreen } from '../screens/supervisor/ApprovalsScreen';
+import { SiteVisitStartScreen } from '../screens/supervisor/SiteVisitStartScreen';
+import { SiteVisitScreen } from '../screens/supervisor/SiteVisitScreen';
+import { MySiteVisitsScreen } from '../screens/supervisor/MySiteVisitsScreen';
+import { SiteVisitDetailScreen } from '../screens/supervisor/SiteVisitDetailScreen';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
 
@@ -28,6 +39,8 @@ function TabsRoot() {
     <>
       <RoleTabs />
       <HelpdeskPushBridge />
+      {/* Technicians: pending monthly service cards (shows nothing for other roles). */}
+      <ServiceCardReminder />
     </>
   );
 }
@@ -91,6 +104,21 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="HelpdeskNew" component={HelpdeskNewTicketScreen} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
       <Stack.Screen name="HelpdeskTicket" component={HelpdeskTicketScreen} options={{ headerShown: false }} />
       <Stack.Screen name="HelpdeskDesk" component={HelpdeskDeskScreen} options={{ headerShown: false }} />
+      {/* Technician: level / badges (also the Performance tab). */}
+      <Stack.Screen name="MyPerformance" component={MyPerformanceScreen} options={{ title: 'Performance' }} />
+      {/* Technician: monthly signed service cards (opened from More and the pending-cards reminder). */}
+      <Stack.Screen name="ServiceCards" component={ServiceCardsScreen} options={{ title: 'Service cards' }} />
+      {/* Every staff login's More: refer someone for work / bring a new customer (app-only forms for now). */}
+      <Stack.Screen name="StaffEmployeeReference" component={EmployeeReferenceScreen} options={{ title: 'Employee reference' }} />
+      <Stack.Screen name="StaffNewLead" component={NewLeadScreen} options={{ title: 'New lead' }} />
+      {/* Supervisor: team service cards, visit approvals, site visits (opened from Home). */}
+      <Stack.Screen name="TeamCards" component={TeamCardsScreen} options={{ title: 'Service cards' }} />
+      <Stack.Screen name="TeamCardReview" component={TeamCardReviewScreen} options={{ title: 'Review card' }} />
+      <Stack.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Approvals' }} />
+      <Stack.Screen name="SiteVisitStart" component={SiteVisitStartScreen} options={{ title: 'Start site visit' }} />
+      <Stack.Screen name="SiteVisit" component={SiteVisitScreen} options={{ title: 'Site visit' }} />
+      <Stack.Screen name="MySiteVisits" component={MySiteVisitsScreen} options={{ title: 'My site visits' }} />
+      <Stack.Screen name="SiteVisitDetail" component={SiteVisitDetailScreen} options={{ title: 'Site visit' }} />
     </Stack.Navigator>
   );
 }

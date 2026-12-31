@@ -3,44 +3,73 @@ import { ActivityIndicator, Animated, Easing, Modal, Pressable, Text, View } fro
 import Svg, { Path } from 'react-native-svg';
 import { GlossyBadge } from '../components/GlossyBadge';
 import { BrandLoaderOverlay } from '../components/BrandLoader';
-import { CheckCircleIcon, ChevronRightIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon } from '../components/icons';
+import { CalendarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon, CloseIcon, DocumentIcon, EmailIcon, ExternalLinkIcon } from '../components/icons';
 import { useCrmStyles, type CrmTheme } from '../crm/theme';
 import { radii, spacing, typography } from '../theme';
-import { openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME, type SentQuotationEmail } from './quotation';
+import { openFile, openPdf, saveToDownloads, shareFile, sharePdf, WORD_MIME, type ContractType, type SentQuotationEmail } from './quotation';
 import { errorMessage } from './ui';
 
 // The quotation dialogs, in the app's own design instead of the plain Android alert: a card that
 // pops in, a glossy coloured badge in a soft halo, a bold title, the client's name in a chip, and
 // the choices as colourful round buttons.
 
-/** "Save quotation?" before a quotation is numbered and saved. (One-time or AMC is asked at Convert to customer.) */
+/**
+ * "Save quotation?" before a quotation is numbered and saved - with "One-time or AMC?", which is
+ * saved with it and shown as a tag on the lead (not on the PDF).
+ */
 export function SendQuotationDialog({
   name,
+  initial = null,
   onCancel,
   onSend,
 }: {
   name: string;
+  /** The choice already made (a quotation opened again to edit or duplicate). */
+  initial?: ContractType | null;
   /** An edit: the quotation it came from is marked Cancelled - replaced. */
   replacing?: boolean;
   /** The lead is already a customer: it stays one. */
   customer?: boolean;
   onCancel: () => void;
-  onSend: () => void;
+  onSend: (contractType: ContractType) => void;
 }) {
   const { styles, theme } = useCrmStyles(factory);
+  const [kind, setKind] = useState<ContractType | null>(initial);
   return (
     <Card onClose={onCancel}>
       <Badge color={theme.primary} icon={<DocumentIcon size={24} color="#fff" />} />
       <Text style={styles.title}>Save quotation?</Text>
       {!!name && <NameChip name={name} />}
+      <Text style={styles.kindLabel}>Is this for a one-time service or an AMC?</Text>
+      <View style={styles.kindRow}>
+        {(
+          [
+            { key: 'ONE_TIME', label: 'One-time', Icon: ClockIcon, color: theme.warning },
+            { key: 'AMC', label: 'AMC', Icon: CalendarIcon, color: theme.accent },
+          ] as const
+        ).map((o) => {
+          const on = kind === o.key;
+          return (
+            <Pressable key={o.key} onPress={() => setKind(o.key)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={({ pressed }) => [styles.kind, on && styles.kindOn, pressed && styles.pressed]}>
+              <View style={styles.kindTop}>
+                <GlossyBadge color={o.color} size={32} icon={<o.Icon size={16} color="#fff" />} />
+                <View style={[styles.radio, on && styles.radioOn]}>{on && <View style={styles.radioDot} />}</View>
+              </View>
+              <Text style={[styles.kindTitle, on && styles.kindTitleOn]}>{o.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
       <View style={styles.row}>
         <Pressable onPress={onCancel} style={({ pressed }) => [styles.btn, styles.grow, styles.btnOutline, pressed && styles.pressed]} accessibilityRole="button">
           <Text style={styles.btnOutlineText}>Back</Text>
         </Pressable>
         <Pressable
-          onPress={onSend}
-          style={({ pressed }) => [styles.btn, styles.grow, styles.btnPrimary, pressed && styles.pressed]}
+          onPress={() => kind && onSend(kind)}
+          disabled={!kind}
+          style={({ pressed }) => [styles.btn, styles.grow, styles.btnPrimary, !kind && styles.btnDisabled, pressed && styles.pressed]}
           accessibilityRole="button"
+          accessibilityState={{ disabled: !kind }}
         >
           <CheckCircleIcon size={16} color="#fff" />
           <Text style={styles.btnPrimaryText}>Save</Text>
@@ -521,6 +550,17 @@ const factory = (t: CrmTheme) => ({
   btn: { minHeight: 50, borderRadius: radii.lg, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 8 },
   btnPrimary: { backgroundColor: t.primary },
   btnDisabled: { opacity: 0.45 },
+  // One-time or AMC on "Save quotation?"
+  kindLabel: { ...typography.captionMedium, color: t.textPrimary, alignSelf: 'stretch' as const, marginTop: spacing.md, marginBottom: spacing.xs },
+  kindRow: { flexDirection: 'row' as const, gap: spacing.sm, alignSelf: 'stretch' as const, marginBottom: spacing.md },
+  kind: { flex: 1, padding: spacing.sm, borderRadius: radii.lg, borderWidth: 1.5, borderColor: t.border, gap: 2 },
+  kindOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },
+  kindTop: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, marginBottom: spacing.xs },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: t.border, alignItems: 'center' as const, justifyContent: 'center' as const },
+  radioOn: { borderColor: t.primary },
+  radioDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: t.primary },
+  kindTitle: { ...typography.bodyMedium, color: t.textPrimary },
+  kindTitleOn: { color: t.primary },
   btnPrimaryText: { ...typography.button, color: '#fff' },
   btnOutline: { borderWidth: 1.5, borderColor: t.border, backgroundColor: t.surface },
   btnOutlineText: { ...typography.button, color: t.textPrimary },

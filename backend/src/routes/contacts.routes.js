@@ -8,6 +8,7 @@ const PERMISSIONS = require("../access/permissions");
 const { v4: uuid } = require("uuid");
 const { resolveHeadOfficeBranchId } = require("../utils/branch");
 const { resolveGroupTable } = require("../utils/groupTable");
+const { liveSite } = require("../utils/softDeleted");
 const { isBrigadeExecutive, getBrigadeGroupId, isBrigadeSite, isBrigadeContact } = require("../services/brigade.service");
 
 // Brigade Executive may only act on contacts of Brigade Group sites.
@@ -56,7 +57,7 @@ router.get("/", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, r
       LEFT JOIN companies co ON s.company_id = co.id
       LEFT JOIN ${groupRef} g ON co.group_id = g.id
       LEFT JOIN users u ON u.contact_id = c.id
-      WHERE c.is_verified = 1 AND ${statusFilter}
+      WHERE c.is_verified = 1 AND ${statusFilter} AND ${liveSite("c.company_id")}
     `;
 
     const params = [];
@@ -101,7 +102,7 @@ router.get("/:id", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req
   try {
     if (await denyNonBrigadeContact(req, res)) return;
     const [rows] = await pool.query(
-      `SELECT * FROM contacts WHERE id = ? AND is_active = 1`,
+      `SELECT * FROM contacts WHERE id = ? AND is_active = 1 AND ${liveSite("company_id")}`,
       [req.params.id]
     );
 

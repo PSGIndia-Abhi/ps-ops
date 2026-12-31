@@ -128,15 +128,40 @@ function questionsFor(questions, mode, services, department = null) {
   });
 }
 
-// The services a site had in a call's period (each once) - what its SERVICE questions are about.
+// A group head call (feedback_requests.group_id set, no customer or site): one call for a customer
+// group (Admin > Groups), about every outlet of the group's customers. Its contacts are kept in
+// feedback_group_contacts (contacts.company_id holds a site, so they have none).
+// The sites a call is about: its own site, or its group's sites ("-" when there are none, so that
+// IN (?) still works). call: { site_id, group_id }.
+async function callSiteIds(executor, call) {
+  if (call.site_id) return [call.site_id];
+  if (!call.group_id) return ["-"];
+  const [rows] = await executor.query(
+    "SELECT s.id FROM sites s JOIN companies co ON co.id = s.company_id WHERE co.group_id = ?",
+    [call.group_id]
+  );
+  return rows.length ? rows.map((x) => x.id) : ["-"];
+}
+// SQL: the site in `col` (jobs.company_id) is one of call `alias`'s sites.
+const callSiteSql = (col, alias = "r") => `(${col} = ${alias}.site_id OR (${alias}.site_id IS NULL AND ${col} IN (
+       SELECT gs.id FROM sites gs JOIN companies gco ON gco.id = gs.company_id WHERE gco.group_id = ${alias}.group_id)))`;
+// A group head call shows its group as the customer and "Group head" as the site.
+const GROUP_HEAD = "Group head";
+const callOwner = (x) => (x.group_id && !x.site_id
+  ? { group: { id: x.group_id, name: String(x.group_name || "").trim() }, customer: { id: null, name: String(x.group_name || "").trim() }, site: { id: `g:${x.group_id}`, name: GROUP_HEAD, city: null } }
+  : { group: null, customer: { id: x.company_id, name: x.company_name }, site: { id: x.site_id, name: x.site_name, city: x.site_city } });
+
+// The services a site (or a group head call's sites) had in a call's period (each once) - what its
+// SERVICE questions are about. target: a site id, or the call ({ site_id, group_id }).
 // start / next: the call's window_start / window_end (CALL_WINDOW).
-async function servicesOfCall(conn, siteId, start, next) {
+async function servicesOfCall(conn, target, start, next) {
+  const sites = typeof target === "object" && target ? await callSiteIds(conn, target) : [target];
   const [rows] = await conn.query(
     `SELECT DISTINCT COALESCE(NULLIF(j.sub_service, ''), j.service_type) AS service
      FROM job_visits v JOIN jobs j ON j.id = v.job_id
-     WHERE j.company_id = ? AND COALESCE(v.status, '') <> 'CANCELED'
+     WHERE j.company_id IN (?) AND COALESCE(v.status, '') <> 'CANCELED'
        AND COALESCE(v.completed_at, v.scheduled_date) >= ? AND COALESCE(v.completed_at, v.scheduled_date) < ?`,
-    [siteId, start, next]
+    [sites, start, next]
   );
   return rows.map((r) => r.service).filter(Boolean);
 }
@@ -864,8 +889,8 @@ const SERVICE_VISIT = `COALESCE(v.status, '') <> 'CANCELED'
 const SERVICE_VISITS_IN_PERIOD = `
   FROM job_visits v
   JOIN jobs j ON j.id = v.job_id
-  JOIN sites s ON s.id = j.company_id
-  JOIN companies co ON co.id = s.company_id
+  JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+  JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
   WHERE ${SERVICE_VISIT}
     AND COALESCE(v.completed_at, v.scheduled_date) >= ?
     AND COALESCE(v.completed_at, v.scheduled_date) < ?`;
@@ -914,11 +939,11 @@ function callListPeriod(query) {
 // The site's last service before the call's period (shown when the period had none).
 const EARLIER_VISIT = (what) => `(SELECT ${what}
      FROM job_visits v JOIN jobs j ON j.id = v.job_id
-     WHERE j.company_id = r.site_id AND ${SERVICE_VISIT} AND COALESCE(v.completed_at, v.scheduled_date) < r.period_start
+     WHERE ${callSiteSql("j.company_id")} AND ${SERVICE_VISIT} AND COALESCE(v.completed_at, v.scheduled_date) < r.period_start
      ORDER BY COALESCE(v.completed_at, v.scheduled_date) DESC, v.id DESC LIMIT 1)`;
 const CALL_VISITS = (what) => `(SELECT ${what}
      FROM job_visits v JOIN jobs j ON j.id = v.job_id
-     WHERE j.company_id = r.site_id AND ${SERVICE_VISIT}
+     WHERE ${callSiteSql("j.company_id")} AND ${SERVICE_VISIT}
        AND COALESCE(v.completed_at, v.scheduled_date) >= r.period_start AND COALESCE(v.completed_at, v.scheduled_date) < r.period_end)`;
 
 // GET /calls: the feedback calls (made by the call schedules), one row per call, with its status.
@@ -958,6 +983,12 @@ function callListFilters(req, query) {
   return { outer, outerParams };
 }
 
+// A call's customer and site (inactive ones leave the lists), or its group for a group head call.
+const CALL_JOINS = `LEFT JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+    LEFT JOIN companies co ON co.is_active = 1 AND co.id = r.company_id
+    LEFT JOIN group_name g ON g.id = r.group_id`;
+const CALL_LIVE = "(IF(r.site_id IS NULL, r.group_id IS NOT NULL AND g.id IS NOT NULL, s.id IS NOT NULL AND co.id IS NOT NULL))";
+
 // SQL: a call's status on the list - a done call whose ticket is still open is TICKET_OPEN.
 const LIST_STATUS_SQL = `CASE WHEN r.status = 'DONE' AND EXISTS (SELECT 1 FROM feedback_tickets ot WHERE ot.request_id = r.id AND ot.status = 'ACTION_PENDING')
                 THEN 'TICKET_OPEN' ELSE r.status END`;
@@ -988,8 +1019,10 @@ async function callList(req) {
              AND NOT EXISTS (SELECT 1 FROM feedback_call_attempts oa WHERE oa.request_id = r.id)
              AND NOT EXISTS (SELECT 1 FROM feedback_form_links ol WHERE ol.request_id = r.id)
              AND NOT EXISTS (SELECT 1 FROM feedback_number_requests onr WHERE onr.request_id = r.id)) AS overdue,
-           s.id AS site_id, s.name AS site_name, s.city AS site_city,
-           co.id AS company_id, co.name AS company_name,
+           s.id AS site_id, COALESCE(s.name, '${GROUP_HEAD}') AS site_name, s.city AS site_city,
+           co.id AS company_id, COALESCE(co.name, TRIM(g.name)) AS company_name, r.group_id, g.name AS group_name,
+           -- the Group column: the customer's group (a group head call: its group)
+           NULLIF(TRIM(COALESCE(g.name, cg.name)), '') AS row_group_name,
            ${CALL_VISITS("COUNT(DISTINCT v.id)")} AS visit_count,
            ${CALL_VISITS("DATE_FORMAT(MAX(COALESCE(v.completed_at, v.scheduled_date)), '%Y-%m-%d')")} AS last_visit_date,
            ${CALL_VISITS("GROUP_CONCAT(DISTINCT COALESCE(NULLIF(j.sub_service, ''), j.service_type) SEPARATOR ', ')")} AS services,
@@ -999,10 +1032,10 @@ async function callList(req) {
            ${LIST_STATUS_SQL} AS status, r.result,
            r.collector_user_id, cu.name AS collector_name, r.next_call_at, r.updated_at AS last_activity_at
     FROM feedback_requests r
-    JOIN sites s ON s.id = r.site_id
-    JOIN companies co ON co.id = r.company_id
+    ${CALL_JOINS}
+    LEFT JOIN group_name cg ON cg.id = co.group_id
     LEFT JOIN users cu ON cu.id = r.collector_user_id
-    WHERE ${period.sql}`;
+    WHERE ${period.sql} AND ${CALL_LIVE}`;
   const innerParams = period.params;
   const statusCounts = await callStatusCounts(inner, innerParams, outer, outerParams);
 
@@ -1037,8 +1070,8 @@ async function callList(req) {
       overdue: Boolean(Number(r.overdue)),
       status: r.status,
       result: r.result,
-      customer: { id: r.company_id, name: r.company_name },
-      site: { id: r.site_id, name: r.site_name, city: r.site_city },
+      ...callOwner(r),
+      group_name: r.row_group_name || null,
       visit_count: Number(r.visit_count || 0),
       last_visit_date: r.last_visit_date,
       services: r.services,
@@ -1056,15 +1089,16 @@ async function callList(req) {
 function completedInner(period) {
   return `
     SELECT r.id AS request_id, r.due_date, r.done_at, r.result, r.latest_submission_id,
-           s.id AS site_id, s.name AS site_name, s.city AS site_city,
-           co.id AS company_id, co.name AS company_name,
+           s.id AS site_id, COALESCE(s.name, '${GROUP_HEAD}') AS site_name, s.city AS site_city,
+           co.id AS company_id, COALESCE(co.name, TRIM(g.name)) AS company_name, r.group_id, g.name AS group_name,
+           -- the row key of the Completed view: the site, or "g:" + the group for a group head call
+           COALESCE(r.site_id, CONCAT('g:', r.group_id)) AS row_key,
            r.collector_user_id, cu.name AS collector_name,
            ${LIST_STATUS_SQL} AS status
     FROM feedback_requests r
-    JOIN sites s ON s.id = r.site_id
-    JOIN companies co ON co.id = r.company_id
+    ${CALL_JOINS}
     LEFT JOIN users cu ON cu.id = r.collector_user_id
-    WHERE ${period.sql}`;
+    WHERE ${period.sql} AND ${CALL_LIVE}`;
 }
 
 // GET /calls/completed - the Completed view of the Dashboard: the completed calls grouped by site,
@@ -1081,20 +1115,20 @@ async function completedSites(req) {
   const params = [...period.params, ...outerParams];
   const [[totals]] = await pool.query(
     `SELECT COUNT(*) AS sites, COALESCE(SUM(g.n), 0) AS feedbacks
-     FROM (SELECT x.site_id, COUNT(*) AS n FROM (${inner}) x ${where} GROUP BY x.site_id) g`,
+     FROM (SELECT x.row_key, COUNT(*) AS n FROM (${inner}) x ${where} GROUP BY x.row_key) g`,
     params
   );
 
   const { page, pageSize, offset } = pageOf(query, 50, 200);
   const [rows] = await pool.query(
-    `SELECT x.site_id, MAX(x.site_name) AS site_name, MAX(x.site_city) AS site_city,
-            MAX(x.company_id) AS company_id, MAX(x.company_name) AS company_name,
+    `SELECT x.row_key, MAX(x.site_id) AS site_id, MAX(x.site_name) AS site_name, MAX(x.site_city) AS site_city,
+            MAX(x.company_id) AS company_id, MAX(x.company_name) AS company_name, MAX(x.group_id) AS group_id, MAX(x.group_name) AS group_name,
             COUNT(*) AS feedbacks,
             SUM(x.result = 'GOOD') AS good, SUM(x.result = 'ISSUE') AS issues, SUM(x.result = 'NO_RESPONSE') AS no_response,
             DATE_FORMAT(MAX(x.due_date), '%Y-%m-%d') AS last_due_date, MAX(x.done_at) AS last_done_at,
             GROUP_CONCAT(COALESCE(x.result, '') ORDER BY x.due_date, x.done_at SEPARATOR ',') AS results
      FROM (${inner}) x ${where}
-     GROUP BY x.site_id
+     GROUP BY x.row_key
      ORDER BY MAX(x.done_at) DESC, company_name, site_name
      LIMIT ? OFFSET ?`,
     [...params, pageSize, offset]
@@ -1107,9 +1141,10 @@ async function completedSites(req) {
     feedbacks: Number(totals.feedbacks || 0),
     page,
     page_size: pageSize,
-    sites: rows.map((r) => ({
-      customer: { id: r.company_id, name: r.company_name },
-      site: { id: r.site_id, name: r.site_name, city: r.site_city },
+    sites: rows.map((r) => {
+      const owner = callOwner(r);
+      // a group head row: its site id is the row key ("g:" + group), for GET /calls/completed/:siteId
+      return { ...owner, site: { ...owner.site, id: r.row_key },
       feedbacks: Number(r.feedbacks),
       good: Number(r.good || 0),
       issues: Number(r.issues || 0),
@@ -1118,7 +1153,8 @@ async function completedSites(req) {
       last_done_at: r.last_done_at,
       // Oldest first: GOOD / ISSUE / NO_RESPONSE ('' = no result recorded).
       results: r.results ? r.results.split(",") : [],
-    })),
+      };
+    }),
   };
 }
 
@@ -1128,7 +1164,7 @@ async function completedSiteFeedback(req, siteId) {
   const query = req.query || {};
   const period = callListPeriod(query);
   const { outer, outerParams } = callListFilters(req, query);
-  const where = `WHERE ${[...outer, "x.status = 'DONE'", "x.site_id = ?"].join(" AND ")}`;
+  const where = `WHERE ${[...outer, "x.status = 'DONE'", "x.row_key = ?"].join(" AND ")}`;
   const [calls] = await pool.query(
     `SELECT x.*, DATE_FORMAT(x.due_date, '%Y-%m-%d') AS due_on
      FROM (${completedInner(period)}) x ${where}
@@ -1159,9 +1195,10 @@ async function completedSiteFeedback(req, siteId) {
   );
 
   const first = calls[0];
+  const owner = callOwner(first);
   return {
-    customer: { id: first.company_id, name: first.company_name },
-    site: { id: first.site_id, name: first.site_name, city: first.site_city },
+    ...owner,
+    site: { ...owner.site, id: first.row_key },
     calls: calls.map((c) => {
       const s = latest.get(c.request_id);
       return {
@@ -1182,8 +1219,11 @@ async function completedSiteFeedback(req, siteId) {
 // POST /calls { request_id } - the collector takes a call the schedules made (older apps send
 // { site_id, month }: that site's latest call in the month). It is given to this collector if
 // nobody has it; someone else's call can only be taken over by a desk manager (FEEDBACK_MANAGE).
+// Body take_on_save: true (web, newer app): opening does not take the call - the collector takes it
+// with the first status saved on it (takeCallIfFree). Without it (older app builds) it is taken now.
+// assign: take it now (a call taken early, due later - it stays on Today's calls).
 // Returns the request id.
-async function openCall(conn, req, body) {
+async function openCall(conn, req, body, { assign = false } = {}) {
   let request;
   if (body?.request_id) {
     [[request]] = await conn.query(
@@ -1206,10 +1246,15 @@ async function openCall(conn, req, body) {
 
   const userId = req.user.id;
   if (!request.collector_user_id) {
-    await conn.query("UPDATE feedback_requests SET collector_user_id = ?, row_version = row_version + 1 WHERE id = ?", [userId, request.id]);
-    await addHistory(conn, { requestId: request.id, event: "ASSIGNED", note: "Call taken by the collector", userId });
+    if (assign || body?.take_on_save !== true) await takeCallIfFree(conn, req, request, { note: "Call taken by the collector" });
   } else if (Number(request.collector_user_id) !== Number(userId) && !hasPerm(req, "FEEDBACK_MANAGE")) {
     throw new HttpError(409, `${request.collector_name || "Another collector"} is already calling this site`);
+  }
+  // History: who opened the call (once per person); the actions they save are recorded after it.
+  const [[seen]] = await conn.query("SELECT 1 AS x FROM feedback_history WHERE request_id = ? AND event = 'OPENED' AND changed_by = ? LIMIT 1", [request.id, userId]);
+  if (!seen) {
+    const [[me]] = await conn.query("SELECT name FROM users WHERE id = ?", [userId]);
+    await addHistory(conn, { requestId: request.id, event: "OPENED", note: `Opened by ${me?.name || "the collector"}`, userId });
   }
   return request.id;
 }
@@ -1256,38 +1301,34 @@ function historyRow(h) {
 async function getCall(req, id) {
   const [[r]] = await pool.query(
     `SELECT r.*, DATE_FORMAT(r.period_month, '%Y-%m') AS month, ${CALL_WINDOW},
-            co.name AS company_name, s.name AS site_name, s.city AS site_city, s.address AS site_address,
+            co.name AS company_name, s.name AS site_name, s.city AS site_city, s.address AS site_address, g.name AS group_name,
             cu.name AS collector_name, db.name AS done_by_name
      FROM feedback_requests r
-     JOIN companies co ON co.id = r.company_id
-     JOIN sites s ON s.id = r.site_id
+     ${CALL_JOINS}
      LEFT JOIN users cu ON cu.id = r.collector_user_id
      LEFT JOIN users db ON db.id = r.done_by
-     WHERE r.id = ?`,
+     WHERE r.id = ? AND ${CALL_LIVE}`,
     [id]
   );
   if (!r) throw new HttpError(404, "Feedback call not found");
-  if (!isDesk(req) && Number(r.collector_user_id) !== Number(req.user.id)) {
+  if (!isDesk(req) && r.collector_user_id && Number(r.collector_user_id) !== Number(req.user.id)) {
     const [[taken]] = await pool.query(`SELECT ${deskUserSql("?")} AS by_desk`, [r.collector_user_id]);
-    if (!r.collector_user_id || !Number(taken.by_desk)) throw new HttpError(404, "Feedback call not found");
+    if (!Number(taken.by_desk)) throw new HttpError(404, "Feedback call not found");
   }
+  if (!r.collector_user_id && !isDesk(req) && !hasPerm(req, "FEEDBACK_COLLECT")) throw new HttpError(404, "Feedback call not found");
 
   const [start, next] = [r.window_start, r.window_end];
-  const [contacts] = await pool.query(
-    `SELECT id, name, phone, email, role, is_primary FROM contacts
-     WHERE company_id = ? AND COALESCE(is_active, 1) = 1
-     ORDER BY is_primary DESC, name`,
-    [r.site_id]
-  );
+  const contacts = await callContacts(pool, r);
+  const siteIds = await callSiteIds(pool, r);
   const [visits] = await pool.query(
-    `SELECT v.id, v.job_id, j.code AS job_code, v.status,
+    `SELECT v.id, v.job_id, j.code AS job_code, v.status, s.name AS site_name,
             DATE_FORMAT(COALESCE(v.completed_at, v.scheduled_date), '%Y-%m-%d') AS visit_date,
             COALESCE(NULLIF(j.sub_service, ''), j.service_type) AS service,
             (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ')
              FROM visit_technicians vt JOIN users u ON u.id = vt.technician_id WHERE vt.visit_id = v.id) AS technicians
-     ${SERVICE_VISITS_IN_PERIOD} AND s.id = ?
+     ${SERVICE_VISITS_IN_PERIOD} AND s.id IN (?)
      ORDER BY COALESCE(v.completed_at, v.scheduled_date)`,
-    [start, next, r.site_id]
+    [start, next, siteIds]
   );
   // No service in the period: the site's last service before it.
   let earlier = null;
@@ -1299,9 +1340,9 @@ async function getCall(req, id) {
               (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ')
                FROM visit_technicians vt JOIN users u ON u.id = vt.technician_id WHERE vt.visit_id = v.id) AS technicians
        FROM job_visits v JOIN jobs j ON j.id = v.job_id
-       WHERE j.company_id = ? AND ${SERVICE_VISIT} AND COALESCE(v.completed_at, v.scheduled_date) < ?
+       WHERE j.company_id IN (?) AND ${SERVICE_VISIT} AND COALESCE(v.completed_at, v.scheduled_date) < ?
        ORDER BY COALESCE(v.completed_at, v.scheduled_date) DESC, v.id DESC LIMIT 1`,
-      [r.site_id, start]
+      [siteIds, start]
     );
     if (e) earlier = { id: e.id, job_id: e.job_id, job_code: e.job_code, status: e.status, date: e.visit_date, service: e.service, technicians: e.technicians };
   }
@@ -1363,8 +1404,8 @@ async function getCall(req, id) {
     // DONE with a ticket still open shows as TICKET_OPEN until the ticket is closed.
     display_status: r.status === "DONE" && tickets.some((t) => t.status === "ACTION_PENDING") ? "TICKET_OPEN" : r.status,
     result: r.result,
-    customer: { id: r.company_id, name: r.company_name },
-    site: { id: r.site_id, name: r.site_name, city: r.site_city, address: r.site_address },
+    ...callOwner(r),
+    ...(r.site_id ? { site: { id: r.site_id, name: r.site_name, city: r.site_city, address: r.site_address } } : {}),
     collector: person(r.collector_user_id, r.collector_name),
     next_call_at: r.next_call_at,
     done_by: person(r.done_by, r.done_by_name),
@@ -1376,6 +1417,8 @@ async function getCall(req, id) {
     contacts: contacts.map((c) => ({ ...c, is_primary: Boolean(c.is_primary) })),
     visits: visits.map((v) => ({
       id: v.id, job_id: v.job_id, job_code: v.job_code, status: v.status, date: v.visit_date, service: v.service, technicians: v.technicians,
+      // a group head call lists the services of all its sites: the site of each
+      ...(r.site_id ? {} : { site_name: v.site_name }),
     })),
     earlier_visit: earlier, // no service in the period: the last one before it
     call_attempts: calls.map((c) => ({
@@ -1422,12 +1465,24 @@ function optionalText(value, label, max) {
 
 // Locks the monthly call for an update and checks the user may work on it: its collector, or
 // a desk manager (FEEDBACK_MANAGE). openDone = also allowed when the call is DONE.
+// A call nobody has taken yet is taken by the collector who saves the first status on it.
+// r: the call row (locked). Returns true when it was taken now.
+// note: a history line for it (none when taken by saving: the saved action is the history line).
+async function takeCallIfFree(conn, req, r, { note = null } = {}) {
+  if (r.collector_user_id || !hasPerm(req, "FEEDBACK_COLLECT")) return false; // (POST /calls needs FEEDBACK_COLLECT)
+  await conn.query("UPDATE feedback_requests SET collector_user_id = ?, row_version = row_version + 1 WHERE id = ? AND collector_user_id IS NULL", [req.user.id, r.id]);
+  if (note) await addHistory(conn, { requestId: r.id, event: "ASSIGNED", note, userId: req.user.id });
+  r.collector_user_id = req.user.id;
+  return true;
+}
+
 async function lockCallForWork(conn, req, requestId, { openDone = false } = {}) {
   const [[r]] = await conn.query(
     `SELECT r.*, DATE_FORMAT(r.period_month, '%Y-%m') AS month, ${CALL_WINDOW} FROM feedback_requests r WHERE r.id = ? FOR UPDATE`,
     [requestId]
   );
   if (!r) throw new HttpError(404, "Feedback call not found");
+  if (r.status !== "DONE") await takeCallIfFree(conn, req, r);
   const own = Number(r.collector_user_id) === Number(req.user.id);
   if (!own && !hasPerm(req, "FEEDBACK_MANAGE")) {
     if (!isDesk(req)) throw new HttpError(404, "Feedback call not found");
@@ -1475,16 +1530,16 @@ async function saveSiteContact(conn, siteId, name, phone, { role = null, email =
 async function updateCallContact(req, requestId, contactId, body) {
   return inTransaction(async (conn) => {
     const r = await lockCallForWork(conn, req, requestId, { openDone: true });
-    const [[c]] = await conn.query("SELECT id, name, phone FROM contacts WHERE id = ? AND company_id = ?", [String(contactId), r.site_id]);
-    if (!c) throw new HttpError(404, "That contact does not belong to this site");
+    const c = await callContact(conn, r, String(contactId)).catch(() => null);
+    if (!c) throw new HttpError(404, r.site_id ? "That contact does not belong to this site" : "That contact is not one of the group head's contacts");
     const name = optionalText(body?.name, "contact name", 150);
     if (!name) throw new HttpError(400, "Enter the contact's name");
     const phone = tenDigitPhone(body?.phone);
     const role = optionalText(body?.role, "position", 100);
     const email = checkedEmail(optionalText(body?.email, "email", 150));
-    const [rows] = await conn.query("SELECT id, name, phone FROM contacts WHERE company_id = ? AND id <> ? AND COALESCE(is_active, 1) = 1", [r.site_id, c.id]);
+    const rows = (await callContacts(conn, r)).filter((x) => x.id !== c.id);
     const dup = rows.find((x) => String(x.phone).replace(/\D/g, "").slice(-10) === phone);
-    if (dup) throw new HttpError(409, `${dup.name} at this site already has that number`);
+    if (dup) throw new HttpError(409, `${dup.name} ${r.site_id ? "at this site" : "of the group head"} already has that number`);
     await conn.query("UPDATE contacts SET name = ?, phone = ?, role = ?, email = ? WHERE id = ?", [name, phone, role, email, c.id]);
     await addHistory(conn, { requestId: r.id, event: "CONTACT_UPDATED", note: `${c.name} updated - ${name}, ${phone}`, userId: req.user.id });
     return { id: c.id, name, phone, role, email };
@@ -1500,11 +1555,11 @@ async function addCallContact(req, requestId, body) {
     if (!name) throw new HttpError(400, "Enter the name of the person at this number");
     const phone = optionalText(body?.phone, "phone number", 20);
     if (!phone) throw new HttpError(400, "Enter the phone number");
-    const c = await saveSiteContact(conn, r.site_id, name, phone, {
+    const c = await saveCallContact(conn, r, name, phone, {
       role: optionalText(body?.role, "position", 100),
       email: optionalText(body?.email, "email", 150),
     });
-    if (c.created) await addHistory(conn, { requestId: r.id, event: "CONTACT_ADDED", note: `${c.name}, ${c.phone} saved to the site's contacts`, userId: req.user.id });
+    if (c.created) await addHistory(conn, { requestId: r.id, event: "CONTACT_ADDED", note: `${c.name}, ${c.phone} saved to the ${r.site_id ? "site's" : "group head's"} contacts`, userId: req.user.id });
     return { id: c.id, name: c.name, phone: c.phone, created: c.created };
   });
 }
@@ -1514,6 +1569,56 @@ async function siteContact(conn, siteId, contactId) {
   const [[c]] = await conn.query("SELECT id, name, phone FROM contacts WHERE id = ? AND company_id = ?", [String(contactId), siteId]);
   if (!c) throw new HttpError(400, "That contact does not belong to this site");
   return c;
+}
+
+// A call's contacts: its site's, or a group head call's group contacts. call: { site_id, group_id }.
+async function callContacts(executor, call) {
+  if (call.site_id || !call.group_id) {
+    const [rows] = await executor.query(
+      `SELECT id, name, phone, email, role, is_primary FROM contacts
+       WHERE company_id = ? AND COALESCE(is_active, 1) = 1 ORDER BY is_primary DESC, name`,
+      [call.site_id]
+    );
+    return rows;
+  }
+  const [rows] = await executor.query(
+    `SELECT c.id, c.name, c.phone, c.email, c.role, c.is_primary
+     FROM feedback_group_contacts gc JOIN contacts c ON c.id = gc.contact_id
+     WHERE gc.group_id = ? AND COALESCE(c.is_active, 1) = 1 ORDER BY c.is_primary DESC, c.name`,
+    [call.group_id]
+  );
+  return rows;
+}
+
+// One contact of the call (its site's, or the group head's), or null when none was chosen.
+async function callContact(conn, call, contactId) {
+  if (call.site_id || !call.group_id) return siteContact(conn, call.site_id, contactId);
+  if (contactId === undefined || contactId === null || contactId === "") return null;
+  const [[c]] = await conn.query(
+    `SELECT c.id, c.name, c.phone FROM feedback_group_contacts gc JOIN contacts c ON c.id = gc.contact_id
+     WHERE gc.group_id = ? AND c.id = ?`,
+    [call.group_id, String(contactId)]
+  );
+  if (!c) throw new HttpError(400, "That contact is not one of the group head's contacts");
+  return c;
+}
+
+// A number typed on a call, kept as a contact of its site - or, on a group head call, of the group
+// (a contact with no site, linked in feedback_group_contacts). The same number is reused.
+async function saveCallContact(conn, call, name, phone, opts = {}) {
+  if (call.site_id || !call.group_id) return saveSiteContact(conn, call.site_id, name, phone, opts);
+  const digits = tenDigitPhone(phone);
+  checkedEmail(opts.email || null);
+  const same = (await callContacts(conn, call)).find((c) => String(c.phone).replace(/\D/g, "").slice(-10) === digits);
+  if (same) return { id: same.id, name: same.name, phone: same.phone, created: false };
+  const id = crypto.randomUUID();
+  await conn.query(
+    `INSERT INTO contacts (id, company_id, name, phone, email, role, is_primary, is_verified, branch_id, is_active)
+     VALUES (?, NULL, ?, ?, ?, ?, 0, 0, NULL, 1)`,
+    [id, name, digits, opts.email || null, opts.role || null]
+  );
+  await conn.query("INSERT INTO feedback_group_contacts (group_id, contact_id) VALUES (?, ?)", [call.group_id, id]);
+  return { id, name, phone: digits, created: true };
 }
 
 async function bumpCall(conn, requestId, fields) {
@@ -1535,7 +1640,7 @@ async function recordCallAttempt(req, requestId, body) {
 
   return inTransaction(async (conn) => {
     const r = await lockCallForWork(conn, req, requestId);
-    let contact = await siteContact(conn, r.site_id, body?.contact_id);
+    let contact = await callContact(conn, r, body?.contact_id);
     let savedContact = false;
     if (!contact) {
       // Another number: it is kept as a contact of this site (each site has its own numbers), or
@@ -1544,7 +1649,7 @@ async function recordCallAttempt(req, requestId, body) {
       if (!typed) throw new HttpError(400, "Choose the contact you called, or enter the phone number");
       const name = optionalText(body?.contact_name, "contact name", 150);
       if (!name) throw new HttpError(400, "Enter the name of the person at this number");
-      contact = await saveSiteContact(conn, r.site_id, name, typed);
+      contact = await saveCallContact(conn, r, name, typed);
       savedContact = contact.created;
     }
     const phone = contact.phone;
@@ -1568,7 +1673,7 @@ async function recordCallAttempt(req, requestId, body) {
     const label = { ANSWERED: "Answered", NO_ANSWER: "No answer", BUSY: "Busy", WRONG_NUMBER: "Wrong number" }[outcome];
     await addHistory(conn, {
       requestId, event: "CALL_ATTEMPT", from: r.status, to: newStatus,
-      note: `${label} - ${contactName ? `${contactName}, ` : ""}${phone}${callBackAt ? ` - call back ${callBackAt.slice(0, 16)}` : ""}${savedContact ? " - saved to the site's contacts" : ""}`,
+      note: `${label} - ${contactName ? `${contactName}, ` : ""}${phone}${callBackAt ? ` - call back ${callBackAt.slice(0, 16)}` : ""}${savedContact ? ` - saved to the ${r.site_id ? "site's" : "group head's"} contacts` : ""}`,
       userId: req.user.id,
     });
 
@@ -1619,7 +1724,7 @@ async function questionScope(conn, r, body) {
     const known = (await listDepartments(conn, { all: true })).map((d) => d.kind);
     if (!known.includes(department)) throw new HttpError(400, "Choose the department whose questions were asked");
   }
-  return { mode, department, services: await servicesOfCall(conn, r.site_id, r.window_start, r.window_end) };
+  return { mode, department, services: await servicesOfCall(conn, r, r.window_start, r.window_end) };
 }
 
 async function cleanResponses(conn, responses, { forForm = false, scope = null } = {}) {
@@ -1702,7 +1807,9 @@ async function raiseTicket(conn, req, r, submissionId, suggested, input) {
     const ids = dept.with_invoices && Array.isArray(a.invoice_ids) ? [...new Set(a.invoice_ids.map(String).filter(Boolean))] : [];
     if (ids.length > 20) throw new HttpError(400, "Pick at most 20 invoices");
     if (ids.length) {
-      const [found] = await conn.query("SELECT id FROM invoices WHERE id IN (?) AND customer_id = ?", [ids, r.company_id]);
+      const [found] = r.company_id
+        ? await conn.query("SELECT id FROM invoices WHERE id IN (?) AND customer_id = ?", [ids, r.company_id])
+        : await conn.query("SELECT i.id FROM invoices i JOIN companies co ON co.id = i.customer_id WHERE i.id IN (?) AND co.group_id = ?", [ids, r.group_id]);
       if (found.length !== ids.length) throw new HttpError(400, "An invoice is not one of this customer's invoices");
     }
     others.push({ kind, name: dept.name, summary, details, issues, priority: p, invoiceIds: ids });
@@ -1740,8 +1847,8 @@ async function raiseTicket(conn, req, r, submissionId, suggested, input) {
     [[visit]] = await conn.query(
       `SELECT v.id, v.job_id, COALESCE(NULLIF(j.sub_service, ''), j.service_type) AS service,
               (SELECT vt.technician_id FROM visit_technicians vt WHERE vt.visit_id = v.id ORDER BY vt.created_at, vt.id LIMIT 1) AS technician_id
-       ${SERVICE_VISITS_IN_PERIOD} AND s.id = ? AND v.id = ?`,
-      [start, next, r.site_id, String(input.visit_id)]
+       ${SERVICE_VISITS_IN_PERIOD} AND s.id IN (?) AND v.id = ?`,
+      [start, next, await callSiteIds(conn, r), String(input.visit_id)]
     );
     if (!visit) throw new HttpError(400, "That visit is not one of the services this call is about");
   }
@@ -1751,12 +1858,12 @@ async function raiseTicket(conn, req, r, submissionId, suggested, input) {
   const id = crypto.randomUUID();
   await conn.query(
     `INSERT INTO feedback_tickets
-       (id, request_id, submission_id, period_month, company_id, site_id, visit_id, job_id, service_label, technician_user_id,
+       (id, request_id, submission_id, period_month, company_id, site_id, group_id, visit_id, job_id, service_label, technician_user_id,
         issue_summary, status, suggested_priority, priority, action, action_owner_user_id, action_due_at, action_note,
         raised_by, closed_by, closed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${closedNow ? "NOW()" : "NULL"})`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${closedNow ? "NOW()" : "NULL"})`,
     [
-      id, r.id, submissionId, `${r.month}-01`, r.company_id, r.site_id, visit?.id ?? null, visit?.job_id ?? null,
+      id, r.id, submissionId, `${r.month}-01`, r.company_id, r.site_id, r.site_id ? null : r.group_id ?? null, visit?.id ?? null, visit?.job_id ?? null,
       visit?.service ? String(visit.service).slice(0, 150) : null, visit?.technician_id ?? null,
       issueSummary, closedNow ? "CLOSED" : "ACTION_PENDING", suggested, priority, action, ownerId, dueAt, actionNote,
       req.user.id, closedNow ? req.user.id : null,
@@ -1815,7 +1922,7 @@ async function saveCallFeedback(req, requestId, body) {
       const [[lastTry]] = await conn.query("SELECT outcome FROM feedback_call_attempts WHERE request_id = ? ORDER BY called_at DESC, id DESC LIMIT 1", [requestId]);
       if (lastTry?.outcome === "WRONG_NUMBER") throw new HttpError(400, "The last call was a wrong number - call the right number and save it as Answered before taking the feedback");
     }
-    const contact = await siteContact(conn, r.site_id, body?.contact_id);
+    const contact = await callContact(conn, r, body?.contact_id);
     const spokeWith = optionalText(body?.spoke_with_name, "name", 150) || contact?.name || null;
     if (!spokeWith) throw new HttpError(400, "Choose who gave the feedback");
     const settings = await getSettings(conn);
@@ -1889,6 +1996,14 @@ async function finishCall(req, requestId, body) {
       result = Number(tickets) ? "ISSUE" : "GOOD";
     }
     await markCallDone(conn, req, r, result, note);
+    // A request for the number still waiting is no longer needed (e.g. closed after a wrong number).
+    const [cancelled] = await conn.query(
+      "UPDATE feedback_number_requests SET status = 'CANCELLED', resolved_by = ?, resolved_at = NOW(), resolve_note = 'The call was closed' WHERE request_id = ? AND status = 'OPEN'",
+      [req.user.id, requestId]
+    );
+    if (cancelled.affectedRows) {
+      await addHistory(conn, { requestId, event: "NUMBER_REQUEST_CANCELLED", note: "Request for the number cancelled - the call was closed", userId: req.user.id });
+    }
     return { status: "DONE", result };
   });
 }
@@ -1914,21 +2029,26 @@ function revisitOf(t) {
   };
 }
 
+// A ticket's customer and site (inactive ones leave the lists), or its group (a group head call's ticket).
+const TICKET_JOINS = `LEFT JOIN companies co ON co.is_active = 1 AND co.id = t.company_id
+  LEFT JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
+  LEFT JOIN group_name g ON g.id = t.group_id`;
+const TICKET_LIVE = "(IF(t.site_id IS NULL, t.group_id IS NOT NULL AND g.id IS NOT NULL, s.id IS NOT NULL AND co.id IS NOT NULL))";
+
 const TICKET_SELECT = `
   SELECT t.id, t.ticket_number, t.request_id, t.submission_id, DATE_FORMAT(t.period_month, '%Y-%m') AS month,
          t.status, t.suggested_priority, t.priority, t.action, t.issue_summary,
          t.action_due_at, t.action_note, t.close_note, t.closed_at, t.row_version, t.created_at, t.updated_at,
          t.action_done_by, db.name AS action_done_by_name, t.action_done_at, t.action_done_note,
          t.visit_id, t.job_id, t.service_label, t.revisit_visit_id,
-         t.company_id, co.name AS company_name,
-         t.site_id, s.name AS site_name, s.city AS site_city,
+         t.company_id, COALESCE(co.name, TRIM(g.name)) AS company_name, t.group_id, g.name AS group_name,
+         t.site_id, COALESCE(s.name, '${GROUP_HEAD}') AS site_name, s.city AS site_city,
          t.technician_user_id, tu.name AS technician_name,
          t.action_owner_user_id, ou.name AS action_owner_name,
          t.raised_by, rb.name AS raised_by_name, t.closed_by, xb.name AS closed_by_name,
          ${REVISIT_FIELDS}
   FROM feedback_tickets t
-  JOIN companies co ON co.id = t.company_id
-  JOIN sites s ON s.id = t.site_id
+  ${TICKET_JOINS}
   LEFT JOIN users tu ON tu.id = t.technician_user_id
   LEFT JOIN users ou ON ou.id = t.action_owner_user_id
   LEFT JOIN users db ON db.id = t.action_done_by
@@ -2017,8 +2137,7 @@ function ticketRow(t) {
     action_note: t.action_note,
     // SITE_AUDIT / SUPERVISOR_VISIT / SALES: the assigned person (action_owner) marked it done.
     action_done: t.action_done_at ? { by: person(t.action_done_by, t.action_done_by_name), at: t.action_done_at, note: t.action_done_note } : null,
-    customer: { id: t.company_id, name: t.company_name },
-    site: { id: t.site_id, name: t.site_name, city: t.site_city },
+    ...callOwner(t),
     visit_id: t.visit_id,
     job_id: t.job_id,
     service_label: t.service_label,
@@ -2041,7 +2160,7 @@ function ticketRow(t) {
 // q (ticket number, customer or site), page, page_size. Highest priority first, newest first.
 async function listTickets(req) {
   const query = req.query || {};
-  const where = [];
+  const where = [TICKET_LIVE];
   const params = [];
 
   if (!isDesk(req)) {
@@ -2077,9 +2196,9 @@ async function listTickets(req) {
   if (from) { where.push("t.created_at >= ?"); params.push(`${from} 00:00:00`); }
   if (to) { where.push("t.created_at < DATE_ADD(?, INTERVAL 1 DAY)"); params.push(to); }
   const q = typeof query.q === "string" ? query.q.trim() : "";
-  if (q) { where.push("(t.ticket_number LIKE ? OR co.name LIKE ? OR s.name LIKE ?)"); params.push(likeOf(q), likeOf(q), likeOf(q)); }
+  if (q) { where.push("(t.ticket_number LIKE ? OR co.name LIKE ? OR s.name LIKE ? OR g.name LIKE ?)"); params.push(likeOf(q), likeOf(q), likeOf(q), likeOf(q)); }
 
-  const fromJoins = "FROM feedback_tickets t JOIN companies co ON co.id = t.company_id JOIN sites s ON s.id = t.site_id";
+  const fromJoins = `FROM feedback_tickets t ${TICKET_JOINS}`;
   const baseWhere = where.length ? `WHERE ${where.join(" AND ")}` : "";
   const [countRows] = await pool.query(`SELECT t.status, COUNT(*) AS n ${fromJoins} ${baseWhere} GROUP BY t.status`, params);
   const statusCounts = Object.fromEntries(TICKET_STATUSES.map((s) => [s, 0]));
@@ -2110,7 +2229,7 @@ async function listTickets(req) {
 // GET /tickets/:id (id or FB-0142) - the ticket, the feedback that raised it, its WhatsApp
 // messages and its history.
 async function getTicket(req, id) {
-  const [[row]] = await pool.query(`${TICKET_SELECT} WHERE t.id = ? OR t.ticket_number = ?`, [id, id]);
+  const [[row]] = await pool.query(`${TICKET_SELECT} WHERE (t.id = ? OR t.ticket_number = ?) AND ${TICKET_LIVE}`, [id, id]);
   if (!row) throw new HttpError(404, "Feedback ticket not found");
   const allParts = (await loadParts(pool, [row.id])).get(row.id) || [];
   const mineKinds = new Set(req.feedbackDepts || []);
@@ -2126,11 +2245,7 @@ async function getTicket(req, id) {
     );
     if (s) submission = submissionRow(s, await questionsAnswers([s.id]), null);
   }
-  const [contacts] = await pool.query(
-    `SELECT id, name, phone, email, role, is_primary FROM contacts
-     WHERE company_id = ? AND COALESCE(is_active, 1) = 1 ORDER BY is_primary DESC, name`,
-    [row.site_id]
-  );
+  const contacts = await callContacts(pool, row);
   const [messages] = await pool.query(
     `SELECT m.id, m.recipient_type, m.phone, m.body, m.status, m.opened_at, m.opened_by, u.name AS opened_by_name, wt.code AS template_code
      FROM feedback_whatsapp_messages m
@@ -2208,11 +2323,17 @@ async function activeTemplate(conn, code) {
 
 // The values a template can use, for a call and (optionally) one of its tickets.
 async function templateValues(conn, r, ticketId, userId) {
-  const [[names]] = await conn.query(
-    `SELECT co.name AS customer, s.name AS site, (SELECT name FROM users WHERE id = ?) AS collector
-     FROM companies co JOIN sites s ON s.id = ? WHERE co.id = ?`,
-    [userId, r.site_id, r.company_id]
-  );
+  const [[names]] = r.site_id
+    ? await conn.query(
+        `SELECT co.name AS customer, s.name AS site, (SELECT name FROM users WHERE id = ?) AS collector
+         FROM companies co JOIN sites s ON s.is_active = 1 AND s.id = ? WHERE co.id = ?`,
+        [userId, r.site_id, r.company_id]
+      )
+    : await conn.query(
+        `SELECT TRIM(g.name) AS customer, '${GROUP_HEAD}' AS site, (SELECT name FROM users WHERE id = ?) AS collector
+         FROM group_name g WHERE g.id = ?`,
+        [userId, r.group_id]
+      );
   const values = { customer: names?.customer, site: names?.site, collector: names?.collector, date: monthLabel(r.month), link: "" };
   if (!ticketId) return { values, ticket: null };
 
@@ -2298,7 +2419,7 @@ async function sendWhatsapp(req, requestId, body) {
     let recipientUserId = null;
     let recipientContactId = null;
     if (recipientType === "CUSTOMER" && body?.contact_id) {
-      const c = await siteContact(conn, r.site_id, body.contact_id);
+      const c = await callContact(conn, r, body.contact_id);
       phone = c.phone;
       recipientContactId = c.id;
     } else if (recipientType !== "CUSTOMER" && recipientType !== "OTHER" && (body?.user_id || (recipientType === "TECHNICIAN" && !body?.phone))) {
@@ -2346,7 +2467,7 @@ async function sendFormLink(req, requestId, body) {
   return inTransaction(async (conn) => {
     const r = await lockCallForWork(conn, req, requestId);
     if (r.status === "FORM_RECEIVED") throw new HttpError(409, "The customer has already sent the form - check their answers");
-    const contact = await siteContact(conn, r.site_id, body?.contact_id);
+    const contact = await callContact(conn, r, body?.contact_id);
     const phone = contact ? contact.phone : optionalText(body?.phone, "phone number", 20);
     if (!phone) throw new HttpError(400, "Choose the contact or enter the phone number");
     const waPhone = whatsappNumber(phone);
@@ -2388,7 +2509,7 @@ async function sendFormLink(req, requestId, body) {
 async function formLinkByToken(executor, token, { lock = false } = {}) {
   if (typeof token !== "string" || token.length < 20 || token.length > 100) throw new HttpError(404, "This feedback link is not valid");
   const [[link]] = await executor.query(
-    `SELECT l.*, (l.expires_at < NOW()) AS expired, r.status AS call_status, r.site_id, r.company_id,
+    `SELECT l.*, (l.expires_at < NOW()) AS expired, r.status AS call_status, r.site_id, r.company_id, r.group_id,
             DATE_FORMAT(r.period_month, '%Y-%m') AS month, ${CALL_WINDOW}
      FROM feedback_form_links l JOIN feedback_requests r ON r.id = l.request_id
      WHERE l.token_hash = ? ${lock ? "FOR UPDATE" : ""}`,
@@ -2407,11 +2528,13 @@ async function formLinkByToken(executor, token, { lock = false } = {}) {
 async function getPublicForm(token) {
   const link = await formLinkByToken(pool, token);
   if (!link.opened_at) await pool.query("UPDATE feedback_form_links SET opened_at = NOW() WHERE id = ? AND opened_at IS NULL", [link.id]);
-  const [[names]] = await pool.query(
-    "SELECT co.name AS customer, s.name AS site FROM companies co JOIN sites s ON s.id = ? WHERE co.id = ?",
-    [link.site_id, link.company_id]
-  );
-  const questions = questionsFor((await listQuestions()).filter((q) => q.show_on_form), "BOTH", await servicesOfCall(pool, link.site_id, link.window_start, link.window_end));
+  const [[names]] = link.site_id
+    ? await pool.query(
+        "SELECT co.name AS customer, s.name AS site FROM companies co JOIN sites s ON s.is_active = 1 AND s.id = ? WHERE co.id = ?",
+        [link.site_id, link.company_id]
+      )
+    : await pool.query("SELECT TRIM(name) AS customer, NULL AS site FROM group_name WHERE id = ?", [link.group_id]);
+  const questions = questionsFor((await listQuestions()).filter((q) => q.show_on_form), "BOTH", await servicesOfCall(pool, link, link.window_start, link.window_end));
   const settings = await getSettings();
   // The contact the link was sent to: the form starts with their name (they can change it).
   const [[contact]] = link.contact_id ? await pool.query("SELECT name FROM contacts WHERE id = ?", [link.contact_id]) : [[null]];
@@ -2439,7 +2562,7 @@ async function submitPublicForm(token, body) {
     const settings = await getSettings(conn);
     const rows = await cleanResponses(conn, body?.responses, {
       forForm: true,
-      scope: { mode: "BOTH", services: await servicesOfCall(conn, link.site_id, link.window_start, link.window_end) },
+      scope: { mode: "BOTH", services: await servicesOfCall(conn, link, link.window_start, link.window_end) },
     });
     let name = optionalText(body?.name, "name", 150);
     if (!name && link.contact_id) {
@@ -2477,8 +2600,8 @@ async function userWithPermission(conn, userId, permission) {
 // Locks a ticket for a desk change and checks the row_version the screen was showing.
 async function lockTicket(conn, id, rowVersion) {
   const [[t]] = await conn.query(
-    `SELECT t.*, s.name AS site_name FROM feedback_tickets t JOIN sites s ON s.id = t.site_id
-     WHERE t.id = ? OR t.ticket_number = ? FOR UPDATE`,
+    `SELECT t.*, COALESCE(s.name, '${GROUP_HEAD}') AS site_name FROM feedback_tickets t LEFT JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
+     WHERE (t.id = ? OR t.ticket_number = ?) AND (t.site_id IS NULL OR s.id IS NOT NULL) FOR UPDATE`,
     [id, id]
   );
   if (!t) throw new HttpError(404, "Feedback ticket not found");
@@ -2536,10 +2659,10 @@ async function updateTicket(req, id, body) {
       if (visitId) {
         const [[v]] = await conn.query(
           `SELECT v.id, DATE_FORMAT(v.scheduled_date, '%Y-%m-%d') AS d FROM job_visits v JOIN jobs j ON j.id = v.job_id
-           WHERE v.id = ? AND j.company_id = ?`,
-          [visitId, t.site_id]
+           WHERE v.id = ? AND j.company_id IN (?)`,
+          [visitId, await callSiteIds(conn, t)]
         );
-        if (!v) throw new HttpError(400, "That visit is not at this ticket's site");
+        if (!v) throw new HttpError(400, t.site_id ? "That visit is not at this ticket's site" : "That visit is not at one of the group's sites");
         events.push(["UPDATED", `Re-visit linked${v.d ? ` (${v.d})` : ""}`]);
       } else {
         events.push(["UPDATED", "Re-visit link removed"]);
@@ -2622,7 +2745,7 @@ async function recordFollowUp(req, id, body) {
     }
     const hasOpsPart = !ticketParts.length || ticketParts.some((p) => p.kind === OPERATIONS);
 
-    const contact = await siteContact(conn, r.site_id, body?.contact_id);
+    const contact = await callContact(conn, r, body?.contact_id);
     const spokeWith = optionalText(body?.spoke_with_name, "name", 150) || contact?.name || null;
     if (!spokeWith) throw new HttpError(400, "Choose who gave the feedback");
     const settings = await getSettings(conn);
@@ -2722,7 +2845,7 @@ async function reopenTicket(req, id, body) {
     let answersNote = null;
     if (Array.isArray(body?.responses) && body.responses.length) {
       const [[r]] = await conn.query(`SELECT r.*, ${CALL_WINDOW} FROM feedback_requests r WHERE r.id = ?`, [t.request_id]);
-      const contact = await siteContact(conn, r.site_id, body?.contact_id);
+      const contact = await callContact(conn, r, body?.contact_id);
       const spokeWith = optionalText(body?.spoke_with_name, "name", 150) || contact?.name || null;
       if (!spokeWith) throw new HttpError(400, "Choose who gave the feedback");
       const settings = await getSettings(conn);
@@ -2832,7 +2955,7 @@ async function recordPartFeedback(req, id, kindValue, body) {
     const name = await departmentName(conn, kind);
     if (!p || kind === OPERATIONS) throw new HttpError(404, `${t.ticket_number} has no ${name} part`);
     if (p.status !== "DONE") throw new HttpError(400, `Ask for the customer's feedback once ${name} has finished its part`);
-    const contact = await siteContact(conn, r.site_id, body?.contact_id);
+    const contact = await callContact(conn, r, body?.contact_id);
     const spokeWith = optionalText(body?.spoke_with_name, "name", 150) || contact?.name || null;
     if (!spokeWith) throw new HttpError(400, "Choose who gave the feedback");
     const settings = await getSettings(conn);
@@ -2978,12 +3101,14 @@ async function assignablePeople(group) {
 
 // GET /calls/:id/invoices - the customer's invoices, newest first, for an Accounts issue.
 async function callInvoices(req, requestId) {
-  const [[r]] = await pool.query("SELECT id, company_id FROM feedback_requests WHERE id = ?", [requestId]);
+  const [[r]] = await pool.query("SELECT id, company_id, group_id FROM feedback_requests WHERE id = ?", [requestId]);
   if (!r) throw new HttpError(404, "Feedback call not found");
+  // A group head call: the invoices of every customer in the group.
   const [rows] = await pool.query(
     `SELECT id, invoice_number, DATE_FORMAT(invoice_date, '%Y-%m-%d') AS invoice_date, invoice_amount, pending_amount, status
-     FROM invoices WHERE customer_id = ? AND status <> 'CANCELLED' ORDER BY invoice_date DESC, created_at DESC LIMIT 100`,
-    [r.company_id]
+     FROM invoices WHERE ${r.company_id ? "customer_id = ?" : "customer_id IN (SELECT id FROM companies WHERE group_id = ?)"}
+       AND status <> 'CANCELLED' ORDER BY invoice_date DESC, created_at DESC LIMIT 100`,
+    [r.company_id || r.group_id]
   );
   return rows.map((i) => ({ id: i.id, number: i.invoice_number, date: i.invoice_date, amount: Number(i.invoice_amount), pending: Number(i.pending_amount), status: i.status }));
 }
@@ -2995,8 +3120,9 @@ async function reassignCall(req, requestId, body) {
   if (!collectorId) throw new HttpError(400, "Choose the collector");
   const out = await inTransaction(async (conn) => {
     const [[r]] = await conn.query(
-      `SELECT r.*, DATE_FORMAT(r.period_month, '%Y-%m') AS month, s.name AS site_name
-       FROM feedback_requests r JOIN sites s ON s.id = r.site_id WHERE r.id = ? FOR UPDATE`,
+      `SELECT r.*, DATE_FORMAT(r.period_month, '%Y-%m') AS month, COALESCE(s.name, '${GROUP_HEAD}') AS site_name
+       FROM feedback_requests r LEFT JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+       WHERE r.id = ? AND (r.site_id IS NULL OR s.id IS NOT NULL) FOR UPDATE`,
       [requestId]
     );
     if (!r) throw new HttpError(404, "Feedback call not found");
@@ -3095,8 +3221,8 @@ async function feedbackCustomers() {
     `SELECT co.id AS company_id, co.name AS company_name, s.id AS site_id, s.name AS site_name, s.city AS site_city
      FROM job_visits v
      JOIN jobs j ON j.id = v.job_id
-     JOIN sites s ON s.id = j.company_id
-     JOIN companies co ON co.id = s.company_id
+     JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+     JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
      WHERE ${SERVICE_VISIT}
      GROUP BY co.id, s.id
      ORDER BY co.name, s.name`
@@ -3109,10 +3235,97 @@ async function feedbackCustomers() {
   return [...customers.values()];
 }
 
+// A group head call's details panel (siteId "g:" + group id): the group, its head's contacts, the
+// services of all its sites in the call's period, the call and its tickets, and the group's sites
+// served then (other_sites).
+async function groupDetails(groupId, monthValue, requestId) {
+  let { month, start, next } = monthRange(monthValue);
+  const [[group]] = await pool.query("SELECT id, TRIM(name) AS name FROM group_name WHERE id = ?", [groupId]);
+  if (!group) throw new HttpError(404, "Group not found");
+  const [[r]] = await pool.query(
+    `SELECT r.id, DATE_FORMAT(r.period_month, '%Y-%m') AS month, ${CALL_WINDOW} FROM feedback_requests r
+     WHERE r.group_id = ? AND r.site_id IS NULL AND ${requestId ? "r.id = ?" : "r.period_month = ? ORDER BY r.due_date DESC LIMIT 1"}`,
+    [groupId, requestId ? String(requestId) : start]
+  );
+  if (r) ({ month, window_start: start, window_end: next } = r);
+  const call = { site_id: null, group_id: groupId };
+  const contacts = await callContacts(pool, call);
+  const siteIds = await callSiteIds(pool, call);
+  const [visits] = await pool.query(
+    `SELECT v.id, v.job_id, j.code AS job_code, v.status, s.name AS site_name, co.name AS company_name,
+            DATE_FORMAT(COALESCE(v.completed_at, v.scheduled_date), '%Y-%m-%d') AS visit_date,
+            DATE_FORMAT(v.completed_at, '%Y-%m-%d %H:%i') AS completed_at,
+            COALESCE(NULLIF(j.sub_service, ''), j.service_type) AS service,
+            (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ')
+             FROM visit_technicians vt JOIN users u ON u.id = vt.technician_id WHERE vt.visit_id = v.id) AS technicians
+     ${SERVICE_VISITS_IN_PERIOD} AND s.id IN (?)
+     ORDER BY COALESCE(v.completed_at, v.scheduled_date)`,
+    [start, next, siteIds]
+  );
+  const [[c]] = r
+    ? await pool.query(
+        `SELECT r.id, r.status, r.result, r.collector_user_id, u.name AS collector_name, r.created_at, r.done_at,
+                (SELECT MIN(a.called_at) FROM feedback_call_attempts a WHERE a.request_id = r.id AND a.outcome = 'ANSWERED') AS answered_at,
+                (SELECT MIN(l.created_at) FROM feedback_form_links l WHERE l.request_id = r.id) AS form_sent_at,
+                (SELECT MIN(sb.submitted_at) FROM feedback_submissions sb WHERE sb.request_id = r.id) AS feedback_at
+         FROM feedback_requests r LEFT JOIN users u ON u.id = r.collector_user_id WHERE r.id = ?`,
+        [r.id]
+      )
+    : [[null]];
+  const [tickets] = c
+    ? await pool.query(
+        `SELECT t.id, t.ticket_number, t.status, t.priority, t.action, t.issue_summary, t.revisit_visit_id,
+                t.action_owner_user_id, ou.name AS owner_name, t.action_due_at, t.created_at, t.closed_at,
+                ${REVISIT_FIELDS}
+         FROM feedback_tickets t LEFT JOIN users ou ON ou.id = t.action_owner_user_id
+         ${REVISIT_JOINS}
+         WHERE t.request_id = ? ORDER BY t.seq`,
+        [c.id]
+      )
+    : [[]];
+  const [served] = await pool.query(
+    `SELECT s.id, CONCAT(co.name, ' · ', s.name) AS name, s.city, COUNT(DISTINCT v.id) AS visit_count,
+            DATE_FORMAT(MAX(COALESCE(v.completed_at, v.scheduled_date)), '%Y-%m-%d') AS last_visit_date,
+            GROUP_CONCAT(DISTINCT COALESCE(NULLIF(j.sub_service, ''), j.service_type) SEPARATOR ', ') AS services
+     ${SERVICE_VISITS_IN_PERIOD} AND s.id IN (?)
+     GROUP BY s.id, co.name, s.name, s.city
+     ORDER BY co.name, s.name`,
+    [start, next, siteIds]
+  );
+  return {
+    month,
+    period: r ? { start, end: lastDayOf(next) } : null,
+    group: { id: group.id, name: group.name },
+    customer: { id: null, name: group.name },
+    site: { id: `g:${group.id}`, name: GROUP_HEAD, city: null, address: null },
+    contacts: contacts.map((x) => ({ ...x, is_primary: Boolean(x.is_primary) })),
+    visits: visits.map((v) => ({
+      id: v.id, job_id: v.job_id, job_code: v.job_code, status: v.status, date: v.visit_date, completed_at: v.completed_at,
+      service: `${v.service || ""}${v.site_name ? ` · ${v.company_name} - ${v.site_name}` : ""}`, technicians: v.technicians,
+    })),
+    call: c
+      ? {
+          id: c.id, status: c.status, result: c.result, collector: person(c.collector_user_id, c.collector_name),
+          taken_at: c.collector_user_id ? c.created_at : null, answered_at: c.answered_at, form_sent_at: c.form_sent_at, feedback_at: c.feedback_at, done_at: c.done_at,
+        }
+      : null,
+    tickets: tickets.map((t) => ({
+      id: t.id, ticket_number: t.ticket_number, status: t.status, priority: t.priority, action: t.action,
+      issue_summary: t.issue_summary, revisit_visit_id: t.revisit_visit_id, revisit: revisitOf(t),
+      action_owner: person(t.action_owner_user_id, t.owner_name), action_due_at: t.action_due_at,
+      created_at: t.created_at, closed_at: t.closed_at,
+    })),
+    other_sites: served.map((x) => ({
+      id: x.id, name: x.name, city: x.city, visit_count: Number(x.visit_count), last_visit_date: x.last_visit_date, services: x.services,
+    })),
+  };
+}
+
 // GET /sites/:siteId/details?month=2026-09 - what the call list's details panel shows for one site:
 // the customer, the site with its contacts, the site's completed visits in the month, this month's
 // call (if someone has taken it) and the customer's other sites served that month.
 async function siteDetails(siteId, monthValue, requestId = null) {
+  if (String(siteId).startsWith("g:")) return groupDetails(String(siteId).slice(2), monthValue, requestId);
   let { month, start, next } = monthRange(monthValue);
   // A call from the list: its own period instead of the month.
   let callId = null;
@@ -3122,7 +3335,7 @@ async function siteDetails(siteId, monthValue, requestId = null) {
   }
   const [[site]] = await pool.query(
     `SELECT s.id, s.name, s.city, s.address, co.id AS company_id, co.name AS company_name
-     FROM sites s JOIN companies co ON co.id = s.company_id WHERE s.id = ?`,
+     FROM sites s JOIN companies co ON co.is_active = 1 AND co.id = s.company_id WHERE s.id = ?`,
     [String(siteId)]
   );
   if (!site) throw new HttpError(404, "Site not found");
@@ -3189,7 +3402,7 @@ async function siteDetails(siteId, monthValue, requestId = null) {
     call: call
       ? {
           id: call.id, status: call.status, result: call.result, collector: person(call.collector_user_id, call.collector_name),
-          taken_at: call.created_at, answered_at: call.answered_at, form_sent_at: call.form_sent_at,
+          taken_at: call.collector_user_id ? call.created_at : null, answered_at: call.answered_at, form_sent_at: call.form_sent_at,
           feedback_at: call.feedback_at, done_at: call.done_at,
         }
       : null,
@@ -3209,7 +3422,7 @@ async function siteDetails(siteId, monthValue, requestId = null) {
 // to link the re-visit booked in Jobs.
 async function revisitOptions(req, id) {
   const [[t]] = await pool.query(
-    "SELECT id, site_id, raised_by, revisit_visit_id, DATE(created_at) AS raised_on FROM feedback_tickets WHERE id = ? OR ticket_number = ?",
+    "SELECT id, site_id, group_id, raised_by, revisit_visit_id, DATE(created_at) AS raised_on FROM feedback_tickets WHERE id = ? OR ticket_number = ?",
     [id, id]
   );
   if (!t || (!isDesk(req) && Number(t.raised_by) !== Number(req.user.id))) throw new HttpError(404, "Feedback ticket not found");
@@ -3220,10 +3433,10 @@ async function revisitOptions(req, id) {
             (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ')
              FROM visit_technicians vt JOIN users u ON u.id = vt.technician_id WHERE vt.visit_id = v.id) AS technicians
      FROM job_visits v JOIN jobs j ON j.id = v.job_id
-     WHERE j.company_id = ? AND (v.id = ? OR COALESCE(v.completed_at, v.scheduled_date) >= ?)
+     WHERE j.company_id IN (?) AND (v.id = ? OR COALESCE(v.completed_at, v.scheduled_date) >= ?)
      ORDER BY COALESCE(v.completed_at, v.scheduled_date)
      LIMIT 50`,
-    [t.site_id, t.revisit_visit_id, t.raised_on]
+    [await callSiteIds(pool, t), t.revisit_visit_id, t.raised_on]
   );
   return visits.map((v) => ({
     id: v.id, job_id: v.job_id, job_code: v.job_code, status: v.status, date: v.visit_date, service: v.service, technicians: v.technicians,
@@ -3231,6 +3444,12 @@ async function revisitOptions(req, id) {
 }
 
 module.exports = {
+  callContacts,
+  callContact,
+  saveCallContact,
+  callSiteIds,
+  callOwner,
+  GROUP_HEAD,
   recordPartFeedback,
   partAttachment,
   listIssueTypes,
@@ -3257,6 +3476,7 @@ module.exports = {
   completedSites,
   completedSiteFeedback,
   openCall,
+  takeCallIfFree,
   getCall,
   recordCallAttempt,
   saveCallFeedback,

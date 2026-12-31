@@ -26,7 +26,86 @@ function onTimeTone(pct) {
   return "adp-bad";
 }
 
+// ---- The jobs behind each top tile (GET /api/dashboard/top-tiles/jobs?kind=) ----
+
+const JOB_STATUS_LABELS = {
+  CREATED: "Created",
+  NOT_STARTED: "Not Started",
+  IN_PROGRESS: "In Progress",
+  PAUSED: "Paused",
+  COMPLETED: "Completed",
+  CANCELED: "Canceled",
+};
+
+const JOB_STATUS_TONE = {
+  COMPLETED: "adp-good",
+  CANCELED: "adp-bad",
+  IN_PROGRESS: "adp-warn",
+  PAUSED: "adp-warn",
+};
+
+const viewJobColumn = {
+  key: "action",
+  label: "Action",
+  align: "center",
+  sortable: false,
+  render: (row) => (
+    <Link to={`/admin/jobs/${row.jobId}`} className="adp-icon-btn" title="View job">
+      <FaEye />
+    </Link>
+  ),
+};
+
+const jobBaseColumns = [
+  { key: "companyName", label: "Customer", render: (row) => row.companyName || "—" },
+  { key: "siteName", label: "Site", render: (row) => row.siteName || "—" },
+  { key: "service", label: "Service", render: (row) => row.service || "—" },
+  { key: "dueDate", label: "Date", render: (row) => formatDate(row.dueDate) },
+  { key: "employee", label: "Employee" },
+];
+
+const statusColumn = {
+  key: "status",
+  label: "Status",
+  render: (row) => <span className={JOB_STATUS_TONE[row.status]}>{JOB_STATUS_LABELS[row.status] || row.status}</span>,
+};
+
+function tileJobs(kind, title, emptyMessage, extraColumns, colWidths, defaultSort = { key: "dueDate", dir: "asc" }) {
+  return {
+    title,
+    endpoint: `/api/dashboard/top-tiles/jobs?kind=${kind}`,
+    rowKey: (row) => row.jobId,
+    searchKeys: ["companyName", "siteName", "service", "employee"],
+    defaultSort,
+    emptyMessage,
+    colWidths,
+    columns: [...jobBaseColumns, ...extraColumns, viewJobColumn],
+  };
+}
+
+const TILE_DATASETS = {
+  "tile-scheduled": tileJobs("scheduled", "Scheduled Services", "No services scheduled in this period.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
+  "tile-completed": tileJobs("completed", "Completed Services", "No services completed in this period.",
+    [{ key: "completedAt", label: "Completed on", render: (row) => (row.completedAt ? formatDate(row.completedAt) : "—") }],
+    [18, 15, 22, 11, 14, 12, 8]),
+  "tile-pending": tileJobs("pending", "Pending Services", "No pending services in this period.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
+  "tile-overdue": tileJobs("overdue", "Overdue Services", "No overdue services in this period.",
+    [{ key: "daysLate", label: "Days late", align: "right", render: (row) => <span className="adp-bad">{row.daysLate}</span> }],
+    [18, 15, 22, 11, 14, 12, 8], { key: "daysLate", dir: "desc" }),
+  // "Completion %" = completed / scheduled: every scheduled job, with its status, so both sides show.
+  "tile-completion": tileJobs("scheduled", "Completion % - Completed vs Scheduled", "No services scheduled in this period.",
+    [statusColumn], [18, 15, 22, 11, 14, 12, 8], { key: "status", dir: "asc" }),
+  // "On-time %" = completed on or before the scheduled day / completed.
+  "tile-on-time": tileJobs("onTime", "On-time % - Completed Services", "No services completed in this period.",
+    [
+      { key: "completedAt", label: "Completed on", render: (row) => (row.completedAt ? formatDate(row.completedAt) : "—") },
+      { key: "onTime", label: "On time", align: "center", render: (row) => (row.onTime ? <span className="adp-good">On time</span> : <span className="adp-bad">Late</span>) },
+    ],
+    [17, 14, 20, 10, 13, 10, 9, 7]),
+};
+
 export const DATASETS = {
+  ...TILE_DATASETS,
   "pending-customers": {
     title: "Customer Pending Services",
     endpoint: "/api/dashboard/pending-customers",

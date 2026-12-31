@@ -1,4 +1,5 @@
 const { pool } = require("../../db");
+const { liveCustomer } = require("../utils/softDeleted");
 const { logAudit, MODULES } = require("../services/Audit.service");
 
 const NOT_SET_UP = "The audit log is not set up yet. Run backend/src/data/migrations/20261111_create_audit_logs.sql on the database.";
@@ -78,6 +79,7 @@ function buildFilter(query) {
                 OR CAST(a.details AS CHAR) LIKE ?)`); // details holds UTR/reference no. and every allocated invoice no.
     params.push(like, like, like, like, like, like);
   }
+  where.push(liveCustomer("a.customer_id")); // entries of a deleted customer are hidden
   return { sql: where.length ? `WHERE ${where.join(" AND ")}` : "", params };
 }
 
