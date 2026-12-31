@@ -3,6 +3,8 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   FiBarChart2,
   FiCheckSquare,
+  FiChevronsLeft,
+  FiChevronsRight,
   FiClipboard,
   FiEdit3,
   FiFileText,
@@ -119,6 +121,13 @@ export default function BillingLayout() {
 
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Desktop menu collapsed to its icons (remembered on this computer).
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("billingNavCollapsed") === "1");
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      localStorage.setItem("billingNavCollapsed", c ? "0" : "1");
+      return !c;
+    });
   const [drafts, setDrafts] = useState(0);
 
   useEffect(() => {
@@ -180,8 +189,18 @@ export default function BillingLayout() {
     navigate("/login");
   }
 
+  // Icons only when the desktop menu is collapsed (never in the mobile panel).
+  const slim = collapsed && !isMobile;
   const navEl = (
     <nav className="acc-nav bl-nav">
+      {!isMobile && (
+        // a row like the menu items: icon + "Collapse menu"; collapsed, the icon alone
+        <button type="button" className="bl-nav-item bl-nav-collapse" onClick={toggleCollapsed}
+          title={collapsed ? "Expand menu" : "Collapse menu"} aria-label={collapsed ? "Expand menu" : "Collapse menu"} aria-expanded={!collapsed}>
+          {collapsed ? <FiChevronsRight className="acc-icon" /> : <FiChevronsLeft className="acc-icon" />}
+          <span className="acc-label">Collapse menu</span>
+        </button>
+      )}
       {nav.map((sec) => (
         <div key={sec.key || sec.heading} className="bl-nav-sec">
           {sec.heading && <div className="bl-nav-heading">{sec.heading}</div>}
@@ -189,7 +208,8 @@ export default function BillingLayout() {
             const Icon = item.icon;
             const active = current === item.key;
             return (
-              <button key={item.key} type="button" className={`bl-nav-item ${active ? "active" : ""}`} onClick={() => go(`${BILLING_HOME}/${item.key}`)} aria-current={active ? "page" : undefined}>
+              <button key={item.key} type="button" className={`bl-nav-item ${active ? "active" : ""}`} onClick={() => go(`${BILLING_HOME}/${item.key}`)} aria-current={active ? "page" : undefined}
+                title={slim ? item.label : undefined} aria-label={slim ? item.label : undefined}>
                 <Icon className="acc-icon" />
                 <span className="acc-label">{item.label}</span>
                 {typeof item.badge === "number" && <span className={`bl-nav-badge${item.badge ? "" : " is-zero"}`}>{item.badge}</span>}
@@ -203,13 +223,13 @@ export default function BillingLayout() {
         {switches.map((area) => {
           const Icon = area.Icon;
           return (
-            <button key={area.key} type="button" className="acc-item" onClick={() => go(area.path)}>
+            <button key={area.key} type="button" className="acc-item" onClick={() => go(area.path)} title={slim ? area.label : undefined} aria-label={slim ? area.label : undefined}>
               <Icon className="acc-icon" />
               <span className="acc-label">{area.label}</span>
             </button>
           );
         })}
-        <button type="button" className="acc-item" onClick={logout}>
+        <button type="button" className="acc-item" onClick={logout} title={slim ? "Logout" : undefined} aria-label={slim ? "Logout" : undefined}>
           <FiLogOut className="acc-icon" />
           <span className="acc-label">Logout</span>
         </button>
@@ -231,7 +251,7 @@ export default function BillingLayout() {
       </header>
 
       <div className="app-body">
-        {!isMobile && <aside className="sidebar acc-sidebar">{me.ready && navEl}</aside>}
+        {!isMobile && <aside className={`sidebar acc-sidebar${collapsed ? " bl-collapsed" : ""}`}>{me.ready && navEl}</aside>}
         <main className="main-content" ref={mainRef}>
           {isMobile && (
             <>
