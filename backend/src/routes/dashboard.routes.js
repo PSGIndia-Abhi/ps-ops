@@ -4,7 +4,8 @@ const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
-const { liveSite } = require("../utils/softDeleted");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
+const { BRIGADE_GROUP_NAME } = require("../services/brigade.service");
 
 // Parses "YYYY-MM-DD" into a local Date (NOT via `new Date(str)`, which
 // treats a date-only string as UTC midnight and can roll the calendar date
@@ -1304,6 +1305,224 @@ router.get("/upcoming-calendar", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
   } catch (err) {
     console.error("Dashboard upcoming-calendar error:", err);
     res.status(500).json({ error: "Failed to fetch upcoming calendar" });
+  }
+});
+
+// =====================================================
+// GET /api/dashboard/work-board?from=&to=&branchId=&companyId=
+// The Admin Panel Dashboard: what needs attention in the chosen dates (default today).
+// Read only. BestServe work only - Brigade Group customers are left out.
+//
+// Counted by visit, because one job can have several visits on different days with different
+// technicians. A job with no visit yet counts once, on its start date.
+//   pending    not started, dated today or later
+//   inProgress started, not finished, dated today or later
+//   completed  visit (or its job) completed
+//   overdue    not started / not finished, dated before today. Never today's work. When the dates
+//              are just today it covers every earlier day; otherwise only the chosen dates.
+//   approvals  visits and service cards waiting for approval now, whatever their date
+// Each visit is in one of these only.
+// =====================================================
+const BOARD_LIST_CAP = 500;
+const BOARD_MAX_DAYS = 366;
+const NOT_BRIGADE_SITE = (col) => `NOT EXISTS (
+  SELECT 1 FROM sites bs
+  JOIN companies bc ON bc.id = bs.company_id
+  JOIN group_name bg ON bg.id = bc.group_id
+  WHERE bs.id = ${col} AND bg.name = ?)`;
+
+const BOARD_STATE = `CASE
+  WHEN j.status = 'COMPLETED' OR v.status = 'COMPLETED' THEN 'completed'
+  WHEN v.status = 'AWAITING_APPROVAL' THEN 'approval'
+  WHEN v.status = 'IN_PROGRESS' OR (v.id IS NULL AND j.status IN ('IN_PROGRESS','PAUSED')) THEN 'inProgress'
+  ELSE 'pending' END`;
+
+function isRealDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+function parseTeam(team) {
+  let ids = team;
+  if (typeof team === "string") {
+    try { ids = JSON.parse(team); } catch { ids = []; }
+  }
+  return Array.isArray(ids) ? [...new Set(ids.map(Number).filter(Boolean))] : [];
+}
+
+router.get("/work-board", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), async (req, res) => {
+  try {
+    // The database's own date, so "today" is right at any hour.
+    const [[{ today }]] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS today");
+    const from = req.query.from || today;
+    const to = req.query.to || today;
+    if (!isRealDate(from) || !isRealDate(to) || from > to) {
+      return res.status(400).json({ error: "Pick a valid date range: From on or before To" });
+    }
+    if ((new Date(to) - new Date(from)) / 86400000 > BOARD_MAX_DAYS) {
+      return res.status(400).json({ error: "Pick a date range of up to one year" });
+    }
+
+    const scope = await buildJobScope(req);
+    if (scope.forbidden) return res.status(403).json({ error: "Branch not assigned" });
+    const allEarlier = from === today && to === today;
+
+    const [rows] = await pool.query(
+      `SELECT x.* FROM (
+         SELECT j.id AS job_id, v.id AS visit_id, j.team, j.sub_service, j.service_type,
+                co.name AS company_name, s.name AS site_name,
+                DATE_FORMAT(COALESCE(v.scheduled_date, j.start_date), '%Y-%m-%d') AS day,
+                DATE_FORMAT(COALESCE(v.scheduled_date, j.start_date), '%H:%i') AS time,
+                DATE_FORMAT(v.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
+                ${BOARD_STATE} AS state
+         FROM jobs j
+         LEFT JOIN job_visits v ON v.job_id = j.id AND v.status <> 'CANCELED'
+         LEFT JOIN sites s ON s.id = j.company_id
+         LEFT JOIN companies co ON co.id = s.company_id
+         ${scope.where} AND j.status <> 'CANCELED' AND ${NOT_BRIGADE_SITE("j.company_id")}
+       ) x
+       WHERE x.day BETWEEN ? AND ?
+          OR x.state = 'approval'
+          OR (? = 1 AND x.state IN ('pending','inProgress') AND x.day < ?)
+       ORDER BY x.day, x.time`,
+      [...scope.params, BRIGADE_GROUP_NAME, from, to, allEarlier ? 1 : 0, today]
+    );
+
+    // ---- Who does each visit: the visit's own technicians, else the job's team ----
+    const visitIds = rows.map((r) => r.visit_id).filter(Boolean);
+    const visitTeam = new Map();
+    const tempNames = new Map();
+    const push = (map, key, value) => map.set(key, [...(map.get(key) || []), value]);
+    if (visitIds.length) {
+      const [vt] = await pool.query("SELECT visit_id, technician_id FROM visit_technicians WHERE visit_id IN (?)", [visitIds]);
+      vt.forEach((r) => push(visitTeam, r.visit_id, Number(r.technician_id)));
+      const [temp] = await pool.query(
+        `SELECT vta.visit_id, ta.worker_name FROM visit_temporary_access vta
+         JOIN temporary_access ta ON ta.id = vta.temp_access_id WHERE vta.visit_id IN (?)`,
+        [visitIds]
+      );
+      temp.forEach((r) => push(tempNames, r.visit_id, r.worker_name || "Temporary worker"));
+    }
+    const teamOf = (r) => {
+      const own = [...new Set(visitTeam.get(r.visit_id) || [])];
+      return own.length || tempNames.has(r.visit_id) ? own : parseTeam(r.team);
+    };
+    const userIds = [...new Set(rows.flatMap(teamOf))];
+    const users = new Map();
+    if (userIds.length) {
+      const [u] = await pool.query("SELECT id, name, phone FROM users WHERE id IN (?)", [userIds]);
+      u.forEach((r) => users.set(Number(r.id), r));
+    }
+
+    const lists = { pending: [], inProgress: [], completed: [], overdue: [] };
+    const approvals = [];
+    const technicians = new Map();
+    let total = 0;
+
+    for (const r of rows) {
+      const inRange = r.day >= from && r.day <= to;
+      const ids = teamOf(r);
+      const item = {
+        key: r.visit_id || r.job_id,
+        jobId: r.job_id,
+        customer: r.company_name || "",
+        outlet: r.site_name || "",
+        service: r.sub_service || r.service_type || "",
+        date: r.day,
+        time: r.time === "00:00" ? "" : r.time, // no time was set
+        technicians: [...ids.map((id) => users.get(id)?.name?.trim()).filter(Boolean), ...(tempNames.get(r.visit_id) || [])],
+        started: r.state === "inProgress",
+      };
+      if (inRange) total += 1;
+
+      if (r.state === "approval") {
+        approvals.push({ ...item, type: "visit", since: r.updated_at });
+      } else if (r.state !== "completed" && r.day < today) {
+        lists.overdue.push(item);
+      } else if (inRange) {
+        lists[r.state].push(item);
+      }
+
+      if (inRange) {
+        for (const id of ids) {
+          const user = users.get(id);
+          if (!user) continue;
+          if (!technicians.has(id)) {
+            technicians.set(id, { id, name: user.name?.trim() || "", phone: user.phone || "", total: 0, done: 0, working: 0, first: null });
+          }
+          const t = technicians.get(id);
+          t.total += 1;
+          if (r.state === "completed" || r.state === "approval") t.done += 1;
+          else if (r.state === "inProgress") t.working += 1;
+          else if (!t.first) t.first = { date: item.date, time: item.time, customer: item.customer, outlet: item.outlet, jobId: item.jobId };
+        }
+      }
+    }
+
+    // ---- Technicians: not started first ----
+    const RANK = { NOT_STARTED: 0, WORKING: 1, DONE: 2 };
+    const techRows = [...technicians.values()].map((t) => ({
+      ...t,
+      status: t.done === t.total ? "DONE" : t.done || t.working ? "WORKING" : "NOT_STARTED",
+    })).sort((a, b) => RANK[a.status] - RANK[b.status] || a.name.localeCompare(b.name));
+
+    // ---- Service cards waiting (same rules as the Service Cards page, without Brigade) ----
+    const cardWhere = [`c.status = 'PENDING'`, liveCustomer("c.company_id"), liveSite("c.site_id"),
+      "NOT EXISTS (SELECT 1 FROM companies bc JOIN group_name bg ON bg.id = bc.group_id WHERE bc.id = c.company_id AND bg.name = ?)"];
+    const cardParams = [BRIGADE_GROUP_NAME];
+    if (scope.branchId) {
+      cardWhere.push("(s.branch_id = ? OR c.site_id IS NULL)");
+      cardParams.push(scope.branchId);
+    }
+    if (req.query.companyId) {
+      cardWhere.push("c.company_id = ?");
+      cardParams.push(req.query.companyId);
+    }
+    const [cards] = await pool.query(
+      `SELECT c.id, co.name AS company_name, s.name AS site_name, u.name AS technician_name,
+              DATE_FORMAT(c.period_month, '%Y-%m-%d') AS month, DATE_FORMAT(c.uploaded_at, '%Y-%m-%d %H:%i:%s') AS since
+       FROM service_cards c
+       JOIN companies co ON co.is_active = 1 AND co.id = c.company_id
+       JOIN users u ON u.id = c.technician_id
+       LEFT JOIN sites s ON s.id = c.site_id
+       WHERE ${cardWhere.join(" AND ")}`,
+      cardParams
+    );
+    cards.forEach((c) => approvals.push({
+      key: c.id, type: "card", customer: c.company_name || "", outlet: c.site_name || "", service: "", month: c.month,
+      technicians: [c.technician_name?.trim()].filter(Boolean), since: c.since,
+    }));
+    approvals.sort((a, b) => String(a.since || "").localeCompare(String(b.since || ""))); // longest waiting first
+
+    const cap = (list) => list.slice(0, BOARD_LIST_CAP);
+    res.json({
+      today,
+      range: { from, to },
+      overdueAllEarlier: allEarlier,
+      total,
+      counts: {
+        notStartedTechnicians: techRows.filter((t) => t.status === "NOT_STARTED").length,
+        technicians: techRows.length,
+        pending: lists.pending.length,
+        unassigned: lists.pending.filter((r) => !r.technicians.length).length,
+        inProgress: lists.inProgress.length,
+        completed: lists.completed.length,
+        overdue: lists.overdue.length,
+        approvals: approvals.length,
+        visitApprovals: approvals.length - cards.length,
+        cardApprovals: cards.length,
+      },
+      technicians: cap(techRows),
+      pending: cap(lists.pending),
+      inProgress: cap(lists.inProgress),
+      completed: cap(lists.completed.reverse()), // latest first
+      overdue: cap(lists.overdue),
+      approvals: cap(approvals),
+    });
+  } catch (err) {
+    console.error("Dashboard work-board error:", err);
+    res.status(500).json({ error: "Failed to load the dashboard" });
   }
 });
 
