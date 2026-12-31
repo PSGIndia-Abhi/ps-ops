@@ -205,7 +205,7 @@ const issue = C.handle("Failed to issue the invoices", async (req, res) => {
   res.json(result);
 });
 
-// POST /invoices/manual { contract_id, invoice_date, description, lines: [{ contract_line_id, quantity }] }
+// POST /invoices/manual { contract_id, invoice_date, description, qty_as_one, lines: [{ contract_line_id, quantity } | { item_name, amount, quantity }] }
 // A manual (extra, one-off) invoice: made from the contract's prices and issued at once - no draft step.
 // Warnings (back-dated, over the PO amount, ...) do not stop it; errors (no valid PO when one is
 // required, ...) do, and then nothing is kept.
@@ -213,8 +213,10 @@ const manual = C.handle("Failed to generate the invoice", async (req, res) => {
   const id = await D.createManual(pool, req.body || {}, req.user.id);
   let issued;
   try {
-    // a manual invoice prints its typed quantities, as before (not the contract's "Quantity as 1")
-    issued = await I.issueOne(pool, id, req, { confirmWarnings: true, qtyAsOne: false });
+    // "Quantity as 1" chosen on the screen: true = each line prints as its amount x 1; false (or left
+    // out, as before) = rate x the typed quantity.
+    const qtyAsOne = req.body?.qty_as_one === true || req.body?.qty_as_one === "true";
+    issued = await I.issueOne(pool, id, req, { confirmWarnings: true, qtyAsOne });
   } catch (err) {
     await pool.query("DELETE FROM billing_invoices WHERE id = ? AND status = 'DRAFT'", [id]);
     throw err;

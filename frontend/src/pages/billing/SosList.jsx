@@ -72,12 +72,14 @@ export default function SosList() {
   const error = loads.map((x) => x.error).find(Boolean) || "";
   const loading = loads.some((x) => x.loading) || !data;
   const reload = () => loads.forEach((x) => x.reload());
-  // Ticked SOS (customer + month), submitted to Accounts together. Only a saved (In progress) SOS can be ticked.
-  const [ticked, setTicked] = useState(() => new Set());
+  // Ticked SOS (customer + month), submitted to Accounts together. Kept as key -> row, so a customer
+  // ticked before a search or filter stays ticked (and is submitted) while it is not on screen.
+  const [tickedRows, setTickedRows] = useState(() => new Map());
+  const ticked = useMemo(() => new Set(tickedRows.keys()), [tickedRows]);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { ok, error, failed: [{ customer, reason }] }
-  useEffect(() => { setTicked(new Set()); setResult(null); }, [month, date]);
+  useEffect(() => { setTickedRows(new Map()); setResult(null); }, [month, date]);
   // Not started or In progress: ticked SOS are submitted with every service not entered as assigned.
   // A termite SOS needs its treated area, so a Not started one is opened instead.
   const canTick = (r) => canFill && (r.status === "DRAFT" || (r.status === "NOT_STARTED" && !r.area_only));
@@ -138,17 +140,20 @@ export default function SosList() {
   // Switching to the date view: today in the current month, else the 1st of the month shown.
   const toDateView = () => setParams({ date: month === thisMonth() ? today() : `${month}-01` });
   const tickable = rows.filter(canTick);
-  const chosen = all.filter((r) => ticked.has(r.key) && canTick(r));
+  // Every ticked SOS, also those hidden by the search or a filter (their latest row when loaded).
+  const latest = useMemo(() => new Map((list || []).map((r) => [r.key, r])), [list]);
+  const chosen = [...tickedRows.values()].map((r) => latest.get(r.key) || r).filter(canTick);
   const allOn = tickable.length > 0 && tickable.every((r) => ticked.has(r.key));
-  const toggle = (id) => setTicked((cur) => {
-    const next = new Set(cur);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+  const toggle = (r) => setTickedRows((cur) => {
+    const next = new Map(cur);
+    if (next.has(r.key)) next.delete(r.key);
+    else next.set(r.key, r);
     return next;
   });
-  const toggleAll = () => setTicked((cur) => {
-    const next = new Set(cur);
-    for (const r of tickable) (allOn ? next.delete(r.key) : next.add(r.key));
+  // The header box ticks / unticks the rows shown; ticks on rows not shown are kept.
+  const toggleAll = () => setTickedRows((cur) => {
+    const next = new Map(cur);
+    for (const r of tickable) (allOn ? next.delete(r.key) : next.set(r.key, r));
     return next;
   });
   const nameOf = (r) => (r.billing_group ? r.billing_group.group : r.customer);
@@ -171,7 +176,8 @@ export default function SosList() {
         error: failed.length ? `${failed.length} could not be submitted:` : "",
         failed,
       });
-      setTicked(new Set(failed.map((f) => f.key)));
+      const failedKeys = new Set(failed.map((f) => f.key));
+      setTickedRows(new Map(chosen.filter((r) => failedKeys.has(r.key)).map((r) => [r.key, r])));
       reload();
     } catch (err) {
       setResult({ error: err.message, failed: [] });
@@ -261,7 +267,7 @@ export default function SosList() {
             <span><b>{chosen.length}</b> selected</span>
             {/* actions on the right */}
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
-              <button type="button" className="bl-link" onClick={() => setTicked(new Set())}>Clear</button>
+              <button type="button" className="bl-link" onClick={() => setTickedRows(new Map())}>Clear</button>
               <button type="button" className="ac-btn sm ac-btn-primary" disabled={busy} onClick={() => setConfirming(true)}><FiSend /> Submit to Accounts</button>
             </div>
           </div>
@@ -295,7 +301,7 @@ export default function SosList() {
                     {canFill && (
                       <td onClick={(e) => e.stopPropagation()}>
                         <input type="checkbox" className="bl-cb" checked={ticked.has(r.key) && canTick(r)} disabled={!canTick(r)}
-                          onChange={() => toggle(r.key)} title={tickHint(r)} aria-label={`Select ${nameOf(r)}`} />
+                          onChange={() => toggle(r)} title={tickHint(r)} aria-label={`Select ${nameOf(r)}`} />
                       </td>
                     )}
                     <td>
