@@ -9,11 +9,12 @@ import { CalendarIcon, MicIcon } from '../../components/icons';
 import { ApiError } from '../../api';
 import { listAllLeaves, listLeaveInbox, type Leave, type LeaveStatus } from '../../api/leaves';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
+import { DateSheet } from '../../tasks/ui/sheets';
 import { SearchIcon } from '../../tasks/ui/taskIcons';
 import { colors, palette, radii, shadows, spacing, typography } from '../../theme';
 import { BluePage } from '../supervisor/BluePage';
 import { istDateTime } from '../supervisor/supervisorShared';
-import { searchLeaves } from './leaveFormat';
+import { leaveRange, leavesInPeriod, searchLeaves } from './leaveFormat';
 import { LeaveDates, LeaveStatusPill, leaveStyles } from './leaveParts';
 
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequests'>;
@@ -48,6 +49,9 @@ export function LeaveRequestsScreen({ navigation }: Props) {
   const [view, setView] = useState<Filter>('MINE');
   const [lists, setLists] = useState<{ waiting: Leave[]; all: Leave[] } | null>(null);
   const [text, setText] = useState('');
+  const [from, setFrom] = useState<string | null>(null);
+  const [to, setTo] = useState<string | null>(null);
+  const [picking, setPicking] = useState<'from' | 'to' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -69,7 +73,10 @@ export function LeaveRequestsScreen({ navigation }: Props) {
     }, [load]),
   );
 
-  const pick = (key: Filter) => (!lists ? [] : key === 'MINE' ? lists.waiting : key === 'ALL' ? lists.all : lists.all.filter((l) => l.status === key));
+  // The boxes count the chosen dates only.
+  const pick = (key: Filter) =>
+    !lists ? [] : leavesInPeriod(key === 'MINE' ? lists.waiting : key === 'ALL' ? lists.all : lists.all.filter((l) => l.status === key), from, to);
+  const narrowed = !!text.trim() || !!from || !!to;
   const shown = lists && searchLeaves(pick(view), text);
   return (
     <BluePage title="Leave requests" refreshing={refreshing} onRefresh={() => load(true)}>
@@ -107,6 +114,59 @@ export function LeaveRequestsScreen({ navigation }: Props) {
           accessibilityLabel="Search leave requests"
         />
       </View>
+      <View style={styles.period}>
+        {(['from', 'to'] as const).map((end) => {
+          const day = end === 'from' ? from : to;
+          const label = end === 'from' ? 'From' : 'To';
+          return (
+            <Pressable
+              key={end}
+              style={({ pressed }) => [styles.day, pressed && leaveStyles.pressed]}
+              onPress={() => setPicking(end)}
+              accessibilityRole="button"
+              accessibilityLabel={`${label}, ${day ? leaveRange(day, day) : 'any date'}`}
+            >
+              <CalendarIcon size={16} color={colors.primary} />
+              <Text style={[styles.dayText, !day && styles.dayEmpty]} numberOfLines={1}>
+                {day ? leaveRange(day, day) : `${label} date`}
+              </Text>
+            </Pressable>
+          );
+        })}
+        {(!!from || !!to) && (
+          <Pressable
+            style={styles.clear}
+            onPress={() => {
+              setFrom(null);
+              setTo(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Clear the dates"
+          >
+            <Text style={styles.clearText}>Clear</Text>
+          </Pressable>
+        )}
+      </View>
+      <DateSheet
+        visible={picking === 'from'}
+        onClose={() => setPicking(null)}
+        value={from}
+        onPick={(day) => {
+          setFrom(day);
+          if (to && to < day) setTo(day);
+        }}
+        title="Leave from"
+      />
+      <DateSheet
+        visible={picking === 'to'}
+        onClose={() => setPicking(null)}
+        value={to}
+        onPick={(day) => {
+          setTo(day);
+          if (from && from > day) setFrom(day);
+        }}
+        title="Leave up to"
+      />
       {!!error && <Banner message={error} variant="error" />}
       {!shown ? (
         !error && (
@@ -118,10 +178,10 @@ export function LeaveRequestsScreen({ navigation }: Props) {
       ) : shown.length === 0 ? (
         <EmptyState
           icon={<CalendarIcon size={28} color={colors.textMuted} />}
-          title={text.trim() ? 'Nothing found' : view === 'MINE' ? 'Nothing waiting for you' : 'No leave requests here'}
+          title={narrowed ? 'Nothing found' : view === 'MINE' ? 'Nothing waiting for you' : 'No leave requests here'}
           subtitle={
-            text.trim()
-              ? 'Try another word, or look in All.'
+            narrowed
+              ? 'Try another word or other dates, or look in All.'
               : view === 'MINE'
                 ? 'Leave that reaches you for a decision appears here.'
                 : 'Leave technicians apply for appears here.'
@@ -197,6 +257,23 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   searchText: { ...typography.body, flex: 1, minHeight: 48, paddingVertical: spacing.xs, color: colors.textPrimary, backgroundColor: colors.surface },
+  period: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm },
+  day: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 44,
+    paddingHorizontal: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.lg,
+    backgroundColor: colors.surface,
+  },
+  dayText: { ...typography.captionMedium, flexShrink: 1, color: colors.textPrimary },
+  dayEmpty: { color: colors.textMuted },
+  clear: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.xs },
+  clearText: { ...typography.captionMedium, color: colors.primary },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xxs },
   avatar: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.primary100 },
   avatarText: { fontSize: 17, fontWeight: '700', color: palette.primary700 },

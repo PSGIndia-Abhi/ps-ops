@@ -1,5 +1,5 @@
 import type { Leave, LeaveDetail } from '../src/api/leaves';
-import { addDays, approvalSteps, clock, leaveDays, leaveNote, leaveRange, longDay, searchLeaves } from '../src/screens/leave/leaveFormat';
+import { addDays, approvalSteps, clock, leaveDays, leaveNote, leaveRange, leavesInPeriod, longDay, searchLeaves } from '../src/screens/leave/leaveFormat';
 
 describe('leave dates', () => {
   it('counts the first and the last day', () => {
@@ -68,4 +68,13 @@ test('searchLeaves looks in the names, branch and reason', () => {
   expect(searchLeaves(leaves, 'mysu')).toEqual([leaves[0]]);
   expect(searchLeaves(leaves, 'anil')).toEqual([leaves[1]]);
   expect(searchLeaves(leaves, 'zzz')).toEqual([]);
+});
+
+test('leavesInPeriod keeps leave that touches the period', () => {
+  const a = { from_date: '2026-12-30', to_date: '2027-01-02' } as Leave;
+  const b = { from_date: '2027-01-10', to_date: '2027-01-10' } as Leave;
+  expect(leavesInPeriod([a, b], null, null)).toEqual([a, b]);
+  expect(leavesInPeriod([a, b], '2027-01-02', '2027-01-09')).toEqual([a]);
+  expect(leavesInPeriod([a, b], '2027-01-03', null)).toEqual([b]);
+  expect(leavesInPeriod([a, b], null, '2026-12-29')).toEqual([]);
 });

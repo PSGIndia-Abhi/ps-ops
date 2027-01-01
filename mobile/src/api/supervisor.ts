@@ -221,10 +221,11 @@ export async function listVisitTechnicians(): Promise<VisitTechnician[]> {
   return data.technicians || [];
 }
 
-/** The technician's services of the last 30 days, newest first. */
-export async function listTechnicianServices(technicianId: string): Promise<TechnicianService[]> {
+/** The technician's services of the last `days` days (at most 90), newest first. */
+export async function listTechnicianServices(technicianId: string, days: number): Promise<TechnicianService[]> {
   const { data } = await httpClient.get<{ services: TechnicianService[] }>(
     `/api/supervisor-site-visits/technicians/${encodeURIComponent(technicianId)}/services`,
+    { params: { days } },
   );
   return data.services || [];
 }

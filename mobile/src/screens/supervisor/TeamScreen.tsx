@@ -8,13 +8,14 @@ import { Skeleton } from '../../components/Skeleton';
 import { AlertCircleIcon, CalendarIcon, UsersIcon } from '../../components/icons';
 import { GradientFill } from '../../leads/ui';
 import { jobsApi, teamsApi, ApiError } from '../../api';
-import { listTeamFeedback, type FeedbackTotals } from '../../api/technicianFeedback';
+import { listTeamFeedback, type TeamFeedback } from '../../api/technicianFeedback';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { colors, palette, radii, shadows, spacing, typography } from '../../theme';
 import type { Job } from '../../types/job';
 import type { TeamMember } from '../../types/team';
 import { countJobs, jobsOfTechnicians, type JobCounts } from '../../utils/supervisorJobs';
-import { averageLabel } from '../technicianFeedback/feedbackFormat';
+import { averageLabel, ratingsLabel } from '../technicianFeedback/feedbackFormat';
+import { istDate } from './supervisorShared';
 import { JobsSummaryCard } from './JobsSummaryCard';
 import { HERO_COLORS, HERO_OVERLAP } from './ShiftHero';
 
@@ -101,7 +102,7 @@ function TechnicianCard({
   /** null = unknown */
   active: boolean | null;
   /** The supervisor's own feedback on this technician; undefined = unknown */
-  feedback?: FeedbackTotals;
+  feedback?: TeamFeedback;
   onFeedback: () => void;
 }) {
   const avatar = AVATARS[index % AVATARS.length];
@@ -142,10 +143,11 @@ function TechnicianCard({
         </>
       )}
       <View style={styles.feedback}>
-        <Text style={[styles.small, styles.flexOne]} numberOfLines={1}>
+        <Text style={[styles.small, styles.flexOne]} numberOfLines={3}>
           {!feedback ? '' : feedback.average === null ? 'No feedback yet' : (
             <>
               Feedback <Text style={styles.strong}>{averageLabel(feedback.average)}</Text>
+              {`\n${ratingsLabel(feedback.count)}, last ${istDate(feedback.last_at)}`}
             </>
           )}
         </Text>
@@ -173,7 +175,7 @@ export function TeamScreen() {
   const [team, setTeam] = useState<TeamMember[] | null>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [onShift, setOnShift] = useState<Set<string> | null>(null); // null = unknown
-  const [feedback, setFeedback] = useState<FeedbackTotals[] | null>(null); // null = unknown
+  const [feedback, setFeedback] = useState<TeamFeedback[] | null>(null); // null = unknown
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   // Scrolled down: a strip in the header's colour stays behind the (white) status bar icons.

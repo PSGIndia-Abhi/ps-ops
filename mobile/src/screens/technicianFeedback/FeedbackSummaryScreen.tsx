@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ApiError } from '../../api';
-import { listFeedbackSummary, type FeedbackTotals } from '../../api/technicianFeedback';
+import { listFeedbackSummary, type FeedbackSummary } from '../../api/technicianFeedback';
 import { Banner } from '../../components/Banner';
 import { EmptyState } from '../../components/EmptyState';
 import { ScreenContainer } from '../../components/ScreenContainer';
@@ -19,7 +19,7 @@ type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'FeedbackSummar
 
 /** Operations team: each technician's average from the supervisors, lowest first. */
 export function FeedbackSummaryScreen({ navigation }: Props) {
-  const [technicians, setTechnicians] = useState<FeedbackTotals[] | null>(null);
+  const [technicians, setTechnicians] = useState<FeedbackSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -69,6 +69,9 @@ export function FeedbackSummaryScreen({ navigation }: Props) {
                 {t.name}
               </Text>
               <Text style={leaveStyles.muted}>{ratingsLabel(t.count)}</Text>
+              <Text style={leaveStyles.muted}>
+                Lowest {t.lowest} · Highest {t.highest}
+              </Text>
             </View>
             {t.average !== null && <RatingPill value={t.average} label={averageLabel(t.average)} />}
             <ChevronRightIcon size={18} color={colors.textMuted} />

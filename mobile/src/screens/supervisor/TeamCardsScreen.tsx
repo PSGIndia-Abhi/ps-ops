@@ -15,7 +15,7 @@ import type { CardStatus, TeamCard } from '../../api/supervisor';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { recentMonths } from '../../utils/serviceCardMonths';
-import { MonthChips } from './MonthChips';
+import { FilterChips } from './FilterChips';
 import { ApiPhoto, useAuthHeader } from './supervisorShared';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList>;
@@ -132,7 +132,7 @@ export function TeamCardsScreen() {
         ))}
       </View>
       <View style={styles.months}>
-        <MonthChips months={[{ key: null, label: 'All months' }, ...months]} selected={month} onPick={switchMonth} />
+        <FilterChips options={[{ key: null, label: 'All months' }, ...months]} selected={month} onPick={switchMonth} />
       </View>
       <ScreenContainer onRefresh={() => load(tab, month, true)} refreshing={refreshing}>
         {!!error && <Banner message={error} variant="error" />}

@@ -17,6 +17,16 @@ export interface FeedbackTotals {
   average: number | null;
 }
 
+/** The supervisor's own ratings of a team technician. */
+export interface TeamFeedback extends FeedbackTotals {
+  last_at: string | null;
+}
+
+export interface FeedbackSummary extends FeedbackTotals {
+  lowest: number;
+  highest: number;
+}
+
 export interface TechnicianFeedback {
   id: string;
   rating: number;
@@ -27,14 +37,14 @@ export interface TechnicianFeedback {
 }
 
 /** Supervisor: the team, with the count and average of the feedback they gave. */
-export async function listTeamFeedback(): Promise<FeedbackTotals[]> {
-  const { data } = await httpClient.get<{ technicians: FeedbackTotals[] }>('/api/technician-feedback/technicians');
+export async function listTeamFeedback(): Promise<TeamFeedback[]> {
+  const { data } = await httpClient.get<{ technicians: TeamFeedback[] }>('/api/technician-feedback/technicians');
   return data.technicians || [];
 }
 
 /** Operations team: every technician with feedback, lowest average first. */
-export async function listFeedbackSummary(): Promise<FeedbackTotals[]> {
-  const { data } = await httpClient.get<{ technicians: FeedbackTotals[] }>('/api/technician-feedback/summary');
+export async function listFeedbackSummary(): Promise<FeedbackSummary[]> {
+  const { data } = await httpClient.get<{ technicians: FeedbackSummary[] }>('/api/technician-feedback/summary');
   return data.technicians || [];
 }
 

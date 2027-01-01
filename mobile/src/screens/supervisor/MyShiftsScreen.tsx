@@ -11,7 +11,7 @@ import { colors, palette, radii, shadows, spacing, typography } from '../../them
 import { recentMonths } from '../../utils/serviceCardMonths';
 import { hoursLabel, monthRange, shiftTotals } from '../../utils/supervisorShifts';
 import { BluePage } from './BluePage';
-import { MonthChips } from './MonthChips';
+import { FilterChips } from './FilterChips';
 import { istDate, istTime } from './supervisorShared';
 
 const STATUS: Record<SupervisorShift['status'], { label: string; bg: string; text: string }> = {
@@ -66,7 +66,7 @@ export function MyShiftsScreen() {
         <Total label="Site visits" value={totals ? String(totals.visits) : '–'} />
       </View>
       <View style={styles.months}>
-        <MonthChips months={months} selected={month} onPick={pick} />
+        <FilterChips options={months} selected={month} onPick={pick} />
       </View>
       {!!error && <Banner message={error} variant="error" />}
       {!shifts ? (

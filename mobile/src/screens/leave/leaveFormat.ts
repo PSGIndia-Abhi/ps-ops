@@ -74,6 +74,11 @@ export function approvalSteps(leave: Pick<LeaveDetail, 'status' | 'current_level
   });
 }
 
+/** Leave with a day in the period; an end left open (null) does not limit it. */
+export function leavesInPeriod(leaves: Leave[], from: string | null, to: string | null): Leave[] {
+  return leaves.filter((l) => (!from || l.to_date >= from) && (!to || l.from_date <= to));
+}
+
 /** Leave requests whose technician, phone, supervisor, branch or reason has the text. */
 export function searchLeaves(leaves: Leave[], text: string): Leave[] {
   const q = text.trim().toLowerCase();
