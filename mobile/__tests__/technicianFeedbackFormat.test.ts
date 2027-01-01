@@ -12,9 +12,9 @@ test('one rating, many ratings', () => {
 });
 
 test('low, middle and good ratings', () => {
-  expect([1, 4, 5, 7.9, 8, 10].map(ratingTone)).toEqual(['low', 'low', 'middle', 'middle', 'good', 'good']);
+  expect([1, 4, 5, 6.9, 7, 10].map(ratingTone)).toEqual(['low', 'low', 'middle', 'middle', 'good', 'good']);
 });
 
 test('the word for each rating', () => {
-  expect([1, 4, 5, 7, 8, 10].map(ratingWord)).toEqual(['Poor', 'Poor', 'Okay', 'Okay', 'Very good', 'Very good']);
+  expect([1, 4, 5, 6, 7, 10].map(ratingWord)).toEqual(['Poor', 'Poor', 'Okay', 'Okay', 'Very good', 'Very good']);
 });

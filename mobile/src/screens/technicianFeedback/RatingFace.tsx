@@ -10,7 +10,7 @@ const FACE = {
   good: { color: palette.success600, mouth: 'M14 28Q24 41 34 28' },
 };
 
-/** One of three faces for the rating: a little sad (1-4), plain (5-7), smile (8-10). Grey and plain before a rating. */
+/** One of three faces for the rating: a little sad (1-4), plain (5-6), smile (7-10). Grey and plain before a rating. */
 export function RatingFace({ rating, size = 88 }: { rating: number | null; size?: number }) {
   const scale = useRef(new Animated.Value(1)).current;
   const tone = rating === null ? null : ratingTone(rating);
