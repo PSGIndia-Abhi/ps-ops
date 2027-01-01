@@ -213,8 +213,9 @@ const styles = StyleSheet.create({
   strip: { position: 'absolute', top: 0, left: 0, right: 0 },
   sheet: { flexGrow: 1, marginTop: -HERO_OVERLAP, padding: spacing.lg, paddingTop: 0 },
   pressed: { opacity: 0.85 },
-  tiles: { flexDirection: 'row', marginVertical: spacing.md },
-  tile: { flex: 1, alignItems: 'center' },
+  // Three in a line.
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', rowGap: spacing.md, marginVertical: spacing.md },
+  tile: { width: '33.33%', alignItems: 'center' },
   tileIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   tileLabel: { fontSize: 12, lineHeight: 16, color: colors.textSecondary, marginTop: 6, textAlign: 'center' },
   tileBadge: {

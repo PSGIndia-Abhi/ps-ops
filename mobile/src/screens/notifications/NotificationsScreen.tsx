@@ -11,6 +11,7 @@ import { BellIcon } from '../../components/icons';
 import { notificationsApi, ApiError } from '../../api';
 import { formatDate, formatTime, isToday } from '../../utils/date';
 import { colors, radii, spacing, typography } from '../../theme';
+import { monthInMessage } from '../../utils/serviceCardMonths';
 import type { AppNotification } from '../../types/notification';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 
@@ -78,6 +79,12 @@ export function NotificationsScreen() {
       navigation.navigate('LeaveRequest', { leaveId: notification.entity_id });
     } else if (notification.entity_type === 'supervisor_complaint' && notification.entity_id) {
       navigation.navigate('Complaint', { complaintId: notification.entity_id });
+    } else if (notification.type === 'SERVICE_CARD_UPLOADED' && notification.entity_id) {
+      // The supervisor: the card to approve or reject.
+      navigation.navigate('TeamCardReview', { cardId: notification.entity_id });
+    } else if (notification.type === 'SERVICE_CARD_REJECTED') {
+      // The technician: that month's cards, to upload it again.
+      navigation.navigate('ServiceCards', { show: monthInMessage(notification.message) ?? undefined });
     }
   }
 

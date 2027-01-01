@@ -38,7 +38,8 @@ export type AuthenticatedStackParamList = {
   /** Technician's level / badges (also the Performance bottom tab). */
   MyPerformance: undefined;
   /** Technician's monthly signed service cards, opened from More. `month` = YYYY-MM to open on. */
-  ServiceCards: { month?: string } | undefined;
+  /** month: open the upload form for it. show: only filter the list to it. */
+  ServiceCards: { month?: string; show?: string } | undefined;
   /** Every staff login's More: refer someone for work (app-only form for now - see staffForms/). */
   StaffEmployeeReference: undefined;
   /** Every staff login's More: bring a new customer (app-only form for now - see staffForms/). */
