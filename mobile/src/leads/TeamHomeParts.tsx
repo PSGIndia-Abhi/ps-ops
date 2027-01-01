@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import { GlossyBadge } from '../components/GlossyBadge';
 import { ChevronRightIcon, PinIcon, TargetIcon } from '../components/icons';
 import { formatINR } from '../crm/format';
@@ -260,6 +260,78 @@ const myFactory = (t: CrmTheme) => ({
   skeleton: { marginTop: spacing.lg, height: 196, borderRadius: 22, backgroundColor: t.surface, borderWidth: 1, borderColor: t.isDark ? t.border : '#E6EBF8' },
 });
 
+// ---------------------------------------------------------------------------- tabs in the card
+export interface PulseTab<K extends string> {
+  value: K;
+  label: string;
+  icon: React.ComponentType<{ size?: number; color?: string }>;
+}
+
+const tabsFactory = (t: CrmTheme) => ({
+  track: {
+    flexDirection: 'row' as const,
+    height: 42,
+    padding: 4,
+    borderRadius: 14,
+    backgroundColor: t.isDark ? t.surfaceAlt : '#F1F4FB',
+    marginBottom: 14,
+  },
+  thumb: {
+    position: 'absolute' as const,
+    top: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: 11,
+    backgroundColor: t.isDark ? t.surface : '#FFFFFF',
+    elevation: 2,
+    shadowColor: '#1E3A8A',
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  tab: { flex: 1, flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 6 },
+  label: { fontSize: 13.5, fontWeight: '700' as const, color: t.textSecondary },
+  labelOn: { color: t.primary, fontWeight: '800' as const },
+});
+
+/** A compact two-way switch that sits at the top of a card: a white pill slides under the chosen tab. */
+export function PulseTabs<K extends string>({ tabs, value, onChange }: { tabs: PulseTab<K>[]; value: K; onChange: (v: K) => void }) {
+  const { styles, theme } = useCrmStyles(tabsFactory);
+  const [width, setWidth] = useState(0);
+  const index = Math.max(0, tabs.findIndex((tab) => tab.value === value));
+  const slide = useRef(new Animated.Value(index)).current;
+  useEffect(() => {
+    Animated.timing(slide, { toValue: index, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [index, slide]);
+  const tabWidth = width > 0 ? (width - 8) / tabs.length : 0;
+  return (
+    <View style={styles.track} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} accessibilityRole="tablist">
+      {tabWidth > 0 && (
+        <Animated.View
+          style={[styles.thumb, { width: tabWidth, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, tabWidth] }) }] }]}
+        />
+      )}
+      {tabs.map((tab) => {
+        const on = tab.value === value;
+        const Icon = tab.icon;
+        return (
+          <Pressable
+            key={tab.value}
+            onPress={() => onChange(tab.value)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            hitSlop={4}
+            style={styles.tab}
+          >
+            <Icon size={15} color={on ? theme.primary : theme.textMuted} />
+            <Text style={[styles.label, on && styles.labelOn]}>{tab.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export interface PulseStat {
   value: number;
   label: string;
@@ -282,7 +354,10 @@ export function MyPulseCard({
   heading = 'My target',
   plainStats = false,
   moreStats,
+  tabs,
 }: {
+  /** A switch drawn at the top, inside the card (e.g. Commercial | Residential). */
+  tabs?: React.ReactNode;
   month?: string;
   achieved: number;
   target: number;
@@ -300,6 +375,7 @@ export function MyPulseCard({
   const ring = pct !== null && pct >= 100 ? theme.success : theme.primary;
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${heading}, performance`} style={({ pressed }) => [styles.card, pressed && { opacity: 0.94 }]}>
+      {tabs}
       <View style={styles.top}>
         <GlossyBadge
           size={40}
@@ -400,7 +476,7 @@ export function MyPulseCard({
 /** `twoRows`: the card has a second row of tiles (the sales executive's home). */
 export function MyPulseSkeleton({ twoRows = false }: { twoRows?: boolean }) {
   const { styles } = useCrmStyles(myFactory);
-  return <View style={[styles.skeleton, twoRows && { height: 272 }]} />;
+  return <View style={[styles.skeleton, twoRows && { height: 328 }]} />;
 }
 
 export function TeamPulseSkeleton() {

@@ -301,14 +301,36 @@ router.get("/reports/sales-performance/items", auth, requirePermission("CRM_VIEW
 // convert in a month; achieved = what the commercial leads that person converted that month are
 // worth (see CONVERTED_LEADS_SQL: the final quotation amount, else the approximate quote).
 //
-// GET /api/crm/targets?month=YYYY-MM -> [{ user_id, name, role, target, achieved, converted, can_set }]
+// GET /api/crm/targets?month=YYYY-MM -> [{ user_id, name, role, target, achieved, converted,
+//                                         residential_target, residential_achieved, residential_paid, can_set }]
 //   the sales manager / admin: every sales executive, sales manager and Personal Assistant; anyone
 //   else: themselves. `can_set` says whether this viewer may set that person's target.
-// PUT /api/crm/targets/:userId { month, target_amount } -- sales manager / admin only;
-//   0 or empty removes the target. A Personal Assistant's target is set by the Managing Director
+// PUT /api/crm/targets/:userId { month, target_amount?, residential_target_amount? } -- sales manager /
+//   admin only; 0 or empty removes that target, a field left out keeps what was saved (the row goes
+//   when neither target is left).
+//   Residential (home-service) targets are their own: achieved = the amount of the residential leads
+//   the person added that were marked paid in the month (by the paid date; older leads without one:
+//   the day they were added) - the "Collected" figure on the app's Performance page. A Personal Assistant's target is set by the Managing Director
 //   (or admin) only - she works leads as a sales manager, so it isn't hers or a sales manager's to set.
 // ---------------------------------------------------------------------------
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+// Residential leads paid in a month, per person who added them: [month, userIds] -> user_id, paid, collected.
+const RESIDENTIAL_COLLECTED_SQL = `
+  SELECT created_by_user_id AS user_id, COUNT(*) AS paid, COALESCE(SUM(amount), 0) AS collected
+    FROM crm_leads
+   WHERE lead_type = 'consumer' AND payment_status = 'paid'
+     AND DATE_FORMAT(COALESCE(paid_at, created_at), '%Y-%m') = ? AND created_by_user_id IN (?)
+   GROUP BY created_by_user_id`;
+/** A saved target amount as the API gives it: null when there is none (NULL or 0). */
+const targetValue = (v) => (v === null || v === undefined || Number(v) <= 0 ? null : Number(v));
+/** A target amount from a request body: undefined = not sent (keep), else a number (0 = remove). */
+function readTargetAmount(body, key) {
+  if (!body || !Object.prototype.hasOwnProperty.call(body, key)) return undefined;
+  const raw = body[key];
+  const amount = raw === null || raw === "" ? 0 : Number(raw);
+  if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999) throw new HttpError(400, "Enter a valid target amount");
+  return amount;
+}
 const thisMonth = () => today().slice(0, 7);
 const canSetTargets = (req) => req.user.role === "admin" || hasPerm(req, "MANAGE_LEADS");
 const PA_ROLE = "Personal Assistant";
@@ -333,9 +355,10 @@ router.get("/targets", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res
     if (people.length === 0) return res.json([]);
     const ids = people.map((p) => p.id);
     const [targets] = await pool.query(
-      "SELECT user_id, target_amount FROM crm_sales_targets WHERE month = ? AND user_id IN (?)",
+      "SELECT user_id, target_amount, residential_target_amount FROM crm_sales_targets WHERE month = ? AND user_id IN (?)",
       [month, ids]
     );
+    const [paid] = await pool.query(RESIDENTIAL_COLLECTED_SQL, [month, ids]);
     const [won] = await pool.query(
       `SELECT w.user_id, COUNT(*) AS converted, COALESCE(SUM(w.value), 0) AS achieved
          FROM (${CONVERTED_LEADS_SQL}) w
@@ -343,17 +366,21 @@ router.get("/targets", auth, requirePermission("CRM_VIEW_LEAD"), async (req, res
         GROUP BY w.user_id`,
       [month, ids]
     );
-    const targetOf = new Map(targets.map((t) => [Number(t.user_id), Number(t.target_amount)]));
+    const targetOf = new Map(targets.map((t) => [Number(t.user_id), t]));
     const wonOf = new Map(won.map((w) => [Number(w.user_id), w]));
+    const paidOf = new Map(paid.map((r) => [Number(r.user_id), r]));
     res.json(
       people.map((p) => ({
         user_id: p.id,
         name: p.name,
         role: p.role,
         month,
-        target: targetOf.get(Number(p.id)) ?? null,
+        target: targetValue(targetOf.get(Number(p.id))?.target_amount),
         achieved: Number(wonOf.get(Number(p.id))?.achieved || 0),
         converted: Number(wonOf.get(Number(p.id))?.converted || 0),
+        residential_target: targetValue(targetOf.get(Number(p.id))?.residential_target_amount),
+        residential_achieved: Number(paidOf.get(Number(p.id))?.collected || 0),
+        residential_paid: Number(paidOf.get(Number(p.id))?.paid || 0),
         can_set: canSetTargetOf(req, p.role),
       }))
     );
@@ -369,25 +396,33 @@ router.put("/targets/:userId", auth, requirePermission("CRM_VIEW_LEAD"), async (
     const month = String(req.body?.month || "");
     if (!userId) throw new HttpError(400, "Invalid person");
     if (!MONTH_RE.test(month)) throw new HttpError(400, "month must be YYYY-MM");
-    const raw = req.body?.target_amount;
-    const amount = raw === null || raw === undefined || raw === "" ? 0 : Number(raw);
-    if (!Number.isFinite(amount) || amount < 0 || amount > 9999999999) throw new HttpError(400, "Enter a valid target amount");
+    const sentCommercial = readTargetAmount(req.body, "target_amount");
+    const sentResidential = readTargetAmount(req.body, "residential_target_amount");
+    if (sentCommercial === undefined && sentResidential === undefined) throw new HttpError(400, "Enter a target amount");
     const [[person]] = await pool.query(
       "SELECT u.id, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ? AND u.is_active = 1 AND r.name IN (?)",
       [userId, TARGET_ROLES]
     );
     if (!person) throw new HttpError(400, "Targets are set for sales executives, sales managers and the Personal Assistant");
     if (!canSetTargetOf(req, person.role)) throw new HttpError(403, "Only the Managing Director can set the Personal Assistant's target");
-    if (amount === 0) {
+    // What is not sent stays as saved.
+    const [[saved]] = await pool.query(
+      "SELECT target_amount, residential_target_amount FROM crm_sales_targets WHERE user_id = ? AND month = ?",
+      [userId, month]
+    );
+    const commercial = sentCommercial ?? (targetValue(saved?.target_amount) || 0);
+    const residential = sentResidential ?? (targetValue(saved?.residential_target_amount) || 0);
+    if (commercial === 0 && residential === 0) {
       await pool.query("DELETE FROM crm_sales_targets WHERE user_id = ? AND month = ?", [userId, month]);
     } else {
       await pool.query(
-        `INSERT INTO crm_sales_targets (user_id, month, target_amount, set_by) VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE target_amount = VALUES(target_amount), set_by = VALUES(set_by)`,
-        [userId, month, amount, req.user.id]
+        `INSERT INTO crm_sales_targets (user_id, month, target_amount, residential_target_amount, set_by) VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE target_amount = VALUES(target_amount),
+                                 residential_target_amount = VALUES(residential_target_amount), set_by = VALUES(set_by)`,
+        [userId, month, commercial, residential || null, req.user.id]
       );
     }
-    res.json({ user_id: userId, month, target: amount || null });
+    res.json({ user_id: userId, month, target: commercial || null, residential_target: residential || null });
   } catch (err) {
     sendError(res, err, "Failed to save the target");
   }
@@ -427,7 +462,7 @@ router.get("/targets/history", auth, requirePermission("CRM_VIEW_LEAD"), async (
          FROM (${CONVERTED_LEADS_SQL}) w WHERE w.user_id = ?`,
       [userId]
     );
-    const targetOf = new Map(targets.map((t) => [t.month, Number(t.target_amount)]));
+    const targetOf = new Map(targets.map((t) => [t.month, targetValue(t.target_amount)]));
     const wonOf = new Map(won.map((w) => [w.month, w]));
     res.json({
       user_id: userId,

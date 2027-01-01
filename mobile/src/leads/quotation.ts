@@ -71,7 +71,7 @@ export type QuotationContent = {
   /** The price is for one outlet. */
   perOutlet: boolean;
   /** What the Pricing Master prices were worked out from: the server works them out again. Never printed. */
-  calculator?: { technicians: number; infestation?: string; lines: CalcLine[] };
+  calculator?: { technicians: number; infestation?: string; site_type?: string; lines: CalcLine[] };
   /** One-time or AMC - asked when the quotation is saved, shown as a tag on the lead (not on the PDF). */
   contractType?: ContractType | null;
   valueAdded: string[];
@@ -159,7 +159,7 @@ export function startPlanFor(service: MasterService, plans: MasterPlan[]): Maste
 
 /** What a saved quotation was made from (GET .../content) - to open it again for Edit / Duplicate. */
 export type SavedQuotationContent = Partial<Omit<QuotationContent, 'priceTable' | 'calculator'>> & {
-  calculator?: { technicians?: number; infestation?: string; lines?: { service_id?: string; name?: string; area?: number }[] } | null;
+  calculator?: { technicians?: number; infestation?: string; site_type?: string; lines?: { service_id?: string; name?: string; area?: number }[] } | null;
   priceTable?: { title?: string; header: string[]; body?: string[][]; totalLabel?: string; total?: number; widths?: number[] | null } | null;
   totals?: { discount?: number };
 };

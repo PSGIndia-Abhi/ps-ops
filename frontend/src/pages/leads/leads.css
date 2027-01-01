@@ -750,6 +750,9 @@
   .lm-seg-count { min-width: 22px; padding: 2px 7px; border-radius: 999px; font-size: 12px; text-align: center; background: var(--lm-primary-soft); color: var(--lm-primary); }
   .lm-seg-count.zero { background: #f1f5f9; color: #94a3b8; }
   .lm-seg-chip.on .lm-seg-count { background: #fff; }
+  /* Pricing Master: one Price Table per site type. */
+  .lm-site-tabs { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 20px 14px; }
+  .lm-site-hint { padding: 0 20px 14px; }
   /* Pricing Master: services a segment ticks, as tiles. */
   .lm-pick-panel { padding: 18px; border-radius: 16px; background: #f8fafc; border: 1px solid #eef1f5; }
   .lm-pick-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; color: var(--lm-muted); font-size: 14px; }
@@ -921,6 +924,10 @@
     input { width: 16px; height: 16px; accent-color: var(--lm-primary); }
     &.on { border-color: var(--lm-primary); background: var(--lm-primary-soft); color: var(--lm-primary); }
   }
+  .lm-cust-rows { display: grid; gap: 6px; font-size: 14px; color: var(--lm-text-2, #475569);
+    strong { font-size: 16px; color: var(--lm-text, #0f172a); }
+    span { display: flex; align-items: flex-start; gap: 8px; line-height: 1.45; }
+    svg { flex: none; margin-top: 3px; color: var(--lm-muted, #94a3b8); } }
   .lm-check { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 500; input { width: 18px; height: 18px; accent-color: var(--lm-primary); } }
 
   /* ================= full-page form ================= */
@@ -1317,6 +1324,7 @@
   .lm-target-me { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
   .lm-target-me > div { display: grid; gap: 2px; small { color: var(--lm-muted); font-size: 12px; } strong { font-size: 22px; } }
   .lm-target-me > .wide { grid-column: 1 / -1; }
+  .lm-target-me + .lm-target-resi, .lm-note + .lm-target-resi { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--lm-line, #E6EBF3); }
 
   /* Achievement: last month, lifetime and six months of bars (Performance.jsx Achievement) */
   /* Opens and closes; closed it is one tidy row with the headline numbers. */

@@ -2,7 +2,9 @@
 // manager types in Leads > Pricing Master.
 //
 //   price per visit  = the service's Price Table cell for the sq ft column its area falls in
-//                      ("up to 1,000", "1,001 - 5,000", ... "above 50,000")
+//                      ("up to 1,000", "1,001 - 5,000", ... "above 50,000"), in the table of the
+//                      site's type (Floor / Building / With garden): the first site type's table is
+//                      slab_prices, the others' are site_prices; an empty cell there uses the first's
 //   the plan's price = price per visit x the services of the service's plan (Weekly Once = 4 a
 //                      month, AMC 3 a year; a plan with no number: typed on the quotation),
 //                      billed as the plan is: monthly, yearly (AMC) or one-time
@@ -40,10 +42,11 @@ const DEFAULT_SETTINGS = Object.freeze({
     { above: 200000, rate: 8 },
   ],
   termite_min_bill: 12000,
+  // services: the Quotation Master services the site type ticks on the lead form (with the segment's).
   site_types: [
-    { code: "floor", name: "Floor" },
-    { code: "building", name: "Building" },
-    { code: "with_garden", name: "With garden" },
+    { code: "floor", name: "Floor", services: [] },
+    { code: "building", name: "Building", services: [] },
+    { code: "with_garden", name: "With garden", services: [] },
   ],
 });
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS);
@@ -90,7 +93,11 @@ function normalizeSettings(input) {
     const name = text(x?.name, `site type ${i + 1}`, 40);
     const code = codeOf(x, name);
     if (!code) throw new PricingInputError(`Site type ${i + 1} needs letters or digits in its name`);
-    return { code, name };
+    // The services this site type ticks on the lead form (added to the segment's), in order.
+    const services = Array.isArray(x?.services)
+      ? [...new Set(x.services.filter((id) => typeof id === "string" && id.length > 0 && id.length <= 64))].slice(0, 60)
+      : [];
+    return { code, name, services };
   });
   const unique = (items, label) => {
     const seen = new Set();
@@ -128,22 +135,43 @@ async function loadPricingSettings(db) {
   return Object.fromEntries(SETTING_KEYS.map((k) => [k, saved[k] ?? DEFAULT_SETTINGS[k]]));
 }
 
-/** { [service_id]: { is_termite, slab_prices: number[] | null, plan_id: string | null } } */
+/**
+ * { [service_id]: { is_termite, slab_prices: number[] | null, site_prices: { [site code]: (number | null)[] },
+ *   plan_id: string | null } } - slab_prices is the first site type's table; site_prices the others'
+ *   (null = that cell uses the first site type's price).
+ */
 async function loadServiceRates(db) {
   let rows;
   try {
-    [rows] = await db.query("SELECT service_id, is_termite, slab_prices, plan_id FROM crm_pricing_service_rates");
+    [rows] = await db.query("SELECT service_id, is_termite, slab_prices, site_prices, plan_id FROM crm_pricing_service_rates");
   } catch (err) {
     if (err?.code === "ER_NO_SUCH_TABLE") return {};
     if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
-    // Before the plan_id column.
-    [rows] = await db.query("SELECT service_id, is_termite, slab_prices FROM crm_pricing_service_rates");
+    // Before the site_prices column (20270102 migration not run yet): one table for every site type.
+    [rows] = await db.query("SELECT service_id, is_termite, slab_prices, plan_id FROM crm_pricing_service_rates");
   }
+  const json = (v) => (typeof v === "string" ? JSON.parse(v) : v);
   const slabs = (v) => {
-    const a = typeof v === "string" ? JSON.parse(v) : v;
+    const a = json(v);
     return Array.isArray(a) && a.length && a.every((n) => Number.isFinite(Number(n)) && Number(n) > 0) ? a.map(Number) : null;
   };
-  return Object.fromEntries(rows.map((r) => [r.service_id, { is_termite: Number(r.is_termite) === 1, slab_prices: slabs(r.slab_prices), plan_id: r.plan_id || null }]));
+  const sites = (v) => {
+    const o = json(v);
+    if (!o || typeof o !== "object" || Array.isArray(o)) return {};
+    const out = {};
+    for (const [code, a] of Object.entries(o)) {
+      if (!Array.isArray(a)) continue;
+      const cells = a.map((n) => (n !== null && Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : null));
+      if (cells.some((n) => n !== null)) out[code] = cells;
+    }
+    return out;
+  };
+  return Object.fromEntries(
+    rows.map((r) => [
+      r.service_id,
+      { is_termite: Number(r.is_termite) === 1, slab_prices: slabs(r.slab_prices), site_prices: sites(r.site_prices), plan_id: r.plan_id || null },
+    ])
+  );
 }
 
 /** The discount limit (%) of one user: their own from Sales Team Discounts, else 0 (none alone). */
@@ -178,10 +206,27 @@ function termiteRate(area, slabs) {
   return rate;
 }
 
-/** A service's typed Price Table (one price per column + "above"), else null (not priced). */
-function servicePriceTable(rate, s) {
+/**
+ * A service's typed Price Table (one price per column + "above"), else null (not priced).
+ * With a site type other than the first: that site type's prices, each empty cell taking the first
+ * site type's price.
+ */
+function servicePriceTable(rate, s, siteType) {
   const cols = s.price_columns || DEFAULT_SETTINGS.price_columns;
-  return rate && !rate.is_termite && rate.slab_prices && rate.slab_prices.length === cols.length + 1 ? rate.slab_prices : null;
+  const base = rate && !rate.is_termite && rate.slab_prices && rate.slab_prices.length === cols.length + 1 ? rate.slab_prices : null;
+  if (!base || !siteType) return base;
+  const own = rate.site_prices?.[siteType];
+  if (!Array.isArray(own) || own.length !== base.length) return base;
+  return base.map((p, i) => own[i] ?? p);
+}
+
+/** The site type a quotation is priced for: a code from the settings' site types; none = the first. */
+function readPriceSiteType(value, s) {
+  const types = s.site_types || DEFAULT_SETTINGS.site_types;
+  if (value === undefined || value === null || value === "") return types[0]?.code || null;
+  const found = types.find((t) => t.code === value);
+  if (!found) throw new PricingInputError("Choose a site type from the list");
+  return found.code;
 }
 
 /** Which column an area falls in: the first whose "up to" it does not pass; else the last (above). */
@@ -199,7 +244,8 @@ function priceColumnLabel(i, cols) {
 
 /**
  * Price a quotation.
- * input: { technicians, discount_pct, lines: [{ service_id, area, visits, billing }] }
+ * input: { technicians, discount_pct, site_type, lines: [{ service_id, area, visits, billing }] }
+ *   site_type = a code from the settings' site types (none = the first): whose Price Table is used
  *   visits = the plan's services (termite: one-time, not needed); billing = the plan's MONTHLY
  *   (default) | YEARLY | ONE_TIME
  * services: { [service_id]: { name } } - the Quotation Master services (for names and checks)
@@ -211,6 +257,7 @@ function calculatePrice({ settings, rates, services, salesLimitPct, input }) {
   const discountPct = num(input?.discount_pct ?? 0, "discount (%)", { max: 100 });
   const d = discountPct / 100;
   const rawLines = list(input?.lines, "services", 1, 30);
+  const siteType = readPriceSiteType(input?.site_type, s);
 
   const seen = new Set();
 
@@ -232,7 +279,7 @@ function calculatePrice({ settings, rates, services, salesLimitPct, input }) {
       const price = Math.max(s.termite_min_bill, round0(area * termiteRate(area, s.termite_slabs)));
       return { service_id: serviceId, name: service.name, is_termite: true, area, visits: 1, billing: "ONE_TIME", price_column: null, table_price: null, price_per_visit: price, price };
     }
-    const table = servicePriceTable(rate, s);
+    const table = servicePriceTable(rate, s, siteType);
     if (!table) throw new PricingInputError(`${service.name} has no price in the Price Table yet`);
     const visits = num(l?.visits, `number of services for ${service.name}`, { min: 1, max: 1000, integer: true });
     const billing = BILLINGS.includes(l?.billing) ? l.billing : "MONTHLY";
@@ -273,6 +320,7 @@ function calculatePrice({ settings, rates, services, salesLimitPct, input }) {
 
   return {
     lines,
+    site_type: siteType,
     technicians,
     manpower_month: s.manpower_month,
     discount_pct: discountPct,
@@ -408,5 +456,5 @@ module.exports = {
   readManpower, saveLeadManpower, leadManpower,
   readSiteType, saveLeadSiteType, leadSiteTypes, readServiceAreas, saveLeadServiceAreas, leadServiceAreas,
   DEFAULT_SETTINGS, pricingMasterOn, PricingInputError, normalizeSettings, loadPricingSettings, loadServiceRates, discountLimitPct, calculatePrice,
-  servicePriceTable, priceColumnLabel,
+  servicePriceTable, readPriceSiteType, priceColumnLabel,
 };

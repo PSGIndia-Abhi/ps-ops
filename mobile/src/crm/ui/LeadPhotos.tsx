@@ -453,6 +453,29 @@ export function SavedLeadPhotos({
 }
 
 /** Photos that are still only on this phone (the review step, or a lead waiting to be sent). */
+/** A lead's saved photos as thumbnails (read-only: the review page of an edit). */
+export function KeptLeadPhotos({ leadId, photos }: { leadId: string; photos: LeadPhoto[] }) {
+  const [authHeader, setAuthHeader] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getToken().then(token => {
+      if (!cancelled && token) setAuthHeader(`Bearer ${token}`);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (photos.length === 0 || !authHeader) return null;
+  return (
+    <PhotoThumbs
+      sources={photos.map(photo => ({
+        key: photo.id,
+        source: { uri: `${API_BASE_URL}${crmApi.leadPhotoViewPath(leadId, photo.id)}`, headers: { Authorization: authHeader } },
+      }))}
+    />
+  );
+}
+
 export function LocalLeadPhotos({ photos }: { photos: LocalLeadPhoto[] }) {
   return (
     <PhotoThumbs

@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { FiAlertCircle, FiCalendar, FiCheck, FiClock, FiFileText, FiMail, FiMessageCircle, FiPhone, FiSend } from "react-icons/fi";
 import logo from "../../assets/logo.png";
+import { validPhone } from "./publicPhone";
 import BrandLoader from "../../components/BrandLoader";
 import { API_BASE, safeJson } from "../../api";
 import "./quoteAccept.css";
@@ -73,7 +74,9 @@ export default function PublicQuotationMoreInfo() {
   const sig = params.get("s");
   const [q, setQ] = useState(null);
   const [loadError, setLoadError] = useState("");
-  const [name, setName] = useState("");
+  // null = not touched yet: the lead's name / phone from the quotation are shown (the customer may change them)
+  const [nameTyped, setName] = useState(null);
+  const [phoneTyped, setPhone] = useState(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -91,14 +94,18 @@ export default function PublicQuotationMoreInfo() {
     };
   }, [id, sig]);
 
+  const name = nameTyped ?? (q?.customer_contact?.name || "");
+  const phone = phoneTyped ?? (q?.customer_contact?.phone || "");
+
   async function send(e) {
     e.preventDefault();
     if (busy) return;
     if (name.trim().length < 2) return setError("Please enter your name.");
+    if (!validPhone(phone)) return setError("Please enter a valid 10-digit phone number so we can call you back.");
     setError("");
     setBusy(true);
     try {
-      const d = await call(id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), message: message.trim() }) });
+      const d = await call(id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), phone: phone.trim(), message: message.trim() }) });
       setQ(d);
       setSent({ name: name.trim(), message: message.trim() });
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -247,6 +254,19 @@ export default function PublicQuotationMoreInfo() {
                 Your name <i>*</i>
               </span>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" placeholder="Full name" />
+            </label>
+            <label className="qa-field">
+              <span>
+                Phone number <i>*</i>
+              </span>
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/[^\d+\s-]/g, "").slice(0, 16))}
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="10-digit mobile number"
+              />
+              <small className="qa-help">We will call you on this number.</small>
             </label>
             <label className="qa-field">
               <span>Your question</span>

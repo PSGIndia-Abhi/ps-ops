@@ -18,7 +18,7 @@ import { ActiveFilterChips, ANY_TIME, FilterButton, LeadFilterSheet, whenDay, wh
 import { LeadRow, personTone, useLoad, useMe, LeadTopBar as TopBar, LeadScreen } from '../ui';
 import { LeadListSkeleton } from '../skeletons';
 import { SegmentedControl } from '../../crm/ui/SegmentedControl';
-import { ResidentialLeadList } from '../ResidentialLeadList';
+import { ResidentialLeadList, type ResidentialFilter } from '../ResidentialLeadList';
 
 const factory = (t: CrmTheme) => ({
   list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl, flexGrow: 1 },
@@ -100,6 +100,7 @@ export function LeadListScreen() {
   const wantedKind = route.params?.kind;
   const at = route.params?.at;
   const wantedTemp = route.params?.temperature;
+  const wantedResidential = (route.params as { residentialFilter?: ResidentialFilter } | undefined)?.residentialFilter;
   useEffect(() => {
     if (wanted) {
       setGroup(wanted);
@@ -160,7 +161,7 @@ export function LeadListScreen() {
   ];
   const activeFilters = [
     ...(manager && who !== 'all' ? [{ key: 'who', label: whoLabel, onRemove: () => setWho('all') }] : []),
-    ...(when.kind !== 'any' ? [{ key: 'when', label: `Added ${whenLabel(when) === 'Today' || whenLabel(when) === 'Yesterday' ? whenLabel(when).toLowerCase() : whenDay(when) ? `on ${whenLabel(when)}` : whenLabel(when)}`, onRemove: () => setWhen(ANY_TIME) }] : []),
+    ...(when.kind !== 'any' ? [{ key: 'when', label: `Added ${when.kind !== 'range' ? whenLabel(when).toLowerCase() : whenDay(when) ? `on ${whenLabel(when)}` : whenLabel(when)}`, onRemove: () => setWhen(ANY_TIME) }] : []),
   ];
 
   const counts = useMemo(() => countByGroup(data ?? []), [data]);
@@ -220,7 +221,7 @@ export function LeadListScreen() {
         </View>
       )}
       {residential ? (
-        <ResidentialLeadList />
+        <ResidentialLeadList filter={wantedResidential} at={at} />
       ) : (
       <>
       {/* Search, with the filters (whose leads, day added) behind the icon at its end. */}

@@ -20,9 +20,12 @@ import { errorMessage } from './ui';
 export function SendQuotationDialog({
   name,
   initial = null,
+  fixed,
   onCancel,
   onSend,
 }: {
+  /** Already decided (from the quotation's billing): shown, not asked. */
+  fixed?: ContractType;
   name: string;
   /** The choice already made (a quotation opened again to edit or duplicate). */
   initial?: ContractType | null;
@@ -34,13 +37,19 @@ export function SendQuotationDialog({
   onSend: (contractType: ContractType) => void;
 }) {
   const { styles, theme } = useCrmStyles(factory);
-  const [kind, setKind] = useState<ContractType | null>(initial);
+  const [kind, setKind] = useState<ContractType | null>(fixed ?? initial);
   return (
     <Card onClose={onCancel}>
       <Badge color={theme.primary} icon={<DocumentIcon size={24} color="#fff" />} />
       <Text style={styles.title}>Save & send quotation?</Text>
       <Text style={styles.kindLabel}>It is saved and emailed to the customer straight away, with you in copy.</Text>
       {!!name && <NameChip name={name} />}
+      {fixed ? (
+        <Text style={styles.kindLabel}>
+          Saved as <Text style={styles.kindFixed}>{fixed === 'AMC' ? 'AMC' : 'One-time'}</Text>, from the billing under Price.
+        </Text>
+      ) : (
+      <>
       <Text style={styles.kindLabel}>Is this for a one-time service or an AMC?</Text>
       <View style={styles.kindRow}>
         {(
@@ -61,6 +70,8 @@ export function SendQuotationDialog({
           );
         })}
       </View>
+      </>
+      )}
       <View style={styles.row}>
         <Pressable onPress={onCancel} style={({ pressed }) => [styles.btn, styles.grow, styles.btnOutline, pressed && styles.pressed]} accessibilityRole="button">
           <Text style={styles.btnOutlineText}>Back</Text>
@@ -556,6 +567,7 @@ const factory = (t: CrmTheme) => ({
   btnDisabled: { opacity: 0.45 },
   // One-time or AMC on "Save quotation?"
   kindLabel: { ...typography.captionMedium, color: t.textPrimary, alignSelf: 'stretch' as const, marginTop: spacing.md, marginBottom: spacing.xs },
+  kindFixed: { fontWeight: '800' as const, color: t.primary },
   kindRow: { flexDirection: 'row' as const, gap: spacing.sm, alignSelf: 'stretch' as const, marginBottom: spacing.md },
   kind: { flex: 1, padding: spacing.sm, borderRadius: radii.lg, borderWidth: 1.5, borderColor: t.border, gap: 2 },
   kindOn: { borderColor: t.primary, backgroundColor: t.primarySoftBg },

@@ -443,6 +443,12 @@ const thisMonth = () => ymd(new Date()).slice(0, 7);
 const monthLabel = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 const pctOf = (t) => (t.target ? Math.round((Number(t.achieved) / Number(t.target)) * 100) : null);
 
+/** A person's residential month: collected against the residential target, or what was collected. */
+function ResidentialCell({ t }) {
+  if (t.residential_target) return <TargetBar t={{ target: t.residential_target, achieved: t.residential_achieved }} />;
+  return <span className="muted">{Number(t.residential_achieved) > 0 ? `${money(t.residential_achieved)} collected` : "No target"}</span>;
+}
+
 /** Achieved against target: a bar that turns green at 100%. */
 function TargetBar({ t }) {
   const pct = pctOf(t);
@@ -483,11 +489,16 @@ function Targets({ manager, myId, picked, onPick }) {
   const mine = rows?.find((t) => String(t.user_id) === myId);
   const list = manager ? rows || [] : mine ? [mine] : [];
   const totals = list.reduce((s, t) => ({ target: s.target + (Number(t.target) || 0), achieved: s.achieved + Number(t.achieved || 0) }), { target: 0, achieved: 0 });
+  const resTotals = list.reduce(
+    (s, t) => ({ target: s.target + (Number(t.residential_target) || 0), achieved: s.achieved + Number(t.residential_achieved || 0) }),
+    { target: 0, achieved: 0 }
+  );
+  const mineResidential = mine && (mine.residential_target || Number(mine.residential_achieved) > 0);
 
   return (
     <Card
       title={manager ? "Monthly Targets" : "My Target"}
-      sub={`${monthLabel(month)} - achieved = the deal (closure) amount of the leads converted in the month`}
+      sub={`${monthLabel(month)} - commercial: the deal (closure) amount of the leads converted in the month; residential: the amount collected (leads marked paid)`}
       index={0}
       action={<input className="lm-input" type="month" value={month} max={thisMonth()} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" style={{ width: 170 }} />}
       flush={manager}
@@ -508,6 +519,7 @@ function Targets({ manager, myId, picked, onPick }) {
                   <th className="num">Achieved</th>
                   <th>Progress</th>
                   <th className="num">Converted</th>
+                  <th>Residential</th>
                   <th />
                 </tr>
               </thead>
@@ -528,6 +540,9 @@ function Targets({ manager, myId, picked, onPick }) {
                       <TargetBar t={t} />
                     </td>
                     <td className="num">{t.converted}</td>
+                    <td style={{ minWidth: 200 }}>
+                      <ResidentialCell t={t} />
+                    </td>
                     <td className="num">
                       {/* only the Managing Director sets the Personal Assistant's target */}
                       {t.can_set !== false && (
@@ -539,7 +554,7 @@ function Targets({ manager, myId, picked, onPick }) {
                             setEditing(t);
                           }}
                         >
-                          {t.target ? "Change" : "Set target"}
+                          {t.target || t.residential_target ? "Change" : "Set target"}
                         </Button>
                       )}
                     </td>
@@ -559,15 +574,22 @@ function Targets({ manager, myId, picked, onPick }) {
                     <TargetBar t={totals} />
                   </td>
                   <td />
+                  <td>
+                    <ResidentialCell t={{ residential_target: resTotals.target, residential_achieved: resTotals.achieved }} />
+                  </td>
                   <td />
                 </tr>
               </tbody>
             </table>
           </div>
         )
-      ) : !mine || !mine.target ? (
+      ) : !mine || (!mine.target && !mineResidential) ? (
         <Empty title="No target set for this month" text={mine && Number(mine.achieved) > 0 ? `Converted so far: ${money(mine.achieved)}.` : "Your sales manager sets your monthly target."} />
       ) : (
+        <>
+        {!mine.target ? (
+          <Note tone="info">No commercial target this month{Number(mine.achieved) > 0 ? ` - converted so far: ${money(mine.achieved)}` : ""}.</Note>
+        ) : (
         <div className="lm-target-me">
           <div>
             <small>Target</small>
@@ -588,6 +610,36 @@ function Targets({ manager, myId, picked, onPick }) {
             </small>
           </div>
         </div>
+        )}
+        {mineResidential && (
+          <div className="lm-target-me lm-target-resi">
+            <div>
+              <small>Residential target</small>
+              <strong>{mine.residential_target ? money(mine.residential_target) : "-"}</strong>
+            </div>
+            <div>
+              <small>Collected</small>
+              <strong>{money(mine.residential_achieved)}</strong>
+            </div>
+            <div>
+              <small>{!mine.residential_target ? "Paid leads" : Number(mine.residential_achieved) >= Number(mine.residential_target) ? "Target reached" : "To go"}</small>
+              <strong>
+                {!mine.residential_target
+                  ? mine.residential_paid
+                  : money(Math.max(0, Number(mine.residential_target) - Number(mine.residential_achieved)))}
+              </strong>
+            </div>
+            {!!mine.residential_target && (
+              <div className="wide">
+                <TargetBar t={{ target: mine.residential_target, achieved: mine.residential_achieved }} />
+                <small>
+                  {mine.residential_paid} residential lead{Number(mine.residential_paid) === 1 ? "" : "s"} paid this month
+                </small>
+              </div>
+            )}
+          </div>
+        )}
+        </>
       )}
       {editing && (
         <SetTargetModal
@@ -607,14 +659,15 @@ function Targets({ manager, myId, picked, onPick }) {
 function SetTargetModal({ target, month, onClose, onSaved }) {
   const toast = useToast();
   const [amount, setAmount] = useState(target.target ? String(Math.round(target.target)) : "");
+  const [residential, setResidential] = useState(target.residential_target ? String(Math.round(target.residential_target)) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function save() {
     setBusy(true);
     setError("");
     try {
-      await setTarget(target.user_id, month, amount);
-      toast(amount ? `Target saved for ${target.name}` : `Target removed for ${target.name}`);
+      await setTarget(target.user_id, month, amount, residential);
+      toast(amount || residential ? `Target saved for ${target.name}` : `Target removed for ${target.name}`);
       onSaved();
     } catch (err) {
       setError(err.message || "Could not save the target.");
@@ -624,7 +677,7 @@ function SetTargetModal({ target, month, onClose, onSaved }) {
   return (
     <Modal
       title={`Target for ${target.name}`}
-      sub={`${monthLabel(month)} - the amount of leads to convert`}
+      sub={`${monthLabel(month)} - commercial deals to close, and residential amount to collect`}
       onClose={onClose}
       footer={(close) => (
         <>
@@ -640,9 +693,14 @@ function SetTargetModal({ target, month, onClose, onSaved }) {
       <div style={{ display: "grid", gap: 10 }}>
         {error && <Note tone="warn">{error}</Note>}
         <label className="lm-field">
-          <span className="lm-label">Target amount (₹)</span>
+          <span className="lm-label">Commercial target (₹)</span>
           <input className="lm-input" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 10))} inputMode="numeric" placeholder="e.g. 500000" autoFocus />
-          <span className="lm-hint">Leave empty to remove the target for this month.</span>
+          <span className="lm-hint">The deal (closure) amount of commercial leads to convert.</span>
+        </label>
+        <label className="lm-field">
+          <span className="lm-label">Residential target (₹)</span>
+          <input className="lm-input" value={residential} onChange={(e) => setResidential(e.target.value.replace(/\D/g, "").slice(0, 10))} inputMode="numeric" placeholder="e.g. 50000" />
+          <span className="lm-hint">The amount to collect from residential (home-service) leads. Leave a box empty to have no target for it.</span>
         </label>
       </div>
     </Modal>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { AppDialog, appAlert } from '../AppDialog';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -76,9 +76,12 @@ function fitPricedPick(pick: Pick, rate: ServiceRate | undefined, plans: MasterP
   return { ...pick, planId: plan.id, visits, visitsAuto: false, rate: '', price: '', rows: pick.rows.map((r) => ({ ...r, frequency: plan.name })) };
 }
 
-/** What the Pricing Master prices are worked out from; areas: sq ft per service id, as typed. */
-type CalcIn = { technicians: string; infestation: string; areas: Record<string, string> };
-const NO_CALC: CalcIn = { technicians: '', infestation: '', areas: {} };
+/**
+ * What the Pricing Master prices are worked out from; areas: sq ft per service id, as typed;
+ * siteType: the site type whose Price Table is used ('' = the first).
+ */
+type CalcIn = { technicians: string; infestation: string; areas: Record<string, string>; siteType: string };
+const NO_CALC: CalcIn = { technicians: '', infestation: '', areas: {}, siteType: '' };
 
 const BLANK_ROW: TreatmentRow = { defense_area: '', material_used: '', treatment_area: '', frequency: '' };
 const ROW_KEYS: (keyof TreatmentRow)[] = ['defense_area', 'material_used', 'treatment_area', 'frequency'];
@@ -242,7 +245,7 @@ type Start = {
 function blankStart(
   master: QuoteMaster,
   customer: Start['customer'],
-  lead: { services: string[]; serviceAreas?: Record<string, number>; manpower?: number | null; infestation?: string },
+  lead: { services: string[]; serviceAreas?: Record<string, number>; manpower?: number | null; infestation?: string; siteType?: string },
   pricing: PricingMaster | null,
 ): Start {
   const asked = lead.services;
@@ -275,6 +278,7 @@ function blankStart(
       technicians: Number(lead.manpower) > 0 ? String(lead.manpower) : '',
       infestation: lead.infestation || '',
       areas: Object.fromEntries(Object.entries(lead.serviceAreas ?? {}).map(([id, area]) => [id, String(area)])),
+      siteType: lead.siteType || '',
     },
   };
 }
@@ -354,6 +358,7 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
       technicians: content.calculator?.technicians ? String(content.calculator.technicians) : '',
       infestation: content.calculator?.infestation || '',
       areas,
+      siteType: content.calculator?.site_type || '',
     },
   };
 }
@@ -392,7 +397,7 @@ function startFromDraft(d: QuoteDraft, master: QuoteMaster): Start {
     discount: d.discount,
     missing: [],
     contractType: null,
-    calcIn: d.calcIn ?? NO_CALC,
+    calcIn: d.calcIn ? { ...NO_CALC, ...d.calcIn } : NO_CALC,
   };
 }
 
@@ -443,7 +448,7 @@ function Builder({
   const [editCustomer, setEditCustomer] = useState(false);
   const [order, setOrder] = useState<string[]>(start.order);
   const [picks, setPicks] = useState<Record<string, Pick>>(start.picks);
-  const [mode, setMode] = useState<'PER_SERVICE' | 'PACKAGE'>(start.mode);
+  const [mode] = useState<'PER_SERVICE' | 'PACKAGE'>(start.mode); // kept in the draft only
   const [pkg, setPkg] = useState(start.pkg);
   // Optional price table in the client's format; its total row's amount is the package price.
   const [table, setTable] = useState<PriceTable | null>(start.table);
@@ -461,7 +466,6 @@ function Builder({
   const [validDays, setValidDays] = useState(start.validDays);
   const [contractMonths, setContractMonths] = useState(start.contractMonths);
   // One-time / fixed number of services: the PDF prints this text as the contract period, not the months.
-  const [oneTimeService, setOneTimeService] = useState(start.oneTimeService);
   const [contractPeriodText, setContractPeriodText] = useState(start.contractPeriodText);
   // An edit or a Revise is always a revised proposal (REVISED QUOTATION on the PDF); a new one never is.
   const revised = !!from;
@@ -490,13 +494,17 @@ function Builder({
     const m = message.toLowerCase();
     const no = m.includes('customer name')
       ? 1
+      : m.includes('site details') && N.site
+      ? N.site
+      : m.includes('manpower') && N.manpower
+      ? N.manpower
       : m.includes('price table') || m.includes('package amount') || m.includes('total must be') || m.includes('choose "')
-      ? 4
+      ? N.price
       : m.includes('discount')
-      ? 5
+      ? N.discount
       : m.includes('subject')
-      ? 6
-      : 2; // a service, its plan, price or treatment rows
+      ? N.proposal
+      : N.services; // a service, its plan, price or treatment rows
     const y = sectionY.current[no];
     if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
   };
@@ -509,7 +517,7 @@ function Builder({
   // app closing loses nothing. An untouched form is not kept; saving the quotation clears it.
   // (the calculator's rates and prices are left out: they are worked out again, and are not something typed)
   const typedPicks = Object.fromEntries(Object.entries(picks).map(([id, p]) => [id, pricing?.rates[id] ? { ...p, rate: '', price: '' } : p]));
-  const snapshot = JSON.stringify({ customer, order, picks: typedPicks, mode, pkg, table, perOutlet, subject, subjectEdited, specificRequest, proposalType, pkgEdited, billingEdited, validDays, contractMonths, oneTimeService, contractPeriodText, revised, quotationDate, discount, calcIn });
+  const snapshot = JSON.stringify({ customer, order, picks: typedPicks, mode, pkg, table, perOutlet, subject, subjectEdited, specificRequest, proposalType, pkgEdited, billingEdited, validDays, contractMonths, oneTimeService: pkg.billing === 'ONE_TIME', contractPeriodText, revised, quotationDate, discount, calcIn });
   const firstSnapshot = useRef(snapshot);
   const savedQuote = useRef(false);
   useEffect(() => {
@@ -529,7 +537,8 @@ function Builder({
 
   // ---- totals (the same rules as the server). A price table makes it one package price: its total.
   const tableTotal = priceTableTotal(table);
-  const priceMode = table ? 'PACKAGE' : mode;
+  // Always one package amount (Per service was taken out); an older per-service quotation opens as a package.
+  const priceMode = 'PACKAGE' as 'PER_SERVICE' | 'PACKAGE';
   // ---- Pricing Master: the priced services' rate and price come from the server's calculator, from
   // the sq ft, the plan and the infestation - or, with manpower, one monthly price for everything.
   const rateFor = (id: string) => pricing?.rates[id];
@@ -537,13 +546,31 @@ function Builder({
   const technicians = Number(calcIn.technicians) || 0;
   // With manpower every service is in its price, also one that is not in the Price Table.
   const manpowerOn = !!pricing?.on && technicians > 0;
-  const calcIds = manpowerOn ? order : pricedIds;
+  // The numbered sections: with the Pricing Master, Site details and Manpower come before Services.
+  const siteOn = !!pricing?.on;
+  // Manpower ticked: the box for the number shows (ticked by itself when the lead came with manpower).
+  const [manpowerBox, setManpowerBox] = useState<boolean | null>(null);
+  const manpowerTicked = manpowerBox ?? technicians > 0;
+  // Ticked, the manpower price is the whole price: the site, the rates and the counts are not asked,
+  // and there is no price until the number of manpower is typed.
+  const manpowerMode = siteOn && manpowerTicked;
+  // With manpower ticked Site details is not shown, so the numbers close up.
+  const N = !siteOn
+    ? { site: 0, manpower: 0, services: 2, request: 3, price: 4, discount: 5, proposal: 6 }
+    : manpowerMode
+    ? { site: 0, manpower: 2, services: 3, request: 4, price: 5, discount: 6, proposal: 7 }
+    : { site: 2, manpower: 3, services: 4, request: 5, price: 6, discount: 7, proposal: 8 };
+  const calcIds = manpowerOn ? order : manpowerMode ? [] : pricedIds;
+  // The site type priced for: the one picked if the master still has it, else the first.
+  const siteTypes = pricing?.siteTypes ?? [];
+  const siteType = (siteTypes.find((t) => t.code === calcIn.siteType) ?? siteTypes[0])?.code ?? '';
   const infestLevels = pricing?.infestationLevels ?? [];
   const infestation = infestLevels.some((x) => x.code === calcIn.infestation) ? calcIn.infestation : infestLevels[0]?.code ?? '';
   const calcLines = calcIds.map((id) => ({
     service_id: id,
     area: Number(areaOf(calcIn.areas, id)) || 0,
-    visits: Number(picks[id]?.visits) || 0,
+    // A plan with no number of its own counts as 1 service (the count is not asked).
+    visits: Number(picks[id]?.visits) || (siteOn ? 1 : 0),
     billing: planById.get(picks[id]?.planId)?.billing || 'MONTHLY',
   }));
   // The first priced service still missing its area (or visits): no price until it is filled in.
@@ -561,7 +588,7 @@ function Builder({
   };
   // The picked services' prices added up (each on its plan), and how they are billed (the one billing
   // they share, else monthly) - the package price until it is typed in (as on the web).
-  const servicesTotal = manpowerOnly ? result.monthly.billing : order.reduce((sum, id) => sum + (Number(picks[id]?.price) || 0), 0) + calcAdjust;
+  const servicesTotal = manpowerMode && !manpowerOn ? 0 : manpowerOnly ? result.monthly.billing : order.reduce((sum, id) => sum + (Number(picks[id]?.price) || 0), 0) + calcAdjust;
   const servicesBilling: Billing = (() => {
     if (manpowerOnly) return 'MONTHLY';
     const kinds = new Set(order.map((id) => planById.get(picks[id]?.planId)?.billing || 'MONTHLY'));
@@ -570,6 +597,8 @@ function Builder({
   // Priced from the Pricing Master: the package amount is the calculated total (locked).
   const pkgAmountText = pkgEdited && !result ? pkg.amount : servicesTotal > 0 ? String(Math.round(servicesTotal * 100) / 100) : '';
   const pkgBilling: Billing = billingEdited ? pkg.billing : servicesBilling;
+  // One-time billing = a one-time quotation: the PDF prints the contract period text (One-time Service), not months.
+  const oneTimeService = pkgBilling === 'ONE_TIME';
   const pkgAmount = table ? tableTotal : Number(pkgAmountText) || 0;
   const totals = useMemo(() => {
     if (priceMode === 'PACKAGE') {
@@ -597,7 +626,13 @@ function Builder({
   const discountPct = mainTotal > 0 ? Math.round((discountValue / mainTotal) * 10000) / 100 : 0;
   const wantKey =
     calcIds.length && !calcMissing
-      ? JSON.stringify({ technicians, infestation: infestation || undefined, discount_pct: discountPct, lines: calcLines } satisfies CalcInput)
+      ? JSON.stringify({
+          technicians,
+          infestation: infestation || undefined,
+          site_type: siteType || undefined,
+          discount_pct: discountPct,
+          lines: calcLines,
+        } satisfies CalcInput)
       : '';
   const calcPending = !!wantKey && wantKey !== calc.key;
   const [calcTry, setCalcTry] = useState(0); // "Try again" after a failed one
@@ -648,12 +683,22 @@ function Builder({
   // Picking a plan sets every row's frequency text and fills in the Frequency from the plan (Daily: the
   // days in the quotation date's month - see planVisitsOn); a plan with no number keeps the Frequency as
   // typed. The price = Frequency x the price per service. All can still be changed.
+  // With the Pricing Master the plan sets the number of services (nothing typed): only plans that
+  // have one are offered (the picked one stays listed, e.g. on an older quotation).
+  const countedPlans = (keep?: string) => {
+    const counted = master ? master.plans.filter((pl) => pl.id === keep || planVisitsOn(pl, quotationDate) !== null) : [];
+    return counted.length ? counted : master?.plans ?? [];
+  };
+  const planName = (pl: MasterPlan) => {
+    const n = planVisitsOn(pl, quotationDate) ?? 1; // no number of its own: 1 service
+    return n && !pl.name.includes(String(n)) ? `${pl.name} (${n}×)` : pl.name;
+  };
   function choosePlan(service: MasterService, planId: string) {
     const plan = planById.get(planId);
     const p = picks[service.id];
     if (!plan) return updatePick(service.id, { planId });
     const filled = planVisitsOn(plan, quotationDate);
-    const visits = filled === null ? p.visits : String(filled);
+    const visits = filled === null ? (siteOn && !(Number(p.visits) >= 1) ? '1' : p.visits) : String(filled);
     const price = hasRate(p.rate) ? priceFor(service, plan, visits, p.rate) : undefined;
     updatePick(service.id, {
       planId,
@@ -694,8 +739,9 @@ function Builder({
   function setRate(service: MasterService, text: string) {
     const rate = digits(text).slice(0, 10);
     const p = picks[service.id];
-    const price = hasRate(rate) ? priceFor(service, planById.get(p.planId), p.visits, rate) : undefined;
-    updatePick(service.id, { rate, ...(price !== undefined ? { price: String(price) } : {}) });
+    const visits = siteOn && !(Number(p.visits) >= 1) ? '1' : p.visits; // no number of its own: 1 service
+    const price = hasRate(rate) ? priceFor(service, planById.get(p.planId), visits, rate) : undefined;
+    updatePick(service.id, { rate, visits, ...(price !== undefined ? { price: String(price) } : {}) });
   }
   function saveRow(row: TreatmentRow) {
     if (!rowEdit) return;
@@ -731,6 +777,7 @@ function Builder({
     if (customer.name.trim().length < 2) return { problem: 'Enter the customer name.' };
     if (!order.length) return { problem: 'Tick at least one service.' };
     const services: quote.QuotationContent['services'] = [];
+    if (manpowerMode && !manpowerOn) return { problem: 'Manpower: enter the number of manpower.' };
     for (const id of order) {
       const s = serviceById.get(id)!;
       const p = picks[id];
@@ -739,8 +786,8 @@ function Builder({
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Tap it to fill every field.` };
       const plan = planById.get(p.planId);
       if (!plan) return { problem: `${s.name}: choose a plan.` };
-      // With manpower the Frequency is not asked: 1 when the plan has no number of its own.
-      const visits = Number(p.visits) || (manpowerOn ? 1 : 0);
+      // With manpower or the Pricing Master the count is not asked: 1 when the plan has no number of its own.
+      const visits = Number(p.visits) || (manpowerOn || siteOn ? 1 : 0);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
       const rate = rateFor(id);
       if (rate?.isTermite && plan.billing !== 'ONE_TIME') return { problem: `${s.name} is priced as a one-time termite job: pick a one-time plan.` };
@@ -766,17 +813,11 @@ function Builder({
       if (calcAdjust !== 0 && termite && recurring) {
         return { problem: 'The month is one manpower price, and there is a one-time termite job too. Make the termite job a separate quotation.' };
       }
-      if (calcAdjust !== 0 && priceMode !== 'PACKAGE') {
-        return { problem: `The month is one manpower price (${formatINR(result.monthly.billing)}): choose "One package" under Price.` };
-      }
-      if (termite && recurring && priceMode === 'PACKAGE') {
-        return { problem: 'Termite is a one-time price and the other services are monthly: choose "Per service" under Price.' };
-      }
     }
     if (table) {
       if (!table.rows[0].some((c) => c.trim())) return { problem: 'Price table: fill in the headings (first row).' };
       if (!(tableTotal > 0)) return { problem: 'Price table: type the amounts in the last column.' };
-    } else if (mode === 'PACKAGE' && !(Number(pkgAmountText) > 0)) return { problem: 'Enter the package amount.' };
+    } else if (!(Number(pkgAmountText) > 0)) return { problem: 'Enter the package amount.' };
     if (mainTotal <= 0) return { problem: 'The total must be more than zero.' };
     if (overLimit) return { problem: `The most you can give as a discount is ${formatINR(maxDiscount ?? 0)} (set by the sales manager).` };
     if (discountValue > 0 && discountValue >= mainTotal) return { problem: `The discount must be less than the total (${formatINR(mainTotal)} ${PER[mainBilling]}).` };
@@ -803,7 +844,9 @@ function Builder({
         priceTable: table ? priceTableForSave(table) : null,
         perOutlet,
         // Pricing Master inputs: worked out again and kept by the server, never printed.
-        ...(calcIds.length ? { calculator: { technicians, infestation: infestation || undefined, lines: calcLines } } : {}),
+        ...(calcIds.length
+          ? { calculator: { technicians, infestation: infestation || undefined, site_type: siteType || undefined, lines: calcLines } }
+          : {}),
         valueAdded: standardLines('VALUE_ADDED'),
         terms: standardLines('TERMS'),
       },
@@ -899,41 +942,115 @@ function Builder({
                 <CrmTextField label="Phone" value={customer.phone} onChangeText={(v) => setCustomer({ ...customer, phone: v })} keyboardType="phone-pad" maxLength={30} />
               </>
             ) : (
-              <View>
-                <View style={styles.custTop}>
-                  <View style={styles.custAvatar}>
-                    <Text style={styles.custAvatarText}>{initialsOf(customer.name)}</Text>
+              // Plain rows: the name, then the phone and the site address with small icons.
+              <View style={styles.custRows}>
+                <Text style={[styles.customerName, !customer.name && styles.custEmpty]} numberOfLines={2}>
+                  {customer.name || 'Add the customer name'}
+                </Text>
+                {!!customer.phone && (
+                  <View style={styles.custLine}>
+                    <PhoneIcon size={14} color={theme.textMuted} />
+                    <Text style={styles.custLineText}>{customer.phone}</Text>
                   </View>
-                  <View style={styles.custTopText}>
-                    <Text style={styles.custLabel}>Prepared for</Text>
-                    <Text style={[styles.customerName, !customer.name && styles.custEmpty]} numberOfLines={2}>
-                      {customer.name || 'Add the customer name'}
-                    </Text>
-                    {!!customer.phone && (
-                      <View style={styles.custPhoneChip}>
-                        <PhoneIcon size={12} color={theme.primary} />
-                        <Text style={styles.custPhone}>{customer.phone}</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
+                )}
                 {!!customer.address && (
-                  <View style={styles.custAddress}>
-                    <View style={styles.custAddressIcon}>
-                      <PinIcon size={16} color="#fff" />
-                    </View>
-                    <View style={styles.custTopText}>
-                      <Text style={styles.custLabel}>Site address</Text>
-                      <Text style={styles.custAddressText}>{customer.address}</Text>
-                    </View>
+                  <View style={styles.custLine}>
+                    <PinIcon size={14} color={theme.textMuted} />
+                    <Text style={styles.custLineText}>{customer.address}</Text>
                   </View>
                 )}
               </View>
             )}
           </Section>
 
-          {/* 2. Services */}
-          <Section onLayoutY={onSectionY} no={2} title="Services">
+          {/* 2. Site details: what prices every service (from the lead form, can be changed here) */}
+          {siteOn && !manpowerMode && (
+            <Section onLayoutY={onSectionY} no={N.site} title="Site details">
+              {siteTypes.length > 1 && (
+                <SelectField
+                  label="Site type"
+                  placeholder="Choose the site type"
+                  sheetTitle="Site type"
+                  value={siteType || null}
+                  options={siteTypes.map((t) => ({ value: t.code, label: t.name }))}
+                  onChange={(v) => setCalcIn((c) => ({ ...c, siteType: v }))}
+                />
+              )}
+              {infestLevels.length > 0 && pricedIds.length > 0 && !manpowerOn && (
+                <SelectField
+                  label="Infestation"
+                  placeholder="Choose the level"
+                  sheetTitle="Infestation"
+                  value={infestation || null}
+                  options={infestLevels.map((x) => ({ value: x.code, label: x.extraPct ? `${x.name} (+${x.extraPct}%)` : x.name }))}
+                  onChange={(v) => setCalcIn((c) => ({ ...c, infestation: v }))}
+                />
+              )}
+              {manpowerOn ? (
+                <Text style={styles.muted}>No area needed: the manpower price covers the whole site.</Text>
+              ) : (
+                <CrmTextField
+                  label={pricedIds.length > 0 ? 'Area (sq ft) *' : 'Area (sq ft)'}
+                  value={siteArea(calcIn.areas)}
+                  onChangeText={setArea}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 5000"
+                  hint="Every service is priced from it"
+                  error={tried && pricedIds.length > 0 && !siteArea(calcIn.areas) ? 'Enter the area' : null}
+                  testID="quote-area"
+                />
+              )}
+              {!!calc.error && (
+                <Pressable onPress={() => setCalcTry((n) => n + 1)} accessibilityRole="button">
+                  <Text style={styles.warn}>{calc.error} Tap to try again.</Text>
+                </Pressable>
+              )}
+              {!!result && result.approval !== 'SALES' && (
+                <Text style={styles.warn}>{['Needs sales manager approval.', ...result.reasons].join(' ')}</Text>
+              )}
+            </Section>
+          )}
+
+          {/* 3. Manpower: a dedicated team changes the whole price (manpower x the monthly price of one). */}
+          {siteOn && (
+            <Section onLayoutY={onSectionY} no={N.manpower} title="Manpower">
+              <Pressable
+                onPress={() => {
+                  const next = !manpowerTicked;
+                  setManpowerBox(next);
+                  if (!next) setCalcIn((c) => ({ ...c, technicians: '' }));
+                }}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: manpowerTicked }}
+                style={styles.checkRow}
+                testID="quote-manpower-check"
+              >
+                <View style={[styles.checkBox, manpowerTicked && styles.checkBoxOn]}>
+                  {manpowerTicked && <CheckIcon size={14} color="#FFFFFF" />}
+                </View>
+                <View style={styles.checkTextWrap}>
+                  <Text style={styles.checkText}>Dedicated manpower at the site</Text>
+                  <Text style={styles.muted}>
+                    The whole price becomes manpower × {formatINR(pricing?.manpowerMonth || 0)} a month
+                  </Text>
+                </View>
+              </Pressable>
+              {manpowerTicked && (
+                <CrmTextField
+                  label="Number of manpower *"
+                  value={calcIn.technicians}
+                  onChangeText={(v) => setCalcIn((c) => ({ ...c, technicians: v.replace(/\D/g, '').slice(0, 3) }))}
+                  keyboardType="number-pad"
+                  placeholder="e.g. 2"
+                  error={tried && !(technicians > 0) ? 'Enter the number of manpower' : null}
+                  testID="quote-manpower"
+                />
+              )}
+            </Section>
+          )}
+
+          {/* Services */}
+          <Section onLayoutY={onSectionY} no={N.services} title="Services">
             {/* A two-column grid of equal tiles, each with a tick circle */}
             <View style={styles.tiles}>
               {master.services.map((s) => {
@@ -954,51 +1071,6 @@ function Builder({
                 );
               })}
             </View>
-
-            {/* What prices every service: from the lead form, can be changed here */}
-            {!!pricing?.on && order.length > 0 && (
-              <View style={styles.serviceCard}>
-                <Text style={[styles.serviceName, styles.siteTitle]}>Site details</Text>
-                {infestLevels.length > 0 && pricedIds.length > 0 && !manpowerOn && (
-                  <SelectField
-                    label="Infestation"
-                    placeholder="Choose the level"
-                    sheetTitle="Infestation"
-                    value={infestation || null}
-                    options={infestLevels.map((x) => ({ value: x.code, label: x.extraPct ? `${x.name} (+${x.extraPct}%)` : x.name }))}
-                    onChange={(v) => setCalcIn((c) => ({ ...c, infestation: v }))}
-                  />
-                )}
-                {pricedIds.length > 0 && !manpowerOn && (
-                  <CrmTextField
-                    label="Area (sq ft) *"
-                    value={siteArea(calcIn.areas)}
-                    onChangeText={setArea}
-                    keyboardType="number-pad"
-                    placeholder="e.g. 5000"
-                    hint="Every service is priced from it (Pricing Master)"
-                    error={tried && !siteArea(calcIn.areas) ? 'Enter the area' : null}
-                    testID="quote-area"
-                  />
-                )}
-                <CrmTextField
-                  label="Manpower"
-                  value={calcIn.technicians}
-                  onChangeText={(v) => setCalcIn((c) => ({ ...c, technicians: v.replace(/\D/g, '').slice(0, 3) }))}
-                  keyboardType="number-pad"
-                  placeholder="0"
-                  hint={manpowerOn ? undefined : 'Only for a dedicated team at the site'}
-                />
-                {!!calc.error && (
-                  <Pressable onPress={() => setCalcTry((n) => n + 1)} accessibilityRole="button">
-                    <Text style={styles.warn}>{calc.error} Tap to try again.</Text>
-                  </Pressable>
-                )}
-                {!!result && result.approval !== 'SALES' && (
-                  <Text style={styles.warn}>{['Needs sales manager approval.', ...result.reasons].join(' ')}</Text>
-                )}
-              </View>
-            )}
 
             {order.map((id) => {
               const s = serviceById.get(id)!;
@@ -1029,12 +1101,29 @@ function Builder({
                     placeholder="Choose plan"
                     sheetTitle={`Plan for ${s.name}`}
                     value={p.planId || null}
-                    options={master.plans.map((pl: MasterPlan) => ({ value: pl.id, label: pl.name }))}
+                    options={(siteOn ? countedPlans(p.planId) : master.plans).map((pl: MasterPlan) => ({ value: pl.id, label: planName(pl) }))}
                     onChange={(v) => choosePlan(s, v)}
                     error={tried && !plan ? 'Choose a plan' : null}
                   />
-                  {manpowerOn ? (
+                  {manpowerOn || manpowerMode ? (
                     <Text style={[styles.muted, styles.siteTitle]}>In the manpower price.</Text>
+                  ) : siteOn ? (
+                    // Pricing Master: the price is the Price Table's x the plan's services - nothing to type,
+                    // except the rate of a service the Price Table has no price for (and, on a plan with no
+                    // number of its own, e.g. As and When Required, how many services).
+                    <>
+                    {!rate && (
+                      <CrmTextField
+                        label="Rate / service *"
+                        value={p.rate}
+                        onChangeText={(v) => setRate(s, v)}
+                        prefix="₹"
+                        keyboardType="decimal-pad"
+                        hint={hasRate(p.rate) && Number(p.visits) > 0 ? `${p.visits} × ${formatINR(Number(p.rate))} = ${formatINR(Number(p.price) || 0)}` : 'Not in the Price Table: enter its rate'}
+                        error={tried && !(Number(p.rate) > 0) ? 'Enter the rate' : null}
+                      />
+                    )}
+                    </>
                   ) : (
                   <>
                   {/* Frequency x Rate side by side, then the Price they make */}
@@ -1076,7 +1165,7 @@ function Builder({
                   />
                   </>
                   )}
-                  {noPrice && <Text style={styles.warn}>No price per service in the master for {s.name}. Enter the rate.</Text>}
+                  {noPrice && !siteOn && <Text style={styles.warn}>No price per service in the master for {s.name}. Enter the rate.</Text>}
 
                   <Pressable onPress={() => updatePick(id, { open: !p.open })} style={styles.rowsToggle} accessibilityRole="button">
                     <Text style={styles.rowsToggleText}>
@@ -1136,7 +1225,7 @@ function Builder({
           </Section>
 
           {/* 3. Specific request (optional) - printed on the quotation above the services. */}
-          <Section onLayoutY={onSectionY} no={3} title="Specific request">
+          <Section onLayoutY={onSectionY} no={N.request} title="Specific request">
             <CrmTextField
               label="Specific request (optional)"
               value={specificRequest}
@@ -1148,7 +1237,7 @@ function Builder({
           </Section>
 
           {/* 4. Price */}
-          <Section onLayoutY={onSectionY} no={4} title="Price">
+          <Section onLayoutY={onSectionY} no={N.price} title="Price">
             {/* Only an older quotation still has a price table: it can be changed or removed here. */}
             {!!table && (
               <View style={{ marginBottom: spacing.md }}>
@@ -1162,16 +1251,7 @@ function Builder({
                   <Text style={styles.tableNoteStrong}>{tableTotal > 0 ? formatINR(tableTotal) : 'type the amounts in its last column'}</Text>
                 </Text>
               </View>
-            ) : (
-              <SegmentedControl
-                options={[
-                  { value: 'PACKAGE', label: 'One package' },
-                  { value: 'PER_SERVICE', label: 'Per service' },
-                ]}
-                value={mode}
-                onChange={(v) => setMode(v as 'PER_SERVICE' | 'PACKAGE')}
-              />
-            )}
+            ) : null}
             {priceMode === 'PACKAGE' && (
               <View style={{ marginTop: spacing.md }}>
                 {!table && (
@@ -1208,14 +1288,12 @@ function Builder({
                     setPkg({ ...pkg, billing: v as Billing });
                   }}
                 />
-                <View style={{ height: spacing.md }} />
-                <CrmTextField label="Plan shown on the quotation (optional)" value={pkg.planLabel} onChangeText={(v) => setPkg({ ...pkg, planLabel: v })} placeholder="e.g. Daily, on-site team" maxLength={80} />
               </View>
             )}
           </Section>
 
           {/* 5. Discount (right under the price) */}
-          <Section onLayoutY={onSectionY} no={5} title="Discount">
+          <Section onLayoutY={onSectionY} no={N.discount} title="Discount">
             <CrmTextField
               label="Special discount"
               value={discount}
@@ -1262,7 +1340,7 @@ function Builder({
           </Section>
 
           {/* 6. Details */}
-          <Section onLayoutY={onSectionY} no={6} title="Proposal details">
+          <Section onLayoutY={onSectionY} no={N.proposal} title="Proposal details">
             <Text style={styles.fieldLabel}>Proposal title</Text>
             <SegmentedControl
               options={quote.PROPOSAL_TYPES.map((o) => ({ value: o.key, label: o.key === 'PEST' ? 'Pest Control' : 'General Services' }))}
@@ -1297,31 +1375,26 @@ function Builder({
                 setDateSheet(false);
               }}
             />
+            {/* One-time billing (under Price): the contract period is a text (One-time Service), not months. */}
             <FieldRow>
               <CrmTextField label="Valid for (days)" value={validDays} onChangeText={(v) => setValidDays(v.replace(/\D/g, '').slice(0, 3))} keyboardType="number-pad" />
-              <View style={{ opacity: oneTimeService ? 0.5 : 1 }}>
+              {oneTimeService ? (
+                <CrmTextField
+                  label="Contract period"
+                  value={contractPeriodText}
+                  onChangeText={setContractPeriodText}
+                  maxLength={30}
+                  placeholder={ONE_TIME_TEXT}
+                />
+              ) : (
                 <CrmTextField
                   label="Contract (months)"
                   value={contractMonths}
-                  editable={!oneTimeService}
                   onChangeText={(v) => setContractMonths(v.replace(/\D/g, '').slice(0, 2))}
                   keyboardType="number-pad"
                 />
-              </View>
+              )}
             </FieldRow>
-            <View style={[styles.switchRow, styles.switchFirst]}>
-              <Text style={styles.switchLabel}>One-time / fixed service</Text>
-              <Switch value={oneTimeService} onValueChange={setOneTimeService} trackColor={{ true: theme.primary, false: theme.border }} thumbColor="#fff" />
-            </View>
-            {oneTimeService && (
-              <CrmTextField
-                label="Contract period"
-                value={contractPeriodText}
-                onChangeText={setContractPeriodText}
-                maxLength={30}
-                placeholder={ONE_TIME_TEXT}
-              />
-            )}
           </Section>
 
         </ScrollView>
@@ -1347,7 +1420,7 @@ function Builder({
                 ))}
               </>
             ) : (
-              <Text style={styles.muted}>Pick services to see the total</Text>
+              <Text style={styles.muted}>{manpowerMode && !manpowerOn ? "Enter the number of manpower to see the total" : "Pick services to see the total"}</Text>
             )}
           </View>
           <View style={styles.footerButtons}>
@@ -1372,6 +1445,7 @@ function Builder({
         <SendQuotationDialog
           name={askSend.customer.name}
           initial={start.contractType}
+          fixed={pkgBilling === 'ONE_TIME' ? 'ONE_TIME' : 'AMC'}
           replacing={!!from?.editing}
           customer={customerLead}
           onCancel={() => setAskSend(null)}
@@ -1413,13 +1487,6 @@ function Builder({
 }
 
 /** A numbered section card. */
-/** "Meee Foods" -> "MF"; one word -> its first letter. */
-const initialsOf = (name: string) => {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  return (words.length > 1 ? words[0][0] + words[1][0] : words[0][0]).toUpperCase();
-};
-
 function Section({ no, title, hint, action, children, onLayoutY }: { no: number; title: string; hint?: string; action?: { label: string; onPress: () => void }; children: React.ReactNode; onLayoutY?: (no: number, y: number) => void }) {
   const { styles, theme } = useCrmStyles(factory);
   return (
@@ -1579,49 +1646,24 @@ const factory = (t: CrmTheme) => ({
 
   customerName: { ...typography.subtitle, fontSize: 18, fontWeight: '800' as const, color: t.textPrimary, marginTop: 1 },
   // The Customer summary: who the quotation is for, with the address and phone on their own lines.
-  custTop: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.md },
-  custAvatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
-    backgroundColor: t.primary,
+  custRows: { gap: 6 },
+  custLine: { flexDirection: 'row' as const, alignItems: 'flex-start' as const, gap: 8 },
+  custLineText: { ...typography.body, color: t.textSecondary, flex: 1, lineHeight: 20, marginTop: -2 },
+  checkRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, minHeight: 48, marginBottom: spacing.sm },
+  checkBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: t.border,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
-    shadowColor: t.primary,
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
+    backgroundColor: t.surface,
   },
-  custAvatarText: { fontSize: 20, fontWeight: '800' as const, color: '#fff', letterSpacing: 0.5 },
-  custTopText: { flex: 1, minWidth: 0 },
-  custLabel: { ...typography.caption, fontSize: 10.5, fontWeight: '700' as const, letterSpacing: 0.8, textTransform: 'uppercase' as const, color: t.textMuted },
+  checkBoxOn: { backgroundColor: t.primary, borderColor: t.primary },
+  checkTextWrap: { flex: 1, minWidth: 0 },
+  checkText: { ...typography.bodyMedium, color: t.textPrimary },
   custEmpty: { color: t.textMuted, fontWeight: '400' as const, fontStyle: 'italic' as const },
-  custPhoneChip: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    alignSelf: 'flex-start' as const,
-    gap: 6,
-    marginTop: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: t.primarySoftBg,
-  },
-  custPhone: { ...typography.captionMedium, fontWeight: '700' as const, color: t.primary, letterSpacing: 0.4 },
-  custAddress: {
-    flexDirection: 'row' as const,
-    alignItems: 'flex-start' as const,
-    gap: spacing.md,
-    marginTop: spacing.md,
-    padding: spacing.md,
-    borderRadius: radii.lg,
-    backgroundColor: t.surfaceAlt,
-    borderLeftWidth: 3,
-    borderLeftColor: t.primary,
-  },
-  custAddressIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: t.primary, alignItems: 'center' as const, justifyContent: 'center' as const },
-  custAddressText: { ...typography.body, color: t.textPrimary, lineHeight: 21, marginTop: 2 },
   sectionAction: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radii.pill, backgroundColor: t.primarySoftBg },
   sectionActionText: { ...typography.captionMedium, fontWeight: '700' as const, color: t.primary },
 

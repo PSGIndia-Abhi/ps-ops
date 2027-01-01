@@ -32,7 +32,7 @@ export type QuoteDraft = {
   quotationDate: string;
   discount: string;
   /** What the Pricing Master prices were worked out from (not in drafts from before it). */
-  calcIn?: { technicians: string; infestation: string; areas: Record<string, string> };
+  calcIn?: { technicians: string; infestation: string; areas: Record<string, string>; siteType?: string };
 };
 
 export const quoteDraftKey = (leadId: string, fromId?: string, mode?: string) =>

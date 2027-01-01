@@ -179,24 +179,36 @@ function columnLabel(i, cols) {
  * The sq ft price table: one row per service, one column per sq ft range, each cell = the price of
  * one visit. A quotation takes the cell of the column its area falls in. The columns are shared by
  * every service; changing them and the prices is one save.
+ * One table per site type (tabs): the first site type's is the full table; on the others a box
+ * left empty uses the first's price (shown faded), so only the prices that differ are typed.
  */
 function ServiceRatesTab({ data, reload }) {
   const toast = useToast();
   // An older backend sends no columns or tables: start from the usual columns, empty prices.
   const savedCols = useMemo(() => (data.settings.price_columns || [1000, 5000, 10000, 20000, 50000]).map(String), [data.settings.price_columns]);
+  const siteTypes = useMemo(() => data.settings.site_types || [], [data.settings.site_types]);
+  const otherSites = useMemo(() => siteTypes.slice(1), [siteTypes]);
   const saved = useMemo(
     () =>
       Object.fromEntries(
-        data.services.map((s) => [
-          s.id,
-          {
-            prices: s.rate && !s.rate.is_termite && s.rate.slab_prices?.length === savedCols.length + 1 ? s.rate.slab_prices.map(String) : Array(savedCols.length + 1).fill(""),
-            plan: s.rate?.plan_id || "",
-          },
-        ]),
+        data.services.map((s) => {
+          const empty = Array(savedCols.length + 1).fill("");
+          const full = s.rate && !s.rate.is_termite && s.rate.slab_prices?.length === savedCols.length + 1;
+          // The other site types' own prices ("" = as the first site type).
+          const site = Object.fromEntries(
+            otherSites.map((t) => {
+              const own = full ? s.rate.site_prices?.[t.code] : null;
+              return [t.code, Array.isArray(own) && own.length === empty.length ? own.map((p) => (p === null ? "" : String(p))) : empty];
+            }),
+          );
+          return [s.id, { prices: full ? s.rate.slab_prices.map(String) : empty, plan: s.rate?.plan_id || "", site }];
+        }),
       ),
-    [data.services, savedCols],
+    [data.services, savedCols, otherSites],
   );
+  // Which site type's table is shown (the first = the full table).
+  const [siteTab, setSiteTab] = useState("");
+  const shownSite = otherSites.find((t) => t.code === siteTab) ? siteTab : "";
   const [cols, setCols] = useState(savedCols);
   const [cells, setCells] = useState(saved);
   const [busy, setBusy] = useState(false);
@@ -212,17 +224,24 @@ function ServiceRatesTab({ data, reload }) {
   const setPlan = (id, v) => setCells((c) => ({ ...c, [id]: { ...c[id], plan: v } }));
   const dirty = colsChanged || changed > 0;
 
-  const setPrice = (id, i, v) => setCells((c) => ({ ...c, [id]: { ...c[id], plan: c[id].plan || startPlan, prices: c[id].prices.map((p, j) => (j === i ? v : p)) } }));
+  const setPrice = (id, i, v) =>
+    setCells((c) => {
+      const r = c[id];
+      if (shownSite) return { ...c, [id]: { ...r, site: { ...r.site, [shownSite]: r.site[shownSite].map((p, j) => (j === i ? v : p)) } } };
+      return { ...c, [id]: { ...r, plan: r.plan || startPlan, prices: r.prices.map((p, j) => (j === i ? v : p)) } };
+    });
+  // Each site type's table, for the columns: a new or removed column changes them all.
+  const everyTable = (r, fn) => ({ ...r, prices: fn(r.prices), site: Object.fromEntries(Object.entries(r.site).map(([k, a]) => [k, fn(a)])) });
   // A new column goes after the last one ("above" stays last); its prices start empty.
   const addColumn = () => {
     const last = Number(cols[cols.length - 1]) || 0;
     setCols((c) => [...c, String(last ? last * 2 : 1000)]);
-    setCells((c) => Object.fromEntries(Object.entries(c).map(([id, r]) => [id, { ...r, prices: [...r.prices.slice(0, -1), "", r.prices[r.prices.length - 1]] }])));
+    setCells((c) => Object.fromEntries(Object.entries(c).map(([id, r]) => [id, everyTable(r, (a) => [...a.slice(0, -1), "", a[a.length - 1]])])));
   };
   // Removing a column joins its range to the next column (which keeps its price).
   const removeColumn = (i) => {
     setCols((c) => c.filter((_, j) => j !== i));
-    setCells((c) => Object.fromEntries(Object.entries(c).map(([id, r]) => [id, { ...r, prices: r.prices.filter((_, j) => j !== i) }])));
+    setCells((c) => Object.fromEntries(Object.entries(c).map(([id, r]) => [id, everyTable(r, (a) => a.filter((_, j) => j !== i))])));
   };
 
   async function save() {
@@ -234,13 +253,24 @@ function ServiceRatesTab({ data, reload }) {
     if (half) return toast(`Fill every sq ft column for ${half.name}, or clear the whole row.`, true);
     const noPlan = rows.find((s) => filled(cells[s.id]) > 0 && !cells[s.id].plan);
     if (noPlan) return toast(`Choose the plan for ${noPlan.name}.`, true);
+    // A site type's own prices need the first site type's row (its empty boxes use those).
+    for (const t of otherSites) {
+      const orphan = rows.find((s) => !filled(cells[s.id]) && cells[s.id].site[t.code].some((p) => Number(p) > 0));
+      if (orphan) return toast(`${orphan.name}: fill its ${siteTypes[0]?.name || "first"} prices first - ${t.name} uses them for any empty box.`, true);
+    }
     setBusy(true);
     try {
       const payload = data.services.flatMap((s) => {
         // Termite keeps its own pricing (slabs); it has no sq ft table or plan.
         if (s.rate?.is_termite) return [{ service_id: s.id, is_termite: true, slab_prices: null, plan_id: null }];
         const r = cells[s.id];
-        return filled(r) ? [{ service_id: s.id, is_termite: false, slab_prices: r.prices.map(Number), plan_id: r.plan }] : [];
+        if (!filled(r)) return [];
+        const sitePrices = Object.fromEntries(
+          Object.entries(r.site)
+            .filter(([, a]) => a.some((p) => Number(p) > 0))
+            .map(([k, a]) => [k, a.map((p) => (Number(p) > 0 ? Number(p) : null))]),
+        );
+        return [{ service_id: s.id, is_termite: false, slab_prices: r.prices.map(Number), site_prices: sitePrices, plan_id: r.plan }];
       });
       await savePricingServiceRates(payload, colsChanged ? n : undefined);
       // The fresh data first, so the button shows Saved (disabled) as the message appears.
@@ -271,6 +301,28 @@ function ServiceRatesTab({ data, reload }) {
         className="lm-detail"
       >
         <div style={{ height: 14 }} />
+        {/* One table per site type: the first is the full one, the others only where they differ. */}
+        {otherSites.length > 0 && rows.length > 0 && (
+          <div className="lm-site-tabs" role="tablist" aria-label="Site type">
+            {siteTypes.map((t, i) => {
+              const code = i === 0 ? "" : t.code;
+              const on = code === shownSite;
+              const own = i === 0 ? null : rows.filter((s) => cells[s.id]?.site[t.code]?.some((p) => Number(p) > 0)).length;
+              return (
+                <button key={t.code} type="button" role="tab" aria-selected={on} className={`lm-seg-chip${on ? " on" : ""}`} onClick={() => setSiteTab(code)}>
+                  <FiHome className="lm-seg-icon" aria-hidden="true" />
+                  {t.name}
+                  <span className={`lm-seg-count${i > 0 && !own ? " zero" : ""}`}>{i === 0 ? "Base" : own ? `${own} own` : "Same"}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {shownSite && rows.length > 0 && (
+          <div className="lm-hint lm-site-hint">
+            Type only the prices that differ for {otherSites.find((t) => t.code === shownSite)?.name}. An empty box uses the {siteTypes[0]?.name} price (shown faded).
+          </div>
+        )}
         {!rows.length ? (
           <Empty title="No services yet" text="Add services in Quotation Master first." />
         ) : (
@@ -305,6 +357,7 @@ function ServiceRatesTab({ data, reload }) {
                   const r = cells[s.id];
                   const rowDirty = !same(saved[s.id], r);
                   const hasPrice = r.prices.some((p) => Number(p) > 0);
+                  const shown = shownSite ? r.site[shownSite] : r.prices;
                   return (
                     <tr key={s.id} style={{ "--i": i, cursor: "default", opacity: s.is_active ? 1 : 0.6, background: rowDirty ? "#fffbea" : undefined }}>
                       <td>
@@ -315,6 +368,8 @@ function ServiceRatesTab({ data, reload }) {
                         <select
                           className={`lm-select lm-plan-pick${hasPrice && !r.plan ? " bad" : ""}`}
                           value={r.plan}
+                          disabled={!!shownSite}
+                          title={shownSite ? "The plan is the same for every site type" : undefined}
                           onChange={(e) => setPlan(s.id, e.target.value)}
                           aria-label={`${s.name} plan`}
                         >
@@ -322,8 +377,17 @@ function ServiceRatesTab({ data, reload }) {
                           {plans.map((p) => <option key={p.id} value={p.id}>{planLabel(p)}</option>)}
                         </select>
                       </td>
-                      {r.prices.map((p, j) => (
-                        <td key={j}><Num before="Rs." value={p} onChange={(v) => setPrice(s.id, j, v)} label={`${s.name} ${columnLabel(j, cols)}`} width="100%" placeholder="-" /></td>
+                      {shown.map((p, j) => (
+                        <td key={j}>
+                          <Num
+                            before="Rs."
+                            value={p}
+                            onChange={(v) => setPrice(s.id, j, v)}
+                            label={`${s.name} ${columnLabel(j, cols)}${shownSite ? ` ${otherSites.find((t) => t.code === shownSite)?.name}` : ""}`}
+                            width="100%"
+                            placeholder={shownSite && Number(r.prices[j]) > 0 ? inr(r.prices[j]) : "-"}
+                          />
+                        </td>
                       ))}
                     </tr>
                   );
@@ -356,6 +420,8 @@ function TryPrice({ data, onClose }) {
   const priced = data.services.filter((s) => s.rate && s.is_active && visibleService(s));
   const [serviceId, setServiceId] = useState(priced[0]?.id || "");
   const [area, setArea] = useState("5000");
+  const siteTypes = data.settings.site_types || [];
+  const [siteType, setSiteType] = useState(siteTypes[0]?.code || "");
   const plans = data.plans || [];
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
@@ -371,7 +437,7 @@ function TryPrice({ data, onClose }) {
     if (!ready) return undefined;
     let alive = true;
     const t = setTimeout(() => {
-      calculatePricing({ technicians: 0, discount_pct: 0, lines: [{ service_id: serviceId, area: Number(area), visits: termite ? 1 : visits, billing }] })
+      calculatePricing({ technicians: 0, discount_pct: 0, site_type: siteType || undefined, lines: [{ service_id: serviceId, area: Number(area), visits: termite ? 1 : visits, billing }] })
         .then((r) => alive && (setResult(r), setError("")))
         .catch((err) => alive && (setResult(null), setError(err.message || "Could not work out the price.")));
     }, 350);
@@ -379,7 +445,7 @@ function TryPrice({ data, onClose }) {
       alive = false;
       clearTimeout(t);
     };
-  }, [ready, serviceId, area, visits, billing, termite]);
+  }, [ready, serviceId, area, visits, billing, termite, siteType]);
 
   const line = ready ? result?.lines?.[0] : null;
   const box = { background: "#f7f9fc", border: "1px solid #e6ebf2", borderRadius: 12, padding: "12px 14px" };
@@ -409,6 +475,14 @@ function TryPrice({ data, onClose }) {
           <span className="lm-label">Area</span>
           <Num int unit="sq ft" value={area} onChange={setArea} label="Area to try" width="100%" />
         </label>
+        {siteTypes.length > 1 && !termite && (
+          <label className="lm-field">
+            <span className="lm-label">Site type</span>
+            <select className="lm-input" value={siteType} onChange={(e) => setSiteType(e.target.value)}>
+              {siteTypes.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
+            </select>
+          </label>
+        )}
         {!termite && (
           <label className="lm-field">
             <span className="lm-label">Plan</span>
@@ -664,19 +738,79 @@ function TermiteTab({ data, reload }) {
 
 function SiteTypesTab({ data, reload }) {
   const s = useSettingsDraft(data.settings, reload);
-  const list = s.draft.site_types;
+  const list = s.draft.site_types || [];
+  // Which site type's services are shown (by position, so a new unnamed one can be picked too).
+  const [at, setAt] = useState(0);
+  const i = Math.min(at, list.length - 1);
+  const current = list[i];
+  const picked = current?.services || [];
+  const toggle = (id) => s.setItem("site_types", i, "services", picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  const offered = data.services.filter((x) => (x.is_active || picked.includes(x.id)) && visibleService(x));
   return (
     <>
-      <Card title="Site Types" sub="Picked on the lead form. Kept with the lead only: not printed on the quotation and not used in the price." action={<SaveBar dirty={s.dirty} busy={s.busy} onSave={s.save} onDiscard={s.discard} />} index={1} className="lm-detail">
-        {list.map((t, i) => (
-          <div key={t.code || i} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-            <input className="lm-input" style={{ height: 40, maxWidth: 360 }} value={t.name} maxLength={40} onChange={(e) => s.setItem("site_types", i, "name", e.target.value)} placeholder="e.g. Building" aria-label={`Site type ${i + 1}`} />
-            {list.length > 1 && <Button size="sm" variant="ghost" icon={<FiTrash2 />} onClick={() => s.remove("site_types", i)} aria-label={`Remove ${t.name}`} />}
+      <Card
+        title="Site Types"
+        sub="Picked on the lead form before the services. Each type has its own Price Table and ticks its own services."
+        action={<SaveBar dirty={s.dirty} busy={s.busy} onSave={s.save} onDiscard={s.discard} />}
+        index={1}
+        className="lm-detail"
+      >
+        {list.map((t, j) => (
+          <div key={t.code || `new-${j}`} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+            <input className="lm-input" style={{ height: 40, maxWidth: 360 }} value={t.name} maxLength={40} onChange={(e) => s.setItem("site_types", j, "name", e.target.value)} placeholder="e.g. Building" aria-label={`Site type ${j + 1}`} />
+            {list.length > 1 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<FiTrash2 />}
+                onClick={() => {
+                  s.remove("site_types", j);
+                  if (at >= j && at > 0) setAt(at - 1);
+                }}
+                aria-label={`Remove ${t.name}`}
+              />
+            )}
           </div>
         ))}
-        <Button size="sm" variant="ghost" icon={<FiPlus />} onClick={() => s.add("site_types", { name: "" })}>Add site type</Button>
+        <Button size="sm" variant="ghost" icon={<FiPlus />} onClick={() => s.add("site_types", { name: "", services: [] })}>Add site type</Button>
       </Card>
-      <Note tone="info">Renaming a type keeps it on the leads that already have it. Removing one leaves those leads showing no site type.</Note>
+
+      {/* Like Segments: the services a site type ticks on the lead form (added to the segment's). */}
+      {!!current && (
+        <Card title="Site Types → Services" action={<SaveBar dirty={s.dirty} busy={s.busy} onSave={s.save} onDiscard={s.discard} />} index={2} className="lm-detail">
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 22 }}>
+            {list.map((t, j) => (
+              <button key={t.code || `new-${j}`} type="button" className={`lm-seg-chip${j === i ? " on" : ""}`} onClick={() => setAt(j)}>
+                <FiHome className="lm-seg-icon" aria-hidden="true" />
+                <span>{t.name || `Site type ${j + 1}`}</span>
+                <span className={`lm-seg-count${(t.services || []).length ? "" : " zero"}`}>{(t.services || []).length}</span>
+              </button>
+            ))}
+          </div>
+          <div className="lm-pick-panel">
+            <div className="lm-pick-head">
+              Services for <strong>{current.name || `Site type ${i + 1}`}</strong>
+              <span className="lm-seg-count">{picked.length} picked</span>
+            </div>
+            <div className="lm-pick-grid">
+              {offered.map((x) => {
+                const on = picked.includes(x.id);
+                return (
+                  <button key={x.id} type="button" className={`lm-pick${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(x.id)}>
+                    <ServiceIcon name={x.name} />
+                    <span className="lm-pick-text">
+                      <span className="lm-pick-name">{x.name}</span>
+                      {!x.rate && <span className="lm-pick-note">No price yet</span>}
+                    </span>
+                    <span className="lm-pick-tick" aria-hidden="true">{on && <FiCheck />}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Card>
+      )}
+      <Note tone="info">On the lead form the segment's services tick first, then the site type adds its own; nothing ticked is taken away. Renaming a type keeps it on the leads that already have it.</Note>
     </>
   );
 }

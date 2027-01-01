@@ -92,7 +92,8 @@ async function loadDiscountLimits(db) {
 // ---------------------------------------------------------------------------
 // GET /api/crm/pricing-master
 // -> { settings, services: [{ id, name, is_active,
-//        rate: { is_termite, slab_prices: [per column] | null, plan_id } | null (null = not priced) }],
+//        rate: { is_termite, slab_prices: [per column] | null, plan_id,
+//                site_prices: { [site type code]: [per column, null = as the first site type] } } | null (null = not priced) }],
 //      segments: [{ id, code, name, services: [{ service_id }] }],
 //      plans: [{ id, name, billing, visits | null }] (the Quotation Master's plans: a service's plan in the Price Table),
 //      my_discount_limit_pct, discount_limits?: [...] (lead managers only) }
@@ -109,7 +110,18 @@ router.get("/pricing-master", auth, requirePermission("CRM_VIEW_LEAD"), async (r
         // Priced = termite, or a full row in the Price Table.
         const table = rate ? servicePriceTable(rate, settings) : null;
         const priced = rate && (rate.is_termite || table);
-        return { id: s.id, name: s.name, is_active: Number(s.is_active) === 1, rate: priced ? { is_termite: rate.is_termite, slab_prices: table, plan_id: rate.plan_id } : null };
+        // The other site types' own prices, only for site types there are now and the current columns.
+        const sitePrices = {};
+        if (table) {
+          for (const t of settings.site_types.slice(1)) {
+            const own = rate.site_prices?.[t.code];
+            if (Array.isArray(own) && own.length === table.length) sitePrices[t.code] = own;
+          }
+        }
+        return {
+          id: s.id, name: s.name, is_active: Number(s.is_active) === 1,
+          rate: priced ? { is_termite: rate.is_termite, slab_prices: table, site_prices: sitePrices, plan_id: rate.plan_id } : null,
+        };
       });
     const types = await loadIndustryTypes(pool);
     let links = [];
@@ -185,10 +197,12 @@ router.put("/pricing-master/temperature", auth, async (req, res) => {
 
 // ---------------------------------------------------------------------------
 // PUT /api/crm/pricing-master/service-rates
-//   { rates: [{ service_id, slab_prices: [price per visit per sq ft column] | null, plan_id, is_termite }],
+//   { rates: [{ service_id, slab_prices: [price per visit per sq ft column] | null, plan_id, is_termite,
+//               site_prices?: { [site type code]: [price | null per column] } }],
 //     price_columns?: [up to sq ft, ...] }
 // Replaces the rates: a service left out has no rate (its quotation price is typed, as before).
-// slab_prices has one price per column plus one for "above the last column"; plan_id = its plan
+// slab_prices has one price per column plus one for "above the last column" - the first site type's
+// table; site_prices the other site types' (an empty cell = the first site type's price); plan_id = its plan
 // (a monthly plan with visits: Weekly Once = 4...), which the quotation uses without asking.
 // price_columns (optional) changes the columns in the same save.
 // ---------------------------------------------------------------------------
@@ -200,6 +214,7 @@ router.put("/pricing-master/service-rates", auth, async (req, res) => {
     const current = await loadPricingSettings(pool);
     const settings = req.body?.price_columns === undefined ? null : normalizeSettings({ ...current, price_columns: req.body.price_columns });
     const columns = (settings || current).price_columns;
+    const siteTypes = current.site_types;
     const known = new Map((await loadServices(pool)).map((s) => [s.id, s.name]));
     const plans = new Set((await loadPlans(pool)).map((p) => p.id));
     const seen = new Set();
@@ -219,9 +234,25 @@ router.put("/pricing-master/service-rates", auth, async (req, res) => {
         });
       }
       if (!r.is_termite && !slabs) throw new HttpError(400, `Fill every sq ft column for ${name}`);
+      // The other site types' prices: any cell may be empty (it then uses the first site type's).
+      const sitePrices = {};
+      if (slabs && r.site_prices && typeof r.site_prices === "object") {
+        for (const t of siteTypes.slice(1)) {
+          const cells = r.site_prices[t.code];
+          if (cells === undefined || cells === null) continue;
+          if (!Array.isArray(cells) || cells.length !== columns.length + 1) throw new HttpError(400, `${t.name}: check the sq ft columns for ${name}`);
+          const clean = cells.map((p) => {
+            if (p === null || p === "" || p === undefined) return null;
+            const n = amount(p, `${t.name} price per visit for ${name}`);
+            if (n <= 0) throw new HttpError(400, `${t.name}: enter a price above 0 for ${name}, or leave it empty`);
+            return n;
+          });
+          if (clean.some((n) => n !== null)) sitePrices[t.code] = clean;
+        }
+      }
       const planId = r.is_termite ? null : typeof r.plan_id === "string" ? r.plan_id : "";
       if (!r.is_termite && !plans.has(planId)) throw new HttpError(400, `Choose the plan for ${name}`);
-      return [id, r.is_termite ? 1 : 0, slabs ? JSON.stringify(slabs) : null, planId];
+      return [id, r.is_termite ? 1 : 0, slabs ? JSON.stringify(slabs) : null, Object.keys(sitePrices).length ? JSON.stringify(sitePrices) : null, planId];
     });
     await inTransaction(async (conn) => {
       if (settings) {
@@ -233,7 +264,7 @@ router.put("/pricing-master/service-rates", auth, async (req, res) => {
       }
       await conn.query("DELETE FROM crm_pricing_service_rates");
       if (rows.length) {
-        await conn.query("INSERT INTO crm_pricing_service_rates (service_id, is_termite, slab_prices, plan_id) VALUES ?", [rows]);
+        await conn.query("INSERT INTO crm_pricing_service_rates (service_id, is_termite, slab_prices, site_prices, plan_id) VALUES ?", [rows]);
       }
     });
     res.json({ rates: await loadServiceRates(pool) });

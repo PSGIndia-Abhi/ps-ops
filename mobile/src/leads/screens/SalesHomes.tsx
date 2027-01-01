@@ -10,13 +10,20 @@ import {
   BellIcon,
   BriefcaseIcon,
   CalendarIcon,
+  ClockIcon,
   CloseIcon,
   DocumentIcon,
+  BuildingIcon,
+  HomeIcon,
+  PhoneIcon,
   PinIcon,
+  SparkleIcon,
   SunIcon,
   TrophyIcon,
   UsersIcon,
 } from '../../components/icons';
+import { useLeads } from '../../crm/LeadsContext';
+import type { ResidentialFilter } from '../ResidentialLeadList';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { ClipboardListIcon } from '../../crm/ui/crmIcons';
 import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
@@ -34,7 +41,7 @@ import { ShiftCard } from './FieldDayScreens';
 import { LeadWash, useLoad, useMe } from '../ui';
 import { FlameIcon, SnowIcon } from '../Temperature';
 import { targetPercent } from '../TargetCard';
-import { MyPulseCard, MyPulseSkeleton, TeamPeopleRow, type TeamPerson } from '../TeamHomeParts';
+import { MyPulseCard, MyPulseSkeleton, PulseTabs, TeamPeopleRow, type PulseTab, type TeamPerson } from '../TeamHomeParts';
 import { loadTeam } from './ReportScreens';
 import { QuickRowSkeleton, TeamRowSkeleton } from '../skeletons';
 
@@ -55,12 +62,19 @@ const factory = (t: CrmTheme) => ({
   section: { marginTop: spacing.lg },
   sectionWide: { marginTop: spacing.xxl },
   shift: { marginTop: spacing.md, marginBottom: spacing.xs },
+
   quickRowNext: { marginTop: spacing.sm },
   // Room under the shift card so the floating "+" never sits on it.
   bodyFab: { paddingBottom: 96 },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
   firstSection: { marginTop: 0 },
 });
+
+type HomeKind = 'commercial' | 'residential';
+const HOME_KINDS: PulseTab<HomeKind>[] = [
+  { value: 'commercial', label: 'Commercial', icon: BuildingIcon },
+  { value: 'residential', label: 'Residential', icon: HomeIcon },
+];
 
 type HomeNav = CompositeNavigationProp<BottomTabNavigationProp<LeadTabParamList, 'Home'>, NativeStackNavigationProp<LeadRootStackParamList>>;
 
@@ -123,9 +137,25 @@ export function SalesExecHome() {
     return n;
   }, [leads]);
   const openTemp = (temperature: 'HOT' | 'WARM' | 'COLD') => navigation.navigate('LeadList', { temperature });
+
+  // Commercial or Residential: the month card shows that kind's numbers (residential has no Hot / Warm / Cold).
+  const [kind, setKind] = useState<HomeKind>('commercial');
+  const kindTabs = <PulseTabs tabs={HOME_KINDS} value={kind} onChange={setKind} />;
+  const { leads: homeLeads, refresh: refreshResidential } = useLeads();
+  const resCounts = useMemo(() => {
+    const n = { all: homeLeads.length, new: 0, contacted: 0, converted: 0, lost: 0, unpaid: 0 };
+    for (const l of homeLeads) {
+      n[l.leadStatus] += 1;
+      if (l.paymentStatus !== 'paid' && l.leadStatus !== 'lost') n.unpaid += 1;
+    }
+    return n;
+  }, [homeLeads]);
+  const openResidential = (residentialFilter: ResidentialFilter) => navigation.navigate('LeadList', { kind: 'residential', residentialFilter });
   const shortcuts: QuickActionProps[] = [
     { icon: <CalendarIcon size={19} color={WHITE} />, label: 'Follow-ups', tone: 'accent', onPress: () => navigation.navigate('LeadFollowUpsList') },
-    { icon: <ClipboardListIcon size={19} color={WHITE} />, label: 'All Leads', tone: 'info', count: counts.all, onPress: () => openGroup('all') },
+    kind === 'residential'
+      ? { icon: <ClipboardListIcon size={19} color={WHITE} />, label: 'All Leads', tone: 'info', count: resCounts.all, onPress: () => openResidential('all') }
+      : { icon: <ClipboardListIcon size={19} color={WHITE} />, label: 'All Leads', tone: 'info', count: counts.all, onPress: () => openGroup('all') },
     { icon: <BellIcon size={19} color={WHITE} />, label: 'Reminders', tone: 'warning', onPress: () => navigation.navigate('LeadReminders') },
   ];
 
@@ -134,12 +164,41 @@ export function SalesExecHome() {
       <LeadWash />
       <ScrollView
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              refresh();
+              refreshResidential();
+            }}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+          />
+        }
       >
         {/* A light header with my month in it, so the blue Shift card below stands out; the card opens My performance. */}
         <HomeBand {...band} role="Sales" alerts={data?.unread ?? 0} greeting={null} light>
-          {data && ready ? (
+          {data && ready && kind === 'residential' ? (
             <MyPulseCard
+              tabs={kindTabs}
+              month={data.mine?.month}
+              achieved={data.mine?.residentialAchieved ?? 0}
+              target={data.mine?.residentialTarget ?? 0}
+              onPress={() => navigation.navigate('LeadPerformance', { kind: 'residential' })}
+              stats={[
+                { value: resCounts.new, label: 'New', icon: SparkleIcon, tint: '#2563EB', onPress: () => openResidential('new') },
+                { value: resCounts.contacted, label: 'Contacted', icon: PhoneIcon, tint: '#D97706', onPress: () => openResidential('contacted') },
+                { value: resCounts.converted, label: 'Converted', icon: TrophyIcon, tint: '#16A34A', onPress: () => openResidential('converted') },
+              ]}
+              moreStats={[
+                { value: resCounts.lost, label: 'Lost', icon: CloseIcon, tint: '#64748B', onPress: () => openResidential('lost') },
+                { value: resCounts.unpaid, label: 'Payment due', icon: ClockIcon, tint: '#DC2626', onPress: () => openResidential('unpaid') },
+                { value: resCounts.all, label: 'All', icon: HomeIcon, tint: '#7C3AED', onPress: () => openResidential('all') },
+              ]}
+            />
+          ) : data && ready ? (
+            <MyPulseCard
+              tabs={kindTabs}
               month={data.mine?.month}
               achieved={data.mine?.achieved ?? 0}
               target={data.mine?.target ?? 0}

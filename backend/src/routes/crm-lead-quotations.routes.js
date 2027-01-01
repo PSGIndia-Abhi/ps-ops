@@ -282,7 +282,7 @@ async function readContent(req) {
 }
 
 // The Pricing Master calculation behind the prices (optional; older builders send none): the inputs
-// - dedicated manpower and, per priced service, its area, number of services and billing -
+// - the site type (whose Price Table), dedicated manpower and, per priced service, its area, number of services and billing -
 // worked out again here, so what is kept is the server's own result and approval level (Sales /
 // Sales manager / MD) for the person saving it. Kept with the quotation, never printed.
 async function readCalculator(req, content) {
@@ -303,13 +303,14 @@ async function readCalculator(req, content) {
       rates: await loadServiceRates(pool),
       services,
       salesLimitPct: await discountLimitPct(pool, req.user.id, settings),
-      input: { technicians: c.technicians ?? 0, discount_pct: discountPct, lines: c.lines },
+      input: { technicians: c.technicians ?? 0, discount_pct: discountPct, site_type: c.site_type, lines: c.lines },
     });
   } catch (err) {
     if (err instanceof PricingInputError) throw new HttpError(400, `Price calculator: ${err.message}`);
     throw err;
   }
   return {
+    site_type: result.site_type,
     technicians: result.technicians,
     manpower_month: result.manpower_month,
     discount_pct: discountPct,
@@ -738,7 +739,7 @@ async function loadAcceptable(quotationId) {
             DATE_FORMAT(q.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
             DATE_FORMAT(q.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at, q.accepted_name, q.accepted_designation, q.accepted_email,
             DATE_FORMAT(q.info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at,
-            l.company_name, l.customer_name, l.contact_designation, d.content
+            l.company_name, l.customer_name, l.contact_designation, l.phone AS lead_phone, d.content
        FROM crm_lead_quotations q
        JOIN crm_leads l ON l.id = q.lead_id
        LEFT JOIN crm_lead_quotation_documents d ON d.quotation_id = q.id
@@ -808,8 +809,19 @@ async function saveAcceptedGstNumber(conn, row, gstNumber) {
 function leadContact(row) {
   const tidy = (v) => String(v || "").trim().replace(/\s+/g, " ").slice(0, 120);
   const name = tidy(row.customer_name);
-  return { name: name.length >= 2 ? name : "", designation: tidy(row.contact_designation), gst_number: row.contact_gst_number || "" };
+  // phone: the lead's number, filled in on the Need More Info page (the customer may change it)
+  return { name: name.length >= 2 ? name : "", designation: tidy(row.contact_designation), gst_number: row.contact_gst_number || "", phone: tidy(row.lead_phone) };
 }
+
+// The phone a customer gives on a Need More Info page: 10 digits (a +91 / 0 in front is dropped).
+// "" when left empty, false when it is not a phone number.
+function readInfoPhone(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (!digits) return "";
+  const ten = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits.length === 11 && digits.startsWith("0") ? digits.slice(1) : digits;
+  return /^[6-9]\d{9}$/.test(ten) ? ten : false;
+}
+
 
 function acceptSummary({ row, content, state, validUntilYmd }) {
   const totals = content?.totals || {};
@@ -1068,6 +1080,10 @@ router.post("/public/quotations/:quotationId/more-info", async (req, res) => {
     if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
     if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
     if (message.length > 1000) return res.status(400).json({ error: "The message is too long (max 1000 characters)." });
+    const phone = readInfoPhone(req.body?.phone);
+    if (phone === false) return res.status(400).json({ error: "Please enter a valid 10-digit phone number." });
+    // Who asked, as the sales team sees it: the name and the number to call back.
+    const who = phone ? `${name} (${phone})` : name;
 
     const q = await loadAcceptable(req.params.quotationId);
     if (!q) return res.status(404).json({ error: "This quotation is no longer available." });
@@ -1084,13 +1100,13 @@ router.post("/public/quotations/:quotationId/more-info", async (req, res) => {
       );
       if (!upd.affectedRows) return false;
       await logLeadHistory(conn, q.row.lead_id, "QUOTATION_INFO_REQUESTED", {
-        note: `${q.row.quotation_number} more info asked by ${name}${message ? `: ${message}` : ""}`.slice(0, 500),
+        note: `${q.row.quotation_number} more info asked by ${who}${message ? `: ${message}` : ""}`.slice(0, 500),
         changedBy: null,
       });
       return true;
     });
     if (saved) {
-      notifyLead(q.row.lead_id, "QUOTATION_INFO_REQUESTED", { extra: { reason: q.row.quotation_number, name, message, salesId: q.row.created_by } });
+      notifyLead(q.row.lead_id, "QUOTATION_INFO_REQUESTED", { extra: { reason: q.row.quotation_number, name: who, message, salesId: q.row.created_by } });
       // The customer's confirmation email, in the background (never fails the request). Sent each time
       // they ask - asking again replaces the earlier question.
       emailInfoRequestConfirmation(q.row.id).catch((err) => console.error("Quotation more-info email failed:", err?.message || err));

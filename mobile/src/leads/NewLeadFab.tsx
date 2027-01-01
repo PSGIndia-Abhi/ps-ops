@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, PanResponder, StyleSheet, useWindowDimensions } from 'react-native';
+import { Animated, PanResponder, StyleSheet, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PlusIcon } from '../components/icons';
 import { kvGet, kvSet } from '../crm/secureKv';
@@ -17,7 +17,7 @@ type Spot = { x: number; y: number };
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
 /**
- * The sales executive's red "+" (New lead) on Home. It spins in, a soft ring ripples out from it, and
+ * The sales executive's red "+" (New lead) on Home. It spins in (no ripple: it sat over the shift card), and
  * it can be dragged anywhere on the screen - where it is left is kept on this phone for that user.
  * A tap (no drag) opens the New Lead form.
  */
@@ -71,19 +71,10 @@ export function NewLeadFab({ bottom, userId, onPress }: { bottom: number; userId
   }, [bounds, pan]);
 
   const enter = useRef(new Animated.Value(0)).current;
-  const ring = useRef(new Animated.Value(0)).current;
   const press = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.spring(enter, { toValue: 1, delay: 450, friction: 5, tension: 70, useNativeDriver: true }).start();
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(ring, { toValue: 1, duration: 1600, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-        Animated.delay(900),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [enter, ring]);
+  }, [enter]);
   const pressTo = (v: number) => Animated.spring(press, { toValue: v, friction: 6, tension: 160, useNativeDriver: false }).start();
 
   const responder = useRef(
@@ -121,14 +112,6 @@ export function NewLeadFab({ bottom, userId, onPress }: { bottom: number; userId
 
   return (
     <Animated.View style={[styles.wrap, { bottom, transform: pan.getTranslateTransform() }]} pointerEvents="box-none">
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.ring,
-          { backgroundColor: red },
-          { opacity: ring.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.35, 0] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] }) }] },
-        ]}
-      />
       <Animated.View style={{ transform: [{ scale: enter }, { rotate: spin }] }}>
         <Animated.View
           {...responder.panHandlers}
@@ -151,7 +134,6 @@ export function NewLeadFab({ bottom, userId, onPress }: { bottom: number; userId
 
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', right: spacing.lg, width: SIZE, height: SIZE, alignItems: 'center', justifyContent: 'center' },
-  ring: { position: 'absolute', width: SIZE, height: SIZE, borderRadius: SIZE / 2 },
   fab: {
     width: SIZE,
     height: SIZE,
@@ -159,8 +141,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 10,
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
     shadowOffset: { width: 0, height: 6 },
   },
 });

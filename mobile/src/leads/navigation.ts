@@ -1,4 +1,5 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { ResidentialFilter } from './ResidentialLeadList';
 import type { StageGroup } from './stage';
 import type { PipelineStage } from './types';
 
@@ -18,7 +19,13 @@ export type LeadStackParamList = {
   LeadQuotations: { leadId: string; name: string };
   /** `kind: 'residential'` opens on the Residential tab. */
   /** `temperature`: open on all leads tagged Hot / Warm / Cold. */
-  LeadList: { group?: StageGroup; kind?: 'commercial' | 'residential'; temperature?: 'HOT' | 'WARM' | 'COLD' } | undefined;
+  /** `residentialFilter`: with kind 'residential', open on that status (or Payment pending). */
+  LeadList: {
+    group?: StageGroup;
+    kind?: 'commercial' | 'residential';
+    temperature?: 'HOT' | 'WARM' | 'COLD';
+    residentialFilter?: ResidentialFilter;
+  } | undefined;
   LeadNew: undefined;
   /** `canQualify`: the lead is at a stage where the call can also mark it genuine / not genuine. */
   LeadCall: { leadId: string; name: string; contact: string; stage: PipelineStage; canQualify: boolean };
@@ -78,7 +85,10 @@ export type LeadStackParamList = {
   LeadNotifications: undefined;
   /** No employeeId = the signed-in user's own numbers. */
   /** `team`: "All team" on the Team report - everyone's numbers added up. */
-  LeadPerformance: { employeeId?: number; name?: string; team?: import('./teamTotals').TeamMember[] } | undefined;
+  /** `kind`: which side opens first - commercial (default) or residential (home services). */
+  LeadPerformance:
+    | { employeeId?: number; name?: string; team?: import('./teamTotals').TeamMember[]; kind?: 'commercial' | 'residential' }
+    | undefined;
   /** The records behind one number of a performance report (a tapped tile). */
   /** One person's achievement over time: lifetime, last month, month by month (no employeeId = mine). */
   LeadAchievementHistory: { employeeId?: number; name?: string; team?: import('./teamTotals').TeamMember[] } | undefined;

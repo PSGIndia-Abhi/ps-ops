@@ -69,6 +69,7 @@ const factory = (t: CrmTheme) => ({
   dateBoxValue: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
   dateBoxText: { ...typography.bodyMedium, fontWeight: '600' as const, color: t.textPrimary },
   tileRow: { flexDirection: 'row' as const, gap: spacing.sm, marginBottom: spacing.sm },
+  sides: { marginBottom: spacing.sm },
   resiHead: { marginTop: spacing.lg, marginBottom: spacing.sm },
   resiTitle: { ...typography.subtitle, fontWeight: '800' as const, color: t.textPrimary },
   resiSub: { ...typography.caption, color: t.textMuted, marginTop: 2 },
@@ -77,6 +78,11 @@ const factory = (t: CrmTheme) => ({
 });
 
 type Range = 'today' | 'week' | 'month' | 'lifetime' | 'custom';
+const SIDES: Option<'commercial' | 'residential'>[] = [
+  { value: 'commercial', label: 'Commercial' },
+  { value: 'residential', label: 'Residential' },
+];
+
 const RANGES: Option<Range>[] = [
   { value: 'today', label: 'Today' },
   { value: 'week', label: '7 days' },
@@ -267,6 +273,10 @@ export function PerformanceScreen() {
   const team = params?.team;
   const { myIdNum, persona } = useMe();
   const manager = persona === 'sales_manager';
+  // Commercial or Residential: opened on the side the person came from (Home's Residential card opens Residential).
+  const hasResidential = persona === 'sales' || persona === 'sales_manager';
+  const [side, setSide] = useState<'commercial' | 'residential'>(params?.kind ?? 'commercial');
+  const showResidential = hasResidential && side === 'residential';
   // The records behind a number: one person's, or the whole team's together.
   const itemsFor = useCallback(
     (metric: api.PerformanceMetric) => (team ? teamItems(metric, team, from, to) : api.performanceItems(metric, from, to, employeeId)),
@@ -338,13 +348,35 @@ export function PerformanceScreen() {
       {/* The dates sit on the right of the top bar; tapping them opens the date filter. */}
       <TopBar
         title={params?.name ?? 'My performance'}
-        subtitle={team ? `Team performance · ${team.length} ${team.length === 1 ? 'person' : 'people'}` : 'Sales performance'}
+        subtitle={
+          team
+            ? `Team performance · ${team.length} ${team.length === 1 ? 'person' : 'people'}`
+            : showResidential
+              ? 'Residential performance'
+              : 'Sales performance'
+        }
         onBack={() => navigation.goBack()}
         action={{ label: barLabel, onPress: () => setFiltering(true), icon: <CalendarIcon size={15} color="#fff" /> }}
       />
       <CrmScreen edges={[]} transparent refreshing={refreshing} onRefresh={refresh} contentStyle={styles.body}>
+        {hasResidential && (
+          <View style={styles.sides}>
+            <SegmentedControl options={SIDES} value={side} onChange={setSide} />
+          </View>
+        )}
         <SegmentedControl options={RANGES} value={range} onChange={setRange} />
-        {!!target && (
+        {showResidential && !!target && (
+          <TargetCard
+            residential
+            target={target}
+            canSet={manager && !!employeeId && target.canSet}
+            onChanged={() => {
+              reloadTarget();
+              reloadHistory();
+            }}
+          />
+        )}
+        {!showResidential && !!target && (
           <TargetCard
             target={target}
             period={period}
@@ -359,8 +391,8 @@ export function PerformanceScreen() {
             kindFigures={kindFigures}
           />
         )}
-        <CrmErrorBanner message={error} onRetry={reload} />
-        {loading && !data ? (
+        {!showResidential && <CrmErrorBanner message={error} onRetry={reload} />}
+        {showResidential ? null : loading && !data ? (
           <ReportSkeleton />
         ) : (
           !!data &&
@@ -372,12 +404,13 @@ export function PerformanceScreen() {
             </View>
           ))
         )}
-        {/* Residential (home-service) leads: their own numbers, not counted in the target. */}
-        {(persona === 'sales' || persona === 'sales_manager') && !residentialLoading && (
+        {/* Residential (home-service) leads: their own numbers and their own target. */}
+        {showResidential && residentialLoading && <ReportSkeleton />}
+        {showResidential && !residentialLoading && (
           <>
             <View style={styles.resiHead}>
-              <Text style={styles.resiTitle}>Residential</Text>
-              <Text style={styles.resiSub}>Home services · not counted in the target</Text>
+              <Text style={styles.resiTitle}>Home services</Text>
+              <Text style={styles.resiSub}>{periodLabel}</Text>
             </View>
             {RESIDENTIAL_TILES.map((row, i) => (
               <View key={i} style={styles.tileRow}>

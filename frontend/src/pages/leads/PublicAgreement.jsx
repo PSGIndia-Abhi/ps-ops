@@ -13,6 +13,7 @@ import { FiAlertCircle, FiCalendar, FiCheck, FiFileText, FiMail, FiMessageCircle
 import logo from "../../assets/logo.png";
 import BrandLoader from "../../components/BrandLoader";
 import { API_BASE, safeJson } from "../../api";
+import { validPhone } from "./publicPhone";
 import "./quoteAccept.css";
 
 const COMPANY_PHONE = "+91 90366 66601";
@@ -347,15 +348,16 @@ export default function PublicAgreementAccept() {
 
 export function PublicAgreementMoreInfo() {
   const { id, sig, a, setA, loadError } = useAgreement("more-info", "Need more info");
-  const [name, setName] = useState("");
+  // null = not touched yet: the customer's name / phone from the lead are shown (they may change them)
+  const [nameTyped, setName] = useState(null);
+  const [phoneTyped, setPhone] = useState(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(null); // what was sent, for the thank-you card
 
-  useEffect(() => {
-    if (a?.signer?.name) setName((v) => v || a.signer.name);
-  }, [a]);
+  const name = nameTyped ?? (a?.customer_contact?.name || a?.signer?.name || "");
+  const phone = phoneTyped ?? (a?.customer_contact?.phone || "");
 
   const title = sent ? "Thank you!" : "Need more information?";
   if (!a) return <Waiting a={a} loadError={loadError} title={title} />;
@@ -364,10 +366,11 @@ export function PublicAgreementMoreInfo() {
     e.preventDefault();
     if (busy) return;
     if (name.trim().length < 2) return setError("Please enter your name.");
+    if (!validPhone(phone)) return setError("Please enter a valid 10-digit phone number so we can call you back.");
     setError("");
     setBusy(true);
     try {
-      const d = await call("more-info", id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), message: message.trim() }) });
+      const d = await call("more-info", id, sig, { method: "POST", body: JSON.stringify({ name: name.trim(), phone: phone.trim(), message: message.trim() }) });
       setA(d);
       setSent({ name: name.trim(), message: message.trim() });
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -416,6 +419,19 @@ export function PublicAgreementMoreInfo() {
                 Your name <i>*</i>
               </span>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" placeholder="Full name" />
+            </label>
+            <label className="qa-field">
+              <span>
+                Phone number <i>*</i>
+              </span>
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/[^\d+\s-]/g, "").slice(0, 16))}
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="10-digit mobile number"
+              />
+              <small className="qa-help">We will call you on this number.</small>
             </label>
             <label className="qa-field">
               <span>Your question</span>

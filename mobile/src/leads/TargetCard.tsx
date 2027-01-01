@@ -59,6 +59,8 @@ const factory = (t: CrmTheme) => ({
     borderRadius: radii.lg,
     backgroundColor: t.surfaceAlt,
   },
+  amountLabel: { ...typography.overline, fontSize: 11, letterSpacing: 0.6, color: t.textMuted, alignSelf: 'stretch' as const, marginTop: spacing.lg },
+  amountBoxNext: { marginTop: 6 },
   rupee: { ...typography.title, color: t.textMuted, marginRight: spacing.xs },
   input: { ...typography.title, flex: 1, color: t.textPrimary, paddingVertical: 0 },
   error: { ...typography.caption, color: t.danger, textAlign: 'center' as const, marginTop: spacing.xs },
@@ -119,7 +121,10 @@ export function TargetCard({
   kind = 'ALL',
   onKindChange,
   kindFigures,
+  residential = false,
 }: {
+  /** The residential (home-service) target: the month's money collected against it. */
+  residential?: boolean;
   target: api.SalesTarget;
   canSet?: boolean;
   onChanged?: () => void;
@@ -131,7 +136,9 @@ export function TargetCard({
 }) {
   const { styles } = useCrmStyles(factory);
   const [editing, setEditing] = useState(false);
-  const base = period
+  const base = residential
+    ? { target: target.residentialTarget, achieved: target.residentialAchieved, converted: target.residentialPaid }
+    : period
     ? { target: period.target, achieved: period.achieved, converted: period.converted }
     : { target: target.target, achieved: target.achieved, converted: target.converted };
   const typed = kind !== 'ALL';
@@ -147,11 +154,11 @@ export function TargetCard({
         <GradientFill from="#3B82F6" to="#1D4ED8" />
         <View style={styles.head}>
           <Text style={styles.title} numberOfLines={1}>
-            TARGET · {period ? period.title : monthName(target.month).toUpperCase()}
+            {residential ? 'RESIDENTIAL' : 'TARGET'} · {period ? period.title : monthName(target.month).toUpperCase()}
           </Text>
           {canSet && !period && (
             <Pressable onPress={() => setEditing(true)} accessibilityRole="button" hitSlop={6} style={({ pressed }) => [styles.set, pressed && { opacity: 0.8 }]}>
-              <Text style={styles.setText}>{target.target ? 'Change' : 'Set target'}</Text>
+              <Text style={styles.setText}>{(residential ? target.residentialTarget : target.target) ? 'Change' : 'Set target'}</Text>
             </Pressable>
           )}
         </View>
@@ -189,10 +196,12 @@ export function TargetCard({
                 {formatINR(shown.achieved)}
               </Text>
               <Text style={styles.sub}>
-                {hasTarget ? `of ${formatINR(shown.target as number)} ${kindWord}target` : `${kindWord}converted · no target set${period ? '' : ' for this month'}`}
+                {hasTarget
+                  ? `of ${formatINR(shown.target as number)} ${kindWord}target`
+                  : `${residential ? 'collected' : `${kindWord}converted`} · no target set${period ? '' : ' for this month'}`}
               </Text>
               <View style={styles.stats}>
-                <Text style={styles.stat}>{shown.converted} won</Text>
+                <Text style={styles.stat}>{residential ? `${shown.converted} paid` : `${shown.converted} won`}</Text>
                 {hasTarget && (
                   <>
                     <View style={styles.dot} />
@@ -221,13 +230,14 @@ export function TargetCard({
 function SetTargetDialog({ target, onClose, onSaved }: { target: api.SalesTarget; onClose: () => void; onSaved: () => void }) {
   const { styles, theme } = useCrmStyles(factory);
   const [amount, setAmount] = useState(target.target ? String(Math.round(target.target)) : '');
+  const [residential, setResidential] = useState(target.residentialTarget ? String(Math.round(target.residentialTarget)) : '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
-      await api.setTarget(target.userId, target.month, amount ? Number(amount) : 0);
+      await api.setTarget(target.userId, target.month, amount ? Number(amount) : 0, residential ? Number(residential) : 0);
       onSaved();
     } catch (err) {
       setError(errorMessage(err, 'Could not save the target.'));
@@ -239,7 +249,8 @@ function SetTargetDialog({ target, onClose, onSaved }: { target: api.SalesTarget
       <Badge color={theme.success} icon={<ChartIcon size={24} color="#fff" />} />
       <Text style={styles.dTitle}>Set target</Text>
       <NameChip name={`${target.name} · ${monthName(target.month)}`} />
-      <View style={styles.amountBox}>
+      <Text style={styles.amountLabel}>COMMERCIAL · DEALS TO CLOSE</Text>
+      <View style={[styles.amountBox, styles.amountBoxNext]}>
         <Text style={styles.rupee}>₹</Text>
         <TextInput
           value={amount}
@@ -248,10 +259,24 @@ function SetTargetDialog({ target, onClose, onSaved }: { target: api.SalesTarget
           placeholder="0"
           placeholderTextColor={theme.textMuted}
           style={styles.input}
+          accessibilityLabel="Commercial target"
           autoFocus
         />
       </View>
-      <Text style={styles.dSub}>Leave empty to remove the target.</Text>
+      <Text style={styles.amountLabel}>RESIDENTIAL · TO COLLECT</Text>
+      <View style={[styles.amountBox, styles.amountBoxNext]}>
+        <Text style={styles.rupee}>₹</Text>
+        <TextInput
+          value={residential}
+          onChangeText={(v) => setResidential(v.replace(/\D/g, '').slice(0, 10))}
+          keyboardType="number-pad"
+          placeholder="0"
+          placeholderTextColor={theme.textMuted}
+          style={styles.input}
+          accessibilityLabel="Residential target"
+        />
+      </View>
+      <Text style={styles.dSub}>Leave a box empty to have no target for it.</Text>
       {!!error && <Text style={styles.error}>{error}</Text>}
       <View style={styles.actions}>
         <Pressable onPress={onClose} disabled={saving} style={({ pressed }) => [styles.btn, styles.btnGhost, pressed && styles.saving]} accessibilityRole="button">

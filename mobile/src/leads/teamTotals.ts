@@ -62,6 +62,9 @@ export function teamTarget(targets: api.SalesTarget[], team: TeamMember[]): api.
     target: set.length ? set.reduce((s, t) => s + (t.target ?? 0), 0) : null,
     achieved: mine.reduce((s, t) => s + t.achieved, 0),
     converted: mine.reduce((s, t) => s + t.converted, 0),
+    residentialTarget: mine.some((t) => t.residentialTarget) ? mine.reduce((s, t) => s + (t.residentialTarget ?? 0), 0) : null,
+    residentialAchieved: mine.reduce((s, t) => s + t.residentialAchieved, 0),
+    residentialPaid: mine.reduce((s, t) => s + t.residentialPaid, 0),
     canSet: false,
   };
 }

@@ -330,12 +330,20 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
   // Manpower is one of the site types: one monthly price for every service, so no sq ft with it.
   const manpowerOn = manpowerPicked(values);
   // Changing the choice clears what the other one asked for, so it is never saved by mistake.
+  // A site type ticks its own services too (Pricing Master > Site Types), added to what is ticked.
+  const siteServices = (p, code) => {
+    const active = new Set((p?.services || []).filter((s) => s.is_active).map((s) => s.id));
+    return (p?.settings?.site_types?.find((t) => t.code === code)?.services || []).filter((id) => active.has(id));
+  };
   const pickSite = (code) => {
+    const adds = code && code !== MANPOWER ? siteServices(pricing, code) : [];
     setValues((v) => {
       if (code === MANPOWER) return { ...v, siteType: MANPOWER, serviceAreas: {} };
-      return { ...v, siteType: code, manpower: "" };
+      const services = adds.length ? [...v.services, ...adds.filter((id) => !v.services.includes(id))] : v.services;
+      return { ...v, siteType: code, manpower: "", services };
     });
     ["siteType", "serviceAreas", "manpower"].forEach((key) => onTouched?.(key));
+    if (adds.length) onTouched?.("services");
   };
   const toggle = (id) => {
     setValues((v) => ({ ...v, services: v.services.includes(id) ? v.services.filter((s) => s !== id) : [...v.services, id] }));
@@ -364,7 +372,11 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
               const segment = p?.segments?.find((s) => s.code === code);
               const active = new Set((p?.services || []).filter((s) => s.is_active).map((s) => s.id));
               const defaults = (segment?.services || []).map((s) => s.service_id).filter((id) => active.has(id));
-              setValues((v) => ({ ...v, industry: code, ...(defaults.length ? { services: defaults } : {}) }));
+              // The site type already picked keeps its services ticked too.
+              setValues((v) => {
+                const site = v.siteType && v.siteType !== MANPOWER ? siteServices(p, v.siteType) : [];
+                return { ...v, industry: code, ...(defaults.length ? { services: [...defaults, ...site.filter((id) => !defaults.includes(id))] } : {}) };
+              });
               if (defaults.length) onTouched?.("services");
             };
             setValues((v) => ({ ...v, industry: code }));
@@ -386,23 +398,7 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
         <>
           {/* Site & Pricing: everything the quotation's price is worked out from, in the Pricing Master's order. */}
           {pricingOn && <h3 className="lm-form-title" style={{ gridColumn: "1 / -1", margin: "10px 0 -4px" }}><FiSliders /> Site &amp; Pricing</h3>}
-          <Field label="Services Requested" required={required} error={errors.services} wide>
-            {loadError ? (
-              <Note tone="warn">{loadError}</Note>
-            ) : !services ? (
-              <span className="lm-hint"><BrandLoader variant="inline" label="Loading services" /></span>
-            ) : (
-              <div className="lm-svc-grid">
-                {services.map((s) => (
-                  <label key={s.id} className={`lm-svc${values.services.includes(s.id) ? " on" : ""}`}>
-                    <input type="checkbox" checked={values.services.includes(s.id)} onChange={() => toggle(s.id)} />
-                    {s.name}
-                  </label>
-                ))}
-              </div>
-            )}
-          </Field>
-          {/* The site: its type and sq ft - or Manpower and its number (one monthly price for every service). */}
+          {/* The site type first: it ticks its own services below (Pricing Master > Site Types). Or Manpower and its number. */}
           {values.industry !== RESIDENTIAL && pricingOn && (
             <Field label="Site Type" required={siteRequired && pricing.settings.site_types?.length > 0} error={errors.siteType} wide>
               <span style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -421,6 +417,22 @@ function IndustryServiceFields({ values, setValues, errors = {}, required = fals
               </span>
             </Field>
           )}
+          <Field label="Services Requested" required={required} error={errors.services} wide>
+            {loadError ? (
+              <Note tone="warn">{loadError}</Note>
+            ) : !services ? (
+              <span className="lm-hint"><BrandLoader variant="inline" label="Loading services" /></span>
+            ) : (
+              <div className="lm-svc-grid">
+                {services.map((s) => (
+                  <label key={s.id} className={`lm-svc${values.services.includes(s.id) ? " on" : ""}`}>
+                    <input type="checkbox" checked={values.services.includes(s.id)} onChange={() => toggle(s.id)} />
+                    {s.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </Field>
           {/* One sq ft for the whole site: the price of every ticked Price Table service comes from it. */}
           {!manpowerOn && priced.length > 0 && (
             <Field label="Area (sq ft)" required={siteRequired} error={siteArea(values.serviceAreas) ? "" : errors.serviceAreas}>

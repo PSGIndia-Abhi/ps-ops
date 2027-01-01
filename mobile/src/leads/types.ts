@@ -71,6 +71,8 @@ export interface PipelineLead {
   serviceAreas?: Record<string, number>;
   manpower?: number | null;
   infestation?: string;
+  /** The site type code (Floor / Building / With garden): whose Price Table prices the quotation. */
+  siteType?: string;
 }
 
 export type LeadTemperature = 'HOT' | 'WARM' | 'COLD';

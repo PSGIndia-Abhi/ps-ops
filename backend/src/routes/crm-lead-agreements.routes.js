@@ -711,13 +711,22 @@ async function sendAgreementForAcceptedQuotation(quotationId) {
   return true;
 }
 
+// The phone a customer gives on a Need More Info page: 10 digits (a +91 / 0 in front is dropped).
+// "" when left empty, false when it is not a phone number.
+function readInfoPhone(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (!digits) return "";
+  const ten = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits.length === 11 && digits.startsWith("0") ? digits.slice(1) : digits;
+  return /^[6-9]\d{9}$/.test(ten) ? ten : false;
+}
+
 /** An agreement as the public pages see it, with its state: OPEN | ACCEPTED | WITHDRAWN. */
 async function loadPublicAgreement(agreementId) {
   const [[row]] = await pool.query(
     `SELECT a.*, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at_text,
             DATE_FORMAT(a.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at_text,
             DATE_FORMAT(a.info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at_text,
-            l.customer_email
+            l.customer_email, l.customer_name AS lead_customer_name, l.phone AS lead_phone
        FROM crm_lead_agreements a JOIN crm_leads l ON l.id = a.lead_id
       WHERE a.id = ?`,
     [agreementId]
@@ -758,6 +767,11 @@ async function publicSummary({ row, content, state }) {
     accepted_designation: row.accepted_designation || null,
     info_requested_at: row.info_requested_at_text || null,
     contact: { name: sender?.name || "", phone: sender?.phone || "" },
+    // The customer's own name and number, filled in on the Need More Info page (they may change them).
+    customer_contact: {
+      name: String(content.customerSignatory?.name || content.customer.representative || row.lead_customer_name || "").trim().slice(0, 120),
+      phone: String(row.lead_phone || "").trim().slice(0, 20),
+    },
   };
 }
 
@@ -894,6 +908,10 @@ router.post("/public/agreements/:agreementId/more-info", async (req, res) => {
     if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
     if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
     if (message.length > 1000) return res.status(400).json({ error: "The message is too long (max 1000 characters)." });
+    const phone = readInfoPhone(req.body?.phone);
+    if (phone === false) return res.status(400).json({ error: "Please enter a valid 10-digit phone number." });
+    // Who asked, as the sales team sees it: the name and the number to call back.
+    const who = phone ? `${name} (${phone})` : name;
     const a = await loadPublicAgreement(req.params.agreementId);
     if (!a) return res.status(404).json({ error: "This agreement is no longer available." });
     if (a.state === "WITHDRAWN") return res.status(410).json({ error: "This agreement has been replaced. Please contact us for the latest one." });
@@ -906,12 +924,12 @@ router.post("/public/agreements/:agreementId/more-info", async (req, res) => {
       );
       if (!upd.affectedRows) return false;
       await logLeadHistory(conn, a.row.lead_id, "AGREEMENT_INFO_REQUESTED", {
-        note: `${a.row.agreement_number} more info asked by ${name}${message ? `: ${message}` : ""}`.slice(0, 500),
+        note: `${a.row.agreement_number} more info asked by ${who}${message ? `: ${message}` : ""}`.slice(0, 500),
         changedBy: null,
       });
       return true;
     });
-    if (saved) notifyLead(a.row.lead_id, "AGREEMENT_INFO_REQUESTED", { extra: { reason: a.row.agreement_number, name, message, salesId: a.row.created_by } });
+    if (saved) notifyLead(a.row.lead_id, "AGREEMENT_INFO_REQUESTED", { extra: { reason: a.row.agreement_number, name: who, message, salesId: a.row.created_by } });
     res.json(await publicSummary(await loadPublicAgreement(a.row.id)));
   } catch (err) {
     console.error("Public agreement more-info failed:", err);

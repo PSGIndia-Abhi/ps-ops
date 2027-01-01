@@ -109,7 +109,7 @@ import { ExistingLeadSheet, type CustomerPick } from '../../leads/ExistingLeadSh
 import { CrmErrorBanner, CrmScreen } from '../ui/CrmScreen';
 import { CrmTextField } from '../ui/CrmTextField';
 import { SectionHeader } from '../ui/LeadFormParts';
-import { LeadPhotoPicker, LocalLeadPhotos, SavedLeadPhotos } from '../ui/LeadPhotos';
+import { KeptLeadPhotos, LeadPhotoPicker, LocalLeadPhotos, SavedLeadPhotos } from '../ui/LeadPhotos';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { SelectField } from '../ui/SelectField';
@@ -407,6 +407,7 @@ const factory = (t: CrmTheme) => ({
   reviewValueEmpty: { fontWeight: '400' as const, fontStyle: 'italic' as const, color: t.textMuted },
   reviewChip: { flexDirection: 'row' as const, marginTop: 6 },
   reviewPhotos: { paddingTop: spacing.sm },
+  reviewPhotoNote: { ...typography.caption, color: t.dangerText, paddingTop: spacing.sm },
   footer: {
     flexDirection: 'row' as const,
     gap: spacing.md,
@@ -725,10 +726,11 @@ export function CrmNewCommercialLeadScreen({
   /**
    * Ticked: the lead is where the executive is, so the lead's address is the fetched one.
    * Unticked (e.g. added from the office): the lead's address is typed in its own box. A new lead
-   * starts unticked; an edited one is ticked only when both saved addresses are the same.
+   * starts ticked (the rep is usually at the lead - they untick it, or just type, when not); an
+   * edited one is ticked only when both saved addresses are the same.
    */
-  const [sameAsMine, setSameAsMine] = useState(
-    () => !!editLead?.execLocation?.trim() && editLead.execLocation.trim() === (editLead.location ?? '').trim(),
+  const [sameAsMine, setSameAsMine] = useState(() =>
+    editLead ? !!editLead.execLocation?.trim() && editLead.execLocation.trim() === (editLead.location ?? '').trim() : true,
   );
   const sameRef = useRef(sameAsMine);
   sameRef.current = sameAsMine;
@@ -799,6 +801,17 @@ export function CrmNewCommercialLeadScreen({
     if (code === MANPOWER_SITE) setField('serviceAreas', {});
     else setField('manpower', '');
     setErrors(prev => ({ ...prev, serviceAreas: undefined, manpower: undefined }));
+    // A site type ticks its own services too (Pricing Master > Site Types), added to what is ticked.
+    const adds = siteServices(code);
+    if (adds.length) {
+      const now = latest.current.services;
+      setField('services', [...now, ...adds.filter(id => !now.includes(id))]);
+    }
+  }
+  /** The services a site type ticks (none for Manpower or no type). */
+  function siteServices(code: string, p: PricingMaster | null = pricing): string[] {
+    if (!code || code === MANPOWER_SITE) return [];
+    return p?.siteTypes.find(t => t.code === code)?.services ?? [];
   }
   /** The site's sq ft, typed once: every ticked service gets it (one ticked later too, see areaOf). */
   function setArea(text: string) {
@@ -809,7 +822,9 @@ export function CrmNewCommercialLeadScreen({
     setField('industryType', code);
     const tick = (p: PricingMaster) => {
       const defaults = p.segmentServices[code] ?? [];
-      if (defaults.length && latest.current.industryType === code) setField('services', defaults);
+      // The site type already picked keeps its services ticked too.
+      const site = siteServices(latest.current.siteType, p);
+      if (defaults.length && latest.current.industryType === code) setField('services', [...defaults, ...site.filter(id => !defaults.includes(id))]);
     };
     if (pricing) tick(pricing);
     else loadPricingMaster().then(tick).catch(() => {}); // not read yet (slow network)
@@ -863,7 +878,7 @@ export function CrmNewCommercialLeadScreen({
   const scrollY = useRef(0);
   const FIELD_ORDER: (CommercialErrorKey | 'contacts')[] = [
     'industryType', 'companyName', 'address', 'pincode', 'customerName', 'designationOther',
-    'phone', 'alternatePhone', 'email', 'gstNumber', 'contacts', 'expectedClosingDate', 'source', 'sourceOther', 'services', 'siteType', 'manpower', 'serviceAreas', 'competitorEnd', 'photos',
+    'phone', 'alternatePhone', 'email', 'gstNumber', 'contacts', 'expectedClosingDate', 'source', 'sourceOther', 'siteType', 'services', 'manpower', 'serviceAreas', 'competitorEnd', 'photos',
   ];
   /** Scrolls to the first field with a problem, a little below the top bar. */
   const scrollToFirstError = (found: CommercialLeadFormErrors, contactProblem = false) => {
@@ -1564,11 +1579,10 @@ export function CrmNewCommercialLeadScreen({
               <ReviewRow label="Company / Business Name" value={values.companyName.trim()} />
               <ReviewRow
                 label="Lead Address"
-                value={useMine ? 'Same as your location' : values.address.trim()}
+                value={useMine ? myAddress.trim() : values.address.trim()}
               />
               <ReviewRow label="Pincode" value={values.pincode.trim()} />
-              <ReviewRow label="Your Location" value={myAddress.trim()} />
-              <ReviewRow label="Your Location Pincode" value={myPin} />
+              {/* Your Location is still saved with the lead; the review shows only the lead's address. */}
             </ReviewSection>
 
             <ReviewSection title="CONTACT" onEdit={() => editSection('secContact')}>
@@ -1657,23 +1671,22 @@ export function CrmNewCommercialLeadScreen({
               title={`PHOTOS (${savedCount + photos.length} of ${MAX_LEAD_PHOTOS})`}
               onEdit={() => editSection('secPhotos')}
             >
-              {editing && (
-                <ReviewRow
-                  first
-                  label="Saved photos"
-                  value={
-                    removedPhotoIds.length > 0
-                      ? `${savedCount} kept, ${removedPhotoIds.length} to be removed`
-                      : `${savedCount} kept`
-                  }
-                />
+              {/* The photos themselves: the saved ones kept, then any new ones. */}
+              {editLead && savedCount > 0 && (
+                <View style={styles.reviewPhotos}>
+                  <KeptLeadPhotos leadId={editLead.id} photos={savedPhotos ?? []} />
+                </View>
               )}
-              {photos.length > 0 ? (
+              {photos.length > 0 && (
                 <View style={styles.reviewPhotos}>
                   <LocalLeadPhotos photos={photos} />
                 </View>
-              ) : (
-                <ReviewRow first={!editing} label={editing ? 'New photos' : 'Photos'} value="" />
+              )}
+              {savedCount + photos.length === 0 && <ReviewRow first label="Photos" value="" />}
+              {removedPhotoIds.length > 0 && (
+                <Text style={styles.reviewPhotoNote}>
+                  {removedPhotoIds.length} photo{removedPhotoIds.length === 1 ? '' : 's'} will be removed
+                </Text>
               )}
             </ReviewSection>
           </>
@@ -1784,6 +1797,8 @@ export function CrmNewCommercialLeadScreen({
                 />
                 </View>
 
+                {/* Ticked on a new lead: the address is where the rep is now. Untick (or just type)
+                    for a different one. */}
                 <Pressable
                   onPress={toggleSameAsMine}
                   disabled={!myAddress}
@@ -1797,6 +1812,7 @@ export function CrmNewCommercialLeadScreen({
                   </View>
                   <Text style={styles.sameText}>Lead address is the same as my location</Text>
                 </Pressable>
+
 
                 {/* Where the executive is now: read from the phone, not editable. A tap reads it again. */}
                 <Text style={styles.fieldLabel}>Your Location</Text>
@@ -2217,6 +2233,39 @@ export function CrmNewCommercialLeadScreen({
               </>
               )}
 
+              {/* The site type first: it ticks its own services below (Pricing Master > Site Types). */}
+              {!!pricing?.on && !coldNew && (
+                <>
+                  <View ref={anchor('siteType')} collapsable={false}>
+                    <Text style={styles.fieldLabel}>{(editing && !warmed) || !pricing.siteTypes.length ? 'Site Type' : 'Site Type *'}</Text>
+                  </View>
+                  <View style={styles.chipsWrap}>
+                    <View style={styles.chips}>
+                      {[...pricing.siteTypes, { code: MANPOWER_SITE, name: 'Manpower' }].map(type => {
+                        const on = type.code === MANPOWER_SITE ? manpowerOn : values.siteType === type.code;
+                        return (
+                          <Pressable
+                            key={type.code}
+                            onPress={() => pickSite(on ? '' : type.code)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: on }}
+                            accessibilityLabel={type.name}
+                            style={({ pressed }) => [styles.chip, !!errors.siteType && styles.chipBad, on && styles.chipOn, pressed && styles.chipPressed]}
+                          >
+                            <View style={[styles.tick, on && styles.tickOn]}>
+                              {on && <CheckIcon size={12} color={theme.textOnPrimary} />}
+                            </View>
+                            <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={2}>
+                              {type.name}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {!!errors.siteType && <Text style={styles.fieldError}>{errors.siteType}</Text>}
+                  </View>
+                </>
+              )}
               {!coldNew && (
               <>
               <View ref={anchor('services')} collapsable={false}>
@@ -2259,39 +2308,6 @@ export function CrmNewCommercialLeadScreen({
               </>
               )}
 
-              {/* What the quotation's price is worked out from (Pricing Master) */}
-              {!!pricing?.on && !coldNew && (
-                <>
-                  <View ref={anchor('siteType')} collapsable={false}>
-                    <Text style={styles.fieldLabel}>{(editing && !warmed) || !pricing.siteTypes.length ? 'Site Type' : 'Site Type *'}</Text>
-                  </View>
-                  <View style={styles.chipsWrap}>
-                    <View style={styles.chips}>
-                      {[...pricing.siteTypes, { code: MANPOWER_SITE, name: 'Manpower' }].map(type => {
-                        const on = type.code === MANPOWER_SITE ? manpowerOn : values.siteType === type.code;
-                        return (
-                          <Pressable
-                            key={type.code}
-                            onPress={() => pickSite(on ? '' : type.code)}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: on }}
-                            accessibilityLabel={type.name}
-                            style={({ pressed }) => [styles.chip, !!errors.siteType && styles.chipBad, on && styles.chipOn, pressed && styles.chipPressed]}
-                          >
-                            <View style={[styles.tick, on && styles.tickOn]}>
-                              {on && <CheckIcon size={12} color={theme.textOnPrimary} />}
-                            </View>
-                            <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={2}>
-                              {type.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                    {!!errors.siteType && <Text style={styles.fieldError}>{errors.siteType}</Text>}
-                  </View>
-                </>
-              )}
               {/* One sq ft for the whole site: every service is priced from it. */}
               {!coldNew && !manpowerOn && pricedServices.length > 0 && (
                 <View ref={anchor('serviceAreas')} collapsable={false}>

@@ -21,7 +21,8 @@ export type PricingMaster = {
   rates: Record<string, ServiceRate>;
   /** Segment code -> its default services (only those switched on). */
   segmentServices: Record<string, string[]>;
-  siteTypes: { code: string; name: string }[];
+  /** Site types; services = the ones it ticks on the lead form (with the segment's; only those switched on). */
+  siteTypes: { code: string; name: string; services: string[] }[];
   infestationLevels: { code: string; name: string; extraPct: number }[];
   /** The price of one manpower a month. */
   manpowerMonth: number;
@@ -66,7 +67,11 @@ export async function loadPricingMaster(): Promise<PricingMaster> {
       segmentServices: Object.fromEntries(
         (data.segments || []).map((g) => [str(g.code), ((g.services as Row[]) || []).map((x) => str(x.service_id)).filter((id) => active.has(id))]),
       ),
-      siteTypes: ((settings.site_types as Row[]) || []).map((x) => ({ code: str(x.code), name: str(x.name) })),
+      siteTypes: ((settings.site_types as Row[]) || []).map((x) => ({
+        code: str(x.code),
+        name: str(x.name),
+        services: ((x.services as unknown[]) || []).map((id) => str(id)).filter((id) => active.has(id)),
+      })),
       infestationLevels: ((settings.infestation_levels as Row[]) || []).map((x) => ({ code: str(x.code), name: str(x.name), extraPct: Number(x.extra_pct) || 0 })),
       manpowerMonth: Number(settings.manpower_month) || 0,
       temperature: {
@@ -97,7 +102,8 @@ export function usePricingMaster(): PricingMaster | null {
 }
 
 export type CalcLine = { service_id: string; area: number; visits: number; billing: string };
-export type CalcInput = { technicians: number; infestation?: string; discount_pct: number; lines: CalcLine[] };
+/** site_type: the site type code whose Price Table is used (none = the first). */
+export type CalcInput = { technicians: number; infestation?: string; site_type?: string; discount_pct: number; lines: CalcLine[] };
 export type CalcResult = {
   lines: { service_id: string; is_termite: boolean; price_per_visit: number; price: number }[];
   technicians: number;

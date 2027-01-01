@@ -13,7 +13,7 @@ import { radii, spacing, typography } from '../theme';
 // and the day they were added. The sheet edits a draft; "Show N leads" applies it. What is applied
 // shows as small removable chips under the search (ActiveFilterChips).
 
-export type WhenKind = 'any' | 'today' | 'yesterday' | 'range';
+export type WhenKind = 'any' | 'today' | 'yesterday' | 'week' | 'month' | 'range';
 export interface WhenFilter {
   kind: WhenKind;
   /** 'YYYY-MM-DD', for kind 'range' (both ends included; from = to is a single day). */
@@ -29,6 +29,13 @@ export function whenRange(w: WhenFilter): { from: string; to: string } | null {
     const y = addDays(todayStr(), -1);
     return { from: y, to: y };
   }
+  // This week: Monday to today. This month: the 1st to today.
+  if (w.kind === 'week') {
+    const today = todayStr();
+    const dow = new Date(`${today}T12:00:00`).getDay(); // 0 = Sunday
+    return { from: addDays(today, -((dow + 6) % 7)), to: today };
+  }
+  if (w.kind === 'month') return { from: `${todayStr().slice(0, 8)}01`, to: todayStr() };
   if (w.kind === 'range' && w.from && w.to) return { from: w.from, to: w.to };
   return null;
 }
@@ -43,6 +50,8 @@ const shortDay = (d: string) => fmtDateShort(d).replace(/, \d{4}$/, '');
 export function whenLabel(w: WhenFilter): string {
   if (w.kind === 'today') return 'Today';
   if (w.kind === 'yesterday') return 'Yesterday';
+  if (w.kind === 'week') return 'This week';
+  if (w.kind === 'month') return 'This month';
   if (w.kind === 'range' && w.from && w.to) {
     return w.from === w.to ? shortDay(w.from) : `${shortDay(w.from)} - ${shortDay(w.to)}`;
   }
@@ -187,7 +196,7 @@ export function LeadFilterSheet({
   }, [visible, who, when]);
 
   const total = countWith(draftWho, draftWhen);
-  const WHEN_KINDS: WhenKind[] = ['any', 'today', 'yesterday'];
+  const WHEN_KINDS: WhenKind[] = ['any', 'today', 'week', 'month'];
 
   return (
     <Sheet visible={visible} onClose={onClose}>
@@ -379,7 +388,8 @@ export function LeadFilterSheet({
         )}
 
         <Text style={styles.section}>ADDED</Text>
-        <View style={styles.wrap}>
+        {/* The four choices on one line, equal widths. */}
+        <View style={styles.whenRow}>
           {WHEN_KINDS.map(k => {
             const on = draftWhen.kind === k;
             return (
@@ -390,11 +400,12 @@ export function LeadFilterSheet({
                 accessibilityState={{ selected: on }}
                 style={({ pressed }) => [
                   styles.pill,
+                  styles.whenPill,
                   on && styles.pillOn,
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={[styles.pillText, on && styles.pillTextOn]}>
+                <Text style={[styles.pillText, on && styles.pillTextOn]} numberOfLines={1}>
                   {whenLabel({ kind: k })}
                 </Text>
               </Pressable>
@@ -543,6 +554,8 @@ const factory = (t: CrmTheme) => ({
     backgroundColor: t.surface,
   },
   pillOn: { backgroundColor: t.primary, borderColor: t.primary },
+  whenRow: { flexDirection: 'row' as const, gap: 6 },
+  whenPill: { flex: 1, justifyContent: 'center' as const, paddingHorizontal: 4 },
   pillText: { ...typography.captionMedium, fontSize: 14, color: t.textPrimary },
   pillTextOn: { color: '#fff' },
   rangeRow: { flexDirection: 'row' as const, gap: spacing.sm, marginTop: spacing.sm },

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -20,7 +20,8 @@ import type { LeadRootStackParamList } from './navigation';
 import { LeadListSkeleton } from './skeletons';
 import { GradientFill, useMe } from './ui';
 
-type Filter = 'all' | LeadStatus | 'unpaid';
+export type ResidentialFilter = 'all' | LeadStatus | 'unpaid';
+type Filter = ResidentialFilter;
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -160,11 +161,25 @@ export function ResidentialLeadRow({ lead: l }: { lead: Lead }) {
  * same leads the old Residential app listed (GET /api/crm/leads): a sales executive's own, a sales
  * manager everyone's. A lead opens on its residential page (details, calls, payment).
  */
-export function ResidentialLeadList() {
+/** `filter`: open on this filter (a home tile); `at` re-applies it when the same tile is tapped again. */
+export function ResidentialLeadList({ filter: wanted, at }: { filter?: Filter; at?: number } = {}) {
   const { styles, theme } = useCrmStyles(factory);
   const { leads, loading, refreshing, refresh, error } = useLeads();
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<Filter>(wanted ?? 'all');
+  // Where each chip sits in the row, so a chip picked from Home (e.g. Payment pending) is scrolled into view.
+  const chipRow = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const chipX = useRef<Partial<Record<Filter, number>>>({});
+  const scrollToChip = (key: Filter) => {
+    const x = chipX.current[key];
+    if (x !== undefined) chipRow.current?.scrollTo({ x: Math.max(0, x - 16), animated: true });
+  };
+  useEffect(() => {
+    if (wanted) {
+      setFilter(wanted);
+      scrollToChip(wanted);
+    }
+  }, [wanted, at]);
 
   const counts = useMemo(() => {
     const out: Record<Filter, number> = { all: leads.length, new: 0, contacted: 0, converted: 0, lost: 0, unpaid: 0 };
@@ -226,12 +241,16 @@ export function ResidentialLeadList() {
         />
       </View>
       <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+        <ScrollView ref={chipRow} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           {FILTERS.map((f) => {
             const on = filter === f.key;
             return (
               <Pressable
                 key={f.key}
+                onLayout={(e) => {
+                  chipX.current[f.key] = e.nativeEvent.layout.x;
+                  if (f.key === wanted && f.key !== 'all') scrollToChip(f.key);
+                }}
                 onPress={() => setFilter(f.key)}
                 accessibilityRole="button"
                 accessibilityState={{ selected: on }}

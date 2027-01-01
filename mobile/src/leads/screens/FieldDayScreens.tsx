@@ -3,8 +3,7 @@ import { AppState, Animated, Easing, FlatList, Pressable, Text, View } from 'rea
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlossyBadge } from '../../components/GlossyBadge';
-import { AlertTriangleIcon, CalendarIcon, ChevronRightIcon, ClockIcon, PersonIcon, PinIcon, PlusIcon, ShieldIcon, UsersIcon } from '../../components/icons';
-import { formatShiftClock } from '../../screens/technician/shiftTime';
+import { AlertTriangleIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, ClockIcon, PersonIcon, PinIcon, PlusIcon, UsersIcon } from '../../components/icons';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmScreen, } from '../../crm/ui/CrmScreen';
 import { CrmTextField } from '../../crm/ui/CrmTextField';
@@ -16,6 +15,7 @@ import { refreshReminders } from '../../reminders-engine/useReminders';
 import * as api from '../api';
 import * as field from '../fieldApi';
 import { FieldDialog } from '../FieldDialog';
+import { SoftSheet } from '../SoftSheet';
 import * as tracking from '../fieldTracking';
 import type { FieldShift } from '../fieldApi';
 import type { LeadStackParamList } from '../navigation';
@@ -233,6 +233,43 @@ function clock(at: string): string {
   return fmtTimestamp(at.replace(' ', 'T')).split(', ').pop() ?? at;
 }
 
+/** Milliseconds on duty -> "8 h 53 m" (or "25 m" under an hour). */
+function dutyText(ms: number): string {
+  const mins = Math.max(0, Math.round(ms / 60000));
+  const h = Math.floor(mins / 60);
+  return h > 0 ? `${h} h ${mins % 60} m` : `${mins} m`;
+}
+
+const reportFactory = (t: CrmTheme) => ({
+  row: { flexDirection: 'row' as const, gap: spacing.sm },
+  tile: { flex: 1, backgroundColor: t.background, borderRadius: radii.lg, paddingVertical: spacing.md, paddingHorizontal: spacing.sm, alignItems: 'center' as const },
+  value: { fontSize: 20, lineHeight: 26, fontWeight: '800' as const, color: t.textPrimary },
+  label: { ...typography.caption, color: t.textSecondary, marginTop: 2 },
+  waiting: { width: 36, height: 20, borderRadius: 6, backgroundColor: t.border, marginVertical: 3 },
+});
+
+/** The end-of-shift report: this shift's hours, and today's visits and distance (once loaded). */
+function ShiftReport({ shift, day }: { shift: FieldShift; day: field.DaySummary | null }) {
+  const { styles } = useCrmStyles(reportFactory);
+  const start = new Date(shift.startedAt.replace(' ', 'T')).getTime();
+  const end = shift.endedAt ? new Date(shift.endedAt.replace(' ', 'T')).getTime() : Date.now();
+  const tiles: { label: string; value: string | null }[] = [
+    { label: 'On duty', value: dutyText(end - start) },
+    { label: day?.visitCount === 1 ? 'Visit today' : 'Visits today', value: day ? String(day.visitCount) : null },
+    { label: 'Travelled', value: day ? `${Math.round(day.gpsKm * 10) / 10} km` : null },
+  ];
+  return (
+    <View style={styles.row}>
+      {tiles.map((x) => (
+        <View key={x.label} style={styles.tile} accessible accessibilityLabel={`${x.label} ${x.value ?? 'loading'}`}>
+          {x.value === null ? <View style={styles.waiting} /> : <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit>{x.value}</Text>}
+          <Text style={styles.label} numberOfLines={1}>{x.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** The phone's position for a punch (fast: a few seconds, ~100m); null when it cannot be had. */
 async function readCoords(): Promise<Coords | null> {
   try {
@@ -335,10 +372,18 @@ export function ShiftCard({
     setBusy('end');
     setActionError(null);
     try {
-      await field.endShift(await readCoords());
+      const ended = await field.endShift(await readCoords());
       setShift(null);
       setBusy(null); // the shift is closed - free the card now
       onChange?.();
+      // The short report: this shift's hours at once, the day's visits and km when they arrive.
+      setSummary({ shift: ended, day: null });
+      if (myIdNum) {
+        field
+          .myDay(myIdNum, todayStr())
+          .then((day) => setSummary((cur) => (cur && cur.shift.id === ended.id ? { ...cur, day } : cur)))
+          .catch(() => {});
+      }
       // Stop recording and send what is still on the phone, so the manager sees the whole day -
       // behind the scenes, so nobody waits for the upload.
       tracking.stopTracking().catch(() => {});
@@ -352,6 +397,8 @@ export function ShiftCard({
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [holding, setHolding] = useState(false);
   const [askBattery, setAskBattery] = useState(false);
+  const { myIdNum } = useMe();
+  const [summary, setSummary] = useState<{ shift: FieldShift; day: field.DaySummary | null } | null>(null);
   // Already on duty (e.g. the app was updated or reopened mid-shift) with limits still on: ask once
   // per app run as well, not only at Start shift.
   useEffect(() => {
@@ -437,11 +484,12 @@ export function ShiftCard({
 
         {shift ? (
           <>
-            <Text style={styles.bigClock} accessibilityLabel={`Time on duty ${formatShiftClock(elapsed)}`} numberOfLines={1} adjustsFontSizeToFit>
-              {formatShiftClock(elapsed)}
+            {/* No running clock here (the hours are in the report when the shift ends). */}
+            <Text style={styles.title} numberOfLines={1}>
+              {busy === 'end' ? 'Ending your shift…' : holding ? 'Keep holding to end your shift…' : `On duty since ${clock(shift.startedAt)}`}
             </Text>
             <Text style={styles.padHint} numberOfLines={1}>
-              {busy === 'end' ? 'Ending your shift…' : holding ? 'Keep holding to end your shift…' : `Since ${clock(shift.startedAt)} · hold the pad to end`}
+              Hold to end your shift
             </Text>
           </>
         ) : (
@@ -465,18 +513,27 @@ export function ShiftCard({
         )}
       </View>
 
-      <FieldDialog
+      <SoftSheet
         visible={askBattery}
-        tone="warning"
-        icon={ShieldIcon}
-        title="Allow battery usage"
-        message={'Tap Allow and set BestServe\'s battery usage to "Unrestricted".'}
+        icon={PinIcon}
+        title="Keep your shift running"
+        message="So your visits and route are recorded even when the phone is locked."
         onClose={() => setAskBattery(false)}
-        actions={[
-          { label: 'Allow', variant: 'primary', onPress: () => tracking.openBatterySettings() },
-          { label: 'Not now', variant: 'secondary', onPress: () => setAskBattery(false) },
-        ]}
+        primary={{ label: 'Continue', onPress: () => tracking.openBatterySettings() }}
+        secondary={{ label: 'Not now', onPress: () => setAskBattery(false) }}
       />
+
+      <SoftSheet
+        visible={!!summary}
+        icon={CheckCircleIcon}
+        color="#16A34A"
+        title="Shift ended"
+        message={summary ? `${clock(summary.shift.startedAt)} – ${summary.shift.endedAt ? clock(summary.shift.endedAt) : 'now'}` : ''}
+        onClose={() => setSummary(null)}
+        primary={{ label: 'Done', onPress: () => setSummary(null) }}
+      >
+        {summary && <ShiftReport shift={summary.shift} day={summary.day} />}
+      </SoftSheet>
 
       <FieldDialog
         visible={confirmEnd}

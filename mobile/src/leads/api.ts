@@ -74,6 +74,7 @@ function toLead(row: Row): PipelineLead {
     serviceAreas: (row.service_areas as Record<string, number> | null | undefined) ?? {},
     manpower: Number(row.manpower) || null,
     infestation: str(row.infestation),
+    siteType: str(row.site_type),
   };
 }
 
@@ -458,6 +459,12 @@ export interface SalesTarget {
   /** The amounts of the leads they converted that month. */
   achieved: number;
   converted: number;
+  /** The month's residential (home-service) target, set apart from the commercial one. */
+  residentialTarget: number | null;
+  /** ₹ of their residential leads marked paid that month. */
+  residentialAchieved: number;
+  /** How many residential leads were paid that month. */
+  residentialPaid: number;
   /** Whether you may set this person's target (only the Managing Director sets the Personal Assistant's). */
   canSet: boolean;
 }
@@ -473,13 +480,16 @@ export async function listTargets(month?: string): Promise<SalesTarget[]> {
     target: r.target === null || r.target === undefined ? null : Number(r.target),
     achieved: Number(r.achieved) || 0,
     converted: Number(r.converted) || 0,
+    residentialTarget: r.residential_target === null || r.residential_target === undefined ? null : Number(r.residential_target),
+    residentialAchieved: Number(r.residential_achieved) || 0,
+    residentialPaid: Number(r.residential_paid) || 0,
     canSet: r.can_set !== false,
   }));
 }
 
-/** PUT /api/crm/targets/:userId - the sales manager sets (0 removes) a month's target. */
-export async function setTarget(userId: number, month: string, amount: number): Promise<void> {
-  await httpClient.put(`/api/crm/targets/${userId}`, { month, target_amount: amount });
+/** PUT /api/crm/targets/:userId - the sales manager sets (0 removes) a month's commercial and residential targets. */
+export async function setTarget(userId: number, month: string, amount: number, residentialAmount: number): Promise<void> {
+  await httpClient.put(`/api/crm/targets/${userId}`, { month, target_amount: amount, residential_target_amount: residentialAmount });
 }
 
 // ---- Follow-ups list (the Lead app's Follow-ups tab) ------------------------

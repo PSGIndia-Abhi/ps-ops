@@ -1257,8 +1257,12 @@ export const markNotificationsRead = (ids) => Promise.all(ids.map((id) => markNo
 /** GET /targets?month=YYYY-MM - monthly targets: the sales manager gets the team, others themselves. */
 export const getTargets = (month) => request(`/api/crm/targets${month ? `?month=${month}` : ""}`).then((rows) => (Array.isArray(rows) ? rows : []));
 
-/** PUT /targets/{userId} - the sales manager sets a month's target (0 / empty removes it). */
-export const setTarget = (userId, month, amount) => request(`/api/crm/targets/${userId}`, { method: "PUT", body: { month, target_amount: Number(amount) || 0 } });
+/** PUT /targets/{userId} - the sales manager sets a month's commercial and residential targets (0 / empty removes one). */
+export const setTarget = (userId, month, amount, residentialAmount) =>
+  request(`/api/crm/targets/${userId}`, {
+    method: "PUT",
+    body: { month, target_amount: Number(amount) || 0, residential_target_amount: Number(residentialAmount) || 0 },
+  });
 
 export async function getPerformance({ from, to, employeeId }) {
   const query = new URLSearchParams({ from, to });
