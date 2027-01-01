@@ -18,8 +18,9 @@
 
 .analysis-header h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: #111827;
 }
 
@@ -62,7 +63,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #9ca3af;
+  color: #6b7280;
 }
 
 .date-field input[type="date"] {
@@ -124,92 +125,13 @@
   white-space: nowrap;
 }
 
-.filter-popover-root {
-  position: relative;
-}
-
-.filter-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid #e5e7eb;
-  background: #fff;
-  border-radius: 8px;
-  padding: 9px 14px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #374151;
-  cursor: pointer;
-}
-
-.filter-toggle-btn:hover {
-  border-color: #c7d2fe;
-  color: #2f6fed;
-}
-
-.filter-toggle-btn svg {
-  width: 14px;
-  height: 14px;
-}
-
-.filter-count-badge {
-  background: #2f6fed;
-  color: #fff;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 1px 6px;
-}
-
-.filter-panel {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 240px;
-  /* Never wider than the viewport on a narrow phone, regardless of where
-     the toggle button that anchors it (right: 0) happens to sit. */
-  max-width: calc(100vw - 32px);
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  box-shadow: 0 12px 28px rgba(16, 24, 40, 0.12);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  z-index: 20;
-}
-
-.filter-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #9ca3af;
-}
-
-.filter-field select {
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  padding: 8px 10px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #111827;
-  background: #fff;
-  font-family: inherit;
-  text-transform: none;
-  letter-spacing: normal;
-}
-
 .filter-reset-btn {
-  align-self: flex-start;
+  align-self: center;
+  min-height: 36px;
   background: none;
   border: none;
-  color: #ef4444;
-  font-size: 12px;
+  color: #dc2626;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   padding: 0;
@@ -217,16 +139,6 @@
 
 .filter-reset-btn:hover {
   text-decoration: underline;
-}
-
-.widget-range-badge {
-  font-size: 11px;
-  color: #9ca3af;
-  background: #f9fafb;
-  border: 1px solid #eef0f4;
-  border-radius: 6px;
-  padding: 3px 8px;
-  white-space: nowrap;
 }
 
 .analysis-error {
@@ -240,77 +152,87 @@
 
 .analysis-tiles {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 20px;
 }
 
-@media (max-width: 1200px) {
+/* Three then two, and two per row on phones: never a gap at the end. */
+@media (max-width: 1400px) {
   .analysis-tiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .analysis-tile {
+    grid-column: span 2;
+  }
+
+  .analysis-tile:nth-child(n + 4) {
+    grid-column: span 3;
   }
 }
 
 @media (max-width: 640px) {
-  .analysis-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .analysis-tile,
+  .analysis-tile:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  .analysis-tile:last-child {
+    grid-column: 1 / -1;
   }
 }
 
-@media (max-width: 420px) {
-  .analysis-tiles {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Color-blocked panel — background comes from each tile's own `color`
-   (inline style, see TILES/AdminAnalysis.jsx), not a white card, so text
-   and the icon badge below are styled for contrast against a solid
-   saturated background instead of the white one every other card uses. */
+/* Coloured card: one flat colour (TILES in AdminAnalysis.jsx), dark enough for white text.
+   Text on the left, icon on the right. */
 .analysis-tile {
+  position: relative;
+  display: flex;
+  align-items: flex-start; /* text starts at the top on every card in the row */
   border: none;
   border-radius: 14px;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  padding: 24px;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
 }
 
 .analysis-tile-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.18);
   color: #fff;
 }
 
 .analysis-tile-icon svg {
-  width: 20px;
-  height: 20px;
+  width: 21px;
+  height: 21px;
 }
 
 .analysis-tile-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.85);
+  padding-right: 46px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
 }
 
 .analysis-tile-value {
-  font-size: 26px;
+  margin: 8px 0;
+  font-size: 34px;
   font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
   color: #fff;
-  line-height: 1.1;
-  margin-top: 2px;
+  line-height: 1.15;
 }
 
 .analysis-tile-sub {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.95);
 }
 
 /* =========================
@@ -319,294 +241,112 @@
 
 .analysis-widgets {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  /* Every card in a row stretches to match the tallest one (Service
-     Pipeline / Service Status / Customer Pending Services / Customers At
-     Risk, and Employee Performance / Trend / Workload / Upcoming below),
-     so borders line up whether the row is full of data or has a short
-     empty/error card in it. No card sets a fixed height itself — see
-     .widget-card's min-height: fit-content and .widget-view-all's
-     margin-top: auto for how each one fills that stretched height. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Boxes in a row are as tall as the tallest one. */
   align-items: stretch;
-  gap: 18px;
-  margin-top: 20px;
+  gap: 20px;
+  margin-top: 24px;
 }
 
-@media (max-width: 1200px) {
-  .analysis-widgets {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 640px) {
+@media (max-width: 1000px) {
   .analysis-widgets {
     grid-template-columns: 1fr;
   }
 }
 
-/* Two-wide variant for the overdue-list / monthly-summary row — both are
-   tables that want more breathing room than a 4-up grid gives them. */
+/* Overdue list (a wide table) beside Upcoming Services. */
 .analysis-widgets-wide {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: stretch;
-  gap: 18px;
-  margin-top: 20px;
+  gap: 20px;
+  margin-top: 24px;
 }
 
-@media (max-width: 900px) {
+.analysis-widgets-wide > :first-child {
+  grid-column: span 2;
+}
+
+@media (max-width: 1200px) {
+  .analysis-widgets-wide > :first-child {
+    grid-column: auto;
+  }
+
   .analysis-widgets-wide {
     grid-template-columns: 1fr;
   }
 }
 
 .widget-card {
-  background: #fff;
-  border: 1px solid #eef0f4;
-  border-radius: 14px;
-  padding: 16px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  min-width: 0; /* a wide table scrolls inside its box, never the page */
   display: flex;
   flex-direction: column;
-  /* Grid/flex items default to min-width: auto — meaning they refuse to
-     shrink below their content's intrinsic width. A wide table inside
-     (Overdue Services, Monthly Service Summary) would otherwise force
-     this whole card, and the grid track it sits in, wider than the
-     viewport on mobile — which is what was dragging the entire page
-     sideways instead of just scrolling the table inside .table-scroll. */
-  min-width: 0;
-  /* Fits its own content by default; a row using align-items: stretch (see
-     .analysis-widgets-wide) still grows it to match a taller sibling when
-     there is one — this just stops the card from *assuming* it needs that
-     extra height. */
-  min-height: fit-content;
+  padding: 20px 22px;
+  border: 1px solid #e9ecf2;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
 }
 
-/* Same red left-edge accent as .at-risk-card, applied to the other three
-   cards in that top row (Service Pipeline, Service Status, Customer
-   Pending Services) — no other card/row gets this. */
-.widget-card-accent {
-  border-left: 3px solid #ef4444;
-}
-
-.widget-title {
+.widget-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 0 14px;
-  font-size: 14px;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.widget-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.3;
   color: #111827;
 }
 
-.widget-title-icon {
-  display: flex;
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: #6b7280;
+.widget-head a {
+  flex: none;
+  padding: 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d4ed8;
+  text-decoration: none;
 }
 
-.widget-header-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.widget-head a:hover { text-decoration: underline; }
+
+.widget-head-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
 }
+
+.widget-head-icon svg { width: 18px; height: 18px; }
+.widget-head-icon.whead-violet { background: #efe9fd; color: #6d28d9; }
+.widget-head-icon.whead-amber { background: #fdf1dc; color: #b45309; }
+.widget-head-icon.whead-teal { background: #dcf4f0; color: #0f766e; }
+.widget-head-icon.whead-red { background: #fdecec; color: #c81e1e; }
+.widget-head-icon.whead-blue { background: #e6eefe; color: #1d4ed8; }
 
 /* Compact, fixed-height zone for empty/no-data messaging — centered within
    itself (icon/message/optional action), not within however tall the card
    ends up once stretched to match a row sibling. */
 .widget-empty {
+  flex: 1;
   min-height: 120px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 13px;
-  color: #9ca3af;
+  color: #6b7280;
   text-align: center;
 }
 
-.widget-view-all {
-  /* Pins to the bottom of the card's flex column — since the row stretches
-     every card to match the tallest sibling, this is what keeps "View All"
-     aligned at the same bottom position across the row regardless of how
-     much (or little) content sits above it. */
-  margin-top: auto;
-  align-self: center;
-  background: none;
-  border: none;
-  color: #2f6fed;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 12px 0 0;
-  text-decoration: none;
-}
-
-.widget-view-all:hover {
-  text-decoration: underline;
-}
-
-/* ---- Pipeline ---- */
-
-.pipeline-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.pipeline-item {
-  display: flex;
-  flex-direction: column;
-}
-
-.pipeline-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f9fafb;
-}
-
-/* Icon + label — shrinks/truncates first so the bar and value never get
-   squeezed out on a narrow card. */
-.pipeline-label-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.pipeline-icon {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  display: flex;
-}
-
-.pipeline-icon svg {
-  width: 100%;
-  height: 100%;
-}
-
-.pipeline-label {
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Mini progress bar, scaled against the top (Scheduled) stage's count.
-   Basis of 64px shrinks (not overflows) on a narrow card; never grows past
-   68px on a wide one. */
-.pipeline-bar-track {
-  flex: 0 1 64px;
-  min-width: 32px;
-  max-width: 68px;
-  height: 4px;
-  border-radius: 999px;
-  background: #eef0f4;
-  overflow: hidden;
-}
-
-.pipeline-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  transition: width 300ms ease-out;
-}
-
-.pipeline-value {
-  flex-shrink: 0;
-  min-width: 22px;
-  text-align: right;
-  font-size: 14px;
-  font-weight: 700;
-  color: #111827;
-}
-
-/* Drop-off line between two consecutive funnel stages, e.g. "↓ 120 -4%". */
-.pipeline-dropoff {
-  text-align: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: #b91c1c;
-  opacity: 0.75;
-  padding: 3px 0;
-}
-
-/* ---- Pending / Overdue — "needs attention", not funnel stages ---- */
-
-.pipeline-flags {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid #eef0f4;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.pipeline-flag-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-}
-
-.pipeline-flag-amber {
-  background: #fef3c7;
-}
-
-.pipeline-flag-red {
-  background: #fee2e2;
-}
-
-.pipeline-flag-icon {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  display: flex;
-}
-
-.pipeline-flag-icon svg {
-  width: 100%;
-  height: 100%;
-}
-
-.pipeline-flag-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #374151;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pipeline-flag-value {
-  flex-shrink: 0;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.pipeline-footer {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid #eef0f4;
-  text-align: center;
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-/* Service Status donut styling now lives in components/ServiceStatusDonut.css
-   (used by <ServiceStatusDonut>). */
-
-/* ---- Customer Pending Services table ---- */
+/* ---- Overdue Services table ---- */
 
 .table-scroll {
   overflow-x: auto;
@@ -621,90 +361,35 @@
 }
 
 .widget-table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e9ecf2;
   text-align: left;
-  color: #9ca3af;
+  white-space: nowrap;
+  font-size: 13px;
   font-weight: 600;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 6px 8px;
-  border-bottom: 1px solid #f0f1f4;
+  color: #4b5563;
 }
 
 .widget-table td {
-  padding: 10px 8px;
-  border-bottom: 1px solid #f5f6f8;
-  color: #111827;
+  padding: 12px;
+  border-bottom: 1px solid #f0f1f4;
+  font-size: 14px;
+  color: #1f2937;
 }
 
-/* Fixed layout: column widths come from each table's own <colgroup>
-   (percentages summing to 100%), so the table always fits the card's
-   width instead of overflowing into horizontal scroll — used by Customer
-   Pending Services, Employee Performance, and Monthly Service Summary.
-   A touch smaller than the default 13px since columns are narrower. */
-.widget-table-fixed {
-  table-layout: fixed;
-  font-size: 12.5px;
-}
-
-/* Headers and cells never wrap here — a wrapped 2-line header (e.g.
-   "OLDEST DUE" breaking after "OLDEST") grows taller than its single-line
-   neighbors and, centered in that taller row, visually rides up over the
-   cell next to it; a wrapped date cell can get its second line clipped
-   the same way. Nowrap plus a touch more padding and tighter letter-
-   spacing than the default .widget-table th keeps every header/value on
-   one line within its assigned column width instead. */
-.widget-table-fixed th,
-.widget-table-fixed td {
-  white-space: nowrap;
-  /* Without this, a header/cell too wide for its narrow column (e.g. at a
-     medium desktop width where the 4-up grid isn't stacked but each card
-     is still fairly narrow) visually bleeds past its own boundary into
-     the next column instead of clipping — that's the overlap. */
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 8px 10px;
-}
-
-.widget-table-fixed th {
-  letter-spacing: 0.01em;
-}
-
-/* On a fixed-width column, long text (a customer/employee name) truncates
-   with an ellipsis instead of wrapping to a second line or forcing the
-   column wider than its assigned share. */
-.cell-truncate {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.status-badge {
-  display: inline-block;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.status-overdue {
-  background: #fee2e2;
-  color: #b91c1c;
-}
-
-.status-pending {
-  background: #fef3c7;
-  color: #92400e;
-}
-
-.status-upcoming {
-  background: #dbeafe;
-  color: #1d4ed8;
-}
+.widget-table th:first-child,
+.widget-table td:first-child { padding-left: 2px; }
+.widget-table th:last-child,
+.widget-table td:last-child { padding-right: 2px; text-align: right; }
+.widget-table tbody tr:last-child td { border-bottom: none; }
+.widget-table tbody tr:hover td { background: #f9fafb; }
+.widget-table td b { display: block; font-weight: 600; color: #111827; }
+.widget-table td small { display: block; margin-top: 1px; font-size: 13px; color: #4b5563; }
+.widget-table .cell-nowrap { white-space: nowrap; }
 
 .row-action-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
   border: 1px solid #e5e7eb;
   background: #fff;
@@ -728,106 +413,8 @@
   display: block;
 }
 
-/* ---- Customers At Risk ---- */
-
-/* Header row (title + icon) uses the shared .widget-header-row/.widget-title
-   classes, same as every other card — no per-card override needed. */
-
-/* Small red accent on this card only — a subtle "needs attention" cue,
-   just a colored left edge over the shared .widget-card border rather
-   than a heavier treatment. Panel height itself is untouched — still
-   stretches to match its row siblings (align-items: stretch, unchanged).
-   justify-content: space-between spreads its own children (header, count
-   block, criteria, View All) evenly across whatever height that ends up
-   being, instead of everything packing to the top and leaving one dead
-   gap. Needs .widget-view-all's own margin-top: auto turned off just on
-   this card (below) — that auto margin would otherwise swallow all the
-   free space itself, leaving space-between nothing to distribute. */
-.at-risk-card {
-  border-left: 3px solid #ef4444;
-  justify-content: space-between;
-  position: relative;
-}
-
-.at-risk-card .widget-view-all {
-  margin-top: 0;
-}
-
-.at-risk-count {
-  font-size: 52px;
-  font-weight: 700;
-  color: #dc2626;
-  line-height: 1;
-}
-
-/* Pulled out of the card's normal flow (it's no longer a flex child, so
-   it doesn't compete with justify-content: space-between above) and
-   centered on the card's vertical middle, right side — sitting in the
-   whitespace instead of leaving it blank. */
-.at-risk-icon {
-  position: absolute;
-  top: 50%;
-  right: 40px;
-  transform: translateY(-50%);
-  width: 80px;
-  height: 80px;
-  border-radius: 50%;
-  background: #ef4444;
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.at-risk-icon svg {
-  width: 34px;
-  height: 34px;
-}
-
-/* Small muted sub-label directly under the count — not the card's title. */
-.at-risk-sublabel {
-  font-size: 12px;
-  font-weight: 500;
-  color: #9ca3af;
-  margin-top: 4px;
-}
-
-/* Now that the card sizes to its own content (align-self: start above)
-   there's no leftover stretched height to fill — a plain compact block. */
-.at-risk-criteria {
-  margin-top: 10px;
-  padding-top: 8px;
-  width: 100%;
-}
-
-.at-risk-criteria-title {
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #9ca3af;
-  margin-bottom: 4px;
-}
-
-.at-risk-criteria-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #4b5563;
-  padding: 2px 0;
-}
-
-.at-risk-criteria-item svg {
-  width: 14px;
-  height: 14px;
-  color: #16a34a;
-  flex-shrink: 0;
-}
-
 /* =========================
-   EMPLOYEE / TREND / UPCOMING WIDGETS
+   STATUS COLOURS
    ========================= */
 
 .metric-good {
@@ -840,142 +427,14 @@
   font-weight: 700;
 }
 
+.metric-info {
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
 .metric-bad {
   color: #dc2626;
   font-weight: 700;
-}
-
-/* ---- On-Time Completion Trend ---- */
-
-/* Pill-style dropdown: native <select>'s default arrow is replaced with a
-   small grey chevron so it matches the rounded-pill look, border and all. */
-.trend-range-select {
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  border: 1px solid #e5e7eb;
-  border-radius: 999px;
-  padding: 6px 26px 6px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #374151;
-  background:
-    #fff
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%236b7280' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    no-repeat right 12px center;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-/* Keeps this card's title from wrapping to a second line and pushing the
-   dropdown out of the header row on a narrow card. */
-.widget-title-nowrap {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.trend-line-chart {
-  width: 100%;
-  height: 200px;
-}
-
-/* Horizontal gridlines only — no vertical ones are drawn at all. */
-.trend-gridline {
-  stroke: #eef0f4;
-  stroke-width: 1;
-}
-
-.trend-axis-label {
-  font-size: 11px;
-  fill: #9ca3af;
-  font-weight: 600;
-}
-
-.trend-line-path {
-  stroke: #16a34a;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* Solid filled dot, no stroke/border. */
-.trend-line-dot {
-  fill: #16a34a;
-}
-
-/* ---- Employee Workload ---- */
-
-.workload-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.workload-row {
-  display: grid;
-  grid-template-columns: 84px 1fr 28px;
-  align-items: center;
-  gap: 10px;
-}
-
-.workload-label {
-  font-size: 12px;
-  color: #374151;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workload-bar-track {
-  background: #f3f4f6;
-  border-radius: 999px;
-  height: 8px;
-  overflow: hidden;
-}
-
-.workload-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #2f6fed, #60a5fa);
-}
-
-.workload-value {
-  font-size: 12px;
-  font-weight: 700;
-  color: #111827;
-  text-align: right;
-}
-
-/* ---- Upcoming Services ---- */
-
-.upcoming-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.upcoming-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #f9fafb;
-}
-
-.upcoming-label {
-  font-size: 12px;
-  color: #4b5563;
-}
-
-.upcoming-count {
-  font-size: 13px;
-  font-weight: 700;
-  color: #2f6fed;
-  background: #eaf1ff;
-  border-radius: 999px;
-  padding: 2px 10px;
 }
 
 /* =========================
@@ -1008,26 +467,12 @@
     flex: 1 1 auto;
   }
 
-  .filter-popover-root {
-    width: 100%;
-  }
-
-  .filter-toggle-btn {
-    width: 100%;
-    justify-content: center;
+  .analysis-header-controls .fsel {
+    flex: 1 1 100%;
   }
 
   .widget-card {
-    padding: 14px;
-  }
-
-  .workload-row {
-    grid-template-columns: 64px 1fr 26px;
-    gap: 8px;
-  }
-
-  .at-risk-count {
-    font-size: 28px;
+    padding: 16px;
   }
 }
 
@@ -1048,4 +493,147 @@
 .analysis-tile-link:focus-visible {
   outline: 3px solid rgba(15, 23, 42, 0.35);
   outline-offset: 2px;
+}
+
+/* ---- Second row: what needs someone to act ---- */
+.attention-cards {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 20px;
+  margin-top: 24px;
+}
+
+.attention-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  padding: 24px 20px;
+  border: 1px solid #e9ecf2;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+  font: inherit;
+  color: #111827;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.attention-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px -10px rgba(16, 24, 40, 0.25);
+}
+
+.attention-card:focus-visible {
+  outline: 3px solid rgba(15, 23, 42, 0.35);
+  outline-offset: 2px;
+}
+
+.attention-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.attention-icon svg { width: 21px; height: 21px; }
+.attention-violet { border-color: #ddd0fa; background: linear-gradient(160deg, #efe9fd, #fff 62%); }
+.attention-violet .attention-icon { background: #fff; color: #6d28d9; box-shadow: 0 3px 8px -3px #ddd0fa, inset 0 0 0 1px #ddd0fa; }
+.attention-violet strong,
+.attention-violet .card-arrow { color: #6d28d9; }
+.attention-blue { border-color: #c9dafc; background: linear-gradient(160deg, #e3ecfe, #fff 62%); }
+.attention-blue .attention-icon { background: #fff; color: #1d4ed8; box-shadow: 0 3px 8px -3px #c9dafc, inset 0 0 0 1px #c9dafc; }
+.attention-blue strong,
+.attention-blue .card-arrow { color: #1d4ed8; }
+.attention-amber { border-color: #f6dcae; background: linear-gradient(160deg, #fdefd6, #fff 62%); }
+.attention-amber .attention-icon { background: #fff; color: #b45309; box-shadow: 0 3px 8px -3px #f6dcae, inset 0 0 0 1px #f6dcae; }
+.attention-amber strong,
+.attention-amber .card-arrow { color: #b45309; }
+.attention-teal { border-color: #b5e4db; background: linear-gradient(160deg, #d9f3ee, #fff 62%); }
+.attention-teal .attention-icon { background: #fff; color: #0f766e; box-shadow: 0 3px 8px -3px #b5e4db, inset 0 0 0 1px #b5e4db; }
+.attention-teal strong,
+.attention-teal .card-arrow { color: #0f766e; }
+.attention-red { border-color: #f8cccc; background: linear-gradient(160deg, #fde8e8, #fff 62%); }
+.attention-red .attention-icon { background: #fff; color: #c81e1e; box-shadow: 0 3px 8px -3px #f8cccc, inset 0 0 0 1px #f8cccc; }
+.attention-red strong,
+.attention-red .card-arrow { color: #c81e1e; }
+
+/* Shows that a card opens a list; in the corner, so the text keeps the full width. */
+.card-arrow {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  width: 20px;
+  height: 20px;
+  opacity: 0.75;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.card-arrow svg { display: block; width: 100%; height: 100%; }
+.attention-card:hover .card-arrow { transform: translate(2px, -2px); opacity: 1; }
+
+.attention-body { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.attention-body strong { font-size: 30px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.attention-body b { margin-top: 2px; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.attention-body small { margin-top: 2px; font-size: 13px; line-height: 1.35; color: #4b5563; }
+
+/* ---- Lists in the white boxes (technicians, customers, upcoming days) ---- */
+.widget-list { margin: 0; padding: 0; list-style: none; font-size: 14px; color: #1f2937; }
+.widget-list li { display: flex; align-items: center; gap: 12px; padding: 11px 0; }
+.widget-list li + li { border-top: 1px solid #f0f1f4; }
+.widget-list b { font-weight: 600; color: #111827; }
+.widget-list small { display: block; margin-top: 1px; font-size: 13px; }
+.dash-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dash-main small { font-weight: 400; color: #4b5563; }
+.dash-main small.metric-bad { color: #dc2626; }
+.dash-main small.metric-warn { color: #b45309; }
+.dash-main small.metric-info { color: #1d4ed8; }
+.dash-end { flex: none; font-size: 14px; }
+
+.dash-avatar,
+.dash-date {
+  flex: none;
+  display: grid;
+  place-content: center;
+  width: 40px;
+  height: 40px;
+  text-align: center;
+}
+.dash-avatar { border-radius: 50%; background: #eef0f5; font-weight: 600; color: #374151; }
+.dash-date { height: 44px; border-radius: 10px; background: #eef3fe; line-height: 1.15; }
+.dash-date b { font-size: 16px; color: #1d4ed8; }
+.dash-date small { margin: 0; font-size: 12px; color: #1e40af; }
+
+@media (max-width: 1400px) {
+  .attention-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .attention-card { grid-column: span 2; }
+  .attention-card:nth-child(n + 4) { grid-column: span 3; }
+}
+
+@media (max-width: 800px) {
+  .attention-cards { grid-template-columns: 1fr; gap: 10px; }
+  .attention-card,
+  .attention-card:nth-child(n + 4) { grid-column: auto; padding: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attention-card,
+  .analysis-tile-link { transition: none; }
+  .attention-card:hover,
+  .attention-card:hover .card-arrow,
+  .analysis-tile-link:hover { transform: none; }
+}
+
+/* Days Late keeps its colour inside the table. */
+.widget-table td.metric-bad { color: #dc2626; }
+
+@media (max-width: 640px) {
+  .analysis-tiles { gap: 10px; }
+  .analysis-tile { padding: 16px; }
+  .analysis-tile-icon { top: 12px; right: 12px; width: 34px; height: 34px; border-radius: 10px; }
+  .analysis-tile-value { font-size: 30px; }
+  .analysis-tile-sub { font-size: 12px; }
 }

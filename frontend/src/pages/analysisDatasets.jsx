@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { FaEye } from "react-icons/fa";
-import { formatDate } from "../utils/date";
+import { formatDate, formatDateTime } from "../utils/date";
 
 // Config for the /admin/analysis/:dataset full-list pages — one entry per
 // dashboard card's "View All" / "View Full Report" link.
@@ -88,7 +88,10 @@ const TILE_DATASETS = {
   "tile-completed": tileJobs("completed", "Completed Services", "No services completed in this period.",
     [{ key: "completedAt", label: "Completed on", render: (row) => (row.completedAt ? formatDate(row.completedAt) : "—") }],
     [18, 15, 22, 11, 14, 12, 8]),
+  "tile-not-started": tileJobs("notStarted", "Jobs Not Started", "No job is waiting to start in this period.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
   "tile-pending": tileJobs("pending", "Pending Services", "No pending services in this period.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
+  // The dashboard's Upcoming card: tomorrow's jobs still to be done (the card sends tomorrow's date).
+  "tile-tomorrow": tileJobs("pending", "Upcoming Jobs - Tomorrow", "No jobs for tomorrow.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
   "tile-overdue": tileJobs("overdue", "Overdue Services", "No overdue services in this period.",
     [{ key: "daysLate", label: "Days late", align: "right", render: (row) => <span className="adp-bad">{row.daysLate}</span> }],
     [18, 15, 22, 11, 14, 12, 8], { key: "daysLate", dir: "desc" }),
@@ -104,8 +107,67 @@ const TILE_DATASETS = {
     [17, 14, 20, 10, 13, 10, 9, 7]),
 };
 
+// ---- The second row of cards (GET /api/dashboard/attention/list?kind=) ----
+const TEAM_TONE = { "Not started": "adp-bad", Working: "adp-warn", Done: "adp-good" };
+
+function attentionList(kind, title, emptyMessage, extraColumns, colWidths, defaultSort = { key: "dueDate", dir: "asc" }, columns = jobBaseColumns) {
+  return {
+    title,
+    endpoint: `/api/dashboard/attention/list?kind=${kind}`,
+    rowKey: (row) => row.id,
+    searchKeys: ["companyName", "siteName", "service", "employee", "type"],
+    defaultSort,
+    emptyMessage,
+    colWidths,
+    columns: [...columns, ...extraColumns],
+  };
+}
+
+const ATTENTION_DATASETS = {
+  "attention-technicians": {
+    title: "Technicians - Work Status",
+    endpoint: "/api/dashboard/attention/list?kind=technicians",
+    rowKey: (row) => row.technicianId,
+    searchKeys: ["technicianName", "status", "next"],
+    defaultSort: { key: "status", dir: "asc" },
+    emptyMessage: "No technician has work today or in these dates.",
+    colWidths: [22, 14, 14, 32, 18],
+    columns: [
+      { key: "technicianName", label: "Technician" },
+      { key: "status", label: "Status", sortValue: (row) => ["Not started", "Working", "Done"].indexOf(row.status), render: (row) => <span className={TEAM_TONE[row.status]}>{row.status}</span> },
+      { key: "done", label: "Services done", render: (row) => `${row.done} of ${row.total}` },
+      { key: "next", label: "Next customer", render: (row) => row.next || "—" },
+      { key: "phone", label: "Phone", sortable: false, render: (row) => (row.phone ? <a href={`tel:${row.phone}`}>{row.phone}</a> : "—") },
+    ],
+  },
+  "attention-in-progress": attentionList("inProgress", "Visits In Progress Now", "No visit is going on right now.",
+    [{ key: "startedAt", label: "Started on", render: (row) => (row.startedAt ? formatDateTime(row.startedAt) : "—") }, viewJobColumn],
+    [18, 15, 21, 11, 13, 14, 8], { key: "startedAt", dir: "asc" }),
+  "attention-unassigned": attentionList("unassigned", "Services Not Assigned", "Every service in this period has a technician.",
+    [viewJobColumn], [22, 18, 27, 12, 13, 8]),
+  "attention-approvals": attentionList("approvals", "Waiting for Approval", "Nothing is waiting for approval.",
+    [{
+      key: "action", label: "Action", align: "center", sortable: false,
+      render: (row) => (
+        <Link to={row.jobId ? `/admin/jobs/${row.jobId}` : "/admin/service-cards"} className="adp-icon-btn" title={row.jobId ? "View job" : "Open Service Cards"}>
+          <FaEye />
+        </Link>
+      ),
+    }],
+    [11, 20, 16, 21, 14, 11, 7], { key: "since", dir: "asc" },
+    [
+      { key: "type", label: "Type" },
+      jobBaseColumns[0],
+      jobBaseColumns[1],
+      { ...jobBaseColumns[2], render: (row) => row.service || (row.jobId ? "—" : `Month of ${formatDate(row.dueDate)}`) },
+      { key: "employee", label: "Technician" },
+      { key: "since", label: "Sent on", render: (row) => (row.since ? formatDate(row.since) : "—") },
+    ]),
+};
+
 export const DATASETS = {
   ...TILE_DATASETS,
+  ...ATTENTION_DATASETS,
   "pending-customers": {
     title: "Customer Pending Services",
     endpoint: "/api/dashboard/pending-customers",
@@ -169,7 +231,7 @@ export const DATASETS = {
         key: "onTimePct",
         label: "On-Time %",
         align: "right",
-        render: (row) => <span className={onTimeTone(row.onTimePct)}>{row.onTimePct}%</span>,
+        render: (row) => (row.completed ? <span className={onTimeTone(row.onTimePct)}>{row.onTimePct}%</span> : "–"),
       },
     ],
   },

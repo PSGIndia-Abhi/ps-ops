@@ -53,6 +53,10 @@ function buildContextLabel(searchParams) {
   }
   if (searchParams.get("branchId")) parts.push(`Branch #${searchParams.get("branchId")}`);
   if (searchParams.get("companyId")) parts.push(`Customer #${searchParams.get("companyId")}`);
+  for (const [key, word] of [["companyIds", "customer"], ["technicianIds", "technician"]]) {
+    const n = (searchParams.get(key) || "").split(",").filter(Boolean).length;
+    if (n) parts.push(`${n} ${word}${n === 1 ? "" : "s"} selected`);
+  }
   return parts;
 }
 

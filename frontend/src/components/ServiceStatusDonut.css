@@ -2,9 +2,11 @@
 
 .donut-wrap {
   display: flex;
-  flex-direction: column;
+  flex: 1;
+  flex-wrap: wrap; /* circle beside its key; under it when the box is narrow */
   align-items: center;
-  gap: 24px;
+  justify-content: center;
+  gap: 16px 28px;
 }
 
 .donut-chart-area {
@@ -28,17 +30,15 @@
 }
 
 .donut-total {
-  font-size: 20px;
+  font-size: 28px;
   font-weight: 700;
   color: #111827;
   line-height: 1.1;
 }
 
 .donut-total-label {
-  font-size: 10px;
-  color: #9ca3af;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 13px;
+  color: #4b5563;
 }
 
 /* Center total + legend fade in on load but never rotate. */
@@ -54,15 +54,16 @@
 .donut-legend {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 100%;
+  gap: 14px;
+  flex: 1 1 170px;
+  max-width: 320px;
 }
 
 .donut-legend-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 14px;
   padding: 3px 6px;
   margin: -3px -6px;
   border-radius: 6px;
@@ -75,8 +76,8 @@
 }
 
 .donut-dot {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -188,6 +189,7 @@
 }
 
 .donut-state-empty {
+  flex: 1;
   font-size: 13px;
-  color: #9ca3af;
+  color: #6b7280;
 }
