@@ -15,6 +15,7 @@ const express = require("express");
 const router = express.Router();
 const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
+const { liveSite, liveCustomer, liveCustomerSite } = require("../utils/softDeleted");
 
 const CACHE_MS = 5 * 60 * 1000;
 const cache = new Map();
@@ -149,13 +150,14 @@ function byMember(team, rows) {
 const tileList = (name, q) => q.catch((err) => { console.error(`Company dashboard list ${name} error:`, err.message); return []; });
 
 // Accounts receivable (invoices table): open = not paid, not cancelled, money due.
-const OPEN_AR = "i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0";
+// Deleted (inactive) customers / outlets are left out of every figure.
+const OPEN_AR = `i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0 AND ${liveCustomerSite("i.customer_id", "i.site_id")}`;
 
 // ---------------------------------------------------------------- COLLECTION TEAM
 async function collection(r) {
   const [team, col, out, overdue, status, ageing, byAmount, byOldest, recent, mine, noContact, ageCust] = await Promise.all([
     orgTeam("Collection"),
-    one(`SELECT COALESCE(SUM(received_amount),0) v, COUNT(*) n FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?`, [r.from, r.to]),
+    one(`SELECT COALESCE(SUM(received_amount),0) v, COUNT(*) n FROM payments WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date BETWEEN ? AND ?)`, [r.from, r.to]),
     one(`SELECT COALESCE(SUM(i.pending_amount),0) v, COUNT(*) n, COUNT(DISTINCT i.customer_id) customers FROM invoices i WHERE ${OPEN_AR}`),
     // Unpaid and past the due date, as of today.
     one(`SELECT COALESCE(SUM(i.pending_amount),0) v, COUNT(*) n, COUNT(DISTINCT i.customer_id) customers
@@ -164,7 +166,7 @@ async function collection(r) {
     // amounts: the status column only says PAID or OVERDUE, never partly paid.
     many(`SELECT CASE WHEN i.pending_amount <= 0 THEN 'Paid' WHEN i.paid_amount > 0 THEN 'Partly paid' ELSE 'Unpaid' END s,
                  COUNT(*) n, COALESCE(SUM(i.invoice_amount),0) billed, COALESCE(SUM(i.paid_amount),0) paid, COALESCE(SUM(i.pending_amount),0) bal
-            FROM invoices i WHERE i.status <> 'CANCELLED' AND i.invoice_date BETWEEN ? AND ? GROUP BY s`, [r.from, r.to]),
+            FROM invoices i WHERE ${liveCustomer("i.customer_id")} AND ${liveSite("i.site_id")} AND (i.status <> 'CANCELLED' AND i.invoice_date BETWEEN ? AND ?) GROUP BY s`, [r.from, r.to]),
     one(`SELECT
            COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), i.due_date) <= 30 THEN i.pending_amount END),0) b0,
            COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), i.due_date) BETWEEN 31 AND 60 THEN i.pending_amount END),0) b1,
@@ -180,11 +182,11 @@ async function collection(r) {
            WHERE ${OPEN_AR} GROUP BY i.customer_id, c.name ORDER BY oldest DESC LIMIT 5`),
     many(`SELECT DATE_FORMAT(p.payment_date, '%Y-%m-%d') d, c.name customer, p.received_amount v, u.name by_user
             FROM payments p LEFT JOIN companies c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.created_by
-           WHERE p.status='POSTED' AND p.payment_date BETWEEN ? AND ?
+           WHERE ${liveCustomer("p.customer_id")} AND (p.status='POSTED' AND p.payment_date BETWEEN ? AND ?)
            ORDER BY p.payment_date DESC, p.created_at DESC LIMIT 5`, [r.from, r.to]),
     many(`SELECT p.created_by user_id, u.name, COUNT(*) n, COALESCE(SUM(p.received_amount),0) v
             FROM payments p LEFT JOIN users u ON u.id = p.created_by
-           WHERE p.status='POSTED' AND p.payment_date BETWEEN ? AND ? GROUP BY p.created_by, u.name`, [r.from, r.to]),
+           WHERE ${liveCustomer("p.customer_id")} AND (p.status='POSTED' AND p.payment_date BETWEEN ? AND ?) GROUP BY p.created_by, u.name`, [r.from, r.to]),
     one(`SELECT COUNT(DISTINCT i.customer_id) n FROM invoices i
           WHERE ${OPEN_AR}
             AND NOT EXISTS (SELECT 1 FROM customer_payment_contacts cc WHERE cc.customer_id = i.customer_id AND cc.is_active = 1)`),
@@ -204,7 +206,7 @@ async function collection(r) {
   const [payList, owing] = await Promise.all([
     tileList("collection.payments", many(`SELECT DATE_FORMAT(p.payment_date, '%Y-%m-%d') d, c.name customer, p.received_amount v, u.name by_user
             FROM payments p LEFT JOIN companies c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.created_by
-           WHERE p.status='POSTED' AND p.payment_date BETWEEN ? AND ?
+           WHERE ${liveCustomer("p.customer_id")} AND (p.status='POSTED' AND p.payment_date BETWEEN ? AND ?)
            ORDER BY p.payment_date DESC, p.created_at DESC LIMIT 500`, [r.from, r.to])),
     tileList("collection.owing", many(`SELECT c.name, COUNT(*) n, COALESCE(SUM(i.pending_amount),0) v,
                  SUM(i.due_date < CURDATE()) od_n, COALESCE(SUM(CASE WHEN i.due_date < CURDATE() THEN i.pending_amount END),0) od_v,
@@ -254,29 +256,29 @@ async function accounts(r) {
     orgTeam("Accounts"),
     // Contracts whose next billing period has started but is not invoiced.
     one(`SELECT COUNT(*) n, DATE_FORMAT(MIN(next_period_start), '%Y-%m-%d') oldest
-           FROM billing_contracts WHERE status='ACTIVE' AND next_period_start <= CURDATE()`),
-    one(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE status='DRAFT'`),
+           FROM billing_contracts WHERE ${liveCustomer("company_id")} AND (status='ACTIVE' AND next_period_start <= CURDATE())`),
+    one(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status='DRAFT')`),
     // Monthly service sheets (SOS) still in draft, up to this month.
-    one(`SELECT COUNT(*) n FROM billing_sos WHERE status='DRAFT' AND month <= LAST_DAY(CURDATE())`),
+    one(`SELECT COUNT(*) n FROM billing_sos WHERE ${liveCustomer("company_id")} AND (status='DRAFT' AND month <= LAST_DAY(CURDATE()))`),
     // Issued in Billing but not in the Accounts invoices list, so not collected.
     one(`SELECT COUNT(*) n, COALESCE(SUM(b.total),0) v, MIN(b.invoice_number) first
            FROM billing_invoices b
-          WHERE b.status='ISSUED'
-            AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = b.receivable_invoice_id OR i.invoice_number = b.invoice_number)`),
-    one(`SELECT COUNT(*) n FROM billing_contracts WHERE status='ACTIVE' AND end_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 30 DAY`),
-    one(`SELECT COUNT(*) n FROM billing_contracts WHERE status='ACTIVE' AND end_date < CURDATE()`),
-    one(`SELECT COUNT(*) n FROM billing_contracts WHERE status='PAUSED'`),
+          WHERE ${liveCustomer("b.company_id")} AND ${liveSite("b.site_id")} AND (b.status='ISSUED'
+            AND NOT EXISTS (SELECT 1 FROM invoices i WHERE ${liveCustomer("i.customer_id")} AND ${liveSite("i.site_id")} AND (i.id = b.receivable_invoice_id OR i.invoice_number = b.invoice_number)))`),
+    one(`SELECT COUNT(*) n FROM billing_contracts WHERE ${liveCustomer("company_id")} AND (status='ACTIVE' AND end_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 30 DAY)`),
+    one(`SELECT COUNT(*) n FROM billing_contracts WHERE ${liveCustomer("company_id")} AND (status='ACTIVE' AND end_date < CURDATE())`),
+    one(`SELECT COUNT(*) n FROM billing_contracts WHERE ${liveCustomer("company_id")} AND (status='PAUSED')`),
     one(`SELECT COUNT(*) n FROM billing_contracts bc
-          WHERE bc.status='ACTIVE' AND bc.po_required = 1
-            AND NOT EXISTS (SELECT 1 FROM customer_pos p WHERE p.company_id = bc.company_id AND p.status='ACTIVE'
-                             AND (p.expiry_date IS NULL OR p.expiry_date >= CURDATE()))`),
-    one(`SELECT COUNT(*) n FROM customer_pos WHERE status='ACTIVE' AND expiry_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 15 DAY`),
-    one(`SELECT COUNT(*) n FROM customer_pos WHERE status='ACTIVE' AND expiry_date < CURDATE()`),
+          WHERE ${liveCustomer("bc.company_id")} AND (bc.status='ACTIVE' AND bc.po_required = 1
+            AND NOT EXISTS (SELECT 1 FROM customer_pos p WHERE ${liveCustomer("p.company_id")} AND (p.company_id = bc.company_id AND p.status='ACTIVE'
+                             AND (p.expiry_date IS NULL OR p.expiry_date >= CURDATE()))))`),
+    one(`SELECT COUNT(*) n FROM customer_pos WHERE ${liveCustomer("company_id")} AND (status='ACTIVE' AND expiry_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 15 DAY)`),
+    one(`SELECT COUNT(*) n FROM customer_pos WHERE ${liveCustomer("company_id")} AND (status='ACTIVE' AND expiry_date < CURDATE())`),
     // Billed vs received in the period: invoices dated in it (not cancelled) and payments posted in it.
-    one(`SELECT (SELECT COALESCE(SUM(invoice_amount),0) FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?) billed,
-                (SELECT COUNT(*) FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?) invoices,
-                (SELECT COALESCE(SUM(received_amount),0) FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?) received,
-                (SELECT COUNT(*) FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?) payments`,
+    one(`SELECT (SELECT COALESCE(SUM(invoice_amount),0) FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?)) billed,
+                (SELECT COUNT(*) FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?)) invoices,
+                (SELECT COALESCE(SUM(received_amount),0) FROM payments WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date BETWEEN ? AND ?)) received,
+                (SELECT COUNT(*) FROM payments WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date BETWEEN ? AND ?)) payments`,
         [r.from, r.to, r.from, r.to, r.from, r.to, r.from, r.to]),
     // Month-end snapshot for last month saved?
     one(`SELECT DATE_FORMAT(MAX(month), '%Y-%m') last_month,
@@ -285,7 +287,7 @@ async function accounts(r) {
     one(`SELECT COUNT(*) n FROM billing_late_alerts WHERE sent_at >= CURDATE() - INTERVAL 30 DAY`),
     many(`SELECT b.issued_by user_id, u.name, COUNT(*) n, COALESCE(SUM(b.total),0) v
             FROM billing_invoices b LEFT JOIN users u ON u.id = b.issued_by
-           WHERE b.status='ISSUED' AND b.invoice_date BETWEEN ? AND ? GROUP BY b.issued_by, u.name`, [r.from, r.to]),
+           WHERE ${liveCustomer("b.company_id")} AND ${liveSite("b.site_id")} AND (b.status='ISSUED' AND b.invoice_date BETWEEN ? AND ?) GROUP BY b.issued_by, u.name`, [r.from, r.to]),
   ]);
   const members = byMember(team, issued);
 
@@ -295,40 +297,40 @@ async function accounts(r) {
   const LIST = 100;
   const [backlog, issuedM, lDue, lDrafts, lSos, lMissing, lEnding, lExpired, lPaused, lPoMissing, lPoSoon, lPoExpired, lBillRecv, lLate] = await Promise.all([
     many(`SELECT DATE_FORMAT(next_period_start, '%Y-%m') k, COUNT(*) n FROM billing_contracts
-           WHERE status='ACTIVE' AND next_period_start <= CURDATE() GROUP BY k ORDER BY k`),
+           WHERE ${liveCustomer("company_id")} AND (status='ACTIVE' AND next_period_start <= CURDATE()) GROUP BY k ORDER BY k`),
     many(`SELECT DATE_FORMAT(invoice_date, '%Y-%m') k, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
-           WHERE status='ISSUED' AND invoice_date >= ? GROUP BY k`, [`${months[0].key}-01`]),
+           WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status='ISSUED' AND invoice_date >= ?) GROUP BY k`, [`${months[0].key}-01`]),
     many(`SELECT c.name, bc.contract_code code, bc.billing_type type, DATE_FORMAT(bc.next_period_start, '%Y-%m-%d') d
-            FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE bc.status='ACTIVE' AND bc.next_period_start <= CURDATE() ORDER BY bc.next_period_start, c.name LIMIT ${LIST}`),
+            FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.status='ACTIVE' AND bc.next_period_start <= CURDATE()) ORDER BY bc.next_period_start, c.name LIMIT ${LIST}`),
     many(`SELECT c.name, b.total v, DATE_FORMAT(b.created_at, '%Y-%m-%d') d FROM billing_invoices b LEFT JOIN companies c ON c.id = b.company_id
-           WHERE b.status='DRAFT' ORDER BY b.created_at LIMIT ${LIST}`),
+           WHERE ${liveCustomer("b.company_id")} AND ${liveSite("b.site_id")} AND (b.status='DRAFT') ORDER BY b.created_at LIMIT ${LIST}`),
     many(`SELECT c.name, DATE_FORMAT(s.month, '%Y-%m') m FROM billing_sos s LEFT JOIN companies c ON c.id = s.company_id
-           WHERE s.status='DRAFT' AND s.month <= LAST_DAY(CURDATE()) ORDER BY s.month, c.name LIMIT ${LIST}`),
+           WHERE ${liveCustomer("s.company_id")} AND (s.status='DRAFT' AND s.month <= LAST_DAY(CURDATE())) ORDER BY s.month, c.name LIMIT ${LIST}`),
     many(`SELECT b.invoice_number code, c.name, b.total v FROM billing_invoices b LEFT JOIN companies c ON c.id = b.company_id
-           WHERE b.status='ISSUED'
-             AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = b.receivable_invoice_id OR i.invoice_number = b.invoice_number)
+           WHERE ${liveCustomer("b.company_id")} AND ${liveSite("b.site_id")} AND (b.status='ISSUED'
+             AND NOT EXISTS (SELECT 1 FROM invoices i WHERE ${liveCustomer("i.customer_id")} AND ${liveSite("i.site_id")} AND (i.id = b.receivable_invoice_id OR i.invoice_number = b.invoice_number)))
            ORDER BY b.invoice_date LIMIT ${LIST}`),
-    many(`SELECT c.name, bc.contract_code code, DATE_FORMAT(bc.end_date, '%Y-%m-%d') d FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE bc.status='ACTIVE' AND bc.end_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 30 DAY ORDER BY bc.end_date LIMIT ${LIST}`),
-    many(`SELECT c.name, bc.contract_code code, DATE_FORMAT(bc.end_date, '%Y-%m-%d') d FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE bc.status='ACTIVE' AND bc.end_date < CURDATE() ORDER BY bc.end_date LIMIT ${LIST}`),
-    many(`SELECT c.name, bc.contract_code code, bc.status_reason reason FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE bc.status='PAUSED' ORDER BY c.name LIMIT ${LIST}`),
-    many(`SELECT c.name, bc.contract_code code FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE bc.status='ACTIVE' AND bc.po_required = 1
-             AND NOT EXISTS (SELECT 1 FROM customer_pos p WHERE p.company_id = bc.company_id AND p.status='ACTIVE'
-                              AND (p.expiry_date IS NULL OR p.expiry_date >= CURDATE()))
+    many(`SELECT c.name, bc.contract_code code, DATE_FORMAT(bc.end_date, '%Y-%m-%d') d FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.status='ACTIVE' AND bc.end_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 30 DAY) ORDER BY bc.end_date LIMIT ${LIST}`),
+    many(`SELECT c.name, bc.contract_code code, DATE_FORMAT(bc.end_date, '%Y-%m-%d') d FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.status='ACTIVE' AND bc.end_date < CURDATE()) ORDER BY bc.end_date LIMIT ${LIST}`),
+    many(`SELECT c.name, bc.contract_code code, bc.status_reason reason FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.status='PAUSED') ORDER BY c.name LIMIT ${LIST}`),
+    many(`SELECT c.name, bc.contract_code code FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.status='ACTIVE' AND bc.po_required = 1
+             AND NOT EXISTS (SELECT 1 FROM customer_pos p WHERE ${liveCustomer("p.company_id")} AND (p.company_id = bc.company_id AND p.status='ACTIVE'
+                              AND (p.expiry_date IS NULL OR p.expiry_date >= CURDATE()))))
            ORDER BY c.name LIMIT ${LIST}`),
     many(`SELECT c.name, p.po_number code, DATE_FORMAT(p.expiry_date, '%Y-%m-%d') d FROM customer_pos p LEFT JOIN companies c ON c.id = p.company_id
-           WHERE p.status='ACTIVE' AND p.expiry_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 15 DAY ORDER BY p.expiry_date LIMIT ${LIST}`),
+           WHERE ${liveCustomer("p.company_id")} AND (p.status='ACTIVE' AND p.expiry_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 15 DAY) ORDER BY p.expiry_date LIMIT ${LIST}`),
     many(`SELECT c.name, p.po_number code, DATE_FORMAT(p.expiry_date, '%Y-%m-%d') d FROM customer_pos p LEFT JOIN companies c ON c.id = p.company_id
-           WHERE p.status='ACTIVE' AND p.expiry_date < CURDATE() ORDER BY p.expiry_date LIMIT ${LIST}`),
+           WHERE ${liveCustomer("p.company_id")} AND (p.status='ACTIVE' AND p.expiry_date < CURDATE()) ORDER BY p.expiry_date LIMIT ${LIST}`),
     // Billed vs received per customer in the period, biggest billing first.
     many(`SELECT c.name, SUM(x.b) billed, SUM(x.r) received FROM (
-              SELECT customer_id, invoice_amount b, 0 r FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?
+              SELECT customer_id, invoice_amount b, 0 r FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?)
               UNION ALL
-              SELECT customer_id, 0 b, received_amount r FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?
+              SELECT customer_id, 0 b, received_amount r FROM payments WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date BETWEEN ? AND ?)
             ) x LEFT JOIN companies c ON c.id = x.customer_id
            GROUP BY x.customer_id, c.name ORDER BY billed DESC, received DESC LIMIT ${LIST}`, [r.from, r.to, r.from, r.to]),
     many(`SELECT c.name, DATE_FORMAT(a.month, '%Y-%m') m FROM billing_late_alerts a LEFT JOIN companies c ON c.id = a.company_id
@@ -375,7 +377,7 @@ async function accounts(r) {
 
 // Open-job filter shared with the Analysis dashboard: jobs.company_id points
 // at sites.id; archived jobs are ignored.
-const LIVE_JOB = "COALESCE(j.is_archived, 0) = 0";
+const LIVE_JOB = `COALESCE(j.is_archived, 0) = 0 AND ${liveSite("j.company_id")}`;
 // BestServe jobs only: a Brigade job is one booked from the Brigade panel (it has a Brigade booking).
 // Used by the Operations detail; Brigade work has its own tab.
 const NOT_BRIGADE_JOB = "NOT EXISTS (SELECT 1 FROM brigade_booking_details bd WHERE bd.booking_id = j.booking_id)";
@@ -385,21 +387,21 @@ async function finance(r) {
   const [inv, invPrev, col, colPrev, out, drafts, poExp] = await Promise.all([
     // Invoiced = the Accounts invoices list (Excel uploads plus invoices Billing
     // and Brigade push over), the same list Outstanding and collections use.
-    one(`SELECT COALESCE(SUM(invoice_amount),0) v FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?`, [r.from, r.to]),
-    one(`SELECT COALESCE(SUM(invoice_amount),0) v FROM invoices WHERE status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?`, [r.prevFrom, r.prevTo]),
-    one(`SELECT COALESCE(SUM(received_amount),0) v FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?`, [r.from, r.to]),
-    one(`SELECT COALESCE(SUM(received_amount),0) v FROM payments WHERE status='POSTED' AND payment_date BETWEEN ? AND ?`, [r.prevFrom, r.prevTo]),
+    one(`SELECT COALESCE(SUM(invoice_amount),0) v FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?)`, [r.from, r.to]),
+    one(`SELECT COALESCE(SUM(invoice_amount),0) v FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND invoice_date BETWEEN ? AND ?)`, [r.prevFrom, r.prevTo]),
+    one(`SELECT COALESCE(SUM(received_amount),0) v FROM payments WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date BETWEEN ? AND ?)`, [r.from, r.to]),
+    one(`SELECT COALESCE(SUM(received_amount),0) v FROM payments WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date BETWEEN ? AND ?)`, [r.prevFrom, r.prevTo]),
     one(`SELECT
            COALESCE(SUM(pending_amount),0) total,
            COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), due_date) <= 30 THEN pending_amount END),0) b0,
            COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), due_date) BETWEEN 31 AND 60 THEN pending_amount END),0) b1,
            COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), due_date) BETWEEN 61 AND 90 THEN pending_amount END),0) b2,
            COALESCE(SUM(CASE WHEN DATEDIFF(CURDATE(), due_date) > 90 THEN pending_amount END),0) b3
-         FROM invoices WHERE status NOT IN ('PAID','CANCELLED') AND pending_amount > 0`),
-    one(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE status='DRAFT'`),
+         FROM invoices WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status NOT IN ('PAID','CANCELLED') AND pending_amount > 0)`),
+    one(`SELECT COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status='DRAFT')`),
     many(`SELECT p.po_number, c.name company, p.expiry_date, DATEDIFF(p.expiry_date, CURDATE()) days_left
             FROM customer_pos p LEFT JOIN companies c ON c.id = p.company_id
-           WHERE p.status='ACTIVE' AND p.expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 15 DAY)
+           WHERE ${liveCustomer("p.company_id")} AND (p.status='ACTIVE' AND p.expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 15 DAY))
            ORDER BY p.expiry_date LIMIT 5`),
   ]);
 
@@ -407,12 +409,12 @@ async function finance(r) {
   const start = `${months[0].key}-01`;
   const [invM, colM, topDue] = await Promise.all([
     many(`SELECT DATE_FORMAT(invoice_date,'%Y-%m') k, SUM(invoice_amount) v FROM invoices
-           WHERE status <> 'CANCELLED' AND invoice_date >= ? GROUP BY k`, [start]),
+           WHERE ${liveCustomer("customer_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND invoice_date >= ?) GROUP BY k`, [start]),
     many(`SELECT DATE_FORMAT(payment_date,'%Y-%m') k, SUM(received_amount) v FROM payments
-           WHERE status='POSTED' AND payment_date >= ? GROUP BY k`, [start]),
+           WHERE ${liveCustomer("customer_id")} AND (status='POSTED' AND payment_date >= ?) GROUP BY k`, [start]),
     many(`SELECT c.name, SUM(i.pending_amount) v, MAX(DATEDIFF(CURDATE(), i.due_date)) oldest
             FROM invoices i LEFT JOIN companies c ON c.id = i.customer_id
-           WHERE i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0
+           WHERE ${liveCustomer("i.customer_id")} AND ${liveSite("i.site_id")} AND (i.status NOT IN ('PAID','CANCELLED') AND i.pending_amount > 0)
            GROUP BY i.customer_id, c.name ORDER BY v DESC LIMIT 5`),
   ]);
   const im = new Map(invM.map((x) => [x.k, num(x.v)]));
@@ -492,8 +494,8 @@ async function operations(r) {
     many(`SELECT co.name company, s.name site, j.sub_service, u.name supervisor,
                  DATEDIFF(CURDATE(), j.start_date) days_late
             FROM jobs j
-            JOIN sites s ON j.company_id = s.id
-            JOIN companies co ON s.company_id = co.id
+            JOIN sites s ON s.is_active = 1 AND j.company_id = s.id
+            JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
             LEFT JOIN users u ON u.id = j.supervisor_id
            WHERE ${LIVE_JOB} AND j.status NOT IN ('COMPLETED','CANCELED') AND j.start_date < CURDATE()
            ORDER BY j.start_date ASC LIMIT 5`),
@@ -609,32 +611,32 @@ async function sales(r) {
 async function customer(r) {
   const fb = (from, to) => one(
     `SELECT SUM(result='GOOD') good, SUM(result='ISSUE') issue FROM feedback_requests
-      WHERE result IS NOT NULL AND period_month BETWEEN DATE_FORMAT(?, '%Y-%m-01') AND ?`, [from, to]);
+      WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (result IS NOT NULL AND period_month BETWEEN DATE_FORMAT(?, '%Y-%m-01') AND ?)`, [from, to]);
 
   const [cur, prev, ages, oldest, negative, requests, atRisk, openPrev] = await Promise.all([
     fb(r.from, r.to),
     fb(r.prevFrom, r.prevTo),
     one(`SELECT SUM(h < 24) a, SUM(h >= 24 AND h < 48) b, SUM(h >= 48) c, COUNT(*) total FROM (
-           SELECT TIMESTAMPDIFF(HOUR, created_at, NOW()) h FROM job_tickets WHERE status IN ('OPEN','IN_PROGRESS')
+           SELECT TIMESTAMPDIFF(HOUR, created_at, NOW()) h FROM job_tickets WHERE ${liveSite("site_id")} AND (status IN ('OPEN','IN_PROGRESS'))
            UNION ALL
-           SELECT TIMESTAMPDIFF(HOUR, created_at, NOW()) h FROM feedback_tickets WHERE status = 'ACTION_PENDING'
+           SELECT TIMESTAMPDIFF(HOUR, created_at, NOW()) h FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status = 'ACTION_PENDING')
          ) t`),
     many(`SELECT * FROM (
             SELECT t.subject title, tc.name company, TIMESTAMPDIFF(HOUR, t.created_at, NOW()) hours FROM job_tickets t
               LEFT JOIN sites ts ON ts.id = t.site_id LEFT JOIN companies tc ON tc.id = ts.company_id
-             WHERE t.status IN ('OPEN','IN_PROGRESS')
+             WHERE ${liveSite("t.site_id")} AND (t.status IN ('OPEN','IN_PROGRESS'))
             UNION ALL
             SELECT f.issue_summary, c.name, TIMESTAMPDIFF(HOUR, f.created_at, NOW()) FROM feedback_tickets f
-              LEFT JOIN companies c ON c.id = f.company_id WHERE f.status = 'ACTION_PENDING'
+              LEFT JOIN companies c ON c.id = f.company_id WHERE ${liveCustomer("f.company_id")} AND ${liveSite("f.site_id")} AND (f.status = 'ACTION_PENDING')
           ) x ORDER BY hours DESC LIMIT 200`),
     many(`SELECT c.name company, f.issue_summary, f.status, f.created_at FROM feedback_tickets f
-            LEFT JOIN companies c ON c.id = f.company_id ORDER BY f.created_at DESC LIMIT 100`),
-    one(`SELECT COUNT(*) n FROM client_service_requests WHERE status = 'NEW'`),
+            LEFT JOIN companies c ON c.id = f.company_id WHERE ${liveCustomer("f.company_id")} AND ${liveSite("f.site_id")} ORDER BY f.created_at DESC LIMIT 100`),
+    one(`SELECT COUNT(*) n FROM client_service_requests WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status = 'NEW')`),
     one(`SELECT COUNT(*) n FROM (
            SELECT cid FROM (
              SELECT DISTINCT f.company_id cid, 'feedback' k FROM feedback_tickets f WHERE f.status='ACTION_PENDING'
              UNION ALL
-             SELECT DISTINCT s.company_id, 'service' FROM jobs j JOIN sites s ON j.company_id = s.id
+             SELECT DISTINCT s.company_id, 'service' FROM jobs j JOIN sites s ON s.is_active = 1 AND j.company_id = s.id
               WHERE ${LIVE_JOB} AND j.status NOT IN ('COMPLETED','CANCELED') AND j.start_date < CURDATE()
              UNION ALL
              SELECT DISTINCT i.customer_id, 'payment' FROM invoices i
@@ -642,8 +644,8 @@ async function customer(r) {
            ) u GROUP BY cid HAVING COUNT(DISTINCT k) >= 2
          ) r`),
     one(`SELECT
-           (SELECT COUNT(*) FROM job_tickets WHERE DATE(created_at) <= ? AND (status IN ('OPEN','IN_PROGRESS') OR DATE(updated_at) > ?))
-         + (SELECT COUNT(*) FROM feedback_tickets WHERE DATE(created_at) <= ? AND (status='ACTION_PENDING' OR DATE(closed_at) > ?)) n`,
+           (SELECT COUNT(*) FROM job_tickets WHERE ${liveSite("site_id")} AND (DATE(created_at) <= ? AND (status IN ('OPEN','IN_PROGRESS') OR DATE(updated_at) > ?)))
+         + (SELECT COUNT(*) FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (DATE(created_at) <= ? AND (status='ACTION_PENDING' OR DATE(closed_at) > ?))) n`,
       [r.prevTo, r.prevTo, r.prevTo, r.prevTo]),
   ]);
   const sat = (x) => (num(x.good) + num(x.issue) ? Math.round((num(x.good) / (num(x.good) + num(x.issue))) * 100) : null);
@@ -656,21 +658,21 @@ async function customer(r) {
   const [calls, raised, resolved, byCategory, byCustomer, actions, satM] = await Promise.all([
     one(`SELECT COUNT(*) total, SUM(status='DONE') done, SUM(status='NOT_ANSWERED') not_answered,
                 SUM(status IN ('TO_CALL','NOT_ANSWERED','FORM_SENT','FORM_RECEIVED')) pending
-           FROM feedback_requests WHERE period_month BETWEEN ? AND ?`, [monthStart(r.from), r.to]),
-    one(`SELECT (SELECT COUNT(*) FROM job_tickets WHERE DATE(created_at) BETWEEN ? AND ?) complaints,
-                (SELECT COUNT(*) FROM feedback_tickets WHERE DATE(created_at) BETWEEN ? AND ?) feedback`, [r.from, r.to, r.from, r.to]),
-    one(`SELECT (SELECT COUNT(*) FROM job_tickets WHERE status IN ('RESOLVED','CLOSED') AND DATE(updated_at) BETWEEN ? AND ?) complaints,
-                (SELECT COUNT(*) FROM feedback_tickets WHERE status='CLOSED' AND DATE(closed_at) BETWEEN ? AND ?) feedback`, [r.from, r.to, r.from, r.to]),
+           FROM feedback_requests WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (period_month BETWEEN ? AND ?)`, [monthStart(r.from), r.to]),
+    one(`SELECT (SELECT COUNT(*) FROM job_tickets WHERE ${liveSite("site_id")} AND (DATE(created_at) BETWEEN ? AND ?)) complaints,
+                (SELECT COUNT(*) FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (DATE(created_at) BETWEEN ? AND ?)) feedback`, [r.from, r.to, r.from, r.to]),
+    one(`SELECT (SELECT COUNT(*) FROM job_tickets WHERE ${liveSite("site_id")} AND (status IN ('RESOLVED','CLOSED') AND DATE(updated_at) BETWEEN ? AND ?)) complaints,
+                (SELECT COUNT(*) FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status='CLOSED' AND DATE(closed_at) BETWEEN ? AND ?)) feedback`, [r.from, r.to, r.from, r.to]),
     many(`SELECT COALESCE(NULLIF(TRIM(category),''),'Other') k, COUNT(*) n FROM job_tickets
-           WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY k ORDER BY n DESC LIMIT 6`, [r.from, r.to]),
+           WHERE ${liveSite("site_id")} AND (DATE(created_at) BETWEEN ? AND ?) GROUP BY k ORDER BY n DESC LIMIT 6`, [r.from, r.to]),
     many(`SELECT COALESCE(c.name, 'Unknown customer') name, COUNT(*) n FROM (
-            SELECT s.company_id cid FROM job_tickets t JOIN sites s ON s.id = t.site_id WHERE DATE(t.created_at) BETWEEN ? AND ?
+            SELECT s.company_id cid FROM job_tickets t JOIN sites s ON s.is_active = 1 AND s.id = t.site_id WHERE ${liveSite("t.site_id")} AND (DATE(t.created_at) BETWEEN ? AND ?)
             UNION ALL
-            SELECT f.company_id FROM feedback_tickets f WHERE DATE(f.created_at) BETWEEN ? AND ?
+            SELECT f.company_id FROM feedback_tickets f WHERE ${liveCustomer("f.company_id")} AND ${liveSite("f.site_id")} AND (DATE(f.created_at) BETWEEN ? AND ?)
           ) x LEFT JOIN companies c ON c.id = x.cid GROUP BY x.cid, c.name ORDER BY n DESC LIMIT 5`, [r.from, r.to, r.from, r.to]),
-    many(`SELECT COALESCE(action, 'NONE') k, COUNT(*) n FROM feedback_tickets WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY k`, [r.from, r.to]),
+    many(`SELECT COALESCE(action, 'NONE') k, COUNT(*) n FROM feedback_tickets WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (DATE(created_at) BETWEEN ? AND ?) GROUP BY k`, [r.from, r.to]),
     many(`SELECT DATE_FORMAT(period_month, '%Y-%m') k, SUM(result='GOOD') good, SUM(result='ISSUE') issue
-            FROM feedback_requests WHERE result IS NOT NULL AND period_month >= ? GROUP BY k`, [`${months[0].key}-01`]),
+            FROM feedback_requests WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (result IS NOT NULL AND period_month >= ?) GROUP BY k`, [`${months[0].key}-01`]),
   ]);
   const sm = new Map(satM.map((x) => [x.k, x]));
   // Tile lists: complaints and feedback issues raised in the period, the feedback calls,
@@ -679,25 +681,25 @@ async function customer(r) {
     tileList("customer.raised", many(`SELECT * FROM (
             SELECT DATE_FORMAT(t.created_at, '%Y-%m-%d') d, 'Complaint' kind, tc.name customer, t.subject what, t.status
               FROM job_tickets t LEFT JOIN sites ts ON ts.id = t.site_id LEFT JOIN companies tc ON tc.id = ts.company_id
-             WHERE DATE(t.created_at) BETWEEN ? AND ?
+             WHERE ${liveSite("t.site_id")} AND (DATE(t.created_at) BETWEEN ? AND ?)
             UNION ALL
             SELECT DATE_FORMAT(f.created_at, '%Y-%m-%d'), 'Feedback', c.name, f.issue_summary, f.status
               FROM feedback_tickets f LEFT JOIN companies c ON c.id = f.company_id
-             WHERE DATE(f.created_at) BETWEEN ? AND ?
+             WHERE ${liveCustomer("f.company_id")} AND ${liveSite("f.site_id")} AND (DATE(f.created_at) BETWEEN ? AND ?)
           ) x ORDER BY x.d DESC LIMIT 500`, [r.from, r.to, r.from, r.to])),
     tileList("customer.calls", many(`SELECT DATE_FORMAT(fr.period_month, '%Y-%m') m, c.name customer, s.name site, fr.status, fr.result, u.name person
             FROM feedback_requests fr LEFT JOIN companies c ON c.id = fr.company_id LEFT JOIN sites s ON s.id = fr.site_id
             LEFT JOIN users u ON u.id = fr.collector_user_id
-           WHERE fr.period_month BETWEEN ? AND ?
+           WHERE ${liveCustomer("fr.company_id")} AND ${liveSite("fr.site_id")} AND (fr.period_month BETWEEN ? AND ?)
            ORDER BY fr.status = 'DONE', fr.period_month DESC, c.name LIMIT 500`, [monthStart(r.from), r.to])),
     tileList("customer.requests", many(`SELECT DATE_FORMAT(sr.created_at, '%Y-%m-%d') d, c.name customer, s.name site, sr.service_type,
                  DATE_FORMAT(sr.preferred_date, '%Y-%m-%d') pref, DATEDIFF(CURDATE(), DATE(sr.created_at)) days
             FROM client_service_requests sr LEFT JOIN companies c ON c.id = sr.company_id LEFT JOIN sites s ON s.id = sr.site_id
-           WHERE sr.status = 'NEW' ORDER BY sr.created_at LIMIT 500`)),
+           WHERE ${liveCustomer("sr.company_id")} AND ${liveSite("sr.site_id")} AND (sr.status = 'NEW') ORDER BY sr.created_at LIMIT 500`)),
     tileList("customer.atRisk", many(`SELECT c.name, GROUP_CONCAT(DISTINCT u.k ORDER BY u.k SEPARATOR ',') ks FROM (
              SELECT DISTINCT f.company_id cid, 'feedback' k FROM feedback_tickets f WHERE f.status='ACTION_PENDING'
              UNION ALL
-             SELECT DISTINCT s.company_id, 'service' FROM jobs j JOIN sites s ON j.company_id = s.id
+             SELECT DISTINCT s.company_id, 'service' FROM jobs j JOIN sites s ON s.is_active = 1 AND j.company_id = s.id
               WHERE ${LIVE_JOB} AND j.status NOT IN ('COMPLETED','CANCELED') AND j.start_date < CURDATE()
              UNION ALL
              SELECT DISTINCT i.customer_id, 'payment' FROM invoices i
@@ -883,7 +885,7 @@ async function people(r) {
            WHERE ${TECH}
            ORDER BY done DESC, total DESC, u.name`, [r.from, r.to, r.from, r.to])),
     safe("techIssues", many(`SELECT u.name, COUNT(*) n FROM feedback_tickets f JOIN users u ON u.id = f.technician_user_id
-           WHERE DATE(f.created_at) BETWEEN ? AND ? GROUP BY u.id, u.name ORDER BY n DESC LIMIT 8`, [r.from, r.to])),
+           WHERE ${liveCustomer("f.company_id")} AND ${liveSite("f.site_id")} AND (DATE(f.created_at) BETWEEN ? AND ?) GROUP BY u.id, u.name ORDER BY n DESC LIMIT 8`, [r.from, r.to])),
     // Per supervisor: team size, visits dated in the period on the jobs they supervise, visits
     // waiting for their approval now, site audits they did and complaints raised on their jobs.
     safe("supervisors", many(`SELECT u.id, u.name,
@@ -934,13 +936,13 @@ async function brigade(r) {
     one(`SELECT COALESCE(SUM(total_price),0) v FROM brigade_booking_details WHERE DATE(created_at) BETWEEN ? AND ?`, [r.from, r.to]),
     one(`SELECT COALESCE(SUM(total),0) v FROM brigade_invoices WHERE invoice_date BETWEEN ? AND ?`, [r.from, r.to]),
     one(`SELECT SUM(status IN ('SUBMITTED','AMENDING')) done, SUM(status='IN_PROGRESS') in_progress
-           FROM audits WHERE audit_date BETWEEN ? AND ?`, [r.from, r.to]),
+           FROM audits WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (audit_date BETWEEN ? AND ?)`, [r.from, r.to]),
     // Issues found in audits dated in the period (findings are never closed in the software, so no open/overdue).
     one(`SELECT COUNT(*) n, SUM(UPPER(TRIM(f.risk_level)) IN ('HIGH','CRITICAL')) high
            FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
           WHERE a.audit_date BETWEEN ? AND ?`, [r.from, r.to]),
     many(`SELECT DATE_FORMAT(audit_date,'%Y-%m-%d') d, COUNT(*) n FROM audits
-           WHERE status <> 'CANCELLED' AND audit_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]),
+           WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND audit_date BETWEEN ? AND ?) GROUP BY d`, [days[0], days[days.length - 1]]),
   ]);
   const dm = new Map(daily.map((x) => [x.d, num(x.n)]));
   const months = lastMonths(6);
@@ -977,22 +979,22 @@ async function brigade(r) {
 async function billingGlance(r) {
   const [types, shares, drafts, billing, sos] = await Promise.all([
     many(`SELECT company_id, billing_type t, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices
-           WHERE status = 'ISSUED' AND invoice_date BETWEEN ? AND ? GROUP BY company_id, billing_type`, [r.from, r.to]),
+           WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status = 'ISSUED' AND invoice_date BETWEEN ? AND ?) GROUP BY company_id, billing_type`, [r.from, r.to]),
     many(`SELECT bi.company_id,
                  MAX(s.channel = 'EMAIL' AND s.status <> 'FAILED') em,
                  MAX(s.channel = 'PRINT') pr,
                  MAX(s.channel IN ('WHATSAPP','LINK','OTHER') AND s.status <> 'FAILED') oth
             FROM billing_invoices bi
             LEFT JOIN billing_invoice_shares s ON s.billing_invoice_id = bi.id AND s.revoked_at IS NULL
-           WHERE bi.status = 'ISSUED' AND bi.invoice_date BETWEEN ? AND ?
+           WHERE ${liveCustomer("bi.company_id")} AND ${liveSite("bi.site_id")} AND (bi.status = 'ISSUED' AND bi.invoice_date BETWEEN ? AND ?)
            GROUP BY bi.id, bi.company_id`, [r.from, r.to]),
-    many(`SELECT company_id, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE status = 'DRAFT' GROUP BY company_id`),
+    many(`SELECT company_id, COUNT(*) n, COALESCE(SUM(total),0) v FROM billing_invoices WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status = 'DRAFT') GROUP BY company_id`),
     many(`SELECT bc.company_id, DATE_FORMAT(MIN(bc.next_period_start),'%Y-%m-%d') d, MAX(bp.bill_by_day) by_day
             FROM billing_contracts bc LEFT JOIN billing_profiles bp ON bp.company_id = bc.company_id
-           WHERE bc.status = 'ACTIVE' GROUP BY bc.company_id`),
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.status = 'ACTIVE') GROUP BY bc.company_id`),
     many(`SELECT company_id, SUM(status = 'DRAFT') missed, SUM(status = 'SUBMITTED') ok,
                  DATE_FORMAT(MIN(CASE WHEN status = 'DRAFT' THEN month END),'%Y-%m') oldest
-            FROM billing_sos WHERE month < DATE_FORMAT(CURDATE(), '%Y-%m-01') GROUP BY company_id`),
+            FROM billing_sos WHERE ${liveCustomer("company_id")} AND (month < DATE_FORMAT(CURDATE(), '%Y-%m-01')) GROUP BY company_id`),
   ]);
 
   const rows = new Map();
@@ -1066,13 +1068,13 @@ async function audits(r) {
   const RISK = "UPPER(COALESCE(NULLIF(TRIM(f.risk_level),''),'NOT RATED'))";
   const [counts, findings, daily, risk, list, customers, issues] = await Promise.all([
     one(`SELECT SUM(status IN ('SUBMITTED','AMENDING')) done, SUM(status='IN_PROGRESS') in_progress
-           FROM audits WHERE audit_date BETWEEN ? AND ?`, [r.from, r.to]),
+           FROM audits WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (audit_date BETWEEN ? AND ?)`, [r.from, r.to]),
     // Issues found in audits dated in the period (findings are never closed in the software, so no open/overdue).
     one(`SELECT COUNT(*) n, SUM(UPPER(TRIM(f.risk_level)) IN ('HIGH','CRITICAL')) high
            FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
           WHERE a.audit_date BETWEEN ? AND ?`, [r.from, r.to]),
     many(`SELECT DATE_FORMAT(audit_date,'%Y-%m-%d') d, COUNT(*) n FROM audits
-           WHERE status <> 'CANCELLED' AND audit_date BETWEEN ? AND ? GROUP BY d`, [days[0], days[days.length - 1]]),
+           WHERE ${liveCustomer("company_id")} AND ${liveSite("site_id")} AND (status <> 'CANCELLED' AND audit_date BETWEEN ? AND ?) GROUP BY d`, [days[0], days[days.length - 1]]),
     many(`SELECT COALESCE(NULLIF(TRIM(f.risk_level),''),'Not rated') lvl, COUNT(*) n
             FROM audit_findings f JOIN audits a ON a.id = f.audit_id AND a.status <> 'CANCELLED'
            WHERE a.audit_date BETWEEN ? AND ? GROUP BY lvl ORDER BY n DESC LIMIT 5`, [r.from, r.to]),
@@ -1086,7 +1088,7 @@ async function audits(r) {
             LEFT JOIN sites s ON s.id = a.site_id
             LEFT JOIN users u ON u.id = a.auditor_user_id
             LEFT JOIN audit_findings f ON f.audit_id = a.id
-           WHERE a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?
+           WHERE ${liveCustomer("a.company_id")} AND ${liveSite("a.site_id")} AND (a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?)
            GROUP BY a.id, a.audit_number, a.audit_date, c.display_name, c.name, s.name, u.name, a.audit_type, a.status, a.overall_risk_override, a.overall_risk
            ORDER BY a.audit_date DESC, a.audit_number DESC LIMIT 300`, [r.from, r.to]),
     many(`SELECT COALESCE(c.display_name, c.name) customer,
@@ -1098,7 +1100,7 @@ async function audits(r) {
             FROM audits a
             LEFT JOIN companies c ON c.id = a.company_id
             LEFT JOIN audit_findings f ON f.audit_id = a.id
-           WHERE a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?
+           WHERE ${liveCustomer("a.company_id")} AND ${liveSite("a.site_id")} AND (a.status <> 'CANCELLED' AND a.audit_date BETWEEN ? AND ?)
            GROUP BY a.company_id, c.display_name, c.name
            ORDER BY c_n DESC, h_n DESC, issues_n DESC LIMIT 300`, [r.from, r.to, r.from, r.to]),
     many(`SELECT ${RISK} lvl, f.title, a.audit_number no, COALESCE(c.display_name, c.name) customer, s.name site,
@@ -1169,7 +1171,7 @@ async function brigadeWork(r, opts = {}) {
     propIds.length ? many(`SELECT company_id, flat_number FROM brigade_flats WHERE is_active = 1 AND company_id IN (?)`, [propIds]).catch(noTable) : [],
     many(`SELECT bd.company_id, bd.flat_number, COUNT(*) n, SUM(j.status <> 'COMPLETED') open_n
             FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
-           WHERE j.status <> 'CANCELED'${bdWhere}
+           WHERE ${liveSite("j.company_id")} AND (j.status <> 'CANCELED'${bdWhere})
            GROUP BY bd.company_id, bd.flat_number`, bdParam),
     many(`SELECT company_id, COUNT(*) n FROM brigade_flat_requests WHERE status = 'PENDING'${prop ? " AND company_id = ?" : ""}
            GROUP BY company_id`, bdParam).catch(noTable),
@@ -1185,12 +1187,12 @@ async function brigadeWork(r, opts = {}) {
             LEFT JOIN companies co ON co.id = bd.company_id
             LEFT JOIN brigade_po_lines l ON l.job_id = j.id
             LEFT JOIN customer_pos p ON p.id = l.po_id
-           WHERE j.status <> 'CANCELED' AND DATE(COALESCE(j.start_date, j.created_at)) BETWEEN ? AND ?${bdWhere}`,
+           WHERE ${liveSite("j.company_id")} AND (j.status <> 'CANCELED' AND DATE(COALESCE(j.start_date, j.created_at)) BETWEEN ? AND ?${bdWhere})`,
       [r.from, r.to, ...bdParam]),
     many(`SELECT i.invoice_number, DATE_FORMAT(i.invoice_date, '%Y-%m-%d') d, i.total, TRIM(co.name) property,
                  (SELECT COUNT(*) FROM billing_invoice_lines il WHERE il.invoice_id = i.id) lines_n
             FROM billing_invoices i LEFT JOIN companies co ON co.id = i.company_id
-           WHERE i.source = 'BRIGADE' AND i.status = 'ISSUED' AND i.invoice_date BETWEEN ? AND ?${prop ? " AND i.company_id = ?" : ""}
+           WHERE ${liveCustomer("i.company_id")} AND ${liveSite("i.site_id")} AND (i.source = 'BRIGADE' AND i.status = 'ISSUED' AND i.invoice_date BETWEEN ? AND ?${prop ? " AND i.company_id = ?" : ""})
            ORDER BY i.invoice_date DESC, i.id DESC`,
       [r.from, r.to, ...bdParam]),
   ]);
@@ -1209,7 +1211,7 @@ async function brigadeWork(r, opts = {}) {
                    LEFT JOIN companies co ON co.id = bd.company_id
                   WHERE 1 = 1${bdWhere}
                   GROUP BY l.po_id) w ON w.po_id = p.id
-     WHERE p.source = 'BRIGADE' AND DATE(COALESCE(p.po_date, p.created_at)) BETWEEN ? AND ?${prop ? " AND w.po_id IS NOT NULL" : ""}
+     WHERE ${liveCustomer("p.company_id")} AND (p.source = 'BRIGADE' AND DATE(COALESCE(p.po_date, p.created_at)) BETWEEN ? AND ?${prop ? " AND w.po_id IS NOT NULL" : ""})
      ORDER BY COALESCE(p.po_date, p.created_at) DESC`;
   const poParams = [...bdParam, r.from, r.to];
   const pos = await many(poSql(true), poParams).catch((err) => (err.code === "ER_NO_SUCH_TABLE" ? many(poSql(false), poParams) : Promise.reject(err)));
@@ -1219,7 +1221,7 @@ async function brigadeWork(r, opts = {}) {
   const monthRows = await many(
     `SELECT DATE_FORMAT(COALESCE(j.start_date, j.created_at), '%Y-%m') k, COUNT(*) n, SUM(j.status = 'COMPLETED') done
        FROM jobs j JOIN brigade_booking_details bd ON bd.booking_id = j.booking_id
-      WHERE j.status <> 'CANCELED' AND COALESCE(j.start_date, j.created_at) >= ?${bdWhere}
+      WHERE ${liveSite("j.company_id")} AND (j.status <> 'CANCELED' AND COALESCE(j.start_date, j.created_at) >= ?${bdWhere})
       GROUP BY k`, [`${months[0].key}-01`, ...bdParam]);
   const mm = new Map(monthRows.map((x) => [x.k, x]));
 
@@ -1335,31 +1337,29 @@ async function brigadeWork(r, opts = {}) {
 // ---------------------------------------------------------------- CLIENTS
 async function clients(r) {
   const [counts, sites, top, byType, inactiveDue, inactiveList, newList] = await Promise.all([
+    // Deleted (inactive) customers and outlets are not shown anywhere, so "inactive" is always 0.
     one(`SELECT SUM(is_active = 1) active, SUM(is_active = 1 AND DATE(created_at) BETWEEN ? AND ?) new_n,
-                SUM(is_active = 0) inactive FROM companies`, [r.from, r.to]),
-    one(`SELECT COUNT(*) n FROM sites`),
+                0 inactive FROM companies`, [r.from, r.to]),
+    one(`SELECT COUNT(*) n FROM sites s JOIN companies c ON c.id = s.company_id WHERE s.is_active = 1 AND c.is_active = 1`),
     many(`SELECT c.name, SUM(bi.total) v FROM billing_invoices bi LEFT JOIN companies c ON c.id = bi.company_id
-           WHERE bi.status = 'ISSUED' AND bi.invoice_date BETWEEN ? AND ?
+           WHERE ${liveCustomer("bi.company_id")} AND ${liveSite("bi.site_id")} AND (bi.status = 'ISSUED' AND bi.invoice_date BETWEEN ? AND ?)
            GROUP BY bi.company_id, c.name ORDER BY v DESC LIMIT 5`, [r.from, r.to]),
     many(`SELECT COALESCE(type,'Not set') t, COUNT(*) n FROM companies WHERE is_active = 1 GROUP BY t ORDER BY n DESC`),
-    // Money still owed by customers marked inactive.
-    one(`SELECT COALESCE(SUM(i.pending_amount),0) v FROM invoices i JOIN companies c ON c.id = i.customer_id WHERE c.is_active = 0 AND ${OPEN_AR}`),
-    // Who the inactive and the new customers are (click-to-open lists).
+    // Money owed by / list of deleted customers: hidden (deleted data is not shown anywhere).
+    Promise.resolve({ v: 0 }),
+    Promise.resolve([]),
+    // Who the new customers are (click-to-open list).
     many(`SELECT c.name, c.type, DATE_FORMAT(c.created_at, '%Y-%m-%d') d,
-                 (SELECT COUNT(*) FROM sites s WHERE s.company_id = c.id) sites,
-                 (SELECT COALESCE(SUM(i.pending_amount),0) FROM invoices i WHERE i.customer_id = c.id AND ${OPEN_AR}) due
-            FROM companies c WHERE c.is_active = 0 ORDER BY due DESC, c.name LIMIT 200`),
-    many(`SELECT c.name, c.type, DATE_FORMAT(c.created_at, '%Y-%m-%d') d,
-                 (SELECT COUNT(*) FROM sites s WHERE s.company_id = c.id) sites
+                 (SELECT COUNT(*) FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id AND s.is_active = 1) sites
             FROM companies c WHERE c.is_active = 1 AND DATE(c.created_at) BETWEEN ? AND ? ORDER BY c.created_at DESC LIMIT 200`, [r.from, r.to]),
   ]);
   // More: new customers by month, who owes the most, and who has a running contract.
   const months = lastMonths(6);
   const [newM, owing, contracts] = await Promise.all([
-    many(`SELECT DATE_FORMAT(created_at, '%Y-%m') k, COUNT(*) n FROM companies WHERE created_at >= ? GROUP BY k`, [`${months[0].key}-01`]),
+    many(`SELECT DATE_FORMAT(created_at, '%Y-%m') k, COUNT(*) n FROM companies WHERE is_active = 1 AND created_at >= ? GROUP BY k`, [`${months[0].key}-01`]),
     many(`SELECT COALESCE(c.name, 'Unknown customer') name, SUM(i.pending_amount) v FROM invoices i LEFT JOIN companies c ON c.id = i.customer_id
            WHERE ${OPEN_AR} GROUP BY i.customer_id, c.name ORDER BY v DESC LIMIT 5`),
-    one(`SELECT COUNT(*) active, SUM(EXISTS (SELECT 1 FROM billing_contracts bc WHERE bc.company_id = c.id AND bc.status = 'ACTIVE')) with_contract
+    one(`SELECT COUNT(*) active, SUM(EXISTS (SELECT 1 FROM billing_contracts bc WHERE ${liveCustomer("bc.company_id")} AND (bc.company_id = c.id AND bc.status = 'ACTIVE'))) with_contract
            FROM companies c WHERE c.is_active = 1`),
   ]);
   const nm = new Map(newM.map((x) => [x.k, num(x.n)]));
@@ -1471,7 +1471,7 @@ const PROBLEM_SOURCES = [
   },
   {
     module: "Not billed", tag: "UNB", team: "Accounts Team", next: "Issue the invoice",
-    from: `FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+    from: `FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
           WHERE bc.status = 'ACTIVE' AND bc.next_period_start <= CURDATE()`,
     what: "CONCAT('Contract not billed · ', bc.contract_code)", customer: "c.name",
     owner: null, since: "bc.next_period_start", days: "DATEDIFF(CURDATE(), bc.next_period_start)",
@@ -1488,8 +1488,8 @@ const PROBLEM_SOURCES = [
   {
     module: "Missing in Accounts", tag: "MIA", team: "Accounts Team", next: "Add it to Accounts", stake: true,
     from: `FROM billing_invoices b LEFT JOIN companies c ON c.id = b.company_id LEFT JOIN users u ON u.id = b.issued_by
-          WHERE b.status = 'ISSUED'
-            AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = b.receivable_invoice_id OR i.invoice_number = b.invoice_number)`,
+          WHERE ${liveCustomer("b.company_id")} AND ${liveSite("b.site_id")} AND (b.status = 'ISSUED'
+            AND NOT EXISTS (SELECT 1 FROM invoices i WHERE ${liveCustomer("i.customer_id")} AND ${liveSite("i.site_id")} AND (i.id = b.receivable_invoice_id OR i.invoice_number = b.invoice_number)))`,
     what: "CONCAT('Not in Accounts · ', b.invoice_number)", customer: "c.name",
     owner: "u.name", since: "b.invoice_date", days: "DATEDIFF(CURDATE(), b.invoice_date)",
     amount: "b.total", red: "1",
@@ -1504,20 +1504,20 @@ const PROBLEM_SOURCES = [
   },
   {
     module: "Paused contracts", tag: "PAU", team: "Accounts Team", next: "Resume or end the contract",
-    from: `FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id WHERE bc.status = 'PAUSED'`,
+    from: `FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id WHERE bc.status = 'PAUSED'`,
     what: "CONCAT('Contract paused · ', COALESCE(NULLIF(bc.status_reason, ''), bc.contract_code))", customer: "c.name",
     owner: null, since: "DATE(bc.updated_at)", days: "DATEDIFF(CURDATE(), bc.updated_at)", red: "0",
   },
   {
     module: "Contracts ending", tag: "END", team: "Accounts Team", next: "Renew the contract",
-    from: `FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+    from: `FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
           WHERE bc.status = 'ACTIVE' AND bc.end_date BETWEEN CURDATE() AND CURDATE() + INTERVAL 30 DAY`,
     what: "CONCAT('Contract ends ', DATE_FORMAT(bc.end_date, '%d %b'), ' · ', bc.contract_code)", customer: "c.name",
     owner: null, since: "bc.end_date", days: "0", red: "0",
   },
   {
     module: "Contracts expired", tag: "EXP", team: "Accounts Team", next: "Renew or close the contract",
-    from: `FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
+    from: `FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
           WHERE bc.status = 'ACTIVE' AND bc.end_date < CURDATE()`,
     what: "CONCAT('Contract expired, still active · ', bc.contract_code)", customer: "c.name",
     owner: null, since: "bc.end_date", days: "DATEDIFF(CURDATE(), bc.end_date)", red: "1",
@@ -1731,7 +1731,7 @@ async function opsDetail(r) {
             FROM client_service_requests q
             LEFT JOIN sites s ON s.id = q.site_id
             LEFT JOIN companies c ON c.id = q.company_id
-           WHERE DATE(q.created_at) BETWEEN ? AND ?
+           WHERE ${liveCustomer("q.company_id")} AND ${liveSite("q.site_id")} AND (DATE(q.created_at) BETWEEN ? AND ?)
            ORDER BY q.created_at DESC`, [r.from, r.to]).catch(() => []),
     many(`SELECT t.subject, t.status, t.priority, t.category, DATE_FORMAT(t.created_at, '%Y-%m-%d') d,
                  DATEDIFF(CURDATE(), t.created_at) age, s.name site, ${custName} customer,
@@ -1739,20 +1739,20 @@ async function opsDetail(r) {
             FROM job_tickets t
             LEFT JOIN sites s ON s.id = t.site_id
             LEFT JOIN companies c ON c.id = s.company_id
-           WHERE DATE(t.created_at) BETWEEN ? AND ?
+           WHERE ${liveSite("t.site_id")} AND (DATE(t.created_at) BETWEEN ? AND ?)
            ORDER BY t.created_at DESC`, [r.from, r.to]),
     many(`SELECT ${custName} customer, bc.contract_code, bc.billing_type, bc.frequency_months, bc.status,
                  DATE_FORMAT(bc.start_date, '%Y-%m-%d') start_date
-            FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE bc.start_date BETWEEN ? AND ?
+            FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND (bc.start_date BETWEEN ? AND ?)
            ORDER BY bc.start_date`, [r.from, r.to]),
     many(`SELECT ${custName} customer, bc.contract_code, bc.billing_type, bc.status, bc.status_reason,
                  DATE_FORMAT(COALESCE(bc.end_date, bc.updated_at), '%Y-%m-%d') stopped_on
-            FROM billing_contracts bc JOIN companies c ON c.id = bc.company_id
-           WHERE (bc.end_date BETWEEN ? AND ?)
-              OR (bc.status IN ('ENDED','PAUSED') AND bc.end_date IS NULL AND DATE(bc.updated_at) BETWEEN ? AND ?)
+            FROM billing_contracts bc JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
+           WHERE ${liveCustomer("bc.company_id")} AND ((bc.end_date BETWEEN ? AND ?)
+              OR (bc.status IN ('ENDED','PAUSED') AND bc.end_date IS NULL AND DATE(bc.updated_at) BETWEEN ? AND ?))
            ORDER BY stopped_on`, [r.from, r.to, r.from, r.to]),
-    one(`SELECT COUNT(*) n FROM companies WHERE DATE(created_at) BETWEEN ? AND ?`, [r.from, r.to]),
+    one(`SELECT COUNT(*) n FROM companies WHERE is_active = 1 AND DATE(created_at) BETWEEN ? AND ?`, [r.from, r.to]),
     many(`SELECT so.id, so.status, DATE_FORMAT(so.month, '%Y-%m') m, ${custName} customer,
                  DATE_FORMAT(so.submitted_at, '%Y-%m-%d') submitted_on,
                  COALESCE(SUM(CASE WHEN l.kind = 'AREA' THEN COALESCE(l.area, 0)
@@ -1763,14 +1763,14 @@ async function opsDetail(r) {
             LEFT JOIN billing_sos_lines l ON l.sos_id = so.id
             LEFT JOIN billing_contract_lines cl ON cl.id = l.contract_line_id
             LEFT JOIN billing_contracts bc ON bc.id = l.contract_id
-           WHERE so.month BETWEEN ? AND ?
+           WHERE ${liveCustomer("so.company_id")} AND (so.month BETWEEN ? AND ?)
            GROUP BY so.id ORDER BY so.month, customer`, [monthFrom, monthTo]),
     // Customers with a contract running in each month of the period: each needs a service sheet.
     many(`SELECT DISTINCT DATE_FORMAT(m.month, '%Y-%m') m, bc.company_id, ${custName} customer
             FROM (${months.map(() => "SELECT ? AS month").join(" UNION ALL ")}) m
             JOIN billing_contracts bc ON bc.start_date <= LAST_DAY(m.month)
                  AND (bc.end_date IS NULL OR bc.end_date >= m.month) AND bc.status <> 'ENDED'
-            JOIN companies c ON c.id = bc.company_id
+            JOIN companies c ON c.is_active = 1 AND c.id = bc.company_id
            ORDER BY m, customer`, months),
     trackerForMonth(pool, r.to.slice(0, 7)).catch(() => null),
   ]);

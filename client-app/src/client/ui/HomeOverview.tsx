@@ -26,7 +26,8 @@ interface Props {
   missedVisits: number;
   onMissed: () => void;
   nextVisit: UpcomingVisit | undefined;
-  onViewAll: () => void;
+  /** Optional "View all" link beside the title; hidden when not given. */
+  onViewAll?: () => void;
   onComplaints: () => void;
   onAudits: () => void;
   onInvoices: () => void;
@@ -99,12 +100,13 @@ function StatCard({
       <Text style={[styles.value, { color: t.textPrimary }]} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
-      <Text style={[styles.label, { color: t.textSecondary }]} numberOfLines={1}>
+      {/* Small phones / large text: shrink a little rather than cut the words off. */}
+      <Text style={[styles.label, { color: t.textSecondary }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
         {label}
       </Text>
       <View style={styles.lineRow}>
         <Mark tone={tone} />
-        <Text style={[styles.line, { color: t.isDark ? t.textSecondary : TONE[tone] }]} numberOfLines={1}>
+        <Text style={[styles.line, { color: t.isDark ? t.textSecondary : TONE[tone] }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
           {line}
         </Text>
       </View>
@@ -126,10 +128,12 @@ export function HomeOverview(p: Props) {
       <View style={styles.head}>
         <ChartBars />
         <Text style={[styles.title, { color: t.textPrimary }]}>Overview</Text>
-        <Pressable onPress={p.onViewAll} style={({ pressed }) => [styles.viewAll, pressed && styles.pressed]} hitSlop={8} accessibilityRole="button">
-          <Text style={[styles.viewAllText, { color: t.isDark ? '#A8C7FA' : '#0B57D0' }]}>View all</Text>
-          <Chevron color={t.isDark ? '#A8C7FA' : '#0B57D0'} />
-        </Pressable>
+        {!!p.onViewAll && (
+          <Pressable onPress={p.onViewAll} style={({ pressed }) => [styles.viewAll, pressed && styles.pressed]} hitSlop={8} accessibilityRole="button">
+            <Text style={[styles.viewAllText, { color: t.isDark ? '#A8C7FA' : '#0B57D0' }]}>View all</Text>
+            <Chevron color={t.isDark ? '#A8C7FA' : '#0B57D0'} />
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.cards}>
@@ -194,10 +198,10 @@ export function HomeOverview(p: Props) {
         </View>
         <View style={styles.visitText}>
           <Text style={[styles.visitLabel, { color: t.textSecondary }]}>{v ? 'Upcoming visit' : 'Next visit'}</Text>
-          <Text style={[styles.visitDate, { color: t.textPrimary }]} numberOfLines={1}>
+          <Text style={[styles.visitDate, { color: t.textPrimary }]} numberOfLines={2}>
             {v ? formatDate(v.scheduled_date, { day: 'numeric', month: 'short', year: 'numeric' }) : 'No visit yet'}
           </Text>
-          <Text style={[styles.visitSub, { color: t.textSecondary }]} numberOfLines={1}>
+          <Text style={[styles.visitSub, { color: t.textSecondary }]} numberOfLines={2}>
             {v ? v.site_name || 'Your outlet' : 'Book a service to plan one'}
           </Text>
         </View>

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { FiActivity, FiAlertTriangle, FiCheckCircle, FiChevronLeft, FiChevronRight, FiClock, FiEdit3, FiLayers, FiSearch, FiSend, FiUsers } from "react-icons/fi";
+import { FiActivity, FiAlertTriangle, FiCheck, FiCheckCircle, FiChevronDown, FiChevronLeft, FiClipboard, FiChevronRight, FiClock, FiEdit3, FiLayers, FiSearch, FiSend, FiUsers } from "react-icons/fi";
 import { EmptyRow } from "../accountant/ui";
 import { billingPost, qs, useBilling } from "./billingApi";
 import { monthLabel, thisMonth, today } from "./format";
@@ -9,6 +9,8 @@ import useDebounced from "./useDebounced";
 import { BILLING_HOME } from "./access";
 import { SOS_STATUS } from "./sosStatus";
 import CustomerFilter from "./CustomerFilter";
+import { ServiceCardButton } from "./ServiceCardDialog";
+import useServiceCardCounts from "./useServiceCardCounts";
 
 // Monthly SOS: every customer with services to report for the month, and where its SOS stands.
 // The Service Coordinator fills and submits them; Accounts reads them (and can send one back).
@@ -37,12 +39,11 @@ export default function SosList() {
   const canFill = me.can("MANAGE_SERVICE_PLANS");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  // Date view (always the default): customers whose contract Bill date is that date. With only
-  // ?month= it opens today in the current month, else the 1st of that month.
-  // Whole month (?view=month, from the "Whole month" button): every customer of the month.
+  // Whole month (the default; ?view=month): every customer of the month (this month, or ?month=).
+  // Date view (?date=, from the "Date" button): customers whose contract Bill date is that date.
   const monthParam = /^\d{4}-\d{2}$/.test(params.get("month") || "") ? params.get("month") : thisMonth();
-  const wholeMonth = params.get("view") === "month";
   const dateParam = params.get("date");
+  const wholeMonth = params.get("view") === "month" || (!DATE_RE.test(dateParam || "") && params.get("view") !== "date");
   const date = wholeMonth ? "" : DATE_RE.test(dateParam || "") ? dateParam : monthParam === thisMonth() ? today() : `${monthParam}-01`;
   const month = date ? date.slice(0, 7) : monthParam;
   // Up to the end of next month: an SOS is due after its month ends (November SOS, day 10 -> 10 Dec).
@@ -50,6 +51,7 @@ export default function SosList() {
   const maxDate = `${nextMonth}-${String(daysIn(nextMonth)).padStart(2, "0")}`;
   const [status, setStatus] = useState(params.get("status") || "");
   const [search, setSearch] = useState("");
+  const [cardFilter, setCardFilter] = useState(""); // "" | UPLOADED | NOT_UPLOADED
   const [picked, setPicked] = useState([]); // customer filter: [] = all
   const q = useDebounced(search);
   // Date view: an SOS is due on its Bill date after its month ends, so the SOS due (or missed) on a
@@ -70,12 +72,14 @@ export default function SosList() {
   const error = loads.map((x) => x.error).find(Boolean) || "";
   const loading = loads.some((x) => x.loading) || !data;
   const reload = () => loads.forEach((x) => x.reload());
-  // Ticked SOS (customer + month), submitted to Accounts together. Only a saved (In progress) SOS can be ticked.
-  const [ticked, setTicked] = useState(() => new Set());
+  // Ticked SOS (customer + month), submitted to Accounts together. Kept as key -> row, so a customer
+  // ticked before a search or filter stays ticked (and is submitted) while it is not on screen.
+  const [tickedRows, setTickedRows] = useState(() => new Map());
+  const ticked = useMemo(() => new Set(tickedRows.keys()), [tickedRows]);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null); // { ok, error, failed: [{ customer, reason }] }
-  useEffect(() => { setTicked(new Set()); setResult(null); }, [month, date]);
+  useEffect(() => { setTickedRows(new Map()); setResult(null); }, [month, date]);
   // Not started or In progress: ticked SOS are submitted with every service not entered as assigned.
   // A termite SOS needs its treated area, so a Not started one is opened instead.
   const canTick = (r) => canFill && (r.status === "DRAFT" || (r.status === "NOT_STARTED" && !r.area_only));
@@ -98,7 +102,22 @@ export default function SosList() {
     return all.filter((r) => set.has(r.company_id));
   }, [all, picked]);
   // Missed bill dates first (the longest overdue on top), then still to do; submitted ones at the bottom.
-  const rows = inScope.filter((r) => !status || r.status === status)
+  // Service cards: approved / outlets per row (the "Service card" button), for every customer in scope
+  // so the service card filter can count them.
+  const { counts: cardCounts } = useServiceCardCounts(inScope);
+  // Service card filter (approved cards / the customer's outlets that month, groups included):
+  // UPLOADED = every outlet (the green button), PARTLY = some outlets, NOT_UPLOADED = none.
+  // A row whose counts are still loading is in none of them.
+  const cardState = (r) => {
+    const c = cardCounts[r.key];
+    if (!c) return null;
+    if (c.outlets > 0 && c.approved >= c.outlets) return "UPLOADED";
+    return c.approved > 0 ? "PARTLY" : "NOT_UPLOADED";
+  };
+  const byStatus = inScope.filter((r) => !status || r.status === status);
+  const cardTotals = { UPLOADED: 0, PARTLY: 0, NOT_UPLOADED: 0 };
+  for (const r of byStatus) { const st = cardState(r); if (st) cardTotals[st] += 1; }
+  const rows = byStatus.filter((r) => !cardFilter || cardState(r) === cardFilter)
     .sort((a, b) => (b.missed_days || 0) - (a.missed_days || 0) || (a.status === "SUBMITTED") - (b.status === "SUBMITTED"));
   const missedCount = inScope.filter((r) => r.missed_days > 0).length;
   const oldestMissed = inScope.reduce((t, r) => Math.max(t, r.missed_days || 0), 0);
@@ -121,17 +140,20 @@ export default function SosList() {
   // Switching to the date view: today in the current month, else the 1st of the month shown.
   const toDateView = () => setParams({ date: month === thisMonth() ? today() : `${month}-01` });
   const tickable = rows.filter(canTick);
-  const chosen = all.filter((r) => ticked.has(r.key) && canTick(r));
+  // Every ticked SOS, also those hidden by the search or a filter (their latest row when loaded).
+  const latest = useMemo(() => new Map((list || []).map((r) => [r.key, r])), [list]);
+  const chosen = [...tickedRows.values()].map((r) => latest.get(r.key) || r).filter(canTick);
   const allOn = tickable.length > 0 && tickable.every((r) => ticked.has(r.key));
-  const toggle = (id) => setTicked((cur) => {
-    const next = new Set(cur);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+  const toggle = (r) => setTickedRows((cur) => {
+    const next = new Map(cur);
+    if (next.has(r.key)) next.delete(r.key);
+    else next.set(r.key, r);
     return next;
   });
-  const toggleAll = () => setTicked((cur) => {
-    const next = new Set(cur);
-    for (const r of tickable) (allOn ? next.delete(r.key) : next.add(r.key));
+  // The header box ticks / unticks the rows shown; ticks on rows not shown are kept.
+  const toggleAll = () => setTickedRows((cur) => {
+    const next = new Map(cur);
+    for (const r of tickable) (allOn ? next.delete(r.key) : next.set(r.key, r));
     return next;
   });
   const nameOf = (r) => (r.billing_group ? r.billing_group.group : r.customer);
@@ -154,7 +176,8 @@ export default function SosList() {
         error: failed.length ? `${failed.length} could not be submitted:` : "",
         failed,
       });
-      setTicked(new Set(failed.map((f) => f.key)));
+      const failedKeys = new Set(failed.map((f) => f.key));
+      setTickedRows(new Map(chosen.filter((r) => failedKeys.has(r.key)).map((r) => [r.key, r])));
       reload();
     } catch (err) {
       setResult({ error: err.message, failed: [] });
@@ -206,6 +229,7 @@ export default function SosList() {
             <input className="ac-input" placeholder="Search customer or group…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
           </div>
           <CustomerFilter options={options} value={picked} onChange={setPicked} />
+          <CardFilter value={cardFilter} onChange={setCardFilter} totals={cardTotals} all={byStatus.length} />
           <div className="bl-seg2" role="group" aria-label="Status">
             {FILTERS.map(([v, l]) => {
               const n = !s ? null : v === "" ? s.customers : v === "NOT_STARTED" ? s.not_started : v === "DRAFT" ? s.draft : s.submitted;
@@ -243,7 +267,7 @@ export default function SosList() {
             <span><b>{chosen.length}</b> selected</span>
             {/* actions on the right */}
             <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
-              <button type="button" className="bl-link" onClick={() => setTicked(new Set())}>Clear</button>
+              <button type="button" className="bl-link" onClick={() => setTickedRows(new Map())}>Clear</button>
               <button type="button" className="ac-btn sm ac-btn-primary" disabled={busy} onClick={() => setConfirming(true)}><FiSend /> Submit to Accounts</button>
             </div>
           </div>
@@ -264,7 +288,9 @@ export default function SosList() {
             </thead>
             <tbody>
               {loading || !rows.length ? (
-                <EmptyRow cols={canFill ? 10 : 9} loading={loading} text={wholeMonth
+                <EmptyRow cols={canFill ? 10 : 9} loading={loading} text={cardFilter && byStatus.length
+                  ? `No SOS here with service cards ${CARD_FILTERS.find(([v]) => v === cardFilter)?.[1].toLowerCase()}.`
+                  : wholeMonth
                   ? "No customer has services to report for this month (services are set in each customer's billing profile)."
                   : `No SOS due on ${viewLabel} and none missed. Pick another date or see the whole month (customers without a Bill date show there).`} />
               ) : rows.map((r) => {
@@ -275,13 +301,18 @@ export default function SosList() {
                     {canFill && (
                       <td onClick={(e) => e.stopPropagation()}>
                         <input type="checkbox" className="bl-cb" checked={ticked.has(r.key) && canTick(r)} disabled={!canTick(r)}
-                          onChange={() => toggle(r.key)} title={tickHint(r)} aria-label={`Select ${nameOf(r)}`} />
+                          onChange={() => toggle(r)} title={tickHint(r)} aria-label={`Select ${nameOf(r)}`} />
                       </td>
                     )}
                     <td>
                       {r.billing_group ? (
                         <>
                           <b>{r.billing_group.group}</b>
+                          {/* the group's customers on one line, cut with "…" when long; the full list on hover */}
+                          <div className="bl-sub" title={r.billing_group.companies.join(", ")}
+                            style={{ maxWidth: 560, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {r.billing_group.companies.join(", ")}
+                          </div>
                         </>
                       ) : <b>{r.customer}</b>}
                       {/* date view: rows can be SOS of different months */}
@@ -306,10 +337,13 @@ export default function SosList() {
                       <span className={`bl-tag ${cls}`}>{label}</span>
                       {r.status === "SUBMITTED" && <div className="bl-sub">{r.submitted_by} · {when(r.submitted_at)}</div>}
                     </td>
-                    <td>
-                      {canFill && r.status !== "SUBMITTED"
-                        ? <button type="button" className="ac-btn sm ac-btn-primary" onClick={(e) => { e.stopPropagation(); open(r); }}>Fill SOS</button>
-                        : <FiChevronRight style={{ color: "#94a3b8" }} />}
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div className="scard-row-actions">
+                        {canFill && r.status !== "SUBMITTED"
+                          ? <button type="button" className="ac-btn sm ac-btn-primary" onClick={() => open(r)}>Fill SOS</button>
+                          : <button type="button" className="scard-open" onClick={() => open(r)} aria-label="Open SOS"><FiChevronRight /></button>}
+                        <ServiceCardButton companyId={r.company_id} month={r.sos_month} count={cardCounts[r.key]} />
+                      </div>
                     </td>
                   </tr>
                 );
@@ -335,6 +369,60 @@ export default function SosList() {
             <button type="button" className="ac-btn ac-btn-primary" disabled={busy} onClick={submitChosen}>{busy ? "Submitting…" : `Submit ${chosen.length}`}</button>
           </div></div>
         </Modal>
+      )}
+    </div>
+  );
+}
+
+// Service card filter: a drop-down styled like the customer filter (one choice).
+const CARD_FILTERS = [
+  ["", "All service cards", "All customers"],
+  ["UPLOADED", "Fully uploaded", "Every outlet has an approved card"],
+  ["PARTLY", "Partly uploaded", "Some outlets have a card (groups, several outlets)"],
+  ["NOT_UPLOADED", "Not uploaded", "No outlet has an approved card yet"],
+];
+
+function CardFilter({ value, onChange, totals, all }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const current = CARD_FILTERS.find(([v]) => v === value) || CARD_FILTERS[0];
+  const countOf = (v) => (v ? totals[v] : all);
+  return (
+    <div className="cf" ref={ref}>
+      <button type="button" className={`cf-trigger scf-trigger ${value ? "on" : ""}`} onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}>
+        <FiClipboard className="cf-ic" />
+        <span className="cf-text">{value ? `Cards: ${current[1].toLowerCase()}` : current[1]}</span>
+        {value && <span className="cf-badge">{countOf(value)}</span>}
+        <FiChevronDown className={`cf-chev ${open ? "up" : ""}`} />
+      </button>
+      {open && (
+        <div className="cf-pop scf-pop" role="listbox">
+          <div className="cf-list">
+            {CARD_FILTERS.map(([v, label, hint]) => (
+              <button
+                key={v || "all"} type="button" role="option" aria-selected={value === v}
+                className={`cf-row scf-row ${value === v ? "on" : ""}`}
+                onClick={() => { onChange(v); setOpen(false); }}
+              >
+                <span className={`scf-dot scf-dot-${(v || "all").toLowerCase()}`} />
+                <span className="cf-main"><b>{label}</b><span>{hint}</span></span>
+                <span className="scf-n">{countOf(v)}</span>
+                <span className="scf-tick">{value === v && <FiCheck />}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
     </div>
   );

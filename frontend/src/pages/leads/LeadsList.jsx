@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FiCheckSquare, FiChevronRight, FiPlus, FiSearch, FiX } from "react-icons/fi";
 import { LEADS_HOME } from "./access";
 import { AddLeadModal, CallVerifyModal, ScheduleMeetingModal } from "./dialogs";
-import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsAgreement, needsQuotation, providerName, useLeadData, userName } from "./leadsApi";
+import { TEMPERATURE_KEYS, TEMPERATURE_LABEL, needsAgreement, needsQuotation, providerName, quotationAccepted, useLeadData, userName } from "./leadsApi";
 import { NeedsQuotationChip, SendAgreementChip, TemperatureChip } from "./temperature";
 
 /** The list's order: Hot leads first, then Warm, then Cold, then leads without one (as the chip shows). */
@@ -81,7 +81,7 @@ export function LeadTable({ leads, persona, onCall, onSchedule, compact = false,
               {/* The provider never sees how their lead is progressing. */}
               {!provider && (
                 <td>
-                  <StageBadge stage={lead.stage} accepted={needsAgreement(lead)} agreement={lead.agreementStatus} />
+                  <StageBadge stage={lead.stage} accepted={quotationAccepted(lead)} agreement={lead.agreementStatus} />
                 </td>
               )}
               {/* Stage: Hot / Warm / Cold. Action: what the lead needs now (send the quotation / the agreement). */}

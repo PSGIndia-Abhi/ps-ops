@@ -54,6 +54,10 @@ export interface PipelineLead {
   quotedAmount?: number | null;
   /** The customer accepted a quotation and no agreement is made yet (lead list only). */
   agreementPending?: boolean;
+  /** The customer accepted a quotation online (one still standing). */
+  quotationAccepted?: boolean;
+  /** The online service agreement: emailed (SENT), more info asked (INFO) or accepted online (ACCEPTED); null = none sent. */
+  agreementStatus?: 'SENT' | 'INFO' | 'ACCEPTED' | null;
   /** The customer's 6-digit pincode ('' when not given). */
   pincode?: string;
   /** Hot / Warm / Cold - how interested the customer is (null = not marked), and who set it last. */

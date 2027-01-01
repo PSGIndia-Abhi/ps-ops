@@ -186,7 +186,7 @@ async function trackerForMonth(db, month, { companyId = null } = {}) {
             l.site_id, s.name AS site, l.service_type, l.sub_service, l.visits_per_month AS planned
        FROM billing_service_plans sp
        JOIN billing_service_plan_lines l ON l.plan_id = sp.id
-       JOIN companies c ON c.id = sp.company_id
+       JOIN companies c ON c.is_active = 1 AND c.id = sp.company_id
        LEFT JOIN sites s ON s.id = l.site_id
       WHERE sp.effective_from = (SELECT MAX(x.effective_from) FROM billing_service_plans x
                                   WHERE x.company_id = sp.company_id AND x.effective_from <= ?)

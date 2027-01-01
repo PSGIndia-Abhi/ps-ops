@@ -29,6 +29,9 @@ const {
   getImportPreview,
   listImportHistory,
   removeImport,
+  undoInfo,
+  undoUpload,
+  downloadUploadedFile,
   downloadErrorRows,
   confirmInvoiceImport,
   downloadTemplate,
@@ -56,6 +59,10 @@ router.get("/import/template", auth, requirePermission(PERMISSIONS.CREATE_INVOIC
 router.post("/import/preview", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), uploadFile, previewImport);
 router.get("/import/:id", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), getImportPreview);
 router.get("/import/:id/error-rows", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), downloadErrorRows);
+router.get("/import/:id/file", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), downloadUploadedFile);
+// Undo: what it would delete, then the undo itself (body.mode: strict | unpaid | all - see undoImport).
+router.get("/import/:id/undo", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), undoInfo);
+router.post("/import/:id/undo", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), undoUpload);
 router.delete("/import/:id", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), removeImport);
 router.post("/import/confirm", auth, requirePermission(PERMISSIONS.CREATE_INVOICE), confirmInvoiceImport);
 

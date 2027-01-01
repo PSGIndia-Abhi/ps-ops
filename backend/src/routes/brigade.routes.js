@@ -56,6 +56,10 @@ router.post("/flat-requests", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS
 router.get("/flat-requests", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.listFlatRequests);
 router.post("/flat-requests/:id/cancel", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.cancelFlatRequest);
 router.get("/bookings", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.listBrigadeBookings);
+// Edit a booking (BHK + prices, client PO): Brigade Executive / admin - checked in the controller.
+router.get("/bookings/:bookingId/edit", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getBookingForEdit);
+router.post("/bookings/:bookingId/edit/preview", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.previewBookingEdit);
+router.put("/bookings/:bookingId", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.saveBookingEdit);
 
 // Flat history (booking form), flats board + job flats (dashboard), flat card (job page)
 router.get("/flat-history", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getFlatHistory);
@@ -73,7 +77,10 @@ router.get("/billing/unassigned-services", auth, requirePermission(PERMISSIONS.B
 
 // PO tab: every PO and, inside one, every service assigned to it (any status). Read only.
 router.get("/pos", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.listAllPos);
+// Correct a PO's number (admin + Brigade Executive): the PO, its bookings and job history.
+router.put("/pos/rename", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.renameBillingPo);
 router.get("/dashboard", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getDashboard);
+router.get("/dashboard/flats", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getDashboardFlats);
 router.get("/dashboard/options", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getDashboardOptions);
 router.get("/pos/detail", auth, requirePermission(PERMISSIONS.BRIGADE_ACCESS), brigade.getPoDetail);
 

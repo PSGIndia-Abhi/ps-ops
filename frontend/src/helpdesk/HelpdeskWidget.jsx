@@ -12,7 +12,9 @@ import { AttachButton, Composer, PickedFiles, Spinner, StatusChip, Thread } from
 import { timeAgo, useFilePicker, useInterval } from "./helpdeskHooks";
 import "./helpdesk.css";
 
-const PUBLIC_PATHS = [/^\/$/, /^\/login/, /^\/signup/, /^\/terms/, /^\/temp(-access)?(\/|$)/, /^\/invite\//, /^\/feedback\//];
+// The customer's own pages (feedback form, Accept / Need More Info for a quotation or agreement) are
+// public too: no Help button there, and no call that could send a stale staff login to /login.
+const PUBLIC_PATHS = [/^\/$/, /^\/login/, /^\/signup/, /^\/terms/, /^\/temp(-access)?(\/|$)/, /^\/invite\//, /^\/feedback\//, /^\/quotation\//, /^\/agreement\//];
 const SUMMARY_EVERY_MS = 60 * 1000;
 const THREAD_EVERY_MS = 15 * 1000;
 

@@ -49,7 +49,7 @@ const PO_SQL = `
                      WHERE bp.po_id = po.id)
          END AS invoiced
     FROM customer_pos po
-    JOIN companies c ON c.id = po.company_id
+    JOIN companies c ON c.is_active = 1 AND c.id = po.company_id
     LEFT JOIN billing_contracts bc ON bc.id = po.contract_id`;
 
 function poOut(r) {

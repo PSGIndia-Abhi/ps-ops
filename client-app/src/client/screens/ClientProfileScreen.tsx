@@ -446,7 +446,7 @@ export function ClientProfileScreen() {
           <View style={styles.rowDivider} />
           <Row Icon={LockIcon} tone="violet" title="Change password" sub="Keep your account secure" onPress={() => navigation.navigate('ChangePassword')} />
           <View style={styles.rowDivider} />
-          <Row Icon={DocumentIcon} tone="teal" title="Documents" sub="Certificates, reports and invoices" onPress={() => navigation.navigate('ClientDocuments')} />
+          <Row Icon={DocumentIcon} tone="teal" title="Documents" sub="Agreements, quotations and MSDS" onPress={() => navigation.navigate('ClientDocuments')} />
         </View>
 
         {/* ---- help ---- */}

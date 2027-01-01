@@ -7,16 +7,15 @@ const resolveId = (obj, fallback) =>
   obj?.id || obj?.user_id || obj?._id || fallback;
 
 export const STATUS_OPTIONS = [
-  { value: "", label: "All statuses" },
-  { value: "CREATED", label: "Created" },
+  { value: "", label: "All Status" }, // no status picked; shown in the jobs filter dropdown
+
+  // "Created", "Lost", "Paused" and "Canceled" are not offered: no listed job is ever in them
+  // (nothing sets a job to Paused; a canceled job is archived with its booking, and archived jobs are not listed).
   { value: "NOT_STARTED", label: "Not Started" },
   { value: "PENDING", label: "Pending" },
-  { value: "LOST", label: "Lost" },
   { value: "AWAITING_APPROVAL", label: "Awaiting Approval" },
   { value: "IN_PROGRESS", label: "In Progress" },
-  { value: "PAUSED", label: "Paused" },
   { value: "COMPLETED", label: "Completed" },
-  { value: "CANCELED", label: "Canceled" },
 ];
 
 export const TECHNICIAN_STATUS_OPTIONS = [
@@ -107,52 +106,84 @@ export function getCompanyOptions(jobs) {
   );
 }
 
+// A filter value as a list: the Status / Company / Supervisor / Technician filters tick several
+// (an array); an older saved single value counts as one; "" or [] = all.
+export function filterList(value) {
+  if (Array.isArray(value)) return value;
+  return value ? [value] : [];
+}
+
 function matchesSupervisor(job, supervisorId) {
-  if (!supervisorId) return true;
+  const ids = filterList(supervisorId);
+  if (!ids.length) return true;
   const sup = job?.supervisor;
   if (!sup) return false;
   if (typeof sup === "object") {
     const id = resolveId(sup, resolveDisplayName(sup, ""));
-    return toStringSafe(id) === supervisorId;
+    return ids.includes(toStringSafe(id));
   }
-  return toStringSafe(sup) === supervisorId;
+  return ids.includes(toStringSafe(sup));
 }
 
+// Any ticked technician is on the job's team.
 function matchesTechnician(job, technicianId) {
-  if (!technicianId) return true;
+  const ids = filterList(technicianId);
+  if (!ids.length) return true;
   const team = Array.isArray(job?.team) ? job.team : [];
   return team.some((member) => {
     if (member == null) return false;
     if (typeof member === "object") {
       const id = resolveId(member, resolveDisplayName(member, ""));
-      return toStringSafe(id) === technicianId;
+      return ids.includes(toStringSafe(id));
     }
-    return toStringSafe(member) === technicianId;
+    return ids.includes(toStringSafe(member));
   });
 }
 
+// companyId: one id, or a list of ids (the Company filter ticks several); empty = all companies.
 function matchesCompany(job, companyId) {
-  if (!companyId) return true;
+  const ids = filterList(companyId);
+  if (!ids.length) return true;
   const value =
     job?.company_id || job?.companyId || job?.company?.id || "";
-  return toStringSafe(value) === companyId;
+  return ids.includes(toStringSafe(value));
 }
 
-function getJobDate(job) {
-  return (
-    job?.start_date ||
-    job?.startDate ||
-    job?.dueDate ||
-    job?.end_date ||
-    job?.endDate ||
-    job?.created_at ||
-    job?.createdAt
+// The job's Date of Service: the one date the card shows, the date filter checks and the list sorts by.
+// start_date first - a reschedule moves start_date only, so dueDate can still hold the old day.
+export function jobServiceDate(job) {
+  return job?.start_date || job?.startDate || job?.dueDate || null;
+}
+
+// A job dated after today. The Jobs list leaves these out until a date is picked.
+export function isUpcomingJob(job, now = new Date()) {
+  const value = jobServiceDate(job);
+  if (!value) return false;
+  return new Date(value).getTime() >= new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+}
+
+// Jobs in Date of Service order (a new array).
+//   earliestFirst (a date range is picked): straight through, earliest to latest.
+//   otherwise: latest first (today at the top, then yesterday, ...).
+// Same date and time: the newest booking first. Jobs with no date go last.
+export function sortByServiceDate(jobs, { earliestFirst = false } = {}) {
+  const keyed = jobs.map((job) => {
+    const value = jobServiceDate(job);
+    const time = value ? new Date(value).getTime() : NaN;
+    return { job, time, undated: Number.isNaN(time), created: new Date(job.created_at).getTime() || 0 };
+  });
+  keyed.sort((a, b) =>
+    a.undated - b.undated ||
+    (a.undated ? 0 : earliestFirst ? a.time - b.time : b.time - a.time) ||
+    b.created - a.created ||
+    String(b.job.code || "").localeCompare(String(a.job.code || ""), undefined, { numeric: true })
   );
+  return keyed.map((k) => k.job);
 }
 
 function matchesDateRange(job, startDate, endDate) {
   if (!startDate && !endDate) return true;
-  const jobDateValue = getJobDate(job);
+  const jobDateValue = jobServiceDate(job);
   if (!jobDateValue) return false;
   const jobDate = new Date(jobDateValue);
   if (Number.isNaN(jobDate.getTime())) return false;
@@ -170,14 +201,36 @@ function matchesDateRange(job, startDate, endDate) {
   return true;
 }
 
+// The status a job shows, as on the job page (backend GET /api/jobs/:id display_status), worked out
+// here because the jobs list only sends the saved status:
+//   AWAITING_APPROVAL - in progress / paused with approval pending or a visit awaiting approval
+//   PENDING           - not started and its date has passed (the job page's "Lost" counts here too)
+//   otherwise the saved status (NOT_STARTED, IN_PROGRESS, PAUSED, COMPLETED, CANCELED).
+export function jobDisplayStatus(job) {
+  const status = String(job?.status || "").toUpperCase();
+  const approval = String(job?.approval_status || "").toUpperCase();
+  // Waiting for approval: the job is marked pending approval, or one of its visits was submitted
+  // for approval (has_visit_awaiting_approval, from the jobs list API).
+  if ((approval === "PENDING" || job?.has_visit_awaiting_approval) && (status === "IN_PROGRESS" || status === "PAUSED")) {
+    return "AWAITING_APPROVAL";
+  }
+  if (status === "NOT_STARTED" && job?.start_date) {
+    const start = new Date(job.start_date);
+    if (!Number.isNaN(start.getTime()) && start < new Date()) return "PENDING";
+  }
+  if (status === "CREATED") return "NOT_STARTED";
+  return status;
+}
+
 export function filterJobs(jobs, filters) {
   return jobs.filter((job) => {
-    const status = job?.display_status || job?.status || "";
-    if (filters.status && status !== filters.status) return false;
+    const status = jobDisplayStatus(job);
+    const statuses = filterList(filters.status);
+    if (statuses.length && !statuses.includes(status)) return false;
     if (!matchesSupervisor(job, filters.supervisorId)) return false;
     if (!matchesTechnician(job, filters.technicianId)) return false;
     if (!matchesCompany(job, filters.companyId)) return false;
-    if (status !== "PENDING" && !matchesDateRange(job, filters.startDate, filters.endDate)) return false;
+    if (!matchesDateRange(job, filters.startDate, filters.endDate)) return false;
     return true;
   });
 }

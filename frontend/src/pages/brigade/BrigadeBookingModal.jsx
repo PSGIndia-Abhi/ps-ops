@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { FiEdit2, FiRotateCcw } from "react-icons/fi";
 import CreateContactModal from "../../components/CreateContactModal";
 import AssignWorkOrderModal from "../../components/AssignWorkOrderModal";
 import StatusAlertModal from "../../components/StatusAlertModal";
@@ -9,9 +10,11 @@ import {
   formatInr,
   isValidFlatNumber,
   statusLabel,
+  rankFlatPos,
   uploadPoFile,
 } from "./brigadeShared";
 import PoFiles from "./PoFiles";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 import BrandLoader from "../../components/BrandLoader";
 
@@ -49,6 +52,9 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   const [flatLookupError, setFlatLookupError] = useState("");
   const [lookingUpFlat, setLookingUpFlat] = useState(false);
   const [prices, setPrices] = useState({}); // sub_service -> price master price | null
+  // A price typed for this booking only (the price master is not changed): sub_service -> text.
+  const [customPrices, setCustomPrices] = useState({});
+  const [editingPrice, setEditingPrice] = useState(null); // the service whose price box is open
   const [servicesReady, setServicesReady] = useState(false); // scheduling: requested services ticked
   const [showUnpriced, setShowUnpriced] = useState(false);
 
@@ -72,6 +78,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   const [poMode, setPoMode] = useState("new");
   const [existingPos, setExistingPos] = useState([]); // GET /api/brigade/pos (every service, any status)
   const [lockedPo, setLockedPo] = useState({}); // details that came from the chosen existing PO
+  const [flatPos, setFlatPos] = useState([]); // PO numbers this flat's work is already on, latest first
+  const [poTouched, setPoTouched] = useState(false); // the user chose / typed the PO: never replaced
   const [poFiles, setPoFiles] = useState([]); // picked files, uploaded once the booking is saved
   const [notes, setNotes] = useState("");
 
@@ -79,6 +87,9 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   const [status, setStatus] = useState(null);
 
   const today = new Date().toISOString().split("T")[0];
+  // A Brigade Executive may book a visit on a past date (work already done or entered late);
+  // everyone else books from today on.
+  const minVisitDate = localStorage.getItem("role") === "brigade_executive" ? undefined : today;
 
   /* ---------- setup: services + properties + people for names ---------- */
   useEffect(() => {
@@ -163,6 +174,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
     setFlat(null);
     setFlatLookupError("");
     setPrices({});
+    setCustomPrices({});
+    setEditingPrice(null);
     setSelectedServices([]);
     setSchedules({});
     setContactId(keep ? keep.contact_id || "" : "");
@@ -240,6 +253,54 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
     };
   }, [companyId, flatNumber, flatValid]);
 
+  /* ---------- the flat's own PO: chosen by default ---------- */
+  const propertyName = selectedOption?.property?.name || "";
+  const findsFlatPo = isOpen && !presetPo && !forFlat?.request_id;
+  useEffect(() => {
+    setFlatPos([]);
+    if (!findsFlatPo || !companyId || !flatValid) return undefined;
+    // The PO list has flats and properties apart, so each candidate is confirmed from its own services.
+    const candidates = existingPos.filter((p) => (p.flats || []).includes(flatNumber) && (p.properties || []).includes(propertyName));
+    if (!candidates.length) return undefined;
+    let cancelled = false;
+    Promise.all(
+      candidates.map((p) => brigadeRequest(`/api/brigade/pos/detail?number=${encodeURIComponent(p.po_number)}`).catch(() => null))
+    ).then((details) => {
+      if (!cancelled) setFlatPos(rankFlatPos(candidates, details, { companyId, propertyName, flatNumber }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [findsFlatPo, companyId, propertyName, flatNumber, flatValid, existingPos]);
+
+  // Another flat (or none): its PO replaces the one filled in for the last flat.
+  useEffect(() => {
+    if (!findsFlatPo || poTouched) return;
+    if (flatPos.length) {
+      setPoMode("existing");
+      pickExistingPo(flatPos[0]);
+    } else {
+      choosePoMode("new");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flatPos, findsFlatPo]);
+  const poFromFlat = findsFlatPo && !poTouched && flatPos.length > 0 && po.number === flatPos[0];
+
+  // The Client PO dropdown: this flat's own POs first.
+  const poOptions = useMemo(() => {
+    const own = new Set(flatPos);
+    const row = (p) => ({
+      value: p.po_number,
+      label: [p.po_number, p.po_date && formatDate(p.po_date)].filter(Boolean).join(" · "),
+      hint: [own.has(p.po_number) && "This flat's PO", (p.properties || []).join(", ")].filter(Boolean).join(" · "),
+    });
+    return [
+      { value: "", label: existingPos.length ? "Select a PO" : "No POs yet - create a new one" },
+      ...existingPos.filter((p) => own.has(p.po_number)).map(row),
+      ...existingPos.filter((p) => !own.has(p.po_number)).map(row),
+    ];
+  }, [existingPos, flatPos]);
+
   // service -> { state: "none" | "completed" | "booked", job, last_completed }
   const serviceHistory = useMemo(
     () => Object.fromEntries((history?.services || []).map((s) => [s.sub_service, s])),
@@ -262,6 +323,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
     setFlat(null);
     setFlatLookupError("");
     setPrices({});
+    setCustomPrices({}); // a new flat / BHK starts again from the master prices
+    setEditingPrice(null);
     if (!companyId || !flatValid || !bhk || !subServicesAll.length) return;
 
     let cancelled = false;
@@ -292,8 +355,39 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   }, [companyId, flatNumber, flatValid, bhk, subServicesAll]);
 
   // Prices come from the price master; a pending flat keeps the prices saved when it was booked.
-  const priceOf = (s) => (requestPrices[s] !== undefined ? requestPrices[s] : prices[s]);
-  const hasPrice = (s) => priceOf(s) !== null && priceOf(s) !== undefined;
+  // A price typed here (pencil) is for this booking only and wins over both.
+  const basePriceOf = (s) => (requestPrices[s] !== undefined ? requestPrices[s] : prices[s]);
+  const typedPriceOf = (s) => {
+    const v = customPrices[s];
+    if (v === undefined || v === "") return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null; // null = not a valid price
+  };
+  const priceOf = (s) => {
+    const typed = typedPriceOf(s);
+    return typed === undefined || typed === null ? basePriceOf(s) : typed;
+  };
+  const isPriceEdited = (s) => {
+    const typed = typedPriceOf(s);
+    return typed !== undefined && typed !== null && typed !== basePriceOf(s);
+  };
+  const hasPrice = (s) => basePriceOf(s) !== null && basePriceOf(s) !== undefined;
+  // Sent as custom_prices: only the picked services whose typed price differs from the base.
+  const customPricesPayload = () => Object.fromEntries(selectedServices.filter(isPriceEdited).map((s) => [s, typedPriceOf(s)]));
+  const finishPriceEdit = (s) => {
+    setEditingPrice(null);
+    // Back to the base price (or emptied): nothing typed any more.
+    if (typedPriceOf(s) === undefined || (typedPriceOf(s) !== null && typedPriceOf(s) === basePriceOf(s))) resetPrice(s);
+  };
+  const resetPrice = (s) => {
+    setEditingPrice(null);
+    setCustomPrices((p) => {
+      const next = { ...p };
+      delete next[s];
+      return next;
+    });
+  };
+  const anyPriceEdited = selectedServices.some(isPriceEdited);
   const pricedServices = subServicesAll.filter(hasPrice);
   const unpricedServices = subServicesAll.filter((s) => !hasPrice(s));
   const total = selectedServices.reduce((sum, s) => sum + (priceOf(s) || 0), 0);
@@ -349,6 +443,8 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   else if (!flatValid) missing.push("Enter the flat number");
   else if (!bhk) missing.push("Choose the BHK");
   if (!contactId) missing.push("Choose who is requesting");
+  const badPrice = selectedServices.find((s) => typedPriceOf(s) === null);
+  if (badPrice) missing.push(`Enter a valid price for ${badPrice}`);
   const undated = selectedServices.filter((s) => !schedules[s]?.start_date);
   // Jobs are made when a pending flat is scheduled, or when a new request is scheduled +
   // assigned right away ("Schedule & assign now"); otherwise the request goes to Pending.
@@ -362,15 +458,13 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
   const showPo = !forFlat?.request_id; // a pending flat already carries its PO
   const poAmountInvalid = po.amount !== "" && (!Number.isFinite(Number(po.amount)) || Number(po.amount) < 0);
   if (poAmountInvalid) missing.push("Fix the PO amount");
-  // The PO is optional; once a PO number is chosen or typed, its details are required.
+  // The PO is optional; once a PO number is chosen or typed, its source and amount are required.
   const hasPoNumber = showPo && Boolean(po.number.trim());
   const poMissing = {
     source: hasPoNumber && !po.source.trim(),
-    date: hasPoNumber && !po.date,
     amount: hasPoNumber && po.amount === "",
   };
   if (poMissing.source) missing.push("Enter where the PO comes from");
-  if (poMissing.date) missing.push("Enter the PO date");
   if (poMissing.amount) missing.push("Enter the PO amount");
   // Files are kept with the PO, so attaching any needs a PO number by the time the booking is saved.
   if (showPo && poFiles.length && !hasPoNumber) missing.push("Choose or create the Client PO for the attached files");
@@ -449,6 +543,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
           flat_number: flatNumber,
           bhk,
           subServices: selectedServices,
+          custom_prices: customPricesPayload(),
           contact_id: contactId,
           address: address.trim(),
           client_po: clientPo(),
@@ -502,6 +597,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
           flat_number: flat.flat_number,
           bhk: flat.bhk,
           subServices: selectedServices,
+          custom_prices: customPricesPayload(),
           contact_id: contactId,
           address: address.trim(),
           start_date: earliest,
@@ -613,19 +709,20 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
               <div>
                 <div className="bg-field">
                   <label htmlFor="bg-property">Property</label>
-                  <select
+                  <FilterSelect
                     id="bg-property"
+                    floating
+                    block
+                    searchable
+                    searchPlaceholder="Search property…"
                     value={propertyKey}
-                    onChange={(e) => setPropertyKey(e.target.value)}
+                    onChange={setPropertyKey}
                     disabled={loadingSetup}
-                  >
-                    <option value="">{loadingSetup ? "Loading properties…" : "Select property"}</option>
-                    {propertyOptions.map((o) => (
-                      <option key={o.key} value={o.key} disabled={o.disabled}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: loadingSetup ? "Loading properties…" : "Select property" },
+                      ...propertyOptions.map((o) => ({ value: o.key, label: o.label, disabled: o.disabled })),
+                    ]}
+                  />
                   {!loadingSetup && !propertyOptions.length && (
                     <span className="bg-field-hint">No properties yet. Add a company under Brigade Group first.</span>
                   )}
@@ -658,20 +755,23 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                 </div>
                 <div className="bg-field">
                   <label htmlFor="bg-bhk">BHK</label>
-                  <select
+                  <FilterSelect
                     id="bg-bhk"
+                    floating
+                    block
+                    searchable
+                    searchPlaceholder="Search BHK…"
                     value={bhk}
                     disabled={!site}
-                    onChange={(e) => {
-                      setBhk(e.target.value);
+                    onChange={(v) => {
+                      setBhk(v);
                       setBhkFromHistory(false);
                     }}
-                  >
-                    <option value="">{bhkTypes.length ? "Select BHK" : "No BHK types — add them in the master"}</option>
-                    {bhkTypes.map((name) => (
-                      <option key={name} value={name}>{name}</option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: bhkTypes.length ? "Select BHK" : "No BHK types — add them in the master" },
+                      ...bhkTypes.map((name) => ({ value: name, label: name })),
+                    ]}
+                  />
                   {flatLookupError ? (
                     <span className="bg-field-error">{flatLookupError}</span>
                   ) : bhkFromHistory ? (
@@ -742,7 +842,68 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                               {s}
                               <ServiceHistoryNote history={h} picked={picked} />
                             </span>
-                            <span className="bgm-svc-price">{formatInr(priceOf(s))}</span>
+                            {picked && editingPrice === s ? (
+                              <input
+                                className={`bgm-price-input${typedPriceOf(s) === null ? " invalid" : ""}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                autoFocus
+                                value={customPrices[s] ?? String(basePriceOf(s) ?? "")}
+                                onChange={(e) => setCustomPrices((p) => ({ ...p, [s]: e.target.value }))}
+                                onBlur={() => finishPriceEdit(s)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    finishPriceEdit(s);
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    resetPrice(s);
+                                  }
+                                }}
+                                aria-label={`Price for ${s} (this booking only)`}
+                              />
+                            ) : (
+                              <span className="bgm-price-cell">
+                                {picked && isPriceEdited(s) && (
+                                  <span className="bgm-price-was" title="Price master">{formatInr(basePriceOf(s))}</span>
+                                )}
+                                <span className={`bgm-svc-price${picked && isPriceEdited(s) ? " edited" : ""}`}>{formatInr(priceOf(s))}</span>
+                                {picked && typedPriceOf(s) === null && <span className="bgm-price-bad">Enter a valid price</span>}
+                                {picked && (
+                                  <button
+                                    type="button"
+                                    className="bgm-price-btn"
+                                    title="Change the price for this booking only - the price master is not changed"
+                                    aria-label={`Change the price of ${s} for this booking`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setEditingPrice(s);
+                                    }}
+                                  >
+                                    <FiEdit2 />
+                                    <span>Edit</span>
+                                  </button>
+                                )}
+                                {picked && (isPriceEdited(s) || typedPriceOf(s) === null) && (
+                                  <button
+                                    type="button"
+                                    className="bgm-price-btn bgm-price-undo"
+                                    title="Back to the price master price"
+                                    aria-label={`Use the price master price for ${s}`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      resetPrice(s);
+                                    }}
+                                  >
+                                    <FiRotateCcw />
+                                  </button>
+                                )}
+                              </span>
+                            )}
                           </label>
                         );
                       })}
@@ -783,14 +944,20 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                 <div className="bg-field-hint">No contacts for this property yet — create one below.</div>
               ) : (
                 <div className="bg-field">
-                  <select id="bg-contact" value={contactId} onChange={(e) => setContactId(e.target.value)} aria-label="Requested by">
-                    <option value="">Select who requested it</option>
-                    {contacts.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {[c.name, c.phone].filter(Boolean).join(" · ")}
-                      </option>
-                    ))}
-                  </select>
+                  <FilterSelect
+                    id="bg-contact"
+                    floating
+                    block
+                    searchable
+                    searchPlaceholder="Search name or phone…"
+                    ariaLabel="Requested by"
+                    value={contactId}
+                    onChange={setContactId}
+                    options={[
+                      { value: "", label: "Select who requested it" },
+                      ...contacts.map((c) => ({ value: c.id, label: [c.name, c.phone].filter(Boolean).join(" · ") })),
+                    ]}
+                  />
                   {/* The chosen contact's details, so the right person is easy to confirm. */}
                   {contact && (
                     <span className="bg-field-hint">{[contact.phone, contact.email].filter(Boolean).join(" · ") || "No phone or email saved"}</span>
@@ -842,7 +1009,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                       <div className="bg-field">
                         <input
                           type="date"
-                          min={today}
+                          min={minVisitDate}
                           value={schedules[s]?.start_date || ""}
                           onChange={(e) => updateSchedule(s, { start_date: e.target.value })}
                           aria-label={`Visit date for ${s}`}
@@ -888,13 +1055,13 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
             {/* CLIENT PO */}
             {showPo && (
             <section className="bgm-section">
-              <SectionHead step={num("po")} title="Client PO" hint={presetPo ? "From the PO" : hasPoNumber ? "All fields required" : "Optional"} />
+              <SectionHead step={num("po")} title="Client PO" hint={presetPo ? "From the PO" : hasPoNumber ? "PO date is optional" : "Optional"} />
               {!presetPo && (
               <div className="bg-po-mode" role="radiogroup" aria-label="Client PO">
-                <button type="button" role="radio" aria-checked={poMode === "existing"} className={poMode === "existing" ? "on" : ""} onClick={() => choosePoMode("existing")}>
+                <button type="button" role="radio" aria-checked={poMode === "existing"} className={poMode === "existing" ? "on" : ""} onClick={() => { setPoTouched(true); choosePoMode("existing"); }}>
                   Choose existing PO
                 </button>
-                <button type="button" role="radio" aria-checked={poMode === "new"} className={poMode === "new" ? "on" : ""} onClick={() => choosePoMode("new")}>
+                <button type="button" role="radio" aria-checked={poMode === "new"} className={poMode === "new" ? "on" : ""} onClick={() => { setPoTouched(true); choosePoMode("new"); }}>
                   Create new PO
                 </button>
               </div>
@@ -903,29 +1070,40 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                 <div className="bg-field">
                   <label htmlFor="bg-po-number">Client PO number</label>
                   {poMode === "existing" ? (
-                    <select id="bg-po-number" value={po.number} disabled={Boolean(presetPo)} onChange={(e) => pickExistingPo(e.target.value)}>
-                      <option value="">{existingPos.length ? "Select a PO" : "No POs yet - create a new one"}</option>
-                      {existingPos.map((p) => (
-                        <option key={p.po_number} value={p.po_number}>
-                          {[p.po_number, p.po_date && formatDate(p.po_date)]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </option>
-                      ))}
-                    </select>
+                    <FilterSelect
+                      id="bg-po-number"
+                      floating
+                      block
+                      searchable
+                      searchPlaceholder="Search PO number or property…"
+                      value={po.number}
+                      disabled={Boolean(presetPo)}
+                      onChange={(number) => {
+                        setPoTouched(true);
+                        pickExistingPo(number);
+                      }}
+                      options={poOptions}
+                    />
                   ) : (
                     <input
                       id="bg-po-number"
                       value={po.number}
                       maxLength={100}
                       placeholder="Type the new PO number"
-                      onChange={(e) => setPo((p) => ({ ...p, number: e.target.value }))}
+                      onChange={(e) => { setPoTouched(true); setPo((p) => ({ ...p, number: e.target.value })); }}
                     />
+                  )}
+                  {poFromFlat && (
+                    <span className="bg-field-hint">
+                      {flatPos.length > 1
+                        ? `Flat ${flatNumber} is on ${flatPos.length} POs (${flatPos.join(", ")}). The latest is chosen - change it if needed.`
+                        : `Flat ${flatNumber} is already on this PO. Change it if this work is on another one.`}
+                    </span>
                   )}
                   {typedPoExists && (
                     <span className="bg-field-hint">
                       This PO already exists.{" "}
-                      <button type="button" className="bg-link-btn" style={{ padding: 0 }} onClick={() => { const n = po.number.trim(); setPoMode("existing"); pickExistingPo(existingPos.find((p) => p.po_number.toLowerCase() === n.toLowerCase()).po_number); }}>
+                      <button type="button" className="bg-link-btn" style={{ padding: 0 }} onClick={() => { const n = po.number.trim(); setPoTouched(true); setPoMode("existing"); pickExistingPo(existingPos.find((p) => p.po_number.toLowerCase() === n.toLowerCase()).po_number); }}>
                         Use the existing PO
                       </button>
                     </span>
@@ -944,12 +1122,11 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                   />
                 </div>
                 <div className="bg-field">
-                  <label htmlFor="bg-po-date">PO date{hasPoNumber && " *"}</label>
+                  <label htmlFor="bg-po-date">PO date (optional)</label>
                   <input
                     id="bg-po-date"
                     type="date"
                     value={po.date}
-                    className={poMissing.date ? "invalid" : ""}
                     readOnly={lockedPo.date}
                     onChange={(e) => setPo((p) => ({ ...p, date: e.target.value }))}
                   />
@@ -972,7 +1149,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
               </div>
               {poMode === "existing" && hasPoNumber && (
                 <span className="bg-field-hint">
-                  {Object.values(lockedPo).every(Boolean)
+                  {lockedPo.source && lockedPo.amount
                     ? "Details come from the existing PO. Change them in the PO section."
                     : "Details saved on this PO are filled in; fill in the ones it is missing."}
                 </span>
@@ -1038,7 +1215,10 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
                             </div>
                           )}
                         </span>
-                        <span>{formatInr(priceOf(s))}</span>
+                        <span>
+                          {formatInr(priceOf(s))}
+                          {isPriceEdited(s) && <div className="bg-field-hint">edited · master {formatInr(basePriceOf(s))}</div>}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1048,7 +1228,7 @@ export default function BrigadeBookingModal({ isOpen, onClose, onCreated, forFla
               <div className="bgm-total">
                 <span>
                   <strong>Total</strong>
-                  <div className="bg-field-hint">price master · excl. GST</div>
+                  <div className="bg-field-hint">{anyPriceEdited ? "includes prices changed for this booking · excl. GST" : "price master · excl. GST"}</div>
                 </span>
                 <span className="bgm-total-value">{formatInr(total)}</span>
               </div>

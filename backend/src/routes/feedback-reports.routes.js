@@ -99,15 +99,17 @@ router.get("/feedback", auth, async (req, res) => {
     const [calls] = await pool.query(
       `SELECT r.id, r.status, r.result, DATE_FORMAT(r.due_date, '%Y-%m-%d') AS due_date,
               r.collector_user_id, cu.name AS collector, du.name AS done_by, r.done_at,
-              COALESCE(NULLIF(c.display_name, ''), c.name) AS customer, s.name AS site,
+              COALESCE(NULLIF(c.display_name, ''), c.name, TRIM(g.name)) AS customer, COALESCE(s.name, 'Group head') AS site,
               (SELECT COUNT(*) FROM feedback_call_attempts a WHERE a.request_id = r.id) AS attempts,
               (SELECT MAX(a.called_at) FROM feedback_call_attempts a WHERE a.request_id = r.id) AS last_call_at
          FROM feedback_requests r
-         JOIN companies c ON c.id = r.company_id
-         JOIN sites s ON s.id = r.site_id
+         LEFT JOIN companies c ON c.is_active = 1 AND c.id = r.company_id
+         LEFT JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+         LEFT JOIN group_name g ON g.id = r.group_id
          LEFT JOIN users cu ON cu.id = r.collector_user_id
          LEFT JOIN users du ON du.id = r.done_by
-        WHERE r.due_date >= ? AND r.due_date < ?${branchSql}${mineCalls}
+        WHERE IF(r.site_id IS NULL, g.id IS NOT NULL, s.id IS NOT NULL AND c.id IS NOT NULL)
+          AND r.due_date >= ? AND r.due_date < ?${branchSql}${mineCalls}
         ORDER BY r.due_date, customer, site`,
       [start, next, ...branchArg, ...meArgs]
     );
@@ -118,8 +120,9 @@ router.get("/feedback", auth, async (req, res) => {
          FROM feedback_responses fr
          JOIN feedback_submissions fs ON fs.id = fr.submission_id
          JOIN feedback_requests r ON r.id = fs.request_id
-         JOIN sites s ON s.id = r.site_id
-        WHERE fs.submitted_at >= ? AND fs.submitted_at < ?${branchSql}${mineAnswers}
+         LEFT JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+        WHERE (r.site_id IS NULL OR s.id IS NOT NULL)
+          AND fs.submitted_at >= ? AND fs.submitted_at < ?${branchSql}${mineAnswers}
         GROUP BY r.collector_user_id`,
       [start, next, ...branchArg, ...meArgs]
     );
@@ -128,15 +131,17 @@ router.get("/feedback", auth, async (req, res) => {
     const [complaints] = await pool.query(
       `SELECT t.id, COALESCE(t.ticket_number, CONCAT('#', t.seq)) AS ticket, t.status, t.priority, t.action,
               t.service_label, t.issue_summary, t.created_at, t.closed_at,
-              COALESCE(NULLIF(c.display_name, ''), c.name) AS customer, s.name AS site,
+              COALESCE(NULLIF(c.display_name, ''), c.name, TRIM(g.name)) AS customer, COALESCE(s.name, 'Group head') AS site,
               tu.name AS technician, ru.name AS raised_by, r.collector_user_id
          FROM feedback_tickets t
          JOIN feedback_requests r ON r.id = t.request_id
-         JOIN companies c ON c.id = t.company_id
-         JOIN sites s ON s.id = t.site_id
+         LEFT JOIN companies c ON c.is_active = 1 AND c.id = t.company_id
+         LEFT JOIN sites s ON s.is_active = 1 AND s.id = t.site_id
+         LEFT JOIN group_name g ON g.id = t.group_id
          LEFT JOIN users tu ON tu.id = t.technician_user_id
          LEFT JOIN users ru ON ru.id = t.raised_by
-        WHERE t.created_at >= ? AND t.created_at < ?${branchSql}${mineTickets}
+        WHERE IF(t.site_id IS NULL, g.id IS NOT NULL, s.id IS NOT NULL AND c.id IS NOT NULL)
+          AND t.created_at >= ? AND t.created_at < ?${branchSql}${mineTickets}
         ORDER BY t.created_at DESC`,
       [start, next, ...branchArg, ...meArgs]
     );

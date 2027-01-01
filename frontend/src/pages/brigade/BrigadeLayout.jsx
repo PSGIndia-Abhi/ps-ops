@@ -24,6 +24,7 @@ import useMe from "../../hooks/useMe";
 import NotificationsMenu from "../../components/NotificationsMenu";
 import UserMenu from "../../components/UserMenu";
 import { brigadeRequest } from "./brigadeShared";
+import { useAreaSwitches } from "../../components/areaSwitch";
 import "./brigade.css";
 
 // Brigade Executive panel. Same shell classes as AdminLayout (scoped by the
@@ -38,11 +39,13 @@ const MASTERS = {
     { path: "/brigade/masters", label: "Prices & BHK", icon: HiOutlineCurrencyRupee, exact: true },
     { path: "/brigade/masters/contacts", label: "Contacts", icon: HiOutlineUserGroup },
     { path: "/brigade/masters/locations", label: "Locations", icon: HiOutlineMapPin },
+    { path: "/brigade/import", label: "Import", exact: true, icon: HiOutlineArrowUpTray },
+    { path: "/brigade/import-fixes", label: "Import fixes", badge: "fixes", icon: HiOutlineWrenchScrewdriver },
   ],
 };
 
 // Work flow: overview -> jobs -> services waiting for a PO -> POs -> billing
-// -> issued invoices -> import; Master Settings last.
+// -> issued invoices -> report; Master Settings (with Import and Import fixes) last.
 const NAV = [
   { path: "/brigade/dashboard", label: "Dashboard", icon: HiOutlineSquares2X2, tone: "indigo" },
   { path: "/brigade", label: "New Request", exact: true, icon: HiOutlineClipboardDocumentList, tone: "sky" },
@@ -50,8 +53,6 @@ const NAV = [
   { path: "/brigade/pos", label: "PO", icon: HiOutlineDocumentText, tone: "teal" },
   { path: "/brigade/billing", label: "Billing", icon: HiOutlineBanknotes, tone: "emerald" },
   { path: "/brigade/invoices", label: "Issued Invoices", icon: HiOutlineReceiptPercent, tone: "indigo" },
-  { path: "/brigade/import", label: "Import", exact: true, icon: HiOutlineArrowUpTray, tone: "pink" },
-  { path: "/brigade/import-fixes", label: "Import fixes", badge: "fixes", icon: HiOutlineWrenchScrewdriver, tone: "rose" },
   { path: "/brigade/report", label: "Report", icon: HiOutlineChartBar, tone: "slate" },
   MASTERS,
 ];
@@ -60,10 +61,12 @@ export default function BrigadeLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useMe();
+  // The other areas this login can open (e.g. Customer Feedback), at the sidebar bottom.
+  const switches = useAreaSwitches("brigade");
 
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [menuOpen, setMenuOpen] = useState(false);
-  const inMasters = location.pathname.startsWith("/brigade/masters");
+  const inMasters = /^\/brigade\/(masters|import)/.test(location.pathname);
   // Master Settings is open while one of its pages is showing, unless toggled.
   const [mastersToggle, setMastersToggle] = useState(null); // null = follow the page
   const mastersOpen = mastersToggle ?? inMasters;
@@ -110,7 +113,7 @@ export default function BrigadeLayout() {
   }
 
   // Pages opened from somewhere else (a job, the profile) get a Back button.
-  const showBack = /^\/brigade\/(jobs\/|profile)/.test(location.pathname);
+  const showBack = /^\/brigade\/(jobs\/|profile|import-fixes)/.test(location.pathname);
   function goBack() {
     if ((window.history.state?.idx ?? 0) > 0) navigate(-1);
     else navigate("/brigade");
@@ -155,6 +158,8 @@ export default function BrigadeLayout() {
           >
             <span className="bgl-ico" aria-hidden="true"><Icon /></span>
             <span className="bgl-text">{item.label}</span>
+            {/* Closed group: its sub-items' counts (Import fixes) show on the group row. */}
+            {!mastersOpen && fixes > 0 && <span className="bgn-nav-badge" aria-label={`${fixes} waiting`}>{fixes > 99 ? "99+" : fixes}</span>}
             <HiOutlineChevronDown className="bgl-chev" aria-hidden="true" />
           </button>
           {mastersOpen && (
@@ -163,6 +168,18 @@ export default function BrigadeLayout() {
             </div>
           )}
         </div>
+      );
+    });
+  }
+
+  function switchList(onPick) {
+    return switches.map((area) => {
+      const Icon = area.Icon;
+      return (
+        <button key={area.key} type="button" className="nav-btn bgl-item slate" onClick={() => onPick(area.path)}>
+          <span className="bgl-ico" aria-hidden="true"><Icon /></span>
+          <span className="bgl-text">{area.label}</span>
+        </button>
       );
     });
   }
@@ -191,6 +208,11 @@ export default function BrigadeLayout() {
             <nav className="nav" aria-label="Brigade">
               {navList(navigate)}
             </nav>
+            {switches.length > 0 && (
+              <nav className="nav nav-switch" aria-label="Switch area">
+                {switchList(navigate)}
+              </nav>
+            )}
           </aside>
         )}
 
@@ -207,6 +229,7 @@ export default function BrigadeLayout() {
       {isMobile && menuOpen && (
         <div className="mobile-panel mobile-panel-menu bgl-mobile">
           {navList(go)}
+          {switchList(go)}
           <button type="button" className="nav-btn bgl-item red" onClick={logout}>
             <span className="bgl-ico" aria-hidden="true"><HiOutlineArrowRightOnRectangle /></span>
             <span className="bgl-text">Logout</span>

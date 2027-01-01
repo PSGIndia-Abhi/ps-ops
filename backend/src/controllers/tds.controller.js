@@ -13,7 +13,7 @@ async function visibleCustomerFilter(connection, user) {
   const branchId = await getUserBranchId(connection, user.id);
   if (!branchId) return null;
   return {
-    where: "AND EXISTS (SELECT 1 FROM sites s WHERE s.company_id = c.id AND s.branch_id = ?)",
+    where: "AND EXISTS (SELECT 1 FROM sites s WHERE s.is_active = 1 AND s.company_id = c.id AND s.branch_id = ?)",
     params: [branchId],
   };
 }
@@ -118,7 +118,7 @@ async function saveTdsSetting(req, res, customerIds) {
             // The customer's basis was saved just above, so it is read back from companies (c.tds_basis).
             `UPDATE invoice_tds t
              JOIN invoices i ON i.id = t.invoice_id
-             JOIN companies c ON c.id = i.customer_id
+             JOIN companies c ON c.is_active = 1 AND c.id = i.customer_id
              SET t.tds_applicable = 1, t.tds_rate = ?, t.tds_basis = c.tds_basis,
                  t.expected_tds = ROUND(${tdsBaseSql("c.tds_basis")} * ? / 100, 0),
                  t.pending_tds = ROUND(${tdsBaseSql("c.tds_basis")} * ? / 100, 0),

@@ -104,13 +104,14 @@ export function RoleTabs() {
       alive = false;
     };
   }, [rawRole, feedbackCollector]);
-  // Tenders: the Tender Executive's only app; the MD and the PA switch to it from their others.
+  // Tenders: the Tender Executive opens in Tenders and switches to Leads / Tasks (as a Sales
+  // Executive); the MD and the PA switch to it from their others.
   const tenderOnly = isTenderExecutiveRole(rawRole);
   const tendersToo = canSwitchToTenders(rawRole);
   const baseApps = useMemo<AppKind[]>(
     () =>
       tenderOnly
-        ? ['tenders']
+        ? ['tenders', 'leads', 'tasks']
         : salesSwitch
         ? tendersToo
           ? ['tasks', 'leads', 'tenders']

@@ -143,6 +143,7 @@ function toLead(row, closingNote) {
     contractType: row.contract_type || null, // "ONE_TIME" | "AMC" from the latest quotation
     convertedOn: row.converted_on || null, // "YYYY-MM-DD" - the day it became a customer
     agreementPending: row.agreement_pending === true, // quotation accepted, no agreement yet
+    quotationAccepted: row.quotation_accepted === true, // the customer accepted a quotation online
     // The online service agreement: "SENT" (waiting for the customer), "INFO" (they asked for more
     // information) or "ACCEPTED" (they accepted it online); null = none sent online.
     agreementStatus: ["SENT", "INFO", "ACCEPTED"].includes(row.agreement_status) ? row.agreement_status : null,
@@ -557,6 +558,8 @@ export async function getTemperatureHistory(leadId) {
 /** A Hot or Warm lead (closing soon) that has no quotation yet: the salesperson must send one. */
 export const needsQuotation = (lead) => ["HOT", "WARM"].includes(lead?.temperature) && !lead.agreementPending && !["QUOTATION_SENT", "WON", "LOST", "NOT_GENUINE"].includes(lead.stage);
 /** The customer accepted a quotation and no agreement is made yet - the blinking "Send agreement" tag. */
+/** The customer accepted a quotation online: the badge says so until the agreement is emailed. */
+export const quotationAccepted = (lead) => !!(lead?.agreementPending || lead?.quotationAccepted);
 export const needsAgreement = (lead) => !!lead?.agreementPending && !["LOST", "NOT_GENUINE", "CANCELLED"].includes(lead.stage);
 
 /** "Sales Executive" / "Telecaller" / "Sales Manager" for an assignee's role. */

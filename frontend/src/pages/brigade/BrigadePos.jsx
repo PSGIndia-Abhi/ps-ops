@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { brigadeRequest, formatDate, formatInr } from "./brigadeShared";
 import PoSheet, { NewPoDialog, SearchIcon } from "./PoSheet";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 import BrigadePager from "./BrigadePager";
 
@@ -71,7 +72,9 @@ function PoTable({ onOpen }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [view, setView] = useState("all");
+  // the dashboard's PO cards open a tab: ?view=uninvoiced | partly | ok | work | used | none
+  const [urlParams] = useSearchParams();
+  const [view, setView] = useState(() => (["uninvoiced", "partly", "ok", "work", "used", "none"].includes(urlParams.get("view")) ? urlParams.get("view") : "all"));
   const [sort, setSort] = useState("newest");
   const [property, setProperty] = useState("");
   const [newPo, setNewPo] = useState(null); // null | prefilled PO number
@@ -88,16 +91,19 @@ function PoTable({ onOpen }) {
   const inProperty = useMemo(() => (property ? all.filter(({ p }) => p.properties.includes(property)) : all), [all, property]);
   // "Not invoiced yet": a PO with a value and nothing invoiced on it.
   const notInvoiced = (f) => f.amount !== null && f.amount !== undefined && f.invoiced <= 0.5;
+  // "Partly invoiced": something invoiced and some amount still left.
+  const partlyInvoiced = (f) => f.amount !== null && f.amount !== undefined && f.invoiced > 0.5 && f.balance !== null && f.balance > 0.5;
   const counts = useMemo(() => inProperty.reduce((m, { f }) => {
     m[f.state] = (m[f.state] || 0) + 1;
     if (notInvoiced(f)) m.uninvoiced = (m.uninvoiced || 0) + 1;
+    if (partlyInvoiced(f)) m.partly = (m.partly || 0) + 1;
     return m;
   }, {}), [inProperty]);
   const term = query.trim().toLowerCase();
   const shown = useMemo(
     () =>
       inProperty
-        .filter(({ f }) => view === "all" || (view === "uninvoiced" ? notInvoiced(f) : view === "work" ? f.state === "work" : view === "used" ? f.state === "used" || f.state === "over" : f.state === view))
+        .filter(({ f }) => view === "all" || (view === "uninvoiced" ? notInvoiced(f) : view === "partly" ? partlyInvoiced(f) : view === "work" ? f.state === "work" : view === "used" ? f.state === "used" || f.state === "over" : f.state === view))
         .filter(({ p }) => !term || [p.po_number, p.po_source, ...p.properties, ...p.flats].some((v) => String(v || "").toLowerCase().includes(term)))
         .sort(SORTS[sort][1]),
     [inProperty, view, term, sort]
@@ -155,20 +161,29 @@ function PoTable({ onOpen }) {
       <section className="bdz-panel bnp-panel">
         <div className="bnp-toolbar">
           <div className="bpm-seg" role="tablist" aria-label="Filter POs">
-            {[["all", "All", inProperty.length], ["uninvoiced", "Not invoiced yet", counts.uninvoiced || 0], ["ok", "Balance left", counts.ok || 0], ["work", "Needs revision", counts.work || 0], ["used", "Used up", (counts.used || 0) + (counts.over || 0)], ["none", "No amount", counts.none || 0]].map(([k, l, n]) => (
+            {[["all", "All", inProperty.length], ["uninvoiced", "Not invoiced yet", counts.uninvoiced || 0], ["partly", "Partly invoiced", counts.partly || 0], ["ok", "Balance left", counts.ok || 0], ["work", "Needs revision", counts.work || 0], ["used", "Used up", (counts.used || 0) + (counts.over || 0)], ["none", "No amount", counts.none || 0]].map(([k, l, n]) => (
               <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l} <b>{n}</b></button>
             ))}
           </div>
           <div className="bpo-tools">
             {properties.length > 1 && (
-              <select className="bpo-sort" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
-                <option value="">All properties</option>
-                {properties.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
+              <FilterSelect
+                floating
+                searchable
+                searchPlaceholder="Search property…"
+                ariaLabel="Property"
+                value={property}
+                onChange={setProperty}
+                options={[{ value: "", label: "All properties" }, ...properties.map((p) => ({ value: p, label: p }))]}
+              />
             )}
-            <select className="bpo-sort" value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort">
-              {Object.entries(SORTS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              ariaLabel="Sort"
+              value={sort}
+              onChange={setSort}
+              options={Object.entries(SORTS).map(([k, [l]]) => ({ value: k, label: l }))}
+            />
             <form
               className="bnp-search"
               role="search"
@@ -225,7 +240,11 @@ function PoTable({ onOpen }) {
                           <span className="bpo-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg>
                           </span>
-                          <span><strong>{p.po_number}</strong><small className="bpo-meta">{p.po_date ? formatDate(p.po_date) : "No date"} · {p.po_source || "Source not set"}</small></span>
+                          <span>
+                            <span className="bpo-number">
+                              <strong>{p.po_number}</strong>
+                            </span>
+                            <small className="bpo-meta">{p.po_date ? formatDate(p.po_date) : "No date"} · {p.po_source || "Source not set"}</small></span>
                         </div>
                       </td>
                       <td className="bpo-props">
@@ -252,6 +271,7 @@ function PoTable({ onOpen }) {
         <BrigadePager total={shown.length} page={page} size={PAGE_SIZE} onPage={setPage} />
       </section>
 
+
       {newPo !== null && (
         <NewPoDialog
           initial={newPo}
@@ -266,3 +286,4 @@ function PoTable({ onOpen }) {
     </div>
   );
 }
+

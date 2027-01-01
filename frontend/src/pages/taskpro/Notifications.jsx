@@ -5,6 +5,7 @@ import { timeAgo } from "./format";
 import { dayBucket, describe } from "./notify";
 import { markAllNotificationsRead, markNotificationRead, useNotifications } from "./tasksApi";
 import { Avatar, EmptyState, Skeleton } from "./ui";
+import BackButton from "../../components/BackButton";
 
 /**
  * One event: "<actor> <did something to> <task>", with a note line and time.
@@ -71,6 +72,7 @@ export default function Notifications() {
 
   return (
     <>
+      <BackButton fallback={TASKPRO_HOME} />
       <div className="tp-page-head">
         <div>
           <h1>Notifications</h1>

@@ -28,7 +28,7 @@ async function issuedInvoice(db, id, { allowCancelled = false } = {}) {
             DATE_FORMAT(bi.due_date, '%Y-%m-%d') AS due_date, DATE_FORMAT(bi.period_start, '%Y-%m-%d') AS period_start,
             DATE_FORMAT(bi.period_end, '%Y-%m-%d') AS period_end,
             bi.description, c.name AS customer
-       FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id
+       FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id
       WHERE bi.id = ?`,
     [id]
   );

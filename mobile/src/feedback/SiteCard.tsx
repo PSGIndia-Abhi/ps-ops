@@ -222,7 +222,7 @@ export function SiteCard({
               ? `Call back ${formatDateTime(row.next_call_at)}`
               : row.collector
               ? someoneElse
-                ? `Taken by ${row.collector.name}`
+                ? `Collector ${row.collector.name}`
                 : 'Your call'
               : row.forecast
               ? row.waiting

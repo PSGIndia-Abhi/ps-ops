@@ -1067,3 +1067,8 @@ button.cod-kpi:hover, .cod-kpi.on { transform: translateY(-2px); box-shadow: 0 1
 .cod-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 /* Long list switches wrap instead of running off the right edge. */
 .cod-sub-row .cod-mini-seg { flex-wrap: wrap; max-width: 100%; border-radius: 14px; }
+
+/* Headline tiles open the tab that breaks their number down. */
+.cod-tile.cod-tile-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+.cod-tile.cod-tile-link:hover { transform: translateY(-2px); border-color: var(--sc, var(--line)); box-shadow: 0 12px 26px -16px rgba(15, 23, 42, .45); }
+.cod-tile.cod-tile-link:focus-visible { outline: 3px solid var(--sc, #2563eb); outline-offset: 2px; }

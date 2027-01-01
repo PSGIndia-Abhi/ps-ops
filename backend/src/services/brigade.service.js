@@ -79,7 +79,7 @@ async function isBrigadeSite(db, siteId) {
   const [[row]] = await db.query(
     `SELECT 1 AS ok
      FROM sites s
-     JOIN companies c ON c.id = s.company_id
+     JOIN companies c ON c.is_active = 1 AND c.id = s.company_id
      JOIN group_name g ON g.id = c.group_id
      WHERE s.id = ? AND g.name = ?`,
     [siteId, BRIGADE_GROUP_NAME]
@@ -116,8 +116,8 @@ async function isBrigadeGroupJob(db, jobId) {
   const [[row]] = await db.query(
     `SELECT 1 AS ok
      FROM jobs j
-     JOIN sites s ON s.id = j.company_id
-     JOIN companies co ON co.id = s.company_id
+     JOIN sites s ON s.is_active = 1 AND s.id = j.company_id
+     JOIN companies co ON co.is_active = 1 AND co.id = s.company_id
      JOIN group_name g ON g.id = co.group_id
      WHERE j.id = ? AND g.name = ?`,
     [jobId, BRIGADE_GROUP_NAME]

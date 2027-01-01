@@ -188,7 +188,6 @@ export function LeadQuotationsScreen() {
                     leadNumber: lead.leadNumber,
                     fileName: pdfFor.fileName,
                     acceptUrl: pdfFor.acceptUrl,
-                    infoUrl: pdfFor.infoUrl,
                   })
               : undefined
           }

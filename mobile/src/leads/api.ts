@@ -63,6 +63,8 @@ function toLead(row: Row): PipelineLead {
     createdAt: str(row.created_at),
     contractType: row.contract_type === 'AMC' || row.contract_type === 'ONE_TIME' ? row.contract_type : null,
     agreementPending: row.agreement_pending === true,
+    quotationAccepted: row.quotation_accepted === true,
+    agreementStatus: row.agreement_status === 'SENT' || row.agreement_status === 'INFO' || row.agreement_status === 'ACCEPTED' ? row.agreement_status : null,
     quotedAmount: row.latest_quoted_amount === null || row.latest_quoted_amount === undefined ? null : Number(row.latest_quoted_amount) || null,
     temperature: row.lead_temperature === 'HOT' || row.lead_temperature === 'WARM' || row.lead_temperature === 'COLD' ? row.lead_temperature : null,
     temperatureBy: str(row.temperature_set_by_name),

@@ -1,18 +1,35 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { FiEdit3 } from "react-icons/fi";
 import { BRIGADE_ROLE, brigadeRequest, formatDate, formatInr, statusLabel } from "./brigadeShared";
+import BrigadeEditBooking from "./BrigadeEditBooking";
 import "./brigade.css";
+
+// Edit booking (BHK, prices, PO, team / date): the Brigade Executive and admin.
+const canEditBooking = () => [BRIGADE_ROLE, "admin"].includes(localStorage.getItem("role"));
+
+// After an edit: a team / date change shows elsewhere on the job page too, so the page reloads;
+// a BHK / PO change only needs this card to load again.
+function afterEdit(teamChanged, reloadCard, onEdited) {
+  if (teamChanged) window.location.reload();
+  else {
+    reloadCard();
+    onEdited?.(); // the job timeline shows the new "Booking edited" entry straight away
+  }
+}
 
 // Brigade details on the job page. Renders nothing for jobs that are not
 // Brigade bookings. The Brigade Executive gets the flat card (every service of
 // the flat + PO billing); every other role keeps the booking details card.
-export default function BrigadeJobInfo({ jobId }) {
-  if (localStorage.getItem("role") === BRIGADE_ROLE) return <BrigadeFlatCard jobId={jobId} />;
-  return <BrigadeBookingCard jobId={jobId} />;
+export default function BrigadeJobInfo({ jobId, onEdited }) {
+  if (localStorage.getItem("role") === BRIGADE_ROLE) return <BrigadeFlatCard jobId={jobId} onEdited={onEdited} />;
+  return <BrigadeBookingCard jobId={jobId} onEdited={onEdited} />;
 }
 
-function BrigadeBookingCard({ jobId }) {
+function BrigadeBookingCard({ jobId, onEdited }) {
   const [info, setInfo] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!jobId) return undefined;
@@ -27,7 +44,7 @@ function BrigadeBookingCard({ jobId }) {
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [jobId, reload]);
 
   if (!info) return null;
 
@@ -35,7 +52,24 @@ function BrigadeBookingCard({ jobId }) {
 
   return (
     <section className="bg-card" aria-label="Brigade details">
-      <h3>Brigade booking</h3>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <h3>Brigade booking</h3>
+        {canEditBooking() && info.booking_id && (
+          <button type="button" className="bgb-btn-outline bge-edit-btn" onClick={() => setEditing(true)}>
+            <FiEdit3 aria-hidden="true" /> Edit booking
+          </button>
+        )}
+      </div>
+      {editing && (
+        <BrigadeEditBooking
+          bookingId={info.booking_id}
+          onClose={() => setEditing(false)}
+          onSaved={(_, opts) => {
+            setEditing(false);
+            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1), onEdited);
+          }}
+        />
+      )}
       <p className="bg-card-sub">
         Technician must upload at least {info.min_visit_photos} before and {info.min_visit_photos} after
         {info.min_visit_photos === 1 ? " photo" : " photos"} in the app.
@@ -70,10 +104,12 @@ const STATE_LABEL = { completed: "Done", booked: "Booked", none: "Not booked" };
 
 // Brigade Executive: the job's flat — property, flat, BHK, this service's
 // price, every service of the flat with its state, and the PO billing figures.
-function BrigadeFlatCard({ jobId }) {
+function BrigadeFlatCard({ jobId, onEdited }) {
   const navigate = useNavigate();
   const [card, setCard] = useState(null);
   const [info, setInfo] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!jobId) return undefined;
@@ -93,7 +129,7 @@ function BrigadeFlatCard({ jobId }) {
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [jobId, reload]);
 
   if (!card) return null;
 
@@ -118,7 +154,22 @@ function BrigadeFlatCard({ jobId }) {
           <div><dt>Services done</dt><dd>{done}</dd></div>
           <div><dt>Booked</dt><dd>{booked}</dd></div>
         </dl>
+        {canEditBooking() && info?.booking_id && (
+          <button type="button" className="bgb-btn-outline bge-edit-btn" onClick={() => setEditing(true)}>
+            <FiEdit3 aria-hidden="true" /> Edit booking
+          </button>
+        )}
       </header>
+      {editing && info?.booking_id && (
+        <BrigadeEditBooking
+          bookingId={info.booking_id}
+          onClose={() => setEditing(false)}
+          onSaved={(_, opts) => {
+            setEditing(false);
+            afterEdit(opts?.teamChanged, () => setReload((n) => n + 1), onEdited);
+          }}
+        />
+      )}
 
       <div className="bgf-card-body">
         <table className="bgb-ledger">
@@ -133,8 +184,20 @@ function BrigadeFlatCard({ jobId }) {
           <tbody>
             {card.services.map((s) => {
               const current = s.job?.id === jobId;
+              // Another job of this flat: the whole row opens it (click or Enter).
+              const opens = s.job && !current;
+              const openIt = () => navigate(`/brigade/jobs/${s.job.id}`);
               return (
-                <tr key={s.sub_service} className={current ? "bgf-current" : undefined}>
+                <tr
+                  key={s.sub_service}
+                  className={current ? "bgf-current" : opens ? "bgx-open" : undefined}
+                  {...(opens ? {
+                    tabIndex: 0,
+                    title: `Open job ${s.job.code}`,
+                    onClick: openIt,
+                    onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); openIt(); } },
+                  } : {})}
+                >
                   <td>
                     <span className="bgb-strong">{s.sub_service}</span>
                     {current && <span className="bgf-this">This job</span>}
@@ -145,9 +208,7 @@ function BrigadeFlatCard({ jobId }) {
                       current ? (
                         <span className="bgb-sub-inline">{s.job.code} · {statusLabel(s.job.status)}</span>
                       ) : (
-                        <button type="button" className="bgb-code" onClick={() => navigate(`/brigade/jobs/${s.job.id}`)}>
-                          {s.job.code}
-                        </button>
+                        <span className="bgb-code-text">{s.job.code}</span>
                       )
                     ) : (
                       "—"

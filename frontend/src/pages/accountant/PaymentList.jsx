@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FiCalendar, FiCheckCircle, FiChevronDown, FiChevronRight, FiCreditCard, FiDownload, FiPlusCircle, FiSearch } from "react-icons/fi";
+import { FiCalendar, FiCheck, FiCheckCircle, FiChevronDown, FiChevronRight, FiCreditCard, FiDownload, FiPlusCircle, FiSearch } from "react-icons/fi";
 import { MdEventAvailable } from "react-icons/md";
 import { Badge, DataError, EmptyRow, Pager, Skeleton } from "./ui";
 import { money } from "./format";
@@ -9,6 +9,7 @@ import { exportCsv } from "./exportCsv";
 import DateInput from "../../components/accountant/DateInput";
 import MultiSelect from "../../components/accountant/MultiSelect";
 import BrandLoader from "../../components/BrandLoader";
+import { fetchReturnCopyStatus } from "./returnCopies";
 
 const MODES = [
   ["CASH", "Cash"],
@@ -98,7 +99,20 @@ export default function PaymentList() {
     if (details[id]) return;
     try {
       const data = await fetchPayment(id);
-      setDetails((d) => ({ ...d, [id]: { allocations: data.allocations || [] } }));
+      const allocations = data.allocations || [];
+      // Return copies: whether each invoice had one when this payment was recorded, and whether it has one now.
+      // Optional extra: if it can't be loaded, the column just isn't shown.
+      let rc = null;
+      const invoiceIds = allocations.map((a) => a.invoice_id);
+      if (invoiceIds.length && data.created_at) {
+        try {
+          const [then, now] = await Promise.all([fetchReturnCopyStatus(invoiceIds, data.created_at), fetchReturnCopyStatus(invoiceIds)]);
+          rc = { then, now };
+        } catch {
+          rc = null;
+        }
+      }
+      setDetails((d) => ({ ...d, [id]: { allocations, rc } }));
     } catch (err) {
       setDetails((d) => ({ ...d, [id]: { error: err.message || "Could not load the invoices for this payment" } }));
     }
@@ -204,7 +218,7 @@ export default function PaymentList() {
                             {detail?.error && <p className="ac-sub" style={{ color: "#b91c1c" }}>{detail.error}</p>}
                             {detail?.allocations && (detail.allocations.length ? (
                               <table className="ac-table">
-                                <thead><tr><th>Invoice No</th><th className="ac-num">Allocated Amount</th></tr></thead>
+                                <thead><tr><th>Invoice No</th><th className="ac-num">Allocated Amount</th>{detail.rc && <th>Return Copy When Recorded</th>}</tr></thead>
                                 <tbody>
                                   {detail.allocations.map((a) => (
                                     <tr key={a.invoice_id}>
@@ -214,6 +228,7 @@ export default function PaymentList() {
                                         </button>
                                       </td>
                                       <td className="ac-num">{money(a.allocated_amount)}</td>
+                                      {detail.rc && <td><CopyWhenPaid then={detail.rc.then[a.invoice_id]} now={detail.rc.now[a.invoice_id]} /></td>}
                                     </tr>
                                   ))}
                                 </tbody>
@@ -245,4 +260,11 @@ export default function PaymentList() {
       </div>
     </div>
   );
+}
+
+// One invoice's return copy for a payment: had one when the payment was recorded, got one later, or still has none.
+function CopyWhenPaid({ then, now }) {
+  if (then?.added) return <span className="rc-chip added"><FiCheck /> Had copy</span>;
+  if (now?.added) return <span className="rc-chip later" title="Added after this payment was recorded">Added later ({showDate(now.received_on)})</span>;
+  return <span className="rc-chip missing">Not added</span>;
 }

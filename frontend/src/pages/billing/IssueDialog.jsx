@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { billingPost, printPdf, qs } from "./billingApi";
 import { rupees } from "./format";
-import { FiAlertCircle, FiCheck, FiMail, FiMinusCircle, FiPrinter } from "react-icons/fi";
+import { FiAlertCircle, FiCheck, FiMail, FiMinusCircle, FiPrinter, FiX } from "react-icons/fi";
 import { Modal, Msg } from "./ui";
 
 // Confirms issuing one or more drafts (final, numbered), shows what was issued and what failed,
@@ -14,7 +14,46 @@ import { Modal, Msg } from "./ui";
 // (several drafts from Draft Invoices) every draft is checked here first, so each warning is
 // seen before it is confirmed - issuing confirms all of them.
 
-export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedResult = null }) {
+// "Quantity as 1" ✓ / ✗ switch (draft page and the Issue dialog of the Draft list).
+export function QtyOneSwitch({ value, onChange }) {
+  return (
+    <div className="bl-qty1" role="group" aria-label="Quantity as 1">
+      <span>Quantity as 1</span>
+      <span className="bl-qty1-seg">
+        <button type="button" className={`bl-qty1-btn yes ${value ? "on" : ""}`} aria-pressed={value} aria-label="Yes" title="Print each item as its amount x 1" onClick={() => onChange(true)}><FiCheck /></button>
+        <button type="button" className={`bl-qty1-btn no ${!value ? "on" : ""}`} aria-pressed={!value} aria-label="No" title="Print rate x quantity" onClick={() => onChange(false)}><FiX /></button>
+      </span>
+    </div>
+  );
+}
+
+// "Print quantity as": two simple choices (the alerts before issuing), Quantity 1 picked by default.
+// perContract: a third choice, "As on each contract" (value null), for drafts of several contracts.
+export function QtyPick({ value, onChange, perContract = false }) {
+  return (
+    <div className="bl-qpick" role="radiogroup" aria-label="Print quantity as">
+      <div className="bl-qpick-title">Print quantity as</div>
+      <div className={`bl-qpick-opts ${perContract ? "is-3" : ""}`}>
+        {[
+          ...(perContract ? [{ on: null, label: "As on each contract", eg: "its Quantity as 1 setting" }] : []),
+          { on: true, label: "Quantity 1", eg: "₹1,800 × 1" },
+          { on: false, label: "Actual quantity", eg: "₹450 × 4" },
+        ].map((o) => (
+          <button key={o.label} type="button" role="radio" aria-checked={value === o.on} className={`bl-qpick-opt ${value === o.on ? "on" : ""}`} onClick={() => onChange(o.on)}>
+            <span className="bl-qpick-dot" />
+            <span className="bl-qpick-text"><b>{o.label}</b><small>{o.eg}</small></span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// qtyAsOne: "Quantity as 1" chosen on the draft (each line prints its amount x 1).
+// qtyChoice: show the switch here (Draft list: Issue all / selected), ticked by default.
+export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedResult = null, qtyAsOne = false, qtyChoice = false }) {
+  // the Draft list: as each contract says (null) unless changed here
+  const [qtyOne, setQtyOne] = useState(qtyChoice ? null : qtyAsOne);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(issuedResult);
@@ -77,7 +116,7 @@ export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedR
     setBusy(true);
     setError("");
     try {
-      const r = await billingPost("/invoices/issue", { ids: drafts.map((d) => d.id), confirm_warnings: true });
+      const r = await billingPost("/invoices/issue", { ids: drafts.map((d) => d.id), confirm_warnings: true, ...(qtyOne === null ? {} : { qty_as_one: qtyOne }) });
       setResult(r);
       onDone?.(r);
       // Print straight away (no separate Print click); the email went out on issue.
@@ -118,6 +157,9 @@ export default function IssueDialog({ drafts, warnings, onClose, onDone, issuedR
       </div>
       <div className="bl-m-body">
         <Msg error={error || printError} />
+        {!result && qtyChoice && (
+          <QtyPick value={qtyOne} onChange={setQtyOne} perContract />
+        )}
         {ok.length > 0 && (
           <div className="is-ok">
             <span className="is-ok-mark"><FiCheck /></span>

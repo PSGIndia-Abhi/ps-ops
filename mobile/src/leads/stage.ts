@@ -25,6 +25,25 @@ export const STAGE_META: Record<PipelineStage, { label: string; tone: Tone }> = 
 
 const TERMINAL: PipelineStage[] = ['WON', 'CONVERTED', 'NOT_GENUINE', 'LOST', 'CANCELLED'];
 export const isTerminal = (stage: PipelineStage) => TERMINAL.includes(stage);
+
+const AGREEMENT_STATUS: Record<'SENT' | 'INFO' | 'ACCEPTED', { label: string; tone: Tone }> = {
+  ACCEPTED: { label: 'Agreement accepted', tone: 'success' },
+  INFO: { label: 'Agreement: more info asked', tone: 'warning' },
+  SENT: { label: 'Agreement sent', tone: 'info' },
+};
+
+/**
+ * What an open lead's status shows: where the customer stands on the quotation / agreement
+ * (accepted online, agreement sent, ...) in place of the stage, which the acceptance does not change.
+ * A closed lead (customer, lost, ...) shows its stage. Same order as the web's StageBadge.
+ */
+export function leadStatus(lead: Pick<PipelineLead, 'stage' | 'agreementPending' | 'quotationAccepted' | 'agreementStatus'>): { label: string; tone: Tone } {
+  if (!isTerminal(lead.stage)) {
+    if (lead.agreementStatus && AGREEMENT_STATUS[lead.agreementStatus]) return AGREEMENT_STATUS[lead.agreementStatus];
+    if (lead.agreementPending || lead.quotationAccepted) return { label: 'Quotation accepted', tone: 'success' };
+  }
+  return STAGE_META[lead.stage] ?? { label: lead.stage, tone: 'neutral' };
+}
 /** The lead became a customer (WON is the older name of the same stage). */
 export const isConvertedStage = (stage: PipelineStage) => stage === 'WON' || stage === 'CONVERTED';
 
@@ -139,7 +158,8 @@ export function leadActions(lead: PipelineLead, persona: LeadPersona, myId: stri
 export function leadPersonaForRole(role: string | null | undefined): LeadPersona | null {
   const r = (role || '').toLowerCase().trim();
   if (r === 'telecaller') return 'telecaller';
-  if (r === 'sales executive') return 'sales';
+  // The Tender Executive works leads exactly as a Sales Executive (beside their Tenders app).
+  if (r === 'sales executive' || r === 'tender executive') return 'sales';
   if (r === 'sales_manager') return 'sales_manager';
   // Managing Director / Personal Assistant work the Commercial and Residential apps as a sales manager.
   if (r === 'managing director' || r === 'personal assistant') return 'sales_manager';

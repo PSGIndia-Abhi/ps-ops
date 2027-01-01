@@ -3,9 +3,9 @@ import "./JobHeader.css";
 import { useState } from "react";
 import RequesterPopover from "./RequesterPopover";
 
-// visitSummary: { date, time, statusKey, statusLabel } - the job's visit, shown under the title.
+// The visit's date, time and status are in the job page's Schedule section, not here.
 // visitAction:  { label, onClick, busy, busyLabel } - "Mark completed" / "Approve" (office roles).
-export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSummary, visitAction }) {
+export default function JobHeader({ job, setIsAssignOpen, onReassign, visitAction }) {
   const [showRequester, setShowRequester] = useState(false);
   if (!job) return null;
 
@@ -36,14 +36,16 @@ export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSumma
         <span className={`job-status ${displayStatus}`}>
           {displayStatus ? displayStatus.replace(/_/g, " ") : "-"}
         </span>
-        {/* Change the visit's date/time, supervisor and technicians in one dialog (JobPage). */}
+        {/* Same two actions as the Jobs list: Reassign (supervisor / technician) and Reschedule
+            (visit date & time). onReassign(mode) opens the dialog in that mode (JobPage). */}
         {onReassign && (
-          <button type="button" className={`jh-reassign ${visitAction ? "" : "jh-push"}`} onClick={onReassign}>
-            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-              <rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="none" stroke="currentColor" strokeWidth="1.9" />
-              <path d="M3.5 10h17M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-            </svg>
-            Reassign / Reschedule
+          <button type="button" className={`jh-reassign jh-reassign-primary ${visitAction ? "" : "jh-push"}`} onClick={() => onReassign("reassign")}>
+            Reassign
+          </button>
+        )}
+        {onReassign && (
+          <button type="button" className="jh-reassign jh-reassign-outline" onClick={() => onReassign("reschedule")}>
+            Reschedule
           </button>
         )}
         {/* One-step finish for the office team (JobPage decides when it shows). */}
@@ -67,20 +69,6 @@ export default function JobHeader({ job, setIsAssignOpen, onReassign, visitSumma
       <div className="jh-sub">
         {companyLabel && companyLabel !== companyName ? `${companyLabel} · ${companyName}` : companyName}
       </div>
-
-      {visitSummary && (
-        <div className="jh-visit">
-          <span className="jh-label">Visit</span>
-          <span className="jh-visit-date">
-            {visitSummary.date}
-            {visitSummary.time ? ` · ${visitSummary.time}` : ""}
-          </span>
-          <span className={`jh-visit-status ${visitSummary.statusKey}`}>
-            <i aria-hidden="true" />
-            {visitSummary.statusLabel}
-          </span>
-        </div>
-      )}
 
       {/* PEOPLE */}
       <div className="jh-people">

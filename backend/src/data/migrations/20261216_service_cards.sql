@@ -23,8 +23,7 @@ CREATE TABLE IF NOT EXISTS `service_cards` (
   `period_month`  DATE         NOT NULL,
   `status`        ENUM('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
   `note`          VARCHAR(300) NULL,
-  `reject_reason` 
-  VARCHAR(300) NULL,
+  `reject_reason` VARCHAR(300) NULL,
   `uploaded_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `reviewed_by`   BIGINT       NULL,
   `reviewed_at`   DATETIME     NULL,
@@ -85,4 +84,3 @@ SELECT 'APPROVE_SERVICE_CARD' WHERE NOT EXISTS (SELECT 1 FROM `permissions` WHER
 INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
 SELECT r.id, p.id FROM `roles` r, `permissions` p
  WHERE LOWER(r.name) = 'technician' AND p.name = 'UPLOAD_SERVICE_CARD';
- 

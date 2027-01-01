@@ -114,8 +114,8 @@ android {
         applicationId "com.bestserve.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 44
-        versionName "1.43"
+        versionCode 50
+        versionName "1.49"
     }
     signingConfigs {
         debug {

@@ -25,6 +25,7 @@ import { money } from "./format";
 import { BUCKETS, NO_GROUP, bucketKeyOf, byDue, customerGroups, daysOverdue, groupByCustomer, nameKey, showDate, sortGroups, todayYmd, ymd, useAccountantData } from "./data";
 import { showDue } from "./followups";
 import BrandLoader from "../../components/BrandLoader";
+import TileDetails from "../../components/TileDetails";
 
 // Y-axis labels in lakhs (1L = 1,00,000), e.g. 500000 -> "5L".
 const lakhs = (v) => (v === 0 ? "0" : `${Number((v / 100000).toFixed(1))}L`);
@@ -137,6 +138,8 @@ export default function AccountantDashboard() {
   // null = the accountant has not picked a date themselves yet, so the computed default is shown.
   const [range, setRange] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
+  // The tile whose details are open (its label), or null.
+  const [tileOpen, setTileOpen] = useState(null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const filterRef = useRef(null);
 
@@ -255,12 +258,13 @@ export default function AccountantDashboard() {
   };
   const hasData = invoices.length > 0;
 
+  // Each tile opens the invoices (or payments) its number counts: the same filtered lists.
   const kpis = [
-    { key: "blue", icon: FiFileText, label: "Total Invoices", value: live.length, note: money(sum(live, "invoice_amount")) },
-    { key: "green", icon: FiCheckCircle, label: "Total Collected", value: money(sum(fPayments, "received_amount")), note: "Received" },
-    { key: "orange", icon: FiClock, label: "Outstanding", value: money(sum(unpaid, "pending_amount")), note: `${unpaid.length} invoice${unpaid.length === 1 ? "" : "s"}` },
-    { key: "red", icon: FiAlertTriangle, label: "Overdue", value: money(sum(overdueInvoices, "pending_amount")), note: `${overdueInvoices.length} invoice${overdueInvoices.length === 1 ? "" : "s"}` },
-    { key: "purple", icon: FiCalendar, label: "Due This Week", value: money(sum(dueThisWeek, "pending_amount")), note: `${dueThisWeek.length} invoice${dueThisWeek.length === 1 ? "" : "s"}` },
+    { key: "blue", icon: FiFileText, label: "Total Invoices", value: live.length, note: money(sum(live, "invoice_amount")), details: { kind: "invoices", rows: live, tone: "#2563eb" } },
+    { key: "green", icon: FiCheckCircle, label: "Total Collected", value: money(sum(fPayments, "received_amount")), note: "Received", details: { kind: "payments", rows: fPayments, tone: "#16a34a" } },
+    { key: "orange", icon: FiClock, label: "Outstanding", value: money(sum(unpaid, "pending_amount")), note: `${unpaid.length} invoice${unpaid.length === 1 ? "" : "s"}`, details: { kind: "invoices", rows: unpaid, tone: "#f59e0b" } },
+    { key: "red", icon: FiAlertTriangle, label: "Overdue", value: money(sum(overdueInvoices, "pending_amount")), note: `${overdueInvoices.length} invoice${overdueInvoices.length === 1 ? "" : "s"}`, details: { kind: "invoices", rows: overdueInvoices, tone: "#ef4444", late: true } },
+    { key: "purple", icon: FiCalendar, label: "Due This Week", value: money(sum(dueThisWeek, "pending_amount")), note: `${dueThisWeek.length} invoice${dueThisWeek.length === 1 ? "" : "s"}`, details: { kind: "invoices", rows: dueThisWeek, tone: "#7c3aed" } },
     { key: "light", icon: FiBell, label: "Today's Follow-ups", value: followupsToday, note: followupsLate ? `Due today · ${followupsLate} overdue` : "Due today", to: "/accountant/tasks", tab: "TODAY" },
   ];
 
@@ -307,8 +311,47 @@ export default function AccountantDashboard() {
   const recentPayments = recentPaymentsAll.slice(0, PREVIEW_ROWS);
   const viewAllLabel = (all) => (all.length > PREVIEW_ROWS ? `View All (${all.length})` : "View All");
 
+  // ---- the open tile's details ----
+  const openTile = kpis.find((k) => k.label === tileOpen && k.details);
+  const invoiceColumns = (late) => [
+    { key: "invoice_number", label: "Invoice No" },
+    { key: "customer_name", label: "Customer", render: (i) => (
+      <>
+        {i.customer_name}
+        {i.site_name ? <div className="tdx-sub">{i.site_name}</div> : null}
+      </>
+    ), text: (i) => `${i.customer_name} ${i.site_name || ""}` },
+    { key: "invoice_date", label: "Invoice date", render: (i) => showDate(i.invoice_date), text: (i) => showDate(i.invoice_date) },
+    { key: "due_date", label: "Due date", render: (i) => showDate(i.due_date), text: (i) => showDate(i.due_date) },
+    ...(late ? [{ key: "late", label: "Days late", align: "right", render: (i) => <span className="tdx-bad">{daysOverdue(i.due_date) ?? "—"}</span>, text: () => "" }] : []),
+    { key: "invoice_amount", label: "Amount", align: "right", render: (i) => money(i.invoice_amount) },
+    { key: "pending_amount", label: "Pending", align: "right", render: (i) => money(i.pending_amount) },
+    { key: "status", label: "Status", render: (i) => <Badge value={i.status} /> },
+  ];
+  const paymentColumns = [
+    { key: "payment_date", label: "Date", render: (p) => showDate(p.payment_date), text: (p) => showDate(p.payment_date) },
+    { key: "customer_name", label: "Customer" },
+    { key: "payment_number", label: "Payment No" },
+    { key: "received_amount", label: "Amount", align: "right", render: (p) => money(p.received_amount) },
+    { key: "payment_mode", label: "Mode", render: (p) => MODE_LABEL[p.payment_mode] || p.payment_mode || "—", text: (p) => MODE_LABEL[p.payment_mode] || p.payment_mode },
+  ];
+  const tileDetails = openTile && (
+    <TileDetails
+      title={openTile.label}
+      summary={openTile.details.kind === "payments" ? `${openTile.value} received` : `${openTile.value}${openTile.label === "Total Invoices" ? " invoiced" : " pending"}`}
+      tone={openTile.details.tone}
+      columns={openTile.details.kind === "payments" ? paymentColumns : invoiceColumns(openTile.details.late)}
+      rows={openTile.details.rows}
+      rowKey={(r) => r.id}
+      onRow={openTile.details.kind === "payments" ? undefined : (i) => navigate(`/accountant/invoices/${i.id}`)}
+      empty={openTile.details.kind === "payments" ? "No payments in this period." : "No invoices here."}
+      onClose={() => setTileOpen(null)}
+    />
+  );
+
   return (
     <div className="ac-page ac-dashboard">
+      {tileDetails}
       <div className="ac-head">
         <div>
           <h2 className="ac-title">{greeting()}{firstName ? `, ${firstName}` : ""}</h2>
@@ -364,8 +407,9 @@ export default function AccountantDashboard() {
 
       <div className="ac-kpis">
         {kpis.map((k) => (
-          <div key={k.label} className={`ac-kpi ${k.key}${k.to ? " ac-kpi-link" : ""}`}
-            {...(k.to ? { role: "link", tabIndex: 0, onClick: () => navigate(k.to, { state: { tab: k.tab } }), onKeyDown: (e) => e.key === "Enter" && navigate(k.to, { state: { tab: k.tab } }) } : {})}>
+          <div key={k.label} className={`ac-kpi ${k.key}${k.to || k.details ? " ac-kpi-link" : ""}`}
+            {...(k.to ? { role: "link", tabIndex: 0, onClick: () => navigate(k.to, { state: { tab: k.tab } }), onKeyDown: (e) => e.key === "Enter" && navigate(k.to, { state: { tab: k.tab } }) } : {})}
+            {...(k.details ? { role: "button", tabIndex: 0, title: `View ${k.label.toLowerCase()}`, onClick: () => setTileOpen(k.label), onKeyDown: (e) => e.key === "Enter" && setTileOpen(k.label) } : {})}>
             <span className="ac-kpi-icon" aria-hidden="true"><k.icon /></span>
             <div className="ac-kpi-label">{k.label}</div>
             <div className="ac-kpi-value">{loading ? <Skeleton width="60%" height={26} /> : hasData || k.to ? k.value : "—"}</div>

@@ -138,7 +138,7 @@ async function emailIssuedMany(db, invoiceIds, userId) {
     const [[inv]] = await db.query(
       `SELECT bi.id, bi.company_id, bi.site_id, bi.invoice_number, bi.status, bi.total, bi.content,
               DATE_FORMAT(bi.period_start, '%Y-%m-%d') AS period_start, TRIM(c.name) AS company
-         FROM billing_invoices bi JOIN companies c ON c.id = bi.company_id WHERE bi.id = ?`,
+         FROM billing_invoices bi JOIN companies c ON c.is_active = 1 AND c.id = bi.company_id WHERE bi.id = ?`,
       [id]
     );
     if (!inv || inv.status !== "ISSUED") { results.set(id, { status: "FAILED", to: [], error: "Not an issued invoice" }); continue; }

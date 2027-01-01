@@ -7,6 +7,8 @@ const PERMISSIONS = require("../access/permissions");
 const { v4: uuid } = require("uuid");
 const { resolveGroupTable } = require("../utils/groupTable");
 const { isBrigadeExecutive, BRIGADE_GROUP_NAME } = require("../services/brigade.service");
+const { getGroupUsage, previewGroupMerge, mergeGroup, deleteUnused } = require("../services/groupManagement.service");
+const { adminOnly, sendError } = require("../utils/adminAction");
 
 // The Brigade module finds its group by name, so "Brigade Group" can't be
 // renamed or deleted (by anyone), and a Brigade Executive can't create,
@@ -81,6 +83,45 @@ router.post("/", auth, requirePermission(PERMISSIONS.CREATE_CONTACT), async (req
   }
 });
 
+// ---- Group Management: where a group is used, merge duplicates, delete for good ----
+
+// GET /api/groups/usage - { id: { items: [{ label, count }], total } }; a group that is not in it is not used
+router.get("/usage", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, res) => {
+  if (isBrigadeExecutive(req.user)) return res.status(403).json({ error: "Not allowed" });
+  try {
+    res.json(await getGroupUsage(pool));
+  } catch (err) {
+    sendError(res, err, "Failed to load where groups are used");
+  }
+});
+
+// GET /api/groups/:id/merge-preview?into=<id> - what would move, and what blocks the merge
+router.get("/:id/merge-preview", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await previewGroupMerge(pool, req.params.id, String(req.query.into || "")));
+  } catch (err) {
+    sendError(res, err, "Failed to check the merge");
+  }
+});
+
+// POST /api/groups/:id/merge { into } - move everything of :id to `into`, then remove :id
+router.post("/:id/merge", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await mergeGroup(pool, req, req.params.id, String(req.body?.into || "")));
+  } catch (err) {
+    sendError(res, err, "Merge failed, nothing was changed");
+  }
+});
+
+// DELETE /api/groups/:id/permanent - only a group that is not used anywhere
+router.delete("/:id/permanent", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await deleteUnused(pool, req, "group", req.params.id));
+  } catch (err) {
+    sendError(res, err, "Failed to delete group");
+  }
+});
+
 // GET /api/groups/:id — single group detail, with a live count of companies under it
 router.get("/:id", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, res) => {
   const { id } = req.params;
@@ -97,7 +138,7 @@ router.get("/:id", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req
     }
 
     const [[{ company_count }]] = await pool.query(
-      "SELECT COUNT(*) AS company_count FROM companies WHERE group_id = ?",
+      "SELECT COUNT(*) AS company_count FROM companies WHERE group_id = ? AND is_active = 1",
       [id]
     );
 

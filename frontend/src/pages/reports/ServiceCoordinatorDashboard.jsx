@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { FiActivity, FiAlertCircle, FiAward, FiBarChart2, FiCalendar, FiCheckCircle, FiClipboard, FiFilter, FiPieChart, FiRepeat, FiUsers } from "react-icons/fi";
 import { Card } from "./reportParts";
+import { kpiLink } from "./kpiLink";
 
 // Status colours for the SOS donut (validated: always shown with names + counts beside it).
 const SOS_COLOR = { SUBMITTED: "#16a34a", DRAFT: "#d97706", NOT_STARTED: "#e11d48" };
@@ -311,10 +312,10 @@ export default function ServiceCoordinatorDashboard({ data, onOpenTab = () => {}
           <span className="fd-hero-label">Services done in this period</span>
           <b>{s.done}<small> of {s.planned} planned</small></b>
           <div className="sd-kpis">
-            <div className="blue"><i aria-hidden="true"><FiCalendar /></i><b>{pct(s.scheduled, s.planned)}%</b><span>scheduled ({s.scheduled})</span></div>
-            <div className="amber"><i aria-hidden="true"><FiAlertCircle /></i><b>{s.not_scheduled}</b><span>not scheduled yet</span></div>
-            <div className="green"><i aria-hidden="true"><FiCheckCircle /></i><b>{s.sos_submitted}/{s.customers}</b><span>SOS submitted</span></div>
-            <div className="violet"><i aria-hidden="true"><FiRepeat /></i><b>{data.starts.length} / {data.stops.length}</b><span>started / stopped</span></div>
+            <div className="blue sd-kpi-link" {...kpiLink(() => onOpenTab("sos"), "the SOS list")}><i aria-hidden="true"><FiCalendar /></i><b>{pct(s.scheduled, s.planned)}%</b><span>scheduled ({s.scheduled})</span></div>
+            <div className="amber sd-kpi-link" {...kpiLink(() => onOpenTab("sos"), "the SOS list")}><i aria-hidden="true"><FiAlertCircle /></i><b>{s.not_scheduled}</b><span>not scheduled yet</span></div>
+            <div className="green sd-kpi-link" {...kpiLink(() => onOpenTab("sos"), "the SOS list")}><i aria-hidden="true"><FiCheckCircle /></i><b>{s.sos_submitted}/{s.customers}</b><span>SOS submitted</span></div>
+            <div className="violet sd-kpi-link" {...kpiLink(() => onOpenTab(data.starts.length || !data.stops.length ? "starts" : "stops"), "service starts and stops")}><i aria-hidden="true"><FiRepeat /></i><b>{data.starts.length} / {data.stops.length}</b><span>started / stopped</span></div>
           </div>
         </div>
       </section>

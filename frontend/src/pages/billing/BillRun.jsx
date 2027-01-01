@@ -29,15 +29,15 @@ export default function BillRun() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   // Three views:
-  //   Date (default, today)  the contracts due in that date's month whose Bill date is that day, plus
+  //   Date (?date=)          the contracts due in that date's month whose Bill date is that day, plus
 //                          every bill that missed an earlier Bill date (shown first, "Missed · n days late")
-  //   Whole month            every contract due in the month (?month=YYYY-MM&view=month)
+  //   Whole month (default)  every contract due in the month (this month, or ?month=YYYY-MM&view=month)
   //   All months             every active contract's next bill (?month=ALL)
   // Coming back from an SOS opened here keeps the view (?date= / ?month=).
   const [view, setView] = useState(() => {
     if (DATE_RE.test(params.get("date") || "")) return "date";
     if (params.get("month") === "ALL") return "all";
-    return params.get("view") === "month" && /^\d{4}-\d{2}$/.test(params.get("month") || "") ? "month" : "date";
+    return "month";
   });
   const [date, setDate] = useState(() => (DATE_RE.test(params.get("date") || "") ? params.get("date") : today()));
   const [pickedMonth, setPickedMonth] = useState(() => (/^\d{4}-\d{2}$/.test(params.get("month") || "") ? params.get("month") : thisMonth()));
@@ -114,6 +114,12 @@ export default function BillRun() {
   // An SOS opened from here returns to the same view (SosEntry's back arrow).
   const backQuery = dateView ? `&rundate=${date}` : allMonths ? "&runmonth=ALL" : `&runmonth=${pickedMonth}`;
 
+  // An SOS opened from a row that can be generated: its "Generate draft" button makes this contract's
+  // draft (in this run's month; an extra service without a rate goes to Before generating first).
+  const genQuery = (r) => (canGenerate && selectable(r)
+    ? `&gen_contract=${encodeURIComponent(r.contract_id)}&gen_month=${runMonth}&gen_sos=${String(r.period_start).slice(0, 7)}${r.extras_no_rate?.length ? "&gen_rate=1" : ""}`
+    : "");
+
   async function generate() {
     // An extra SOS service without a rate: enter it first on the Before generating page (laid out like
     // the draft), which then generates every selected contract.
@@ -178,7 +184,7 @@ export default function BillRun() {
         <Kpi color="green" label="Ready to generate" icon={FiPlayCircle} value={s?.ready ?? "—"} note="no warnings" />
         <Kpi color="red" label="Missed bill date" icon={FiAlertTriangle} value={s?.missed ?? "—"}
           note={s?.missed ? `oldest ${lateText(oldestMissed)}` : "all on time"} onClick={s?.missed ? () => { setOnlyMissed((v) => !v); setPicked(null); } : undefined} active={showOnlyMissed} />
-        <Kpi color="purple" label="Already drafted" icon={FiEdit3} value={s?.already_drafted ?? "—"} note="in Draft Invoices" onClick={() => navigate("/billing/drafts")} />
+        <Kpi color="purple" label="Already drafted" icon={FiEdit3} value={s?.already_drafted ?? "—"} note="in Draft" onClick={() => navigate("/billing/drafts")} />
         <Kpi color="teal" label="Estimated value" icon={FiTrendingUp} value={s ? rupeesShort(s.estimated_total) : "—"} note="incl. GST" />
       </div>
 
@@ -231,7 +237,7 @@ export default function BillRun() {
             <tbody>
               {loading || !rows.length ? (
                 <EmptyRow cols={allMonths ? 11 : 10} loading={loading} text={
-                  s?.already_drafted ? `Nothing left to generate ${dateView ? "for this date" : "this month"}. ${s.already_drafted} draft${s.already_drafted === 1 ? " is" : "s are"} waiting in Draft Invoices.`
+                  s?.already_drafted ? `Nothing left to generate ${dateView ? "for this date" : "this month"}. ${s.already_drafted} draft${s.already_drafted === 1 ? " is" : "s are"} waiting in Draft.`
                     : dateView ? `Nothing to bill on ${dateLabel(date)} and no missed bills. Pick another date or see the whole month (contracts without a Bill date show there).`
                       : "Nothing is due for billing in this month. A contract billed in arrears appears in the month its period ends (each contract page shows which month)."} />
               ) : (
@@ -240,7 +246,7 @@ export default function BillRun() {
                   return (
                     // Clicking the row opens its SOS (back returns here); the tick box only selects.
                     <tr key={r.contract_id} className={`${short ? "bl-short" : ""} ${selected.has(r.contract_id) ? "bl-sel" : ""} ${r.sos ? "bl-click" : ""} ${r.missed_days > 0 ? "br-missed-row" : ""}`}
-                      onClick={r.sos ? () => navigate(`/billing/sos/${encodeURIComponent(r.company_id)}?month=${String(r.period_start).slice(0, 7)}&from=run${backQuery}`) : undefined}
+                      onClick={r.sos ? () => navigate(`/billing/sos/${encodeURIComponent(r.company_id)}?month=${String(r.period_start).slice(0, 7)}&from=run${backQuery}${genQuery(r)}`) : undefined}
                       title={r.sos ? "Open the SOS" : undefined}>
                       <td onClick={(e) => e.stopPropagation()}>
                         <input type="checkbox" className="bl-cb" checked={selected.has(r.contract_id)} disabled={!selectable(r)} onChange={() => toggle(r.contract_id)} aria-label={`Select ${r.customer}`} />
@@ -371,7 +377,7 @@ export default function BillRun() {
               {result.drafts.length === 1 ? (
                 <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate(`/billing/drafts/${result.drafts[0].id}`)}>Open draft</button>
               ) : result.drafts.length > 1 ? (
-                <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate("/billing/drafts")}>Open Draft Invoices</button>
+                <button type="button" className="ac-btn ac-btn-primary" onClick={() => navigate("/billing/drafts")}>Open Draft</button>
               ) : null}
             </div>
           </div>

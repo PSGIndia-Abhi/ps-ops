@@ -5,7 +5,7 @@ import { DataError, EmptyRow, Pager } from "./accountant/ui";
 import { AUDIT_ACTIONS, AUDIT_MODULES, actionLabel, fieldLabel, moduleBadge, moduleLabel, showValue, showWhen } from "./accountant/auditLabels";
 import "./accountant/accountant.css";
 
-// Admin -> Audit Log: who changed what in the Accountant Panel. Read only.
+// Admin -> Logs -> Collection Log (was "Audit Log"): who changed what in the Accountant Panel. Read only.
 // Uses the accountant panel's styles so both panels look the same.
 
 const PAGE_SIZE = 25;
@@ -93,11 +93,11 @@ export default function AdminAuditLog() {
     try {
       const res = await apiFetch(`/api/audit-logs?${toQuery(filters, { page: page + 1, page_size: PAGE_SIZE })}`);
       const body = await safeJson(res);
-      if (!res.ok) throw new Error(body?.error || "Could not load the audit log");
+      if (!res.ok) throw new Error(body?.error || "Could not load the collection log");
       setData(body);
       setError("");
     } catch (err) {
-      setError(err.message || "Could not load the audit log");
+      setError(err.message || "Could not load the collection log");
     } finally {
       setLoading(false);
     }
@@ -115,11 +115,11 @@ export default function AdminAuditLog() {
     setExporting(true);
     try {
       const res = await apiFetch(`/api/audit-logs/export?${toQuery(filters)}`);
-      if (!res.ok) throw new Error((await safeJson(res))?.error || "Could not export the audit log");
+      if (!res.ok) throw new Error((await safeJson(res))?.error || "Could not export the collection log");
       const href = URL.createObjectURL(await res.blob());
       const link = document.createElement("a");
       link.href = href;
-      link.download = `audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.download = `collection-log-${new Date().toISOString().slice(0, 10)}.csv`;
       link.click();
       URL.revokeObjectURL(href);
     } catch (err) {
@@ -136,7 +136,7 @@ export default function AdminAuditLog() {
     <div className="ac-page ac-audit-page">
       <div className="ac-head ac-audit-head">
         <div>
-          <h2 className="ac-title ac-audit-title"><FiShield className="ac-title-icon" /><span>Audit Log</span></h2>
+          <h2 className="ac-title ac-audit-title"><FiShield className="ac-title-icon" /><span>Collection Log</span></h2>
         </div>
         <button type="button" className="ac-btn ac-btn-primary" onClick={exportCsv} disabled={exporting || !data.ready}>
           <FiDownload /> {exporting ? "Exporting…" : "Export CSV"}
@@ -144,7 +144,7 @@ export default function AdminAuditLog() {
       </div>
 
       {!data.ready && (
-        <div className="ac-info"><FiInfo /><span>{data.message || "The audit log is not set up yet."}</span></div>
+        <div className="ac-info"><FiInfo /><span>{data.message || "The collection log is not set up yet."}</span></div>
       )}
       <DataError error={error} onRetry={load} />
 

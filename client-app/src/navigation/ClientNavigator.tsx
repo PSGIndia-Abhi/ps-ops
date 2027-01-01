@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useRoute, type RouteProp } from '@react-navigation/native';
 import { AlertTriangleIcon } from '../components/icons';
@@ -33,13 +33,17 @@ import { ClientHomeSkeletonScreen } from '../client/ui/skeletons';
 import { ClientChangePasswordScreen } from '../client/screens/ClientChangePasswordScreen';
 import { spacing, typography } from '../theme';
 
-/** Route wrapper: the Documents page, optionally opened on one tab (e.g. invoices). */
+/** Route wrapper: the Documents page, optionally opened on one tab; `kind: 'invoice'` opens the invoices-only page. */
 function ClientDocumentsScreenRoute() {
   const { params } = useRoute<RouteProp<ClientStackParamList, 'ClientDocuments'>>();
+  if (params?.kind === 'invoice') return <ClientDocumentsScreen fixedKind="invoice" title="Invoices" />;
   return <ClientDocumentsScreen initialKind={params?.kind} />;
 }
 
 const Stack = createNativeStackNavigator<ClientStackParamList>();
+
+/** Widest a page gets on tablets; wider screens centre it. */
+const MAX_CONTENT_WIDTH = 760;
 
 /**
  * Home is the app's one main screen (no bottom bar): its shortcuts open every other screen on top,
@@ -81,11 +85,15 @@ function ClientGate({ children }: { children: React.ReactNode }) {
  */
 export function ClientNavigator() {
   const theme = useCrmTheme();
+  // Tablets / landscape: keep every page a readable column (at most 760 wide) in the middle
+  // instead of stretching rows edge to edge. Phones are narrower, so nothing changes there.
+  const { width } = useWindowDimensions();
+  const side = Math.max(0, Math.round((width - MAX_CONTENT_WIDTH) / 2));
   return (
     <ClientPortalProvider>
       <ToastProvider>
       <ClientGate>
-        <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}>
+        <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background, paddingHorizontal: side } }}>
           <Stack.Screen name="ClientHome" component={ClientHome} />
           <Stack.Screen name="Jobs" component={ClientJobsScreen} />
           <Stack.Screen name="ClientJobReport" component={ClientJobReportScreen} />

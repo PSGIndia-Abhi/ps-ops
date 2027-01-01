@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { checkImportFile, formatDate, formatInr, listImports, startImportFile, undoImport } from "./brigadeShared";
 import KpiTile from "./KpiTile";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 
 // Brigade bulk import (/brigade/import): the client's Excel tracker (one sheet per
@@ -330,22 +331,19 @@ function SheetMapping({ report, mapping, setMapping, dirty, checking, onRecheck 
                 <tr className={`${skip ? "bgx-muted" : ""} ${s.notes?.length && !skip ? "bgx-has-notes" : ""}`}>
                   <td><strong>{s.name}</strong></td>
                   <td>
-                    <select value={m.company_id || ""} disabled={skip} onChange={(e) => change(s.name, { company_id: e.target.value })} aria-label={`Property for ${s.name}`}>
-                      <option value="">Choose…</option>
-                      {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                    </select>
+                    <FilterSelect floating block searchable searchPlaceholder="Search property…" ariaLabel={`Property for ${s.name}`}
+                      value={String(m.company_id || "")} disabled={skip} onChange={(v) => change(s.name, { company_id: v })}
+                      options={[{ value: "", label: "Choose…" }, ...options.map((c) => ({ value: String(c.id), label: c.name }))]} />
                   </td>
                   <td>
-                    <select value={m.site_id || ""} disabled={skip || !company} onChange={(e) => change(s.name, { site_id: e.target.value })} aria-label={`Site for ${s.name}`}>
-                      <option value="">Choose…</option>
-                      {(company?.sites || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                    </select>
+                    <FilterSelect floating block searchable searchPlaceholder="Search site…" ariaLabel={`Site for ${s.name}`}
+                      value={String(m.site_id || "")} disabled={skip || !company} onChange={(v) => change(s.name, { site_id: v })}
+                      options={[{ value: "", label: "Choose…" }, ...(company?.sites || []).map((x) => ({ value: String(x.id), label: x.name }))]} />
                   </td>
                   <td>
-                    <select value={m.contact_id || ""} disabled={skip || !site} onChange={(e) => change(s.name, { contact_id: e.target.value })} aria-label={`Requested by for ${s.name}`}>
-                      <option value="">Choose…</option>
-                      {(site?.contacts || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ""}</option>)}
-                    </select>
+                    <FilterSelect floating block searchable searchPlaceholder="Search name or phone…" ariaLabel={`Requested by for ${s.name}`}
+                      value={String(m.contact_id || "")} disabled={skip || !site} onChange={(v) => change(s.name, { contact_id: v })}
+                      options={[{ value: "", label: "Choose…" }, ...(site?.contacts || []).map((c) => ({ value: String(c.id), label: `${c.name}${c.phone ? ` · ${c.phone}` : ""}` }))]} />
                   </td>
                   <td className="num">{s.flats}</td>
                   <td className="num">{skip ? "—" : s.ready_rows}</td>

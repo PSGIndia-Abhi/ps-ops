@@ -1,20 +1,20 @@
+import { deepCleaningServices, pestServices } from "../../components/CreateBookingModal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
-import {
-  FiCheck, FiCheckCircle, FiChevronDown, FiFileText, FiLock, FiMinus, FiPlus, FiPrinter, FiMail, FiSearch, FiX, FiZap,
-} from "react-icons/fi";
+import { FiCheck, FiCheckCircle, FiChevronDown, FiFileText, FiLock, FiMinus, FiPlus, FiPrinter, FiMail, FiSearch, FiX, FiZap } from "react-icons/fi";
 import { billingPost, printPdf, qs, useBilling } from "./billingApi";
 import { amountInWords, gstRateOf, lineAmount, totalsFor } from "./calc";
-import { CATEGORY_LABEL, amount, dmy, initials, monthLabel, rupees, thisMonth, today, typeLabel } from "./format";
+import { CATEGORY_LABEL, amount, dmy, initials, rupees, today, typeLabel } from "./format";
 import { emailInvoice } from "./emailInvoice";
-import { Field, Msg } from "./ui";
+import { Field, Msg, ComboInput } from "./ui";
+import { QtyOneSwitch } from "./IssueDialog";
 
 // Generate Invoice (manual): an extra, one-off bill for a customer, outside the monthly Bill Run.
 //   1. pick the customer (only customers with an active contract)
 //   2. tick the services - the rate comes from the contract and cannot be changed - and set the quantity
 //   3. Generate & print: issued at once with the next number, and the print window opens.
 // No draft and no separate check step. The contract's Bill Run period does not move, so the regular
-// monthly bill still comes. The Service Coordinator's SOS count for the month is shown for reference.
+// monthly bill still comes. Fully manual: nothing is taken from the SOS.
 
 const defaultDescription = (date) => `Pest control service carried out on ${dmy(date)}`;
 const nameOf = (c) => (c.billing_group || c.customer || "").trim();
@@ -102,6 +102,13 @@ function CustomerPicker({ contracts, value, onChange }) {
 }
 
 /** − qty + : whole steps from the buttons, any number typed. */
+// An added service: rate per service = amount / quantity (4 decimals, as the server works it out).
+function rateOf(x) {
+  const total = Number(x.amount) || 0;
+  const q = Number(x.quantity) || 0;
+  return total > 0 && q > 0 ? Math.round((total / q) * 10000) / 10000 : 0;
+}
+
 function QtyStepper({ value, onChange, label }) {
   const n = Number(value) || 0;
   return (
@@ -126,10 +133,21 @@ export default function ManualInvoice() {
   const [contractId, setContractId] = useState("");
   const { data: contract, error: contractError, loading: contractLoading } = useBilling(contractId ? `/contracts/${contractId}` : null);
   const companyId = contract?.company_id;
-  const month = thisMonth();
-  const { data: sos } = useBilling(companyId && contract?.contract_kind !== "GROUP" ? `/sos/${encodeURIComponent(companyId)}${qs({ month })}` : null);
 
   const [qty, setQty] = useState({}); // contract_line_id -> quantity (string); a line is ticked while it is here
+  // Services not on the contract, added here for this invoice only: [{ key, item_name, amount, quantity }];
+  // the rate per service is worked out as amount / quantity.
+  const [extras, setExtras] = useState([]);
+  const { data: svcOptions } = useBilling(companyId ? `/service-options${qs({ company_id: companyId })}` : null);
+  const serviceNames = useMemo(() => {
+    const seen = new Set();
+    return [...pestServices, ...deepCleaningServices, ...(svcOptions?.catalog || []).map((c) => c.name)]
+      .filter((n) => { const k = String(n || "").trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+  }, [svcOptions]);
+  // Print "Quantity as 1" (amount x 1) or rate x quantity; null = as on the contract.
+  const [qtyOnePick, setQtyOnePick] = useState(null);
+  const qtyOne = qtyOnePick ?? (contract ? contract.qty_as_one !== false : true);
+  const setExtra = (key, patch) => setExtras((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const [invoiceDate, setInvoiceDate] = useState(today());
   const [description, setDescription] = useState(null); // null = the suggested wording
   const [busy, setBusy] = useState(false);
@@ -141,8 +159,10 @@ export default function ManualInvoice() {
 
   // Lines in force on the invoice date (the server checks again).
   const lines = useMemo(() => (contract?.lines || []).filter((l) => !l.effective_from || l.effective_from <= invoiceDate), [contract, invoiceDate]);
-  const sosOf = (lineId) => (sos?.lines || []).find((x) => x.contract_line_id === lineId && !x.is_extra);
-  const chosen = lines.filter((l) => qty[l.id] !== undefined).map((l) => ({ ...l, quantity: Number(qty[l.id]) || 0, adjustment_type: "NONE" }));
+  const chosen = [
+    ...lines.filter((l) => qty[l.id] !== undefined).map((l) => ({ ...l, quantity: Number(qty[l.id]) || 0, adjustment_type: "NONE" })),
+    ...extras.map((x) => ({ id: x.key, extra: true, item_name: x.item_name.trim() || "New service", total: Number(x.amount) || 0, rate: rateOf(x), quantity: Number(x.quantity) || 0, adjustment_type: "NONE" })),
+  ];
   const residential = contract?.category === "RESIDENTIAL";
   const gstOn = Boolean(contract) && !residential && contract.gst_applicable !== false;
   const gstRate = gstRateOf(contract?.gst_rate);
@@ -152,6 +172,8 @@ export default function ManualInvoice() {
   function chooseContract(id) {
     setContractId(id);
     setQty({});
+    setExtras([]);
+    setQtyOnePick(null);
     setDescription(null);
     setMsg({});
   }
@@ -177,6 +199,10 @@ export default function ManualInvoice() {
   function problem() {
     if (!contract) return "Choose the customer.";
     if (!chosen.length) return "Tick at least one service.";
+    const noName = extras.find((x) => !x.item_name.trim());
+    if (noName) return "Choose or type the name of the added service.";
+    const noAmount = chosen.find((l) => l.extra && !(l.total > 0));
+    if (noAmount) return `Enter the amount for ${noAmount.item_name}.`;
     const noQty = chosen.find((l) => !(l.quantity > 0));
     if (noQty) return `Enter the quantity for ${noQty.item_name}.`;
     if (!invoiceDate) return "Choose the invoice date.";
@@ -196,7 +222,10 @@ export default function ManualInvoice() {
         contract_id: contract.id,
         invoice_date: invoiceDate,
         description: text,
-        lines: chosen.map((l) => ({ contract_line_id: l.id, quantity: l.quantity })),
+        qty_as_one: qtyOne,
+        lines: chosen.map((l) => (l.extra
+          ? { item_name: l.item_name, amount: l.total, quantity: l.quantity }
+          : { contract_line_id: l.id, quantity: l.quantity })),
       });
       const issued = r.issued[0];
       setDone(issued);
@@ -292,20 +321,18 @@ export default function ManualInvoice() {
 
           {/* 2. Services */}
           <section className="ac-card mi-card">
-            <div className="mi-step"><span>2</span> Services <small className="mi-lock"><FiLock aria-hidden="true" /> Rates from the contract</small></div>
+            <div className="mi-step"><span>2</span> Services <small className="mi-lock"><FiLock aria-hidden="true" /> Contract services at contract rates · add any other below</small></div>
             {!contractId ? (
               <div className="mi-empty"><FiSearch aria-hidden="true" /><span>Choose the customer to see the services on its contract.</span></div>
             ) : contractLoading && !contract ? (
               <div>{[0, 1, 2].map((i) => <div key={i} className="mi-skel-row" />)}</div>
-            ) : !lines.length ? (
-              <div className="mi-empty"><span>This contract has no services in force. Add them on the contract first.</span></div>
             ) : (
               <>
+                {!lines.length && <div className="mi-empty"><span>This contract has no services in force - add one below.</span></div>}
                 <div className="mi-head-row" aria-hidden="true"><span>Service</span><span>Rate</span><span>Quantity</span><span>Amount</span></div>
                 <div className="mi-lines">
                   {lines.map((l) => {
                     const on = qty[l.id] !== undefined;
-                    const s = sosOf(l.id);
                     const n = Number(qty[l.id]) || 0;
                     return (
                       <div key={l.id} className={`mi-line ${on ? "on" : ""}`} onClick={() => toggle(l)} role="checkbox" aria-checked={on} tabIndex={0}
@@ -315,7 +342,6 @@ export default function ManualInvoice() {
                           <span className="mi-line-txt">
                             <b>{l.item_name}</b>
                             <small>{[l.site || (l.company_id ? null : "All outlets"), l.sac_code && `SAC ${l.sac_code}`].filter(Boolean).join(" · ")}</small>
-                            {s && <em className="mi-sos">SOS {monthLabel(month)}: {s.completed ?? "—"} of {s.assigned} done</em>}
                           </span>
                         </div>
                         <div className="mi-line-rate"><b>₹{amount(l.rate)}</b><small>per {l.unit || "nos"}</small></div>
@@ -325,6 +351,37 @@ export default function ManualInvoice() {
                     );
                   })}
                 </div>
+                {/* Any other service, for this invoice only: name (pick or type), rate, quantity */}
+                {extras.length > 0 && (
+                  <div className="mi-lines" style={{ marginTop: 8 }}>
+                    {extras.map((x) => (
+                      <div key={x.key} className="mi-line on mi-extra">
+                        <div className="mi-line-main">
+                          <span className="mi-check on" aria-hidden="true"><FiCheck /></span>
+                          <span className="mi-line-txt" style={{ flex: 1 }}>
+                            <ComboInput value={x.item_name} options={serviceNames} placeholder="Search or type a service" label="Service" onChange={(v) => setExtra(x.key, { item_name: String(v).slice(0, 255) })} />
+                            <small>Not on the contract · this invoice only</small>
+                          </span>
+                        </div>
+                        {/* the rate per service follows from the amount and quantity entered */}
+                        <div className="mi-line-rate">
+                          {rateOf(x) > 0 ? <><b>₹{amount(rateOf(x))}</b><small>per Service</small></> : <small>amount ÷ quantity</small>}
+                        </div>
+                        <div className="mi-line-qty"><QtyStepper value={x.quantity} label={x.item_name || "Service"} onChange={(v) => setExtra(x.key, { quantity: v === "" ? "" : v })} /></div>
+                        <div className="mi-line-amt on mi-amt-in">
+                          <label className={`mi-rate ${Number(x.amount) > 0 ? "on" : ""}`}>
+                            <span aria-hidden="true">₹</span>
+                            <input type="number" min="0" step="any" inputMode="decimal" value={x.amount} placeholder="Amount" onFocus={(e) => e.target.select()} onChange={(e) => setExtra(x.key, { amount: e.target.value })} aria-label="Amount" />
+                          </label>
+                          <button type="button" className="mi-x" aria-label="Remove" onClick={() => setExtras((xs) => xs.filter((y) => y.key !== x.key))}><FiX /></button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button type="button" className="mi-add" onClick={() => setExtras((xs) => [...xs, { key: `x${Date.now()}`, item_name: "", amount: "", quantity: "1" }])}>
+                  <FiPlus aria-hidden="true" /> Add another service
+                </button>
               </>
             )}
           </section>
@@ -355,6 +412,11 @@ export default function ManualInvoice() {
             {Math.abs(totals.round_off) > 0.001 && <div className="mi-sum-row"><span>Round off</span><b>{amount(totals.round_off)}</b></div>}
             <div className="mi-sum-total"><span>Total</span><b>{rupees(totals.total)}</b></div>
             {totals.total > 0 && <div className="mi-sum-words">{amountInWords(totals.total)}</div>}
+          </div>
+
+          <div className="mi-qty1">
+            <QtyOneSwitch value={qtyOne} onChange={setQtyOnePick} />
+            <small>{qtyOne ? "Printed as the amount × 1" : "Printed as rate × quantity"}</small>
           </div>
 
           <Msg {...msg} />

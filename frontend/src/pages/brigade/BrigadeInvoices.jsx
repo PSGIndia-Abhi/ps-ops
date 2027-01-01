@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { HiOutlineMagnifyingGlass, HiOutlineArrowDownTray, HiOutlineReceiptPercent } from "react-icons/hi2";
 import StatusAlertModal from "../../components/StatusAlertModal";
 import { brigadeRequest, downloadInvoice, formatInr, formatDate, round2 } from "./brigadeShared";
+import FilterSelect from "../../components/FilterSelect";
 import "./brigade.css";
 
 // Issued invoices (/brigade/invoices): every Brigade invoice (GET /api/brigade/billing/invoices/all),
@@ -118,22 +119,38 @@ export default function BrigadeInvoices() {
               <button key={k || "all"} type="button" role="tab" aria-selected={state === k} className={state === k ? "on" : ""} onClick={() => setState(k)}>{l}</button>
             ))}
           </div>
-          <select className="bms-select" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Source">
-            <option value="">Made here + invoice report</option>
-            <option value="app">Made in BestServe</option>
-            <option value="report">From the invoice report</option>
-          </select>
+          <FilterSelect
+            floating
+            ariaLabel="Source"
+            value={source}
+            onChange={setSource}
+            options={[
+              { value: "", label: "Made here + invoice report" },
+              { value: "app", label: "Made in BestServe" },
+              { value: "report", label: "From the invoice report" },
+            ]}
+          />
           {properties.length > 1 && (
-            <select className="bms-select" value={property} onChange={(e) => setProperty(e.target.value)} aria-label="Property">
-              <option value="">All properties</option>
-              {properties.map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              searchable
+              searchPlaceholder="Search property…"
+              ariaLabel="Property"
+              value={property}
+              onChange={setProperty}
+              options={[{ value: "", label: "All properties" }, ...properties.map((p) => ({ value: p, label: p }))]}
+            />
           )}
           {months.length > 1 && (
-            <select className="bms-select" value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
-              <option value="">All months</option>
-              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-            </select>
+            <FilterSelect
+              floating
+              searchable
+              searchPlaceholder="Search month…"
+              ariaLabel="Month"
+              value={month}
+              onChange={setMonth}
+              options={[{ value: "", label: "All months" }, ...months.map((m) => ({ value: m, label: monthLabel(m) }))]}
+            />
           )}
         </div>
 

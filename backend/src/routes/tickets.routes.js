@@ -5,6 +5,7 @@ const { v4: uuid } = require("uuid");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
 const { sendTicketCreatedEmail } = require("../utils/mailer");
 const { notifyComplaintReply, notifyComplaintResolved } = require("../services/clientNotify.service");
 const multer = require("multer");
@@ -29,6 +30,13 @@ const getUserBranchId = async (executor, userId) => {
 };
 
 const canAccessJob = async (executor, user, jobId) => {
+  // A job of a deleted outlet or customer is hidden from everyone.
+  const [[liveJob]] = await executor.query(
+    `SELECT j.id FROM jobs j WHERE j.id = ? AND ${liveSite("j.company_id")} LIMIT 1`,
+    [jobId]
+  );
+  if (!liveJob) return false;
+
   const branchId = user.role === "admin"
     ? null
     : await getUserBranchId(executor, user.id);
@@ -256,6 +264,10 @@ router.get(
           : "WHERE (j.branch_id = ? OR ts.branch_id = ? OR t.created_by_user_id = ?)";
         params.push(branchId, branchId, req.user.id);
       }
+
+      // Tickets of a deleted outlet / customer are hidden.
+      const liveTicket = `${liveSite("t.site_id")} AND ${liveSite("j.company_id")}`;
+      where = where ? `${where} AND ${liveTicket}` : `WHERE ${liveTicket}`;
 
       const [tickets] = await pool.query(
         `

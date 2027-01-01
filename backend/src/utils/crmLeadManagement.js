@@ -78,8 +78,9 @@ function isOwnLead(lead, userId) {
 // provider - never sees it unless they are on the lead (creator, telecaller or sales rep).
 // The commercial sales executive's role is "Sales Executive" (the org-hierarchy role, which also
 // works in Task Management). "sales" is the residential CRM role, and the commercial leads it
-// created earlier are not a sales executive's own.
-const SALES_EXECUTIVE_ROLES = ["Sales Executive"];
+// created earlier are not a sales executive's own. The Tender Executive also works leads exactly as
+// a Sales Executive (their Leads app sits beside Tenders).
+const SALES_EXECUTIVE_ROLES = ["Sales Executive", "Tender Executive"];
 const SALES_EXECUTIVE_USER_IDS_SQL =
   "SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name IN (?)";
 
@@ -135,7 +136,7 @@ async function isHiddenSalesOwnLead(executor, req, lead) {
 // ---------------------------------------------------------------------------
 const UNVERIFIED_STAGES = ["NEW", "TO_CALL", "NEED_MORE_INFO"];
 // The only roles a lead (or a meeting, or a follow-up picked from a list) is given to.
-const LEAD_ASSIGNEE_ROLES = ["Sales Executive", "sales_manager"];
+const LEAD_ASSIGNEE_ROLES = [...SALES_EXECUTIVE_ROLES, "sales_manager"];
 // Managing Director / Personal Assistant work Lead Management as sales managers, each with their
 // own leads: a lead can be given to them, and a manager can filter by them. Kept out of
 // LEAD_ASSIGNEE_ROLES so they are NOT on the team report / targets, meeting picker or site visits.
@@ -633,6 +634,23 @@ async function leadsAwaitingAgreement(executor, leadIds) {
   }
 }
 /**
+ * The leads whose customer accepted a quotation online (one still standing): a Set of lead ids.
+ * Shown as "Quotation accepted" until the agreement is emailed. Read-only.
+ */
+async function leadsWithAcceptedQuotation(executor, leadIds) {
+  if (!leadIds.length) return new Set();
+  try {
+    const [rows] = await executor.query(
+      "SELECT DISTINCT lead_id FROM crm_lead_quotations WHERE lead_id IN (?) AND status <> 'CANCELLED' AND accepted_at IS NOT NULL",
+      [leadIds]
+    );
+    return new Set(rows.map((r) => r.lead_id));
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || err?.code === "ER_NO_SUCH_TABLE") return new Set();
+    throw err;
+  }
+}
+/**
  * Where each lead's online service agreement stands - its newest agreement that still stands:
  * "ACCEPTED" (the customer accepted it online), "INFO" (they asked for more information) or "SENT"
  * (emailed for online acceptance, no answer yet). A Map of lead id -> status; leads with none are
@@ -783,7 +801,7 @@ const notExistingCustomerSql = (alias = "l") =>
 
 module.exports = {
   notExistingCustomerSql,
-  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, leadAgreementStatuses, saveLeadExecLocation, leadExecLocations, readGstNumber, saveLeadGstNumber, leadGstNumbers, loadQuoteSettings, discountLimitProblem,
+  readPincode, saveLeadPincode, leadPincodes, leadsAwaitingAgreement, leadAgreementStatuses, leadsWithAcceptedQuotation, saveLeadExecLocation, leadExecLocations, readGstNumber, saveLeadGstNumber, leadGstNumbers, loadQuoteSettings, discountLimitProblem,
   canPickCustomer, activeCompanyId, saveLeadCustomerCompany, leadCustomerCompanyId,
   LEAD_TEMPERATURES, TEMPERATURE_LABEL, leadTemperatures, temperatureFields, temperatureSql, istNowSql,
   loadTemperatureDays, temperatureForClosing, temperatureToday, readClosingDate, saveLeadClosingDate,

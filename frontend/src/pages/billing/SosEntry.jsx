@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowUp, FiCalendar, FiCheckCircle, FiChevronLeft, FiChevronRight, FiClipboard, FiClock, FiInfo,
-  FiArrowDown, FiLayers, FiLock, FiMessageSquare, FiMinus, FiMinusCircle, FiPlus, FiPlusCircle, FiRotateCcw, FiSend, FiUsers, FiX,
+  FiArrowDown, FiLayers, FiLock, FiMessageSquare, FiMinus, FiMinusCircle, FiPlus, FiPlayCircle, FiPlusCircle, FiRotateCcw, FiSend, FiUsers, FiX,
 } from "react-icons/fi";
 import { billingPost, billingPut, qs, useBilling } from "./billingApi";
 import { dmy, monthLabel, periodLabel, rupees, thisMonth } from "./format";
@@ -12,6 +12,8 @@ import { SOS_STATUS } from "./sosStatus";
 import { BILLING_HOME } from "./access";
 import { PageSkeleton } from "./Skeletons";
 import SosFiles from "./SosFiles";
+import { ServiceCardButton } from "./ServiceCardDialog";
+import useServiceCardCounts, { useApprovedOutlets } from "./useServiceCardCounts";
 
 // SOS entry: one customer, one month. The services agreed in the customer's billing profile come up
 // per outlet with "assigned"; the Service Coordinator enters "completed" (filled with the assigned
@@ -27,6 +29,8 @@ const shiftMonth = (m, n) => {
   const d = new Date(Date.UTC(y, mm - 1 + n, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 };
+// Agreed rows: a company line of a group based contract has one row per service
+const lineKey = (l) => `${l.contract_line_id}|${l.service}`;
 // Termite area rows: one per contract line and billing period
 const areaKey = (a) => `${a.contract_line_id}|${a.period_start}`;
 const unitLabel = (u) => (/ft/i.test(u || "") ? "sq. ft" : "sq. m");
@@ -47,14 +51,24 @@ export default function SosEntry() {
   // Opened from Monthly SOS on a date: the back arrow returns to that date (an SOS is due after its
   // month, so the date is often in the next month: November SOS opened on 10 Dec).
   const backDate = /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "") ? params.get("date") : null;
+  // Opened from a Bill Run row that can be generated: "Generate draft" makes that contract's draft
+  // (gen_month: the run's month; gen_sos: this SOS's month - another month shown here has no button).
+  const genContract = fromRun ? params.get("gen_contract") : null;
+  const genMonth = params.get("gen_month");
+  const genHere = Boolean(genContract) && /^\d{4}-\d{2}$/.test(genMonth || "") && params.get("gen_sos") === month;
   const { me } = useOutletContext();
   const canFill = me.can("MANAGE_SERVICE_PLANS");
   const canSendBack = me.can("GENERATE_INVOICE");
   const navigate = useNavigate();
   const { data, error, loading, reload } = useBilling(`/sos/${encodeURIComponent(companyId)}${qs({ month })}`);
   const { data: options } = useBilling(canFill ? `/service-options${qs({ company_id: companyId })}` : null);
+  // Service cards of this customer and month: approved / outlets (the "Service card" button).
+  const cardRows = useMemo(() => [{ company_id: companyId, sos_month: month }], [companyId, month]);
+  const { counts: cardCounts } = useServiceCardCounts(cardRows);
+  // Outlets with an approved card (the per-outlet "Service card" buttons turn green).
+  const approvedOutlets = useApprovedOutlets(companyId, month);
 
-  const [done, setDone] = useState({}); // contract_line_id -> completed (string for the input)
+  const [done, setDone] = useState({}); // lineKey -> completed (string for the input)
   const [remarks, setRemarks] = useState({});
   const [extras, setExtras] = useState([]);
   const [areas, setAreas] = useState({}); // termite: areaKey -> treated area (string for the input)
@@ -64,6 +78,31 @@ export default function SosEntry() {
   const [msg, setMsg] = useState({});
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [generating, setGenerating] = useState(false);
+
+  // Generate draft (opened from the Bill Run): the same as ticking this contract there and pressing
+  // Generate drafts. An extra service without a rate: its rate is entered on Before generating first.
+  async function generateDraft() {
+    if (params.get("gen_rate") === "1") {
+      navigate(`/billing/run/generate${qs({ month: genMonth, ids: genContract })}`);
+      return;
+    }
+    setGenerating(true);
+    setMsg({});
+    try {
+      const r = await billingPost("/runs", { month: genMonth, contract_ids: [genContract] });
+      if (r.drafts.length) {
+        navigate(`/billing/drafts/${r.drafts[0].id}`);
+        return;
+      }
+      const why = r.skipped?.[0]?.reason || r.skipped?.[0]?.error || r.skipped?.[0]?.message;
+      setMsg({ error: `The draft was not made${why ? `: ${why}` : ""}. Check it on the Bill Run.` });
+    } catch (err) {
+      setMsg({ error: err.message });
+    } finally {
+      setGenerating(false);
+    }
+  }
   const [reopening, setReopening] = useState(false);
   const [reason, setReason] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
@@ -82,8 +121,8 @@ export default function SosEntry() {
     const d = {};
     const r = {};
     for (const l of data.lines.filter((x) => !x.is_extra)) {
-      d[l.contract_line_id] = l.completed !== null ? String(l.completed) : fresh ? String(l.assigned) : "";
-      r[l.contract_line_id] = l.remarks || "";
+      d[lineKey(l)] = l.completed !== null ? String(l.completed) : fresh ? String(l.assigned) : "";
+      r[lineKey(l)] = l.remarks || "";
     }
     setDone(d);
     setRemarks(r);
@@ -112,7 +151,7 @@ export default function SosEntry() {
   if (loading || !data) return <PageSkeleton rows={6} />;
 
   // Cards: each outlet that has agreed services or extras, plus "All outlets" for whole-customer lines.
-  // A group based contract is one table: one row per company (its outlet under the name), priced as on the invoice.
+  // A group based contract: a card per company line (company + outlet) with that company's services in it.
   const grp = Boolean(data.billing_group);
   const outletIds = [...new Set([...agreed.map((l) => l.site_id || ALL), ...extras.map((x) => x.site_id)])];
   // Termite only (no services agreed): its extra services are shown in the termite table instead.
@@ -120,11 +159,24 @@ export default function SosEntry() {
   // Termite extras: the units the contract is priced in (sq. m / sq. ft) and the rate of each
   const areaUnits = [...new Set((data.area_lines || []).map((a) => a.unit))];
   const unitRate = (unit) => (data.area_lines || []).find((a) => a.unit === unit)?.rate ?? null;
-  const cards = termiteOnly ? [] : grp ? [{ id: ALL, name: "Companies in this contract", all: true }] : [
+  const groupCards = () => {
+    const out = [];
+    for (const l of agreed) {
+      if (out.some((c) => c.line === l.contract_line_id)) continue;
+      const site = l.site_id || ALL;
+      // an outlet's extra services are listed once, on its first card
+      out.push({ id: site, line: l.contract_line_id, name: l.company_line || l.service, outlet: l.site, extras: !out.some((c) => c.id === site) });
+    }
+    // extra services at an outlet without agreed services
+    const extraSites = (editable ? extras : data.lines.filter((x) => x.is_extra)).map((x) => x.site_id || ALL);
+    for (const site of new Set(extraSites)) if (!out.some((c) => c.id === site)) out.push({ id: site, line: null, name: outletName(site), extras: true });
+    return out;
+  };
+  const outletName = (siteId) => (siteId ? data.outlets.find((o) => o.site_id === siteId)?.name || "Outlet" : "All outlets");
+  const cards = termiteOnly ? [] : grp ? groupCards() : [
     ...data.outlets.filter((o) => outletIds.includes(o.site_id)).map((o) => ({ id: o.site_id, name: o.name })),
     ...(outletIds.includes(ALL) ? [{ id: ALL, name: data.outlets.length ? "All outlets (whole customer)" : data.customer }] : []),
   ];
-  const outletName = (siteId) => (siteId ? data.outlets.find((o) => o.site_id === siteId)?.name || "Outlet" : "All outlets");
   // What the invoice bills for a row: Fixed amount bills the assigned number, Service based the completed number.
   const billOf = (rate, qty) => ({ qty, amount: qty === null || rate === null || rate === undefined ? null : qty * Number(rate) });
   const lineBill = (l, n) => billOf(l.rate, (l.structure || data.structures[0]) === "FIXED" ? l.assigned : n);
@@ -134,16 +186,16 @@ export default function SosEntry() {
   const num = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
   const totals = {
     assigned: agreed.reduce((t, l) => t + l.assigned, 0),
-    completed: agreed.reduce((t, l) => t + (num(editable ? done[l.contract_line_id] : l.completed) || 0), 0),
+    completed: agreed.reduce((t, l) => t + (num(editable ? done[lineKey(l)] : l.completed) || 0), 0),
     extra: (editable ? extras : data.lines.filter((x) => x.is_extra)).reduce((t, x) => t + (Number(x.completed) || 0), 0),
-    missing: editable ? agreed.filter((l) => num(done[l.contract_line_id]) === null).length : 0,
+    missing: editable ? agreed.filter((l) => num(done[lineKey(l)]) === null).length : 0,
   };
   const areaRows = data.area_lines || [];
   const areaOf = (a) => num(editable ? areas[areaKey(a)] : a.area);
   const areasMissing = editable ? areaRows.filter((a) => areaOf(a) === null).length : 0;
   const nothingToReport = !agreed.length && !areaRows.length;
   const rateOf = (siteId, service) => {
-    const same = agreed.filter((a) => norm(a.service) === norm(service));
+    const same = agreed.filter((a) => !a.company_line && norm(a.service) === norm(service));
     const hit = same.find((a) => (a.site_id || ALL) === siteId) || same.find((a) => !a.site_id) || same[0];
     return hit ? hit.rate : null;
   };
@@ -154,13 +206,13 @@ export default function SosEntry() {
   // a new extra service goes to the end of the list (first added stays first)
   const addExtra = (siteId) => { setExtras((xs) => [...xs, { key: (extraKey += 1), site_id: siteId, service: "", completed: "1", remarks: "", area: "", unit: (data.area_lines || [])[0]?.unit || "" }]); setDirty(true); };
   // Fill one outlet's services with the assigned numbers.
-  const fillLines = (lines) => { setDone((d) => ({ ...d, ...Object.fromEntries(lines.map((l) => [l.contract_line_id, String(l.assigned)])) })); setDirty(true); };
+  const fillLines = (lines) => { setDone((d) => ({ ...d, ...Object.fromEntries(lines.map((l) => [lineKey(l), String(l.assigned)])) })); setDirty(true); };
 
   function payload() {
     return {
       month,
       notes,
-      lines: agreed.map((l) => ({ contract_line_id: l.contract_line_id, completed: num(done[l.contract_line_id]), remarks: remarks[l.contract_line_id] || null })),
+      lines: agreed.map((l) => ({ contract_line_id: l.contract_line_id, service: l.service, completed: num(done[lineKey(l)]), remarks: remarks[lineKey(l)] || null })),
       // Termite only: an extra is an area (sq. m / sq. ft) at the contract's rate, else a number of services
       extras: extras.filter((x) => x.service.trim()).map((x) => (termiteOnly
         ? { site_id: x.site_id || null, service: x.service.trim(), area: x.area === "" ? null : Number(x.area), unit: x.unit || areaUnits[0] || null, remarks: x.remarks || null }
@@ -222,8 +274,8 @@ export default function SosEntry() {
   return (
     <div className="ac-page sos-page">
       <div className="sos-top">
-        <button type="button" className="sos-back" onClick={() => navigate(fromRun ? `${BILLING_HOME}/run${runBack}` : backDate ? `${BILLING_HOME}/sos?date=${backDate}` : `${BILLING_HOME}/sos?month=${month}${params.get("view") === "month" ? "&view=month" : ""}`)}
-          aria-label={fromRun ? "Back to Bill Run" : "Back to Monthly SOS"} title={fromRun ? "Bill Run" : "Monthly SOS"}><FiArrowLeft /></button>
+        <button type="button" className="page-back" onClick={() => navigate(fromRun ? `${BILLING_HOME}/run${runBack}` : backDate ? `${BILLING_HOME}/sos?date=${backDate}` : `${BILLING_HOME}/sos?month=${month}${params.get("view") === "month" ? "&view=month" : ""}`)}
+          title={fromRun ? "Back to Bill Run" : "Back to Monthly SOS"}><FiArrowLeft aria-hidden="true" /> {fromRun ? "Back to Bill Run" : "Back to Monthly SOS"}</button>
         <div className="sos-top-main">
           <h1>{data.billing_group ? data.billing_group.group : data.customer}</h1>
           <div className="bl-meta">
@@ -238,10 +290,13 @@ export default function SosEntry() {
             )}
           </div>
         </div>
-        <div className="sos-monthpill">
-          <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} aria-label="Previous month"><FiChevronLeft /></button>
-          <b>{monthLabel(month)}</b>
-          <button type="button" disabled={month >= thisMonth()} onClick={() => changeMonth(shiftMonth(month, 1))} aria-label="Next month"><FiChevronRight /></button>
+        <div className="sos-top-right">
+          <ServiceCardButton companyId={companyId} month={month} count={cardCounts[`${companyId}|${month}`]} className="scard-btn-lg" />
+          <div className="sos-monthpill">
+            <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} aria-label="Previous month"><FiChevronLeft /></button>
+            <b>{monthLabel(month)}</b>
+            <button type="button" disabled={month >= thisMonth()} onClick={() => changeMonth(shiftMonth(month, 1))} aria-label="Next month"><FiChevronRight /></button>
+          </div>
         </div>
       </div>
 
@@ -261,7 +316,7 @@ export default function SosEntry() {
       {data.invoiced?.length > 0 && <div className="ac-info" style={{ marginBottom: 12 }}><span><FiLock /> Invoiced ({data.invoiced.join(", ")}). This SOS is locked.</span></div>}
       {data.status === "SUBMITTED" && !data.invoiced?.length && agreed.some((l) => l.added_later) && (
         <div className="ac-info" style={{ marginBottom: 12 }}>
-          <span><FiInfo /> {agreed.filter((l) => l.added_later).map((l) => l.service).join(", ")}: added to the contract after this SOS was submitted, so nothing is entered for it. {canFill ? "Reopen" : "Send back"} the SOS to enter it.</span>
+          <span><FiInfo /> {agreed.filter((l) => l.added_later).map((l) => (l.company_line ? `${l.service} (${l.company_line})` : l.service)).join(", ")}: added to the contract after this SOS was submitted, so nothing is entered for it. {canFill ? "Reopen" : "Send back"} the SOS to enter it.</span>
         </div>
       )}
       {data.status === "DRAFT" && data.reopen_reason && (
@@ -418,15 +473,15 @@ export default function SosEntry() {
       })()}
 
       {cards.map((card) => {
-        const lines = card.all ? agreed : agreed.filter((l) => (l.site_id || ALL) === card.id);
-        const cardExtras = editable
-          ? extras.filter((x) => card.all || x.site_id === card.id)
-          : data.lines.filter((x) => x.is_extra && (card.all || (x.site_id || ALL) === card.id));
+        const lines = grp ? agreed.filter((l) => l.contract_line_id === card.line) : agreed.filter((l) => (l.site_id || ALL) === card.id);
+        const cardExtras = grp && !card.extras ? [] : editable
+          ? extras.filter((x) => x.site_id === card.id)
+          : data.lines.filter((x) => x.is_extra && (x.site_id || ALL) === card.id);
         const a = lines.reduce((t, l) => t + l.assigned, 0);
-        const c = lines.reduce((t, l) => t + (num(editable ? done[l.contract_line_id] : l.completed) || 0), 0);
-        const canFillCard = editable && lines.some((l) => num(done[l.contract_line_id]) !== l.assigned);
+        const c = lines.reduce((t, l) => t + (num(editable ? done[lineKey(l)] : l.completed) || 0), 0);
+        const canFillCard = editable && lines.some((l) => num(done[lineKey(l)]) !== l.assigned);
         // what will be billed from this table (as on the invoice)
-        const doneOf = (l) => num(editable ? done[l.contract_line_id] : l.completed);
+        const doneOf = (l) => num(editable ? done[lineKey(l)] : l.completed);
         const bills = [
           ...lines.map((l) => lineBill(l, doneOf(l))),
           ...cardExtras.map((x) => billOf(editable ? rateOf(x.site_id, x.service) : x.rate, Number(x.completed) || 0)),
@@ -441,28 +496,30 @@ export default function SosEntry() {
           + bills.slice(lines.length).reduce((t, b) => t + (b.amount || 0), 0);
         const anyEntered = lines.some((l) => doneOf(l) !== null);
         return (
-          <div key={card.id || "all"} className={`sos-card priced${grp ? " grp" : ""}`}>
+          <div key={card.line || card.id || "all"} className="sos-card priced">
             <div className="sos-card-head">
               <h3>{card.name}</h3>
-              <span className="ac-sub">{grp ? `${lines.length} outlet${lines.length === 1 ? "" : "s"}` : `${lines.length} service${lines.length === 1 ? "" : "s"}`}</span>
-              {(cards.length > 1 || grp) && lines.length > 0 && <span className={c < a ? "sos-amber" : "sos-green"}><b>{c}</b> / {a}</span>}
+              <span className="ac-sub">{card.outlet && card.outlet !== card.name ? `${card.outlet} · ` : ""}{`${lines.length} service${lines.length === 1 ? "" : "s"}`}</span>
+              {cards.length > 1 && lines.length > 0 && <span className={c < a ? "sos-amber" : "sos-green"}><b>{c}</b> / {a}</span>}
               <span className="sos-card-right">
+                {/* This outlet's service card (cards are per outlet; none for "All outlets"). */}
+                {card.id !== ALL && <ServiceCardButton companyId={companyId} month={month} siteId={card.id} approved={approvedOutlets.has(card.id)} />}
                 {lines.length > 0 && <span className="sos-bill-note">{fixedCard ? "Fixed amount: assigned services are billed" : "Service based: completed services are billed"}</span>}
                 {canFillCard && <button type="button" className="bl-link" onClick={() => fillLines(lines)}><FiClipboard /> Fill as assigned</button>}
-                {editable && <button type="button" className="ac-btn sos-addbtn" onClick={() => addExtra(card.id)}><FiPlusCircle /> Add extra service</button>}
+                {editable && (!grp || card.extras) && <button type="button" className="ac-btn sos-addbtn" onClick={() => addExtra(card.id)}><FiPlusCircle /> Add extra service</button>}
               </span>
             </div>
 
             <div className="sos-list">
               {(lines.length > 0 || cardExtras.length > 0) && (
-                <div className="sos-item sos-thead"><span>{grp ? "Company · outlet" : "Service"}</span><span>Assigned</span><span>Completed</span><span>Status</span><span className="sos-money">Rate</span><span className="sos-money">Billed</span><span className="sos-money">Amount</span><span /></div>
+                <div className="sos-item sos-thead"><span>Service</span><span>Assigned</span><span>Completed</span><span>Status</span><span className="sos-money">Rate</span><span className="sos-money">Billed</span><span className="sos-money">Amount</span><span /></div>
               )}
               {/* agreed services first, then the extra services in the order they were added */}
               {lines.map((l) => {
-                const id = `l${l.contract_line_id}`;
-                const v = editable ? done[l.contract_line_id] : l.completed;
+                const id = `l${lineKey(l)}`;
+                const v = editable ? done[lineKey(l)] : l.completed;
                 const n = num(v);
-                const remark = editable ? remarks[l.contract_line_id] : l.remarks;
+                const remark = editable ? remarks[lineKey(l)] : l.remarks;
                 const remarkOpen = openRemarks.has(id);
                 const st = n === null ? ["grey", FiMinusCircle, "Not entered"] : n < l.assigned ? ["amber", FiAlertTriangle, `${l.assigned - n} short`] : n > l.assigned ? ["blue", FiArrowUp, `${n - l.assigned} more`] : ["green", FiCheckCircle, "Done"];
                 const StIcon = st[1];
@@ -472,17 +529,16 @@ export default function SosEntry() {
                     <div className="sos-item-main">
                       <b>{l.service}</b>
                       <span className="sos-item-sub">
-                        {grp && <span>{l.site || "All outlets"}</span>}
                         <span className="sos-grp-calc">{lb.qty === null ? <>{l.assigned} assigned · {money(l.rate)} each</> : <>{lb.qty} × {money(l.rate)} = <b>{money(lb.amount)}</b></>}</span>
                         {!remarkOpen && remark && <span className="sos-remark">“{remark}”</span>}
                       </span>
                       {remarkOpen && editable && (
-                        <input className="sos-remarkinput" autoFocus value={remarks[l.contract_line_id] || ""} placeholder="Add a remark (optional)"
-                          onChange={(e) => { setRemarks((r) => ({ ...r, [l.contract_line_id]: e.target.value })); setDirty(true); }} onBlur={() => toggleRemark(id, false)} aria-label="Remarks" />
+                        <input className="sos-remarkinput" autoFocus value={remarks[lineKey(l)] || ""} placeholder="Add a remark (optional)"
+                          onChange={(e) => { setRemarks((r) => ({ ...r, [lineKey(l)]: e.target.value })); setDirty(true); }} onBlur={() => toggleRemark(id, false)} aria-label="Remarks" />
                       )}
                     </div>
                     <span className="sos-num">{l.assigned}</span>
-                    <Counter editable={editable} value={v} min={0} onChange={(val) => setDoneFor(l.contract_line_id, val)} label={`Completed ${l.service}`} />
+                    <Counter editable={editable} value={v} min={0} onChange={(val) => setDoneFor(lineKey(l), val)} label={`Completed ${l.service}`} />
                     <span className={`sos-state ${st[0]}`}><StIcon /> {st[2]}</span>
                     <span className="sos-money">{money(l.rate)}</span>
                     <span className="sos-money">{lb.qty ?? <span className="sos-muted">—</span>}</span>
@@ -506,7 +562,6 @@ export default function SosEntry() {
                       ) : <b>{x.service}</b>}
                       <span className="sos-item-sub">
                         <span className="sos-extra-lbl">Extra</span>
-                        {grp && <span>{outletName(x.site_id)}</span>}
                         {(x.service || !editable) && <span className="sos-grp-calc">{rate !== null && rate !== undefined ? <>{xb.qty} × {money(rate)} = <b>{money(xb.amount)}</b></> : "Rate set by Accounts"}</span>}
                         {!remarkOpen && x.remarks && <span className="sos-remark">“{x.remarks}”</span>}
                       </span>
@@ -553,11 +608,26 @@ export default function SosEntry() {
                   </div>
                 );
               })()}
-              {!lines.length && !cardExtras.length && <div className="sos-empty">{grp ? "No companies here yet." : "No services here yet."}</div>}
+              {!lines.length && !cardExtras.length && <div className="sos-empty">No services here yet.</div>}
             </div>
           </div>
         );
       })}
+
+      {/* group based: all its companies are on one invoice */}
+      {grp && cards.length > 1 && (() => {
+        const bills = [
+          ...agreed.map((l) => lineBill(l, num(editable ? done[lineKey(l)] : l.completed))),
+          ...(editable ? extras : data.lines.filter((x) => x.is_extra)).map((x) => billOf(editable ? rateOf(x.site_id, x.service) : x.rate, Number(x.completed) || 0)),
+        ];
+        const unpriced = bills.filter((b) => b.amount === null && b.qty).length;
+        return (
+          <div className="sos-grandtot">
+            <span>Total to bill for the group <span className="ac-sub">one invoice, before GST</span></span>
+            <b>{money(bills.reduce((t, b) => t + (b.amount || 0), 0))}{unpriced > 0 && <span className="sos-grp-pending">+ {unpriced} extra, rate by Accounts</span>}</b>
+          </div>
+        );
+      })()}
 
       {editable && freeOutlets.length > 0 && (
         <div className="sos-addoutlet">
@@ -609,6 +679,9 @@ export default function SosEntry() {
           {editable && <button type="button" className="ac-btn ac-btn-primary" disabled={busy || totals.missing > 0 || areasMissing > 0 || nothingToReport} onClick={() => setConfirm(true)}><FiSend /> Submit to Accounts</button>}
           {data.status === "SUBMITTED" && !data.invoiced?.length && canFill && <button type="button" className="ac-btn" onClick={() => setReopening(true)}><FiRotateCcw /> Reopen to correct</button>}
           {data.status === "SUBMITTED" && !data.invoiced?.length && !canFill && canSendBack && <button type="button" className="ac-btn" onClick={() => setReopening(true)}><FiRotateCcw /> Send back</button>}
+          {data.status === "SUBMITTED" && !data.invoiced?.length && genHere && canSendBack && (
+            <button type="button" className="ac-btn ac-btn-primary" disabled={generating} onClick={generateDraft}><FiPlayCircle /> {generating ? "Generating…" : "Generate draft"}</button>
+          )}
         </div>
       </div>
 

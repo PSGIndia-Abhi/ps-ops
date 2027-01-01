@@ -9,6 +9,8 @@ const PERMISSIONS = require("../access/permissions");
 const { v4: uuid } = require("uuid");
 const { resolveGroupTable } = require("../utils/groupTable");
 const { isBrigadeExecutive, getBrigadeGroupId, isBrigadeCompany } = require("../services/brigade.service");
+const { getCompanyUsage, previewCompanyMerge, mergeCompany, deleteUnused } = require("../services/groupManagement.service");
+const { adminOnly, sendError } = require("../utils/adminAction");
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -370,6 +372,45 @@ router.delete("/:id", auth, requirePermission(PERMISSIONS.DELETE_CONTACT), async
   } catch (err) {
     console.error("Error deleting company:", err);
     res.status(500).json({ error: "Failed to delete company" });
+  }
+});
+
+// ---- Group Management: where a company is used, merge duplicates, delete for good ----
+
+// GET /api/companies/usage - { id: { items: [{ label, count }], total } }; a company that is not in it is not used
+router.get("/usage", auth, requirePermission(PERMISSIONS.VIEW_CONTACT), async (req, res) => {
+  if (isBrigadeExecutive(req.user)) return res.status(403).json({ error: "Not allowed" });
+  try {
+    res.json(await getCompanyUsage(pool));
+  } catch (err) {
+    sendError(res, err, "Failed to load where companies are used");
+  }
+});
+
+// GET /api/companies/:id/merge-preview?into=<id> - what would move, and what blocks the merge
+router.get("/:id/merge-preview", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await previewCompanyMerge(pool, req.params.id, String(req.query.into || "")));
+  } catch (err) {
+    sendError(res, err, "Failed to check the merge");
+  }
+});
+
+// POST /api/companies/:id/merge { into } - move everything of :id to `into`, then remove :id
+router.post("/:id/merge", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await mergeCompany(pool, req, req.params.id, String(req.body?.into || "")));
+  } catch (err) {
+    sendError(res, err, "Merge failed, nothing was changed");
+  }
+});
+
+// DELETE /api/companies/:id/permanent - only a company that is not used anywhere
+router.delete("/:id/permanent", auth, adminOnly, async (req, res) => {
+  try {
+    res.json(await deleteUnused(pool, req, "company", req.params.id));
+  } catch (err) {
+    sendError(res, err, "Failed to delete company");
   }
 });
 

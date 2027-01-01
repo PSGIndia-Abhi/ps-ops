@@ -4732,7 +4732,7 @@
 .bgl-chev { flex: none; font-size: 15px; color: #94a3b8; transition: transform .2s; }
 .bgl-group.open .bgl-chev { transform: rotate(180deg); }
 .bgl-subs { display: flex; flex-direction: column; gap: 2px; margin: 3px 0 6px 25px; padding-left: 10px; border-left: 2px solid #e2e8f0; }
-.bgl .nav-btn.bgl-item.bgl-sub { padding: 6px 8px; font-size: 13.5px; }
+.bgl .nav-btn.bgl-item.bgl-sub { padding: 6px 8px; font-size: 14px; }
 .bgl .nav-btn.bgl-sub .bgl-ico { width: 26px; height: 26px; border-radius: 7px; font-size: 15px; background: #ecebfc; color: #4f46e5; }
 .bgl .nav-btn.bgl-sub.active { background: #e8effd; color: #0f2a55; box-shadow: none; }
 .bgl .nav-btn.bgl-sub.active .bgl-ico { background: linear-gradient(135deg, #1d4ed8, #4f46e5); color: #fff; }
@@ -4776,6 +4776,13 @@
 .bdz-tile.aqua { --g1: #0f766e; --g2: #14b8a6; }
 .bdz-tile.violet { --g1: #3730a3; --g2: #6366f1; }
 .bdz-tile.sky { --g1: #075985; --g2: #0ea5e9; }
+.bdz-tile.green { --g1: #166534; --g2: #22c55e; }
+.bdz-tile.slate { --g1: #334155; --g2: #64748b; }
+.bdz-tile.rose { --g1: #9f1239; --g2: #f43f5e; }
+.bdz-tile.open { cursor: pointer; }
+.bdz-tile.open:focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
+.bdz-tile-go { margin-left: auto; font-size: 18px; font-weight: 700; opacity: .7; transition: transform .15s, opacity .15s; }
+.bdz-tile.open:hover .bdz-tile-go { opacity: 1; transform: translateX(3px); }
 .bdz-tile > * { position: relative; z-index: 1; }
 .bdz-tile .bdz-tile-icon { background: rgba(255, 255, 255, .18); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); }
 .bdz-tile .bdz-tile-label { color: rgba(255, 255, 255, .92); }
@@ -5247,7 +5254,7 @@
 /* Tablets: a slimmer sidebar leaves more room for the page. */
 @media (min-width: 769px) and (max-width: 1100px) {
   .bgl .bgl-sidebar { width: 216px; padding: 12px 8px; }
-  .bgl .nav-btn.bgl-item { gap: 10px; font-size: 13.5px; }
+  .bgl .nav-btn.bgl-item { gap: 10px; font-size: 14px; }
   .bgl-subs { margin-left: 18px; }
 }
 
@@ -5567,3 +5574,293 @@
 .binv-chip.off { background: #f1f5f9; color: #64748b; }
 .binv-cancelled td { color: #94a3b8; }
 .binv-cancelled .binv-no { color: #94a3b8; text-decoration: line-through; }
+
+/* ---- Dashboard card lists (/brigade/dashboard/flats) ---- */
+.bdf-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bdf-btn { height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background .15s; }
+.bdf-btn:hover { background: rgba(255, 255, 255, .18); }
+.bdf-btn.solid { background: #fff; color: #0f2a55; border-color: #fff; }
+.bdf-btn.solid:hover { background: #e0f2fe; }
+.bdf-btn:disabled { opacity: .5; cursor: default; }
+.bdf-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+@media (max-width: 1200px) { .bdf-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bdf-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.bdf-card { --c: #38bdf8; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .06); color: #cbd5e1; font: inherit; text-align: left; cursor: pointer; transition: background .15s, border-color .15s, transform .15s; }
+.bdf-card span { font-size: 12px; font-weight: 700; }
+.bdf-card b { font-size: 22px; font-weight: 800; color: #fff; letter-spacing: -.02em; }
+.bdf-card:hover { background: rgba(255, 255, 255, .12); transform: translateY(-1px); }
+.bdf-card.on { background: #fff; border-color: #fff; box-shadow: inset 0 -3px 0 var(--c); }
+.bdf-card.on span { color: #475569; } .bdf-card.on b { color: #0f172a; }
+.bdf-card.aqua { --c: #14b8a6; } .bdf-card.blue { --c: #2563eb; } .bdf-card.slate { --c: #64748b; } .bdf-card.orange { --c: #f59e0b; }
+.bdf-card.violet { --c: #6366f1; } .bdf-card.green { --c: #22c55e; } .bdf-card.rose { --c: #f43f5e; }
+.bdf-props { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.bdf-props span { display: inline-flex; align-items: center; gap: 7px; padding: 5px 12px 5px 5px; border-radius: 999px; background: #f1f5f9; font-size: 12.5px; font-weight: 600; color: #334155; }
+.bdf-props i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, #1a3470, #2a78d6); color: #fff; font-size: 10px; font-style: normal; font-weight: 800; }
+.bdf-props b { color: #0f172a; }
+.bdf-count { font-size: 13.5px; font-weight: 700; color: #334155; }
+.bdf-table td { vertical-align: top; }
+.bdf-state { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.bdf-state i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bdf-state.done { background: #e3f6ee; color: #047857; }
+.bdf-state.part { background: #e8f0fe; color: #1d4ed8; }
+.bdf-state.open { background: #f1f5f9; color: #475569; }
+.bdf-sub { display: block; margin-top: 5px; font-size: 11.5px; color: #94a3b8; white-space: nowrap; }
+.bdf-sub.ready { color: #15803d; font-weight: 700; }
+.bdf-pos { display: flex; flex-wrap: wrap; gap: 6px; }
+.bdf-po { padding: 3px 9px; border-radius: 8px; border: 1px solid #dbe4f0; background: #f8fafc; color: #1e40af; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.bdf-po:hover { background: #eef3fc; border-color: #2563eb; }
+.bdf-nopo { padding: 3px 9px; border-radius: 8px; background: #fff4e5; color: #b45309; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.bdf-from { display: block; margin-top: 2px; font-size: 11px; color: #94a3b8; }
+/* 7 dashboard cards: 4 on the first row, the last 3 share the second row */
+.bdz-tiles.seven { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.bdz-tiles.seven > * { grid-column: span 3; }
+.bdz-tiles.seven > :nth-child(n+5) { grid-column: span 4; }
+@media (max-width: 1200px) { .bdz-tiles.seven > *, .bdz-tiles.seven > :nth-child(n+5) { grid-column: span 6; } }
+@media (max-width: 640px) { .bdz-tiles.seven > *, .bdz-tiles.seven > :nth-child(n+5) { grid-column: span 12; } }
+.bdz-section-title { display: flex; align-items: baseline; gap: 10px; margin: 8px 0 -4px; }
+.bdz-section-title h2 { margin: 0; font-size: 16px; font-weight: 800; color: #0f172a; letter-spacing: -.01em; }
+.bdz-section-title span { font-size: 12.5px; color: #94a3b8; }
+.bdz-tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .bdz-tiles.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bdz-tiles.three { grid-template-columns: 1fr; } }
+/* dashboard cards: every card the same height */
+.bdz-tiles.even { grid-auto-rows: 1fr; }
+.bdz-tile.fuchsia { --g1: #86198f; --g2: #d946ef; }
+.bdx-table th small { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #94a3b8; }
+
+/* ---- Edit booking (BrigadeEditBooking.jsx) ---- */
+.bge-modal { width: 860px; max-width: 100%; max-height: min(92vh, 940px); background: #f8fafc; border-radius: 16px; display: flex; flex-direction: column; box-shadow: 0 24px 60px rgba(15, 23, 42, .3); overflow: hidden; }
+.bge-modal .bgm-header h3 { display: flex; align-items: center; gap: 8px; }
+.bge-modal .bgm-header h3 svg { color: #2563eb; }
+.bge-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 22px; display: flex; flex-direction: column; gap: 14px; }
+.bge-center { align-items: center; justify-content: center; min-height: 260px; }
+.bge-row { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 14px; }
+.bge-bhk { flex: 0 1 260px; }
+.bge-total { margin-left: auto; text-align: right; padding: 10px 14px; border-radius: 12px; background: linear-gradient(135deg, #eff6ff, #fff); border: 1px solid #dbeafe; }
+.bge-total span { display: block; font-size: 12px; color: #64748b; font-weight: 600; }
+.bge-total strong { display: inline-flex; align-items: center; gap: 8px; font-size: 20px; color: #0f172a; }
+.bge-total s { color: #94a3b8; font-size: 15px; font-weight: 600; }
+.bge-total svg { color: #2563eb; font-size: 16px; }
+.bge-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bge-table th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #64748b; font-weight: 700; padding: 8px 10px; border-bottom: 1px solid #e2e8f0; }
+.bge-table td { padding: 10px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+.bge-table tr:last-child td { border-bottom: 0; }
+.bge-table .num { text-align: right; white-space: nowrap; }
+.bge-strong { display: block; font-weight: 600; color: #0f172a; }
+.bge-sub { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px; color: #64748b; }
+.bge-table .num .bge-sub { justify-content: flex-end; }
+.bge-price-move s { color: #94a3b8; margin-right: 4px; }
+.bge-price-move b { color: #047857; }
+.bge-status { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #f1f5f9; color: #334155; }
+.bge-status.completed { background: #ecfdf5; color: #047857; }
+.bge-status.in_progress, .bge-status.paused { background: #fff7ed; color: #c2410c; }
+.bge-status.canceled { background: #fef2f2; color: #b91c1c; }
+.bge-lock { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; padding: 4px 10px; border-radius: 999px; }
+.bge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.bge-grid .bg-field-hint { display: inline-flex; align-items: center; gap: 4px; }
+.bge-team { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bge-team li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 2px; border-bottom: 1px solid #f1f5f9; }
+.bge-team li:last-child { border-bottom: 0; }
+.bge-team .bgb-btn-outline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.bge-alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
+.bge-alert svg { flex: none; margin-top: 2px; font-size: 16px; }
+.bge-alert.err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.bge-alert.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+.bge-alert ul { margin: 6px 0 0; padding-left: 18px; }
+.bge-alert li { margin: 2px 0; }
+.bge-foot { display: flex; align-items: center; gap: 10px; padding: 14px 24px; background: #fff; border-top: 1px solid #e2e8f0; }
+.bge-foot-note { margin-right: auto; font-size: 13px; color: #64748b; }
+.bge-foot button { min-width: 110px; }
+.bge-edit-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+@media (max-width: 640px) { .bge-grid { grid-template-columns: 1fr; } .bge-total { margin-left: 0; text-align: left; } }
+.bge-foot-note.err { color: #b91c1c; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Booking form: a service price changed for this booking only (pencil) */
+.bgm-price-cell { display: inline-flex; align-items: center; gap: 6px; }
+.bgm-svc-price.edited { color: #b45309; }
+.bgm-price-was { font-size: 12px; color: #94a3b8; text-decoration: line-through; font-variant-numeric: tabular-nums; }
+.bgm-price-bad { font-size: 12px; color: #b91c1c; font-weight: 600; }
+.bgm-svc button.bgm-price-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; min-width: 0; min-height: 0; margin: 0; padding: 0 11px; border: 1px solid #bfdbfe; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1; box-shadow: none; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+.bgm-svc button.bgm-price-btn svg { display: block; width: 13px; height: 13px; flex: none; }
+.bgm-svc button.bgm-price-btn:hover { background: #dbeafe; border-color: #93c5fd; }
+.bgm-svc button.bgm-price-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(37, 99, 235, .2); }
+.bgm-svc button.bgm-price-btn.bgm-price-undo { width: 30px; padding: 0; background: #fff; border-color: #e2e8f0; color: #64748b; }
+.bgm-svc button.bgm-price-btn.bgm-price-undo:hover { background: #f8fafc; border-color: #cbd5e1; color: #0f172a; }
+.bgm-svc input.bgm-price-input { width: 130px; height: 34px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 8px; font: inherit; font-weight: 600; text-align: right; accent-color: auto; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.bgm-svc input.bgm-price-input.invalid { border-color: #f87171; box-shadow: 0 0 0 3px rgba(239, 68, 68, .12); }
+.bge-price-cell { display: inline-flex; align-items: center; gap: 4px; justify-content: flex-end; }
+.bge-price-input { width: 130px; height: 34px; padding: 4px 10px; border: 1px solid #93c5fd; border-radius: 8px; font: inherit; font-weight: 600; text-align: right; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.bge-price-input.invalid { border-color: #f87171; box-shadow: 0 0 0 3px rgba(239, 68, 68, .12); }
+.bge-sub.bge-bad { color: #b91c1c; font-weight: 600; }
+/* Hero numbers open what they count (BrigadeDashboard.jsx). */
+.bdz-hstat.bdz-hstat-link { display: block; width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: transform .15s ease, background .15s ease, border-color .15s ease; }
+/* Hover keeps the card's own light colours (no see-through blue); it only lifts. */
+.bdz-hstat.bdz-hstat-link:hover { transform: translateY(-2px); background: linear-gradient(135deg, #ffffff 0%, var(--c1) 55%, var(--c2) 100%); border-color: rgba(255, 255, 255, .7); box-shadow: 0 18px 30px -16px rgba(15, 23, 42, .5); }
+.bdz-hstat.bdz-hstat-link:focus-visible { outline: 3px solid rgba(255, 255, 255, .6); outline-offset: 2px; }
+.bdz-tile.bdz-tile-link { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.bdz-tile.bdz-tile-link:hover { transform: translateY(-2px); box-shadow: 0 14px 28px -18px rgba(15, 23, 42, .45); }
+.bdz-tile.bdz-tile-link:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+
+/* Assign team dialog: grey note in place of the visit date (AssignWorkOrderModal) */
+.awo-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f4f6fa;
+  font-size: 13.5px;
+  color: #5e6470;
+}
+
+/* "+N more" / "Clear all" after the selected-technician chips (Assign team, Reassign / Reschedule) */
+.awo-selected {
+  align-items: center;
+}
+.awo-selected-more {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+.awo-selected-clear {
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  color: #0284c7;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.awo-selected-clear:hover {
+  text-decoration: underline;
+}
+
+/* Reassign / Reschedule (and Jobs-page Assign): "Select all" + 3 technicians, then scroll */
+.awo-tech-list.rr-tech-list .awo-tech-row {
+  height: 44px;
+  box-sizing: border-box;
+}
+.awo-tech-list.rr-tech-list {
+  max-height: calc(44px * 4 + 2px);
+}
+
+/* ---- PO list: change a PO number (BrigadePos.jsx RenamePoDialog) ---- */
+.bpo-number { display: inline-flex; align-items: center; gap: 6px; }
+.bpo-edit { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #94a3b8; cursor: pointer; opacity: .55; transition: opacity .15s, background .15s, color .15s, border-color .15s; }
+.bpo-table tr:hover .bpo-edit, .bpo-table tr:focus-within .bpo-edit { opacity: 1; }
+.bpo-edit:hover { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.bpo-edit:focus-visible { opacity: 1; outline: 3px solid #93c5fd; outline-offset: 1px; }
+.bpo-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; border: 1px solid #bbf7d0; background: #f0fdf4; color: #166534; font-size: 14px; font-weight: 600; }
+.bpo-done button { width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: #166534; font-size: 20px; line-height: 1; cursor: pointer; }
+.bpo-done button:hover { background: #dcfce7; }
+.bpo-edit-lock { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; color: #cbd5e1; cursor: help; }
+.bpo-table tr:hover .bpo-edit-lock { color: #94a3b8; }
+.bgb-newpo { position: relative; }
+.bpo-rename-error { color: #b91c1c; font-weight: 600; }
+.bpo-rename-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: inherit; background: rgba(255, 255, 255, .85); }
+
+/* ---- Jobs view tabs (New Request / Pending / Flats): three tabs, each with its own colour ---- */
+.bgf-switch.bgf-tabs3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: 900px; padding: 0; background: none; border-radius: 0; }
+.bgf-tabs3 .bgf-tab { --tone: #2563eb; --tone-bg: #eff6ff; --tone-line: #bfdbfe; position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1.5px solid #e2e8f0; border-radius: 14px; background: #fff; color: #475569; text-align: left; cursor: pointer; box-shadow: 0 1px 2px rgba(15, 23, 42, .04); transition: border-color .15s, box-shadow .15s, transform .15s, background .15s; }
+.bgf-tabs3 .bgf-tab.amber { --tone: #d97706; --tone-bg: #fffbeb; --tone-line: #fcd34d; }
+.bgf-tabs3 .bgf-tab.teal { --tone: #0d9488; --tone-bg: #f0fdfa; --tone-line: #99f6e4; }
+.bgf-tabs3 .bgf-tab svg { flex: none; width: 38px; height: 38px; padding: 9px; border-radius: 11px; background: var(--tone-bg); color: var(--tone); }
+.bgf-tabs3 .bgf-tab:hover:not(.active) { border-color: var(--tone-line); transform: translateY(-1px); box-shadow: 0 6px 16px -10px rgba(15, 23, 42, .3); color: #0f172a; }
+.bgf-tabs3 .bgf-tab.active { border-color: var(--tone); background: var(--tone-bg); color: #0f172a; box-shadow: 0 8px 20px -14px var(--tone); }
+.bgf-tabs3 .bgf-tab.active svg { background: var(--tone); color: #fff; }
+.bgf-tab-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.bgf-tab-text b { font-size: 15px; font-weight: 700; line-height: 1.25; color: inherit; }
+.bgf-tab-text small { margin-top: 2px; font-size: 12px; font-weight: 500; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bgf-tabs3 .bgf-tab.active .bgf-tab-text b { color: var(--tone); }
+.bgf-tabs3 .bgf-switch-count { flex: none; min-width: 26px; padding: 0 8px; line-height: 24px; font-size: 12px; font-weight: 700; background: var(--tone); }
+@media (max-width: 700px) {
+  .bgf-switch.bgf-tabs3 { gap: 8px; }
+  .bgf-tabs3 .bgf-tab { flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; }
+  .bgf-tab-text small { display: none; }
+  .bgf-tabs3 .bgf-switch-count { position: absolute; top: 8px; right: 8px; }
+}
+
+/* ---- Brigade job cards: each status its own colour (Brigade panel only) ---- */
+.bgf-wrap .job-status { gap: 6px; letter-spacing: .03em; }
+.bgf-wrap .job-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.bgf-wrap .job-status.COMPLETED { background: #dcfce7; color: #15803d; }
+.bgf-wrap .job-status.PENDING { background: #ffedd5; color: #c2410c; }
+.bgf-wrap .job-status.AWAITING_APPROVAL { background: #ede9fe; color: #6d28d9; }
+.bgf-wrap .job-status.IN_PROGRESS { background: #dbeafe; color: #1d4ed8; }
+.bgf-wrap .job-status.NOT_STARTED,
+.bgf-wrap .job-status.CREATED { background: #f1f5f9; color: #475569; }
+
+/* PO page: "Edit number" next to the PO number (or a lock once an invoice is generated). */
+.bpo-edit.bgb-title-edit { width: auto; height: 32px; gap: 6px; padding: 0 12px; border: 1px solid #dbe4f0; border-radius: 9px; background: #fff; color: #334155; font: inherit; font-size: 13px; font-weight: 600; opacity: 1; }
+.bpo-edit.bgb-title-edit:hover:not(:disabled) { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; }
+.bpo-edit.bgb-title-edit:disabled { opacity: .5; cursor: not-allowed; }
+.bpo-edit-lock.bgb-title-edit { width: 32px; height: 32px; border-radius: 9px; background: #f1f5f9; }
+
+/* ---- Home dashboard cards (/brigade/dashboard, BrigadeHome Tile): the money cards' look (white
+   fading into the card's colour, a soft circle in the corner), a little brighter ---- */
+.bdz-tiles.even { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1100px) { .bdz-tiles.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bdz-tiles.even { grid-template-columns: 1fr; } }
+.bdz-tile.bdc { --tone: #2563eb; --wash: #dbeafe; --blob: #bfdbfe; position: relative; overflow: hidden; gap: 0; padding: 14px 18px 12px; border: 1px solid rgba(255, 255, 255, .9); border-radius: 20px; background: linear-gradient(135deg, #ffffff 0%, #ffffff 30%, var(--wash) 100%); color: #0f172a; box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 14px 30px -20px color-mix(in srgb, var(--tone) 55%, rgba(15, 23, 42, .4)); }
+.bdz-tile.bdc::before { display: none; }
+.bdz-tile.bdc::after { content: ""; display: block; position: absolute; right: -36px; bottom: -48px; top: auto; left: auto; width: 130px; height: 130px; border-radius: 50%; background: var(--blob); opacity: .75; pointer-events: none; }
+.bdz-tile.bdc > * { position: relative; z-index: 1; }
+.bdz-tile.bdc.sky { --tone: #0284c7; --wash: #d6f0ff; --blob: #b5e3fd; }
+.bdz-tile.bdc.aqua { --tone: #0d9488; --wash: #ccf7ee; --blob: #a7f0e0; }
+.bdz-tile.bdc.slate { --tone: #475569; --wash: #e6ebf2; --blob: #d3dbe6; }
+.bdz-tile.bdc.orange { --tone: #ea580c; --wash: #ffe8cc; --blob: #fed7aa; }
+.bdz-tile.bdc.green { --tone: #16a34a; --wash: #d4f8dd; --blob: #b6efc5; }
+.bdz-tile.bdc.fuchsia { --tone: #c026d3; --wash: #f9e1ff; --blob: #f2c6fb; }
+.bdz-tile.bdc.rose { --tone: #e11d48; --wash: #ffe0e5; --blob: #fecdd5; }
+.bdz-tile.bdc.violet { --tone: #6d28d9; --wash: #ebe5ff; --blob: #dad0fe; }
+.bdz-tile.bdc.blue { --tone: #2563eb; --wash: #dde8ff; --blob: #c3d6fe; }
+.bdz-tile.bdc:hover { transform: translateY(-3px); box-shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 22px 38px -20px color-mix(in srgb, var(--tone) 65%, rgba(15, 23, 42, .4)); }
+.bdc-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.bdc-label { font-size: 14px; font-weight: 600; color: #475569; }
+.bdc-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; background: #fff; color: var(--tone); box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--tone) 60%, transparent); }
+.bdc-icon .bdz-icon { width: 17px; height: 17px; }
+.bdz-tile.bdc > b.bdc-value { margin-top: 2px; font-size: 28px; font-weight: 800; letter-spacing: -.025em; line-height: 1.1; color: #0f172a; }
+.bdc-sub { margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: #64748b; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bdc-share { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.bdc-bar { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .85); box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .05); overflow: hidden; }
+.bdc-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 65%, #fff), var(--tone)); transition: width .4s ease; }
+.bdc-share span { font-size: 12px; color: #64748b; }
+.bdc-share span b { color: var(--tone); font-weight: 800; }
+.bdc-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 8px; }
+.bdc-open { font-size: 13px; font-weight: 700; color: var(--tone); }
+.bdc-act { padding: 5px 12px; border: 0; border-radius: 999px; background: #fff; color: var(--tone); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--tone) 60%, transparent); transition: background .15s, color .15s; }
+.bdc-act:hover { background: var(--tone); color: #fff; }
+.bdc-go { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #fff; color: var(--tone); font-size: 15px; font-weight: 700; box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--tone) 60%, transparent); transition: transform .15s, background .15s, color .15s; }
+.bdz-tile.bdc.open:hover .bdc-go { transform: translateX(3px); background: var(--tone); color: #fff; }
+@media (prefers-reduced-motion: reduce) { .bdc-bar i, .bdc-go { transition: none; } }
+
+/* ---- Brigade jobs (shared jobs dashboard, Brigade Executive only): no title, search + New Request on the right ---- */
+.dash-head.dash-head-brigade { justify-content: flex-end; }
+
+/* ---- Cards and rows that open a job: the whole card/row is the link (the job number is plain text) ---- */
+.bgb-code-text { font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; }
+.bgf-scard.bgx-open { cursor: pointer; transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+.bgf-scard.bgx-open:hover { transform: translateY(-2px); border-color: #93c5fd; }
+.bgf-scard.booked.bgx-open:hover { box-shadow: inset 0 3px 0 #f59e0b, 0 12px 24px -16px rgba(15, 23, 42, .35); }
+.bgf-scard.completed.bgx-open:hover { box-shadow: inset 0 3px 0 #16a34a, 0 12px 24px -16px rgba(15, 23, 42, .35); }
+.bgf-scard.bgx-open:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+tr.bgx-open { cursor: pointer; }
+tr.bgx-open:hover > td { background: #f5f9ff; }
+tr.bgx-open:focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
+tr.bgx-open:hover .bgb-code-text, .bgf-scard.bgx-open:hover .bgb-code-text { color: #1d4ed8; }
+
+/* Pending: "Without a PO" filter on (hero card ringed, chip next to the count). */
+.bdz-hstat.bdz-hstat-link.on { box-shadow: 0 0 0 3px #fff, 0 0 0 6px rgba(255, 255, 255, .35), 0 18px 30px -16px rgba(15, 23, 42, .5); }
+.bpe-filter-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 3px 10px; border: 1px solid #bfdbfe; border-radius: 999px; background: #eff6ff; color: #1d4ed8; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; vertical-align: middle; }
+.bpe-filter-chip span { font-size: 15px; line-height: 1; }
+.bpe-filter-chip:hover { background: #dbeafe; }
+
+/* Searchable dropdowns (components/FilterSelect) on the Brigade pages */
+.bnp-toolbar .fsel-btn, .bgb-pick-filters .fsel-btn, .bfx-filter-row .fsel-btn { height: 38px; }
+.bgx-map .fsel { min-width: 150px; max-width: 220px; }
+.bgx-map .fsel-btn { height: 38px; }
+@media (max-width: 768px) {
+  .bpo-tools .fsel, .bnp-toolbar > .fsel, .bms-toolbar > .fsel { width: 100%; }
+  .bpo-tools .fsel-btn, .bnp-toolbar > .fsel .fsel-btn, .bms-toolbar > .fsel .fsel-btn { width: 100%; max-width: none; }
+}

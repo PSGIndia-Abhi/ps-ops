@@ -1,6 +1,7 @@
 import { FiAlertTriangle, FiBarChart2, FiCheckCircle, FiClipboard, FiClock, FiMessageSquare, FiUserX } from "react-icons/fi";
 import { AuditPdfButtons, Avatar, Ring } from "./svParts";
 import { showDate } from "./reportUtils";
+import { kpiLink } from "./kpiLink";
 import "./SupervisorReport.css";
 
 // Supervisor report > Dashboard tab: the period at a glance, from the report data.
@@ -46,6 +47,21 @@ export default function SupervisorDashboard({ data, onOpenTab }) {
   const avgClose = closeTimes.length ? closeTimes.reduce((s, n) => s + n, 0) / closeTimes.length : null;
   const closed = (t.complaints || 0) - (t.complaints_open || 0);
 
+  // "Still open" list: visits waiting for approval and open complaints, oldest first (at most 5).
+  // The days come from the server (waiting_days, days_open).
+  const openAll = [
+    ...data.approvals.waiting.map((w) => ({
+      supervisor_id: w.supervisor_id, supervisor: w.supervisor, days: w.waiting_days, tab: "approvals",
+      title: w.customer, sub: `Waiting for approval · ${w.service || w.job_code} · ${w.supervisor}`,
+    })),
+    ...data.complaints.filter((c) => !c.closed).map((c) => ({
+      supervisor_id: c.supervisor_id, supervisor: c.supervisor, days: c.days_open ?? 0, tab: "complaints",
+      title: c.customer, sub: `Complaint · ${c.subject || c.category || "—"} · ${c.supervisor}`,
+    })),
+  ].sort((a, b) => b.days - a.days);
+  const openItems = openAll.slice(0, 5);
+  const openCount = openAll.length;
+
   const alerts = [
     stale.length > 0 && { color: "#e11d48", icon: FiClock, text: "Waiting for approval over 2 days", sub: `oldest ${Math.max(...stale.map((w) => w.waiting_days))} days`, count: stale.length, tab: "approvals" },
     t.complaints_open > 0 && { color: "#d97706", icon: FiAlertTriangle, text: "Complaints still open", sub: "raised in this period", count: t.complaints_open, tab: "complaints" },
@@ -64,13 +80,14 @@ export default function SupervisorDashboard({ data, onOpenTab }) {
           </p>
         </div>
         {[
-          ["Visits done", donePct, donePct === null ? "—" : `${donePct}%`, `${done} of ${visits}`],
-          ["On time", onTimePct, onTimePct === null ? "—" : `${onTimePct}%`, `${onTimeDone} on the day`],
+          ["Visits done", donePct, donePct === null ? "—" : `${donePct}%`, `${done} of ${visits}`, "overview"],
+          ["On time", onTimePct, onTimePct === null ? "—" : `${onTimePct}%`, `${onTimeDone} on the day`, "performance"],
           // ring: approved vs still waiting; middle: the average time to approve
-          ["Avg approval", pct(t.approved || 0, (t.approved || 0) + (t.waiting_approval || 0)), hrs(t.avg_approval_hours), `${t.approved || 0} approved · ${t.waiting_approval || 0} waiting`],
-          ["Open issues", openIssues ? 100 : 0, String(openIssues), `${t.complaints_open || 0} complaints · ${overdue.length} overdue`],
-        ].map(([label, value, center, note]) => (
-          <div key={label} className="sv-hero-kpi">
+          ["Avg approval", pct(t.approved || 0, (t.approved || 0) + (t.waiting_approval || 0)), hrs(t.avg_approval_hours), `${t.approved || 0} approved · ${t.waiting_approval || 0} waiting`, "approvals"],
+          ["Open issues", openIssues ? 100 : 0, String(openIssues), `${t.complaints_open || 0} complaints · ${overdue.length} overdue`, "complaints"],
+        ].map(([label, value, center, note, tab]) => (
+          // Each figure opens the tab with its details.
+          <div key={label} className="sv-hero-kpi sv-hero-link" {...kpiLink(() => onOpenTab(tab), label.toLowerCase())}>
             <Ring value={value} size={58} stroke={6} color="#ffffff" track="rgba(255,255,255,.22)" label={center} fs={13} />
             <div style={{ minWidth: 0 }}>
               <b>{label}</b>
@@ -150,6 +167,29 @@ export default function SupervisorDashboard({ data, onOpenTab }) {
               </div>
             </div>
           </div>
+          {/* What is still open: visits waiting for approval and open complaints, oldest first */}
+          {openItems.length > 0 ? (
+            <div className="sv-audits">
+              <h5>Still open</h5>
+              {openItems.map((o, i) => (
+                <button key={i} type="button" className="sv-audit sv-open" onClick={() => onOpenTab(o.tab)}>
+                  <Avatar id={o.supervisor_id} name={o.supervisor} size={28} />
+                  <span className="sv-audit-text">
+                    <b title={o.title}>{o.title}</b>
+                    <small>{o.sub}</small>
+                  </span>
+                  <span className={`sv-audit-chip ${o.days >= 7 ? "late" : "wip"}`}>{o.days === 0 ? "today" : `${o.days} day${o.days === 1 ? "" : "s"}`}</span>
+                </button>
+              ))}
+              {openCount > openItems.length && (
+                <button type="button" className="sv-panel-link" style={{ justifySelf: "start" }} onClick={() => onOpenTab("complaints")}>
+                  + {openCount - openItems.length} more →
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="sv-allclear" style={{ marginTop: 14 }}><FiCheckCircle size={20} /> Nothing waiting for approval and no open complaints.</div>
+          )}
           <p className="sv-footnote">Approval times are recorded from 05 Dec 2026.</p>
         </Panel>
 

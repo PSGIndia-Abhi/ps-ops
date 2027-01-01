@@ -6,6 +6,7 @@ import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
 import AuditsNav from "../pages/audits/AuditsNav";
+import AreaSwitchNav from "../components/AreaSwitchNav";
 
 export default function SupervisorLayout() {
   const navigate = useNavigate();
@@ -145,7 +146,16 @@ export default function SupervisorLayout() {
               </button>
 
               <AuditsNav base="/supervisor" />
+
+              {/* The supervisor's own report (Reports > Supervisor, limited to them) */}
+              <button
+                className={`nav-btn ${isActive("/supervisor/report") ? "active" : ""}`}
+                onClick={() => navigate("/supervisor/report")}
+              >
+                My Report
+              </button>
             </nav>
+            <AreaSwitchNav current="supervisor" />
           </aside>
         )}
 
@@ -200,6 +210,17 @@ export default function SupervisorLayout() {
             }}
           >
             Site Audits
+          </button>
+
+          <AreaSwitchNav current="supervisor" menu onPick={() => setMobilePanel(null)} />
+
+          <button
+            onClick={() => {
+              setMobilePanel(null);
+              navigate("/supervisor/report");
+            }}
+          >
+            My Report
           </button>
 
           <button

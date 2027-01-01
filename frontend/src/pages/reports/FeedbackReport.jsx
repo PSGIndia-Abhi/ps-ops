@@ -130,14 +130,14 @@ export default function FeedbackReport({ mine = false }) {
       ) : data ? (
         <>
           <div className="rp-tiles six">
-            <StatTile tone="blue" icon={FiPhoneCall} label="Calls scheduled" value={s.scheduled} note={`${s.attempts} call attempts`} />
-            <StatTile tone="green" icon={FiCheckCircle} label="Calls done" value={s.done} share={pct(s.done, s.scheduled)} note="of scheduled calls" />
-            <StatTile tone="teal" icon={FiClock} label="Pending" value={s.pending + s.overdue} share={pct(s.pending + s.overdue, s.scheduled)}
+            <StatTile onClick={() => { setSearch(""); setTab("calls"); }} tone="blue" icon={FiPhoneCall} label="Calls scheduled" value={s.scheduled} note={`${s.attempts} call attempts`} />
+            <StatTile onClick={() => { setSearch(""); setTab("calls"); }} tone="green" icon={FiCheckCircle} label="Calls done" value={s.done} share={pct(s.done, s.scheduled)} note="of scheduled calls" />
+            <StatTile onClick={() => { setSearch(""); setTab("calls"); }} tone="teal" icon={FiClock} label="Pending" value={s.pending + s.overdue} share={pct(s.pending + s.overdue, s.scheduled)}
               note={`${s.not_answered} not answered · ${s.wrong_number} wrong no.`} />
-            <StatTile tone="amber" icon={FiSmile} label="Satisfaction" value={s.satisfaction === null ? "—" : `${s.satisfaction}%`}
+            <StatTile onClick={() => { setSearch(""); setTab("calls"); }} tone="amber" icon={FiSmile} label="Satisfaction" value={s.satisfaction === null ? "—" : `${s.satisfaction}%`}
               share={s.satisfaction} note={`${s.good} good · ${s.issue} with issue`} />
-            <StatTile tone="violet" icon={FiAlertTriangle} label="Tickets raised" value={s.complaints} note={`${s.complaints_open} still open`} />
-            <StatTile tone="rose" icon={FiCheckSquare} label="Tickets closed" value={s.complaints_closed} share={pct(s.complaints_closed, s.complaints)} note="of tickets raised" />
+            <StatTile onClick={() => { setSearch(""); setTab("complaints"); }} tone="violet" icon={FiAlertTriangle} label="Tickets raised" value={s.complaints} note={`${s.complaints_open} still open`} />
+            <StatTile onClick={() => { setSearch(""); setTab("complaints"); }} tone="rose" icon={FiCheckSquare} label="Tickets closed" value={s.complaints_closed} share={pct(s.complaints_closed, s.complaints)} note="of tickets raised" />
           </div>
 
           {/* filters sit under the summary tiles */}
