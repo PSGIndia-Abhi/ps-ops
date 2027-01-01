@@ -58,6 +58,9 @@ export type AuthenticatedStackParamList = {
   ApplyLeave: undefined;
   LeaveRequests: undefined;
   LeaveRequest: { leaveId: string };
+  /** Complaints from site visits: the supervisor's own, or the branch's for the operations team; and one complaint. */
+  Complaints: undefined;
+  Complaint: { complaintId: string };
 };
 
 /** The Jobs tab's filters, opened from the counts on the supervisor's Home. Their rules: utils/supervisorJobs.ts. */

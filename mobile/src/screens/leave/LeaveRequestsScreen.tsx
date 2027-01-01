@@ -16,7 +16,7 @@ import { LeaveDates, LeaveStatusPill, leaveStyles, VoicePlayer } from './leavePa
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequests'>;
 type Lists = { waiting: Leave[]; all: Leave[] };
 
-/** Supervisor: the team's leave. Waiting = needs an answer from you (oldest first); All = every request. */
+/** Supervisor: the team's leave; Service Coordinator and Operations Manager: their branch's. Waiting = needs an answer from you (oldest first); All = every request. */
 export function LeaveRequestsScreen({ navigation }: Props) {
   const [tab, setTab] = useState<keyof Lists>('waiting');
   const [lists, setLists] = useState<Lists | null>(null);
@@ -72,7 +72,7 @@ export function LeaveRequestsScreen({ navigation }: Props) {
           <EmptyState
             icon={<CalendarIcon size={28} color={colors.textMuted} />}
             title={tab === 'waiting' ? 'No leave requests waiting' : 'No leave requests yet'}
-            subtitle="Leave your technicians apply for appears here."
+            subtitle="Leave technicians apply for appears here."
           />
         ) : (
           shown.map((leave) => (
@@ -95,7 +95,7 @@ export function LeaveRequestsScreen({ navigation }: Props) {
                 </Text>
               )}
               {!!leave.voice && <VoicePlayer path={leave.voice.path} seconds={leave.voice.duration_seconds} />}
-              {leave.status === 'PENDING' && leave.current_level !== 'SUPERVISOR' && (
+              {tab === 'all' && leave.status === 'PENDING' && (
                 <Text style={leaveStyles.muted}>With the {leave.current_level_label}</Text>
               )}
             </Pressable>

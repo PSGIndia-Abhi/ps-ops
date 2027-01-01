@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,10 +12,10 @@ import { Skeleton } from '../../components/Skeleton';
 import { ApiError } from '../../api';
 import { cancelLeave, decideLeave, getLeave, type LeaveDetail, type LeaveHistoryEntry, type LeaveLevel } from '../../api/leaves';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
-import { colors, palette, radii, spacing, typography } from '../../theme';
+import { colors, palette, spacing, typography } from '../../theme';
 import { istDateTime } from '../supervisor/supervisorShared';
 import { daysLabel, leaveRange } from './leaveFormat';
-import { LeaveDates, LeaveStatusPill, leaveStyles, VoicePlayer } from './leaveParts';
+import { HistoryStep, LeaveDates, LeaveStatusPill, leaveStyles, SoftButton, VoicePlayer } from './leaveParts';
 
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequest'>;
 type Action = 'approve' | 'reject' | 'forward' | 'cancel';
@@ -35,31 +35,6 @@ const DONE: Record<Action, string> = {
 function historyTitle(h: LeaveHistoryEntry): string {
   if (h.action === 'FORWARDED') return h.to_level ? `Forwarded to the ${LEVEL[h.to_level]}` : 'Forwarded';
   return { APPLIED: 'Applied', APPROVED: 'Approved', REJECTED: 'Rejected', CANCELLED: 'Cancelled' }[h.action];
-}
-
-function Step({ color, title, meta, note }: { color: string; title: string; meta: string; note?: string | null }) {
-  return (
-    <View style={styles.step}>
-      <View style={[styles.dot, { backgroundColor: color }]} />
-      <View style={styles.stepBody}>
-        <Text style={styles.stepTitle}>{title}</Text>
-        <Text style={leaveStyles.muted}>{meta}</Text>
-        {!!note && <Text style={leaveStyles.text}>{note}</Text>}
-      </View>
-    </View>
-  );
-}
-
-function SoftButton({ label, color, bg, onPress }: { label: string; color: string; bg: string; onPress: () => void }) {
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.soft, { backgroundColor: bg }, pressed && leaveStyles.pressed]}
-      onPress={onPress}
-      accessibilityRole="button"
-    >
-      <Text style={[typography.button, { color }]}>{label}</Text>
-    </Pressable>
-  );
 }
 
 /** One leave request with its history. The server says what the person may do: approve, reject, forward or cancel. */
@@ -123,12 +98,13 @@ export function LeaveRequestScreen({ route }: Props) {
     }
   }
 
+  const nextLevel = LEVEL[leave?.current_level === 'SERVICE_COORDINATOR' ? 'OPERATIONS_MANAGER' : 'SERVICE_COORDINATOR'];
   const what = leave ? `${leaveRange(leave.from_date, leave.to_date)} · ${daysLabel(leave.days)}` : '';
   const confirm: Record<Exclude<Action, 'reject'>, { title: string; description: string; label: string }> = {
     approve: { title: 'Approve this leave?', description: `${leave?.technician.name ?? ''} · ${what}`, label: 'Approve' },
     forward: {
       title: 'Forward this request?',
-      description: 'It goes to the Service Coordinator to decide. You cannot approve or reject it after that.',
+      description: `It goes to the ${nextLevel} to decide. You cannot approve or reject it after that.`,
       label: 'Forward',
     },
     cancel: { title: 'Cancel this request?', description: what, label: 'Yes, cancel' },
@@ -153,10 +129,10 @@ export function LeaveRequestScreen({ route }: Props) {
               {!!leave.reason && <Text style={leaveStyles.text}>{leave.reason}</Text>}
               {!!leave.voice && <VoicePlayer path={leave.voice.path} seconds={leave.voice.duration_seconds} />}
             </View>
-            <Text style={styles.section}>History</Text>
+            <Text style={leaveStyles.section}>History</Text>
             <View style={[leaveStyles.card, styles.history]}>
               {leave.history.map((h, i) => (
-                <Step
+                <HistoryStep
                   key={`${h.action}-${i}`}
                   color={h.action === 'REJECTED' ? palette.danger600 : h.action === 'CANCELLED' ? palette.ink400 : palette.success600}
                   title={historyTitle(h)}
@@ -166,7 +142,7 @@ export function LeaveRequestScreen({ route }: Props) {
                 />
               ))}
               {leave.status === 'PENDING' && (
-                <Step color={palette.warning600} title={leave.can_approve ? 'Waiting for you' : 'Waiting'} meta={leave.current_level_label} />
+                <HistoryStep color={palette.warning600} title={leave.can_approve ? 'Waiting for you' : 'Waiting'} meta={leave.current_level_label} />
               )}
             </View>
           </>
@@ -190,7 +166,7 @@ export function LeaveRequestScreen({ route }: Props) {
               )}
             </View>
           )}
-          {leave.can_forward && <Text style={styles.hint}>Forward sends it to the Service Coordinator</Text>}
+          {leave.can_forward && <Text style={styles.hint}>Forward sends it to the {nextLevel}</Text>}
           {leave.can_cancel && <SoftButton label="Cancel request" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('cancel')} />}
         </View>
       )}
@@ -221,22 +197,9 @@ export function LeaveRequestScreen({ route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  section: {
-    ...typography.captionMedium,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginTop: spacing.xs,
-    marginBottom: spacing.sm,
-  },
   history: { gap: spacing.md },
-  step: { flexDirection: 'row', gap: spacing.sm },
-  dot: { width: 11, height: 11, borderRadius: 6, marginTop: 6 },
-  stepBody: { flex: 1 },
-  stepTitle: { ...typography.bodyMedium, color: colors.textPrimary },
   approve: { backgroundColor: '#15803D', marginBottom: spacing.sm },
   pair: { flexDirection: 'row', gap: spacing.sm },
   half: { flex: 1 },
-  soft: { minHeight: 52, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center' },
   hint: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.xs },
 });

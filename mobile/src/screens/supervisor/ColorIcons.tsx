@@ -72,6 +72,22 @@ export function VisitsMapColorIcon({ size = 40 }: ColorIconProps) {
   );
 }
 
+export function ComplaintsColorIcon({ size = 40 }: ColorIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Defs>
+        <LinearGradient id="f1" x1={0} y1={0} x2={1} y2={1}>
+          <Stop offset={0} stopColor="#FB7185" />
+          <Stop offset={1} stopColor="#DC2626" />
+        </LinearGradient>
+      </Defs>
+      <Path d="M13 7h22a8 8 0 0 1 8 8v13a8 8 0 0 1-8 8H24l-9 8v-8h-2a8 8 0 0 1-8-8V15a8 8 0 0 1 8-8z" fill="url(#f1)" />
+      <Path d="M24 14v9" stroke="#fff" strokeWidth={4} strokeLinecap="round" />
+      <Circle cx={24} cy={29.5} r={2.4} fill="#fff" />
+    </Svg>
+  );
+}
+
 export function LeaveColorIcon({ size = 40 }: ColorIconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 48 48">

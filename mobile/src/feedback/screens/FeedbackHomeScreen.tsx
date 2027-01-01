@@ -4,8 +4,11 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native'
 import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/AuthContext';
-import { useRawRole } from '../../auth/role';
-import { AlertTriangleIcon, CheckCircleIcon, ChevronRightIcon, InboxIcon, PhoneIcon, SendIcon } from '../../components/icons';
+import { isOperationsRole, useRawRole } from '../../auth/role';
+import { openComplaintCount } from '../../api/complaints';
+import { leaveInboxCount } from '../../api/leaves';
+import type { AuthenticatedStackParamList } from '../../navigation/types';
+import { AlertCircleIcon, AlertTriangleIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, InboxIcon, PhoneIcon, SendIcon } from '../../components/icons';
 import { initialsOf } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
@@ -49,6 +52,7 @@ const factory = (t: CrmTheme) => ({
   seeAll: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 2 },
   seeAllText: { ...typography.bodyMedium, color: t.primary },
   skeleton: { marginBottom: spacing.sm },
+  operations: { marginBottom: spacing.lg },
   quickSection: { marginTop: spacing.md },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
 });
@@ -68,7 +72,7 @@ function rank(r: CallRow): number {
  * Profile for a user with this app only).
  */
 export function FeedbackHomeScreen() {
-  const navigation = useNavigation<NavigationProp<FeedbackStackParamList>>();
+  const navigation = useNavigation<NavigationProp<FeedbackStackParamList & Pick<AuthenticatedStackParamList, 'Complaints' | 'LeaveRequests'>>>();
   const { canSwitch, openSwitcher } = useAppSwitch();
   const insets = useSafeAreaInsets();
   const { styles, theme } = useCrmStyles(factory);
@@ -83,6 +87,10 @@ export function FeedbackHomeScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [openTickets, setOpenTickets] = useState(0);
   const [followUps, setFollowUps] = useState(0);
+  // Operations team only: supervisors' complaints, and leave waiting for this person's answer.
+  const operations = isOperationsRole(rawRole);
+  const [complaints, setComplaints] = useState(0);
+  const [leaves, setLeaves] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -100,11 +108,22 @@ export function FeedbackHomeScreen() {
     }
   }, []);
 
+  const loadOperations = useCallback(() => {
+    if (!operations) return;
+    openComplaintCount().then(setComplaints).catch(() => {});
+    leaveInboxCount().then(setLeaves).catch(() => {});
+  }, [operations]);
+
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load]),
+      loadOperations();
+    }, [load, loadOperations]),
   );
+  const refresh = () => {
+    load();
+    loadOperations();
+  };
 
   const openCalls = (status: string) => navigation.navigate('FeedbackTabs', { screen: 'Calls', params: { status, at: Date.now() } });
 
@@ -128,7 +147,7 @@ export function FeedbackHomeScreen() {
     <View style={styles.screen}>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={load} tintColor={theme.primary} colors={[theme.primary]} progressViewOffset={insets.top} />}
+        refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={refresh} tintColor={theme.primary} colors={[theme.primary]} progressViewOffset={insets.top} />}
       >
         <View style={[styles.band, { paddingTop: insets.top + spacing.md }]}>
           <BandBackground />
@@ -181,6 +200,21 @@ export function FeedbackHomeScreen() {
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={load} />
+
+          {operations && (
+            <View style={styles.operations}>
+              <View style={styles.sectionRow}>
+                <View>
+                  <Text style={styles.sectionTitle}>From the field</Text>
+                  <View style={styles.underline} />
+                </View>
+              </View>
+              <View style={styles.quickRow}>
+                <QuickAction icon={<AlertCircleIcon size={20} color="#FFFFFF" />} label="Complaints" tone="danger" count={complaints} onPress={() => navigation.navigate('Complaints')} />
+                <QuickAction icon={<CalendarIcon size={19} color="#FFFFFF" />} label="Leave requests" tone="success" count={leaves} onPress={() => navigation.navigate('LeaveRequests')} />
+              </View>
+            </View>
+          )}
 
           <View style={styles.sectionRow}>
             <View>

@@ -36,6 +36,33 @@ export function LeaveDates({ from, to, days }: { from: string; to: string; days:
   );
 }
 
+/** One line of a history card: a coloured dot, what happened, who and when, and the note. */
+export function HistoryStep({ color, title, meta, note }: { color: string; title: string; meta: string; note?: string | null }) {
+  return (
+    <View style={styles.step}>
+      <View style={[styles.stepDot, { backgroundColor: color }]} />
+      <View style={styles.stepBody}>
+        <Text style={styles.stepTitle}>{title}</Text>
+        <Text style={leaveStyles.muted}>{meta}</Text>
+        {!!note && <Text style={leaveStyles.text}>{note}</Text>}
+      </View>
+    </View>
+  );
+}
+
+/** The quieter buttons beside the main one. */
+export function SoftButton({ label, color, bg, onPress }: { label: string; color: string; bg: string; onPress: () => void }) {
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.soft, { backgroundColor: bg }, pressed && leaveStyles.pressed]}
+      onPress={onPress}
+      accessibilityRole="button"
+    >
+      <Text style={[typography.button, { color }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const BARS = [8, 16, 22, 12, 20, 30, 16, 24, 12, 18, 26, 14, 20, 28, 16, 22, 10, 18, 24, 12, 20];
 
 /** Only one recording plays at a time: starting another stops this one. */
@@ -127,7 +154,7 @@ export function VoicePlayer({ uri, path, seconds }: { uri?: string; path?: strin
   );
 }
 
-/** Look shared by the leave screens: white cards, and the bar with the main button at the bottom. */
+/** Look shared by the leave and complaint screens: white cards, and the bar with the main button at the bottom. */
 export const leaveStyles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   card: {
@@ -145,9 +172,22 @@ export const leaveStyles = StyleSheet.create({
   bar: { backgroundColor: colors.surface, paddingHorizontal: spacing.lg, paddingTop: spacing.md, ...shadows.floating },
   pressed: { opacity: 0.8 },
   gap: { marginBottom: spacing.sm },
+  section: {
+    ...typography.captionMedium,
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+  },
 });
 
 const styles = StyleSheet.create({
+  step: { flexDirection: 'row', gap: spacing.sm },
+  stepDot: { width: 11, height: 11, borderRadius: 6, marginTop: 6 },
+  stepBody: { flex: 1 },
+  stepTitle: { ...typography.bodyMedium, color: colors.textPrimary },
+  soft: { minHeight: 52, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center' },
   pill: { borderRadius: radii.pill, paddingHorizontal: spacing.sm, paddingVertical: 5 },
   pillText: { ...typography.captionMedium },
   dates: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
