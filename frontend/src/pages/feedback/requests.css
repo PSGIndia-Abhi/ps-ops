@@ -1,0 +1,40 @@
+/* Feedback Desk > Requests sections (Leaves / Numbers / Others) for Service Coordinator and Operations Manager. */
+.rq-page { display: flex; flex-direction: column; gap: 16px; }
+.rq-tabs { display: inline-flex; align-self: flex-start; gap: 4px; padding: 4px; border-radius: 12px; background: #eef2f7; }
+.rq-tab { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 18px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: #475569; cursor: pointer; }
+.rq-tab:hover { color: #0f172a; }
+.rq-tab.is-on { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
+.rq-count { min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.rq-count.is-new { background: #dc2626; color: #fff; }
+.rq-sub { margin: -4px 0 12px; }
+.rq-page .lv-page { gap: 16px; }
+.rq-send { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Department requests (DepartmentRequests.jsx) */
+.dr-body { padding: 0 !important; }
+.dr-empty { margin: 0; padding: 18px 20px; }
+.dr-list { list-style: none; margin: 0; padding: 0; }
+.dr-list li + li { border-top: 1px solid #eef2f7; }
+.dr-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 20px; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.dr-row:hover { background: #f8fafc; }
+.dr-row.is-open { box-shadow: inset 3px 0 0 #f59e0b; }
+.dr-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dr-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dr-row-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-form { gap: 14px; }
+.dr-req { color: #dc2626; }
+.dr-textarea { min-height: 96px; resize: vertical; font: inherit; }
+.dr-pills { display: flex; gap: 8px; }
+.dr-pill { height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid #d1d5db; background: #fff; font: inherit; font-size: 13.5px; font-weight: 600; color: #374151; cursor: pointer; }
+.dr-pill.is-on { background: #2563eb; border-color: #2563eb; color: #fff; }
+.dr-pill.is-on.is-urgent { background: #dc2626; border-color: #dc2626; }
+.dr-attach { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; }
+.dr-file { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 10px; background: #f8fafc; font: inherit; text-align: left; }
+.dr-file-link { cursor: pointer; width: 100%; }
+.dr-file-link:hover { border-color: #93c5fd; background: #eff6ff; }
+.dr-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dr-detail { gap: 14px; }
+.dr-chips { display: flex; gap: 8px; }
+.dr-message { margin: 0; padding: 12px 14px; border-radius: 10px; background: #f8fafc; white-space: pre-wrap; line-height: 1.5; }
+.dr-reply { padding: 12px 14px; border-radius: 10px; background: #ecfdf5; border: 1px solid #bbf7d0; }
+.dr-reply p { margin: 6px 0 0; white-space: pre-wrap; }

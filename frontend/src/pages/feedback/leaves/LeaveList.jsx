@@ -1,15 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { FiArchive, FiCheckCircle, FiChevronRight, FiInbox, FiLayers, FiMic, FiSearch, FiXCircle } from "react-icons/fi";
 import { Chip, Empty, ErrorBox, Loading, PageHead, Tiles } from "../ui";
-import { LEAVE_STATUS, LEVEL_LABEL, leaveRange, leaveRequest, leaveWhen } from "./leaveApi";
+import { FEEDBACK_HOME } from "../access";
+import { useFeedbackAccess } from "../feedbackContext";
+import { LEAVE_STATUS, LEVEL_LABEL, LEAVES_IN_REQUESTS, leaveRange, leaveRequest, leaveWhen, applicantLabel, isRequestDeskRole, isSupervisorLeave } from "./leaveApi";
 import "./leaves.css";
 
 // Feedback Desk > Leave requests. "Waiting for me" = pending at the caller's level (GET /inbox);
 // the other tiles = every request of their branch by status (GET /?status=).
 
-export default function LeaveList() {
+// `embedded`: shown inside Requests > Leaves (Service Coordinator / Operations Manager) - no page title.
+export default function LeaveList({ embedded = false }) {
   const navigate = useNavigate();
+  const { role } = useFeedbackAccess();
+  // Service Coordinator / Operations Manager open leave from Requests; an old link lands there too.
+  const inRequests = !embedded && isRequestDeskRole(localStorage.getItem("role"), role);
   const [view, setView] = useState("MINE");
   const [inbox, setInbox] = useState(null);
   const [all, setAll] = useState(null);
@@ -61,9 +67,11 @@ export default function LeaveList() {
   const tile = (key, label, tone, icon) => ({ label, tone, icon, value: counts[key] ?? 0, active: view === key, onClick: () => setView(key) });
   const loading = !error && (!inbox || !all);
 
+  if (inRequests) return <Navigate replace to={LEAVES_IN_REQUESTS} />;
+
   return (
     <div className="lv-page">
-      <PageHead title="Leave requests" sub="Technician leave from the app: Supervisor → Service Coordinator → Operations Manager" />
+      {!embedded && <PageHead title="Leave requests" sub="Leave applied in the app. Technician: Supervisor → Service Coordinator → Operations Manager. Supervisor: Service Coordinator → Operations Manager." />}
 
       <Tiles
         items={[
@@ -80,7 +88,7 @@ export default function LeaveList() {
         <div className="lv-filters">
           <label className="lv-search">
             <FiSearch aria-hidden="true" />
-            <input className="fb-input" type="search" placeholder="Search technician, supervisor, branch or reason" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
+            <input className="fb-input" type="search" placeholder="Search name, supervisor, branch or reason" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           </label>
           <label className="lv-date">
             <span>Leave from</span>
@@ -111,7 +119,7 @@ export default function LeaveList() {
             <table className="fb-table lv-table">
               <thead>
                 <tr>
-                  <th>Technician</th>
+                  <th>Applied by</th>
                   <th>Leave dates</th>
                   <th className="fb-right">Days</th>
                   <th>Reason</th>
@@ -123,11 +131,12 @@ export default function LeaveList() {
               <tbody>
                 {rows.map((l) => {
                   const st = LEAVE_STATUS[l.status] || { label: l.status, tone: "muted" };
-                  const open = () => navigate(l.id);
+                  const open = () => navigate(`${FEEDBACK_HOME}/leaves/${l.id}`);
                   return (
                     <tr key={l.id} className="is-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
                       <td>
-                        <strong>{l.technician?.name}</strong>
+                        <strong>{l.technician?.name}</strong>{" "}
+                        <span className={`fb-chip ${isSupervisorLeave(l) ? "fb-tone-violet" : "fb-tone-muted"}`}>{applicantLabel(l)}</span>
                         <small className="lv-meta">
                           {[l.branch?.name, l.supervisor?.name && `Supervisor: ${l.supervisor.name}`].filter(Boolean).join(" · ") || "—"}
                         </small>

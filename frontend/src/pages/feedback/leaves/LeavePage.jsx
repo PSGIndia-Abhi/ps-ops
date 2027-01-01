@@ -4,7 +4,8 @@ import { FiCheck, FiCornerUpRight, FiMic, FiX } from "react-icons/fi";
 import { apiFetch } from "../../../api";
 import { Card, Chip, ErrorBox, Loading, Modal, PageHead, Steps, Timeline, Toast } from "../ui";
 import { FEEDBACK_HOME } from "../access";
-import { LEAVE_STATUS, LEVELS, LEVEL_LABEL, leaveRange, leaveRequest, leaveWhen } from "./leaveApi";
+import { LEAVE_STATUS, LEVELS, LEVEL_LABEL, leaveRange, leaveRequest, leaveWhen, applicantLabel, isSupervisorLeave, LEAVES_IN_REQUESTS, isRequestDeskRole } from "./leaveApi";
+import { useFeedbackAccess } from "../feedbackContext";
 import "./leaves.css";
 
 // Feedback Desk > Leave requests > one request: details, the voice message, where it is in the
@@ -21,7 +22,7 @@ const HISTORY = {
   FORWARDED: { title: "Forwarded", event: "ASSIGNED", tone: "violet" },
   APPROVED: { title: "Approved", event: "DONE", tone: "ok" },
   REJECTED: { title: "Rejected", event: "CANCELLED", tone: "danger" },
-  CANCELLED: { title: "Cancelled by the technician", event: "CANCELLED", tone: "muted" },
+  CANCELLED: { title: "Cancelled by the person who applied", event: "CANCELLED", tone: "muted" },
 };
 
 // The voice message, loaded with the login token (an <audio src> cannot send it).
@@ -60,7 +61,10 @@ function VoicePlayer({ voice }) {
 function chainSteps(leave) {
   const at = LEVELS.indexOf(leave.current_level);
   const forwardedFrom = new Set((leave.history || []).filter((h) => h.action === "FORWARDED").map((h) => h.level));
-  return LEVELS.map((level, i) => {
+  // A supervisor's own leave has no supervisor step: it starts at the Service Coordinator.
+  const levels = isSupervisorLeave(leave) ? LEVELS.filter((l) => l !== "SUPERVISOR") : LEVELS;
+  return levels.map((level) => {
+    const i = LEVELS.indexOf(level);
     let state = "todo";
     let sub = "";
     if (i < at) {
@@ -85,6 +89,9 @@ function chainSteps(leave) {
 }
 
 export default function LeavePage() {
+  const { role: scopeRole } = useFeedbackAccess();
+  // Service Coordinator / Operations Manager: back to Requests > Leaves; admin: the Leave requests page.
+  const leavesBack = isRequestDeskRole(localStorage.getItem("role"), scopeRole) ? LEAVES_IN_REQUESTS : `${FEEDBACK_HOME}/leaves`;
   const { id } = useParams();
   const [leave, setLeave] = useState(null);
   const [error, setError] = useState(null);
@@ -139,7 +146,7 @@ export default function LeavePage() {
   if (error) {
     return (
       <div className="lv-page">
-        <PageHead title="Leave request" back={`${FEEDBACK_HOME}/leaves`} />
+        <PageHead title="Leave request" back={leavesBack} />
         <ErrorBox error={error.message} onRetry={load} />
       </div>
     );
@@ -168,7 +175,7 @@ export default function LeavePage() {
         title={`Leave: ${leave.technician?.name}`}
         sub={`${leaveRange(leave)} · ${leave.days} day${leave.days === 1 ? "" : "s"}`}
         after={<Chip tone={st.tone}>{st.label}</Chip>}
-        back={`${FEEDBACK_HOME}/leaves`}
+        back={leavesBack}
       />
 
       <div className="fb-grid-side lv-grid">
@@ -187,15 +194,19 @@ export default function LeavePage() {
 
           <Card title="Request">
             <dl className="fb-kv">
-              <dt>Technician</dt>
+              <dt>{applicantLabel(leave)}</dt>
               <dd>
                 {leave.technician?.name}
                 {leave.technician?.phone && <span className="fb-muted"> · {leave.technician.phone}</span>}
               </dd>
               <dt>Branch</dt>
               <dd>{leave.branch?.name || "—"}</dd>
-              <dt>Supervisor</dt>
-              <dd>{leave.supervisor?.name || "—"}</dd>
+              {!isSupervisorLeave(leave) && (
+                <>
+                  <dt>Supervisor</dt>
+                  <dd>{leave.supervisor?.name || "—"}</dd>
+                </>
+              )}
               <dt>Leave dates</dt>
               <dd>
                 {leaveRange(leave)} ({leave.days} day{leave.days === 1 ? "" : "s"})
@@ -281,7 +292,7 @@ export default function LeavePage() {
               value={note}
               autoFocus
               onChange={(e) => setNote(e.target.value)}
-              placeholder={action === "reject" ? "Why the leave cannot be given" : "Anything the technician or the next approver should know"}
+              placeholder={action === "reject" ? "Why the leave cannot be given" : `Anything the ${applicantLabel(leave).toLowerCase()} or the next approver should know`}
             />
           </label>
           {actionError && <ErrorBox error={actionError} />}

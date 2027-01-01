@@ -187,6 +187,10 @@ app.use("/api/technician-feedback", require("./src/routes/technician-feedback.ro
 app.use("/api/technician-leaves", require("./src/routes/technician-leaves.routes"));
 // Refer & Earn: staff refer a person for a job (with photo) or a business; admin works the list.
 app.use("/api/referrals", require("./src/routes/referrals.routes"));
+// Department requests: Feedback Desk > Requests > "Send request" (any staff login to any department).
+app.use("/api/department-requests", require("./src/routes/department-requests.routes"));
+// Staff leave up the user hierarchy: every staff panel's "Leave" link (technicians / supervisors: technician-leaves).
+app.use("/api/staff-leaves", require("./src/routes/staff-leaves.routes"));
 // Site Audits (supervisor inspections + Option B report)
 app.use("/api/audits", auditsRoutes);
 // Customer Feedback Tickets (feedback_* tables): questions master, tickets, desk.

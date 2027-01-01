@@ -6,7 +6,9 @@ import useMe from "../../hooks/useMe";
 import UserMenu from "../../components/UserMenu";
 import NotificationsMenu from "../../components/NotificationsMenu";
 import { complaintRequest } from "./complaints/complaintApi";
-import { LEAVE_ROLES, leaveRequest } from "./leaves/leaveApi";
+import { LEAVE_ROLES, isRequestDeskRole, leaveRequest } from "./leaves/leaveApi";
+import { deptRequest } from "./deptRequestApi";
+import { DEPT_REQUESTS_ON } from "./RequestsPage";
 import { FEEDBACK_HOME } from "./access";
 import { useAreaSwitches } from "../../components/areaSwitch";
 import { getBadges, getDepartments, getMyAccess, getSchedules } from "./feedbackApi";
@@ -128,6 +130,20 @@ export default function FeedbackLayout() {
     };
   }, [access, leaveApprover, location.pathname]);
 
+  // Department requests waiting for my departments (Requests > "Department requests"): every login.
+  const [deptOpen, setDeptOpen] = useState(0);
+  const loadDeptCount = useCallback(() => {
+    deptRequest("/counts")
+      .then((d) => setDeptOpen(Number(d?.received_open) || 0))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!access || !DEPT_REQUESTS_ON) return undefined;
+    loadDeptCount();
+    const timer = setInterval(loadDeptCount, 60000);
+    return () => clearInterval(timer);
+  }, [access, loadDeptCount, location.pathname]);
+
   // The number on the "Task Management" switch: its menu's red numbers added up (Overdue + Requests).
   const switchesToTasks = switches.some((a) => a.key === "taskpro");
   const [taskUpdates, setTaskUpdates] = useState(null);
@@ -179,11 +195,12 @@ export default function FeedbackLayout() {
       departmentList,
       reloadDepartments: loadDepartments,
       reloadBadges: loadBadges,
+      reloadRequestCounts: loadDeptCount,
       deptOnly: !WORKERS.some((p) => permissions.includes(p)),
       // Where the ticket pages link to (Task Management shows them under its own path).
       ticketsBase: `${FEEDBACK_HOME}/tickets`,
     };
-  }, [access, role, departmentList, loadDepartments, loadBadges]);
+  }, [access, role, departmentList, loadDepartments, loadBadges, loadDeptCount]);
 
   const navByPermission = NAV.filter((item) => !item.needs || item.needs.some((p) => context.permissions.includes(p)));
   // Complaints (client complaints): feedback collector and service coordinator only, after Tickets.
@@ -196,17 +213,37 @@ export default function FeedbackLayout() {
         return list;
       })()
     : navByPermission;
-  // Leave requests: after Complaints (or Tickets), before the reports and masters.
-  const nav = leaveApprover
+  // Requests is in every login's menu ("Send request" to a department). Its number: department requests
+  // waiting for my departments, plus (Service Coordinator / Operations Manager) the leave waiting for them -
+  // leave lives inside Requests for them (Leaves / Numbers).
+  const requestDesk = isRequestDeskRole(role, access?.role);
+  const REQUESTS_PATH = `${FEEDBACK_HOME}/requests`;
+  const requestsItem = NAV.find((n) => n.path === REQUESTS_PATH);
+  const requestsCount = deptOpen + (requestDesk ? leavePending : 0);
+  // With department requests off, only Service Coordinator / Operations Manager get Requests added.
+  const withDeskRequests = !access || (!DEPT_REQUESTS_ON && !requestDesk)
+    ? withComplaints
+    : withComplaints.some((n) => n.path === REQUESTS_PATH)
+      ? withComplaints.map((n) => (n.path === REQUESTS_PATH ? { ...n, count: requestsCount } : n))
+      : (() => {
+          const list = [...withComplaints];
+          const after = list.findIndex((n) => n.path === `${FEEDBACK_HOME}/complaints`);
+          const at = after >= 0 ? after : list.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
+          // No number-request permission: the item without its number-request badge.
+          list.splice(at >= 0 ? at + 1 : list.length, 0, { ...requestsItem, badge: undefined, count: requestsCount });
+          return list;
+        })();
+  // Leave requests (admin): after Complaints (or Tickets), before the reports and masters.
+  const nav = leaveApprover && !requestDesk
     ? (() => {
         const item = { path: `${FEEDBACK_HOME}/leaves`, label: "Leave requests", count: leavePending };
-        const after = withComplaints.findIndex((n) => n.path === `${FEEDBACK_HOME}/complaints`);
-        const at = after >= 0 ? after : withComplaints.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
-        const list = [...withComplaints];
+        const after = withDeskRequests.findIndex((n) => n.path === `${FEEDBACK_HOME}/complaints`);
+        const at = after >= 0 ? after : withDeskRequests.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
+        const list = [...withDeskRequests];
         list.splice(at >= 0 ? at + 1 : list.length, 0, item);
         return list;
       })()
-    : withComplaints;
+    : withDeskRequests;
 
   function go(path) {
     setMenuOpen(false);
@@ -274,8 +311,10 @@ export default function FeedbackLayout() {
                       }}
                     >
                       <span>{item.label}</span>
-                      {item.badge && unseen(item.badge) > 0 && <span className="fb-nav-count">{unseen(item.badge)}</span>}
-                      {item.count > 0 && <span className="fb-nav-count">{item.count}</span>}
+                      {/* One number: the item's unseen badge and its own count added up (Requests = numbers + leave). */}
+                      {(item.badge ? unseen(item.badge) : 0) + (item.count || 0) > 0 && (
+                        <span className="fb-nav-count">{(item.badge ? unseen(item.badge) : 0) + (item.count || 0)}</span>
+                      )}
                       {item.alerts && endedSchedules > 0 && <span className="fb-nav-count">{endedSchedules}</span>}
                     </button>
                   ),

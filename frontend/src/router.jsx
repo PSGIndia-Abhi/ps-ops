@@ -161,13 +161,16 @@ const FeedbackLeavePage = lazy(() => import("./pages/feedback/leaves/LeavePage")
 // Refer & Earn: the tab at the bottom of every staff panel's menu (<panel>/refer); admin's list of referrals.
 const ReferAndEarn = lazy(() => import("./pages/referrals/ReferAndEarn"));
 const ReferralsAdmin = lazy(() => import("./pages/referrals/ReferralsAdmin"));
+// Leave for website logins (every staff panel but Technician / Supervisor): up the user hierarchy.
+const StaffLeavePage = lazy(() => import("./pages/leave/StaffLeavePage"));
 const FeedbackTicketPage = lazy(() => import("./pages/feedback/TicketPage"));
 const FeedbackCustomerReport = lazy(() => import("./pages/feedback/CustomerReport"));
 const FeedbackAlerts = lazy(() => import("./pages/feedback/Alerts"));
 const FeedbackQuestions = lazy(() => import("./pages/feedback/QuestionsMaster"));
 const FeedbackIssues = lazy(() => import("./pages/feedback/IssuesMaster"));
 import FeedbackTicketsShell from "./pages/feedback/FeedbackTicketsShell";
-const FeedbackRequests = lazy(() => import("./pages/feedback/NumberRequests"));
+// Requests: Leaves / Numbers / Others for Service Coordinator and Operations Manager; number requests for everyone else.
+const FeedbackRequests = lazy(() => import("./pages/feedback/RequestsPage"));
 const FeedbackSchedule = lazy(() => import("./pages/feedback/ScheduleMaster"));
 const FeedbackTemplatesSettings = lazy(() => import("./pages/feedback/TemplatesSettings"));
 const PublicFeedbackForm = lazy(() => import("./pages/feedback/PublicFeedbackForm"));
@@ -246,6 +249,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { path: "referrals", element: <ProtectedRoute allowedRoles={["admin"]}><ReferralsAdmin /></ProtectedRoute> }, // every referral (MANAGE_REFERRALS)
       { index: true, element: <AdminDashboard /> },
       { path: "analysis", element: <AdminAnalysis /> },
@@ -315,6 +319,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       // Jobs (same dashboard as admin, limited to Brigade Group by the backend) + Flats view.
       { index: true, element: <BrigadeDashboard /> },
       { path: "masters", element: <BrigadeMasters /> },
@@ -424,6 +429,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { index: true, element: <StaffHome /> },
       { path: "profile", element: <ProfilePage /> },
     ],
@@ -439,6 +445,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { index: true, element: <AccountantDashboard /> },
       {
         path: "invoices",
@@ -488,6 +495,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { index: true, element: <LeadsHome /> },
       { path: "submit", element: <SubmitLead /> },
       { path: "all", element: <LeadsList /> },
@@ -541,6 +549,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { index: true, element: <TaskDashboard /> },
       { path: "my-tasks", element: <TaskList mode="my" /> },
       { path: "team-tasks", element: <TaskList mode="team" /> },
@@ -584,6 +593,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { index: true, element: <BillingHome /> },
       // Service Coordinator: the monthly SOS (Accounts read it too). The old coordinator dashboard is gone.
       { path: "coordinator", element: <Navigate to="/billing/sos" replace /> },
@@ -639,6 +649,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "leave", element: <StaffLeavePage /> }, // Leave (pages/leave)
       { index: true, element: <FeedbackCallList /> },
       { path: "calls/:id", element: <FeedbackCallPage /> },
       { path: "tickets", element: <FeedbackTicketList /> },

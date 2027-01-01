@@ -117,7 +117,8 @@ function ResolveModal({ request, onSaved, onClose }) {
   );
 }
 
-export default function NumberRequests() {
+// `embedded`: shown inside Requests > Numbers (Service Coordinator / Operations Manager) - no page title.
+export default function NumberRequests({ embedded = false }) {
   const { reloadBadges } = useFeedbackAccess();
   const [status, setStatus] = useState("OPEN");
   const [data, setData] = useState(null);
@@ -153,14 +154,22 @@ export default function NumberRequests() {
 
   return (
     <>
-      <PageHead
-        title="Requests"
-        sub={
-          handler
+      {embedded ? (
+        <p className="fb-muted fb-small rq-sub">
+          {handler
             ? "Calls that reached a wrong number. Find the right number and save it - the call goes back to the collector."
-            : "Your requests to the service coordinator for the right number."
-        }
-      />
+            : "Your requests to the service coordinator for the right number."}
+        </p>
+      ) : (
+        <PageHead
+          title="Requests"
+          sub={
+            handler
+              ? "Calls that reached a wrong number. Find the right number and save it - the call goes back to the collector."
+              : "Your requests to the service coordinator for the right number."
+          }
+        />
+      )}
       <Toast notice={notice ? { text: notice } : null} onClose={clearNotice} />
       <ErrorBox error={error} />
       <Card bodyClass="is-flush">

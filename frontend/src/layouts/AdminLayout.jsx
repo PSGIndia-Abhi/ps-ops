@@ -61,6 +61,7 @@ const ASSISTANT_PATHS = [
   /^\/admin\/reassign-log\/?$/, // own branch only (the backend limits it)
   /^\/admin\/profile(\/|$)/,
   /^\/admin\/refer\/?$/, // Refer & Earn: every staff login refers
+  /^\/admin\/leave\/?$/, // Leave: every staff login applies / approves up the hierarchy
   /^\/admin\/tracking\/history\//,
 ];
 

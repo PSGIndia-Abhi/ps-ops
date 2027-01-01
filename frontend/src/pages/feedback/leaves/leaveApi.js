@@ -17,12 +17,22 @@ export async function leaveRequest(endpoint, options) {
 // The roles that approve leave on the web (the supervisor acts in the app).
 export const LEAVE_ROLES = ["Service Coordinator", "Operations Manager", "admin"];
 
+// Service Coordinator and Operations Manager have leave inside Requests (Leaves / Numbers / Others),
+// not as a menu item of its own. Admin keeps the separate "Leave requests" menu item.
+export const REQUEST_DESK_ROLES = ["Service Coordinator", "Operations Manager"];
+export const isRequestDeskRole = (...roles) => roles.some((r) => REQUEST_DESK_ROLES.includes(String(r || "").trim()));
+export const LEAVES_IN_REQUESTS = "/feedback-desk/requests?section=leaves";
+
 export const LEAVE_STATUS = {
   PENDING: { label: "Pending", tone: "warn" },
   APPROVED: { label: "Approved", tone: "ok" },
   REJECTED: { label: "Rejected", tone: "danger" },
   CANCELLED: { label: "Cancelled", tone: "muted" },
 };
+
+/** A supervisor applying for their own leave (the backend sends applicant_role; technician otherwise). */
+export const isSupervisorLeave = (l) => String(l?.applicant_role || "").trim().toLowerCase() === "supervisor";
+export const applicantLabel = (l) => (isSupervisorLeave(l) ? "Supervisor" : "Technician");
 
 export const LEVELS = ["SUPERVISOR", "SERVICE_COORDINATOR", "OPERATIONS_MANAGER"];
 export const LEVEL_LABEL = {

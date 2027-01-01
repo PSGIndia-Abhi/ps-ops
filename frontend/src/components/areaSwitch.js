@@ -1,4 +1,4 @@
-import { FiBriefcase, FiCheckSquare, FiDollarSign, FiFileText, FiGift, FiGrid, FiHome, FiMessageSquare, FiTool, FiUsers } from "react-icons/fi";
+import { FiBriefcase, FiCalendar, FiCheckSquare, FiDollarSign, FiFileText, FiGift, FiGrid, FiHome, FiMessageSquare, FiTool, FiUsers } from "react-icons/fi";
 import { ACCOUNTANT_PANEL_ROLES, TASKPRO_HOME, TASKPRO_ROLES } from "../pages/taskpro/access";
 import { LEADS_HOME, LEADS_ROLES } from "../pages/leads/access";
 import { BILLING_HOME, BILLING_ROLES } from "../pages/billing/access";
@@ -48,8 +48,15 @@ export function useAreaSwitches(current) {
     path: a.path,
     Icon: a.Icon,
   }));
-  // First of the bottom links in every staff panel: Refer & Earn, in this panel.
+  // First of the bottom links in every staff panel: Leave (pages/leave/StaffLeavePage.jsx - apply, and
+  // approve my team's up the user hierarchy) and Refer & Earn, both in this panel (<panel>/leave, /refer).
+  // Technicians and supervisors have both in the app instead.
   const home = PANEL_HOME[current];
   if (!home || NO_REFER.includes(role) || NO_REFER_PANELS.includes(current)) return areas;
-  return [{ key: "refer", label: "Refer & Earn", path: `${home}/refer`, Icon: FiGift }, ...areas];
+  if (["technician", "supervisor"].includes(role)) return areas;
+  return [
+    { key: "leave", label: "Leave", path: `${home}/leave`, Icon: FiCalendar },
+    { key: "refer", label: "Refer & Earn", path: `${home}/refer`, Icon: FiGift },
+    ...areas,
+  ];
 }
