@@ -8,6 +8,7 @@
 --   service_card_photos   uploaded images (1-4 active per card; replaced ones kept, is_active = 0)
 --   service_card_history  upload, replace, approve, reject, withdraw and delete log
 --
+
 -- Images live in MinIO under service-cards/<YYYY-MM>/<site id>/<uuid>.<ext>; the database keeps
 -- only the object key. Used by routes/service-cards.routes.js and
 -- routes/service-cards.client.routes.js.
