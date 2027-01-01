@@ -143,6 +143,25 @@ export function ProfileScreen() {
         </>
       )}
 
+      {/* Refer & Earn: technicians and supervisors (no website for them; other staff refer on the website). */}
+      {(role === 'technician' || role === 'supervisor') && (
+        <>
+          <View style={styles.sectionHeaderRow}>
+            <UsersIcon size={14} color={colors.textMuted} />
+            <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>REFER & EARN</Text>
+          </View>
+          <RichActionTile
+            title="Refer & Earn"
+            description="Refer a person for a job or a business"
+            icon={<UsersIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<UsersIcon size={56} color={colors.warning} />}
+            accentColor={colors.warning}
+            style={styles.accountTile}
+            onPress={() => navigation.navigate('ReferEarn')}
+          />
+        </>
+      )}
+
       {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
       {staffForms.length > 0 && (
         <>

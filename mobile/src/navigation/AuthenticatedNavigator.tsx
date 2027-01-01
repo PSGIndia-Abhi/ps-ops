@@ -31,6 +31,9 @@ import { SiteVisitDetailScreen } from '../screens/supervisor/SiteVisitDetailScre
 import { MyLeaveScreen } from '../screens/leave/MyLeaveScreen';
 import { ApplyLeaveScreen } from '../screens/leave/ApplyLeaveScreen';
 import { LeaveRequestsScreen } from '../screens/leave/LeaveRequestsScreen';
+import { ReferEarnScreen } from '../screens/referrals/ReferEarnScreen';
+import { ReferEmployeeScreen } from '../screens/referrals/ReferEmployeeScreen';
+import { ReferBusinessScreen } from '../screens/referrals/ReferBusinessScreen';
 import { LeaveRequestScreen } from '../screens/leave/LeaveRequestScreen';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
@@ -128,6 +131,10 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="ApplyLeave" component={ApplyLeaveScreen} options={{ title: 'Apply for leave' }} />
       <Stack.Screen name="LeaveRequests" component={LeaveRequestsScreen} options={{ title: 'Leave requests' }} />
       <Stack.Screen name="LeaveRequest" component={LeaveRequestScreen} options={{ title: 'Leave request' }} />
+      {/* Refer & Earn: technician and supervisor (from More); other staff have it on the website. */}
+      <Stack.Screen name="ReferEarn" component={ReferEarnScreen} options={{ title: 'Refer & Earn' }} />
+      <Stack.Screen name="ReferEmployee" component={ReferEmployeeScreen} options={{ title: 'Employee referral' }} />
+      <Stack.Screen name="ReferBusiness" component={ReferBusinessScreen} options={{ title: 'Business referral' }} />
     </Stack.Navigator>
   );
 }

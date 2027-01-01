@@ -58,6 +58,10 @@ export type AuthenticatedStackParamList = {
   ApplyLeave: undefined;
   LeaveRequests: undefined;
   LeaveRequest: { leaveId: string };
+  /** Refer & Earn (technician / supervisor, from More): the choices + own referrals (`sent` = one was just sent), and the two forms. */
+  ReferEarn: { sent?: 'employee' | 'business' } | undefined;
+  ReferEmployee: undefined;
+  ReferBusiness: undefined;
 };
 
 /** The Jobs tab's filters, opened from the counts on the supervisor's Home. Their rules: utils/supervisorJobs.ts. */
