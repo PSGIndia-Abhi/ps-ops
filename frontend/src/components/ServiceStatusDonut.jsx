@@ -9,15 +9,13 @@ import {
 } from "recharts";
 import "./ServiceStatusDonut.css";
 
-// Mutually-exclusive slices of the jobs in the selected range — always sums
-// back to statusBreakdown.total. Keep in sync with the server's
-// GET /api/dashboard/service-overview `statusBreakdown` shape.
+// Keys of `statusBreakdown` from GET /api/dashboard/service-overview. It also has
+// overdue and cancelled, which this circle leaves out (Overdue has its own card), so
+// the total and the percentages here are of these three only.
 const SEGMENTS = [
   { key: "completed", label: "Completed", color: "#16a34a" },
   { key: "inProgress", label: "In Progress", color: "#2f6fed" },
   { key: "pending", label: "Pending", color: "#f59e0b" },
-  { key: "overdue", label: "Overdue", color: "#ef4444" },
-  { key: "cancelled", label: "Cancelled", color: "#9ca3af" },
 ];
 
 // Renders the hovered slice ~7px larger, matching the "enlarge outward on
@@ -79,7 +77,7 @@ function DonutSkeleton() {
 export default function ServiceStatusDonut({ data, loading, error, onRetry }) {
   const [activeIndex, setActiveIndex] = useState(null);
 
-  const total = data?.total || 0;
+  const total = SEGMENTS.reduce((sum, seg) => sum + (Number(data?.[seg.key]) || 0), 0);
 
   // Memoized on the `data` prop itself — which only changes when a new
   // fetch resolves, never when activeIndex changes from hovering — so
@@ -115,7 +113,7 @@ export default function ServiceStatusDonut({ data, loading, error, onRetry }) {
   if (total === 0) {
     return (
       <div className="donut-state donut-state-empty">
-        No services in this period.
+        No completed, in progress or pending services in these dates.
       </div>
     );
   }
@@ -139,7 +137,7 @@ export default function ServiceStatusDonut({ data, loading, error, onRetry }) {
               cy="50%"
               innerRadius={54}
               outerRadius={74}
-              paddingAngle={3}
+              paddingAngle={chartData.filter((d) => d.value > 0).length > 1 ? 3 : 0} // one status: a full circle, no gap
               stroke="none"
               startAngle={90}
               endAngle={-270}

@@ -41,7 +41,7 @@ import {
   subscribePendingGroupManagementCounts,
 } from "../utils/groupManagementNotice";
 
-/* admin_assistant: this panel with only Dashboard, Bookings, Service Requests, Reports, Service Cards and
+/* admin_assistant: this panel with only Dashboard, Jobs, Service Requests, Reports, Service Cards and
    Reassign Log (no Master: Companies, Contacts and Group Management are hidden and blocked). Its data is limited to its own branch by the backend (Branch Admin rules). These are
    the pages it may open - the six sections plus the pages they link to (job, site contacts, profile, tracking). */
 // Feedback Log menu item (Audits group) is hidden for now; set true to show it again for admin.
@@ -51,6 +51,7 @@ const SHOW_BOOKINGS = false;
 
 const ASSISTANT_PATHS = [
   /^\/admin\/?$/,
+  /^\/admin\/analysis(\/|$)/, // Dashboard and its detail pages; own branch only (the backend limits it)
   /^\/admin\/jobs\//,
   /^\/admin\/bookings(\/|$)/,
   /^\/admin\/service-requests(\/|$)/,
@@ -245,15 +246,13 @@ export default function AdminLayout() {
                 </button>
               )}
 
-              {/* Dashboard = the analysis overview (not shown to the admin assistant). */}
-              {!isAssistant && (
-                <button
-                  className={`nav-btn ${isActive("/admin/analysis") ? "active" : ""}`}
-                  onClick={() => navigate("/admin/analysis")}
-                >
-                  <span className="nav-ico"><HiOutlineSquares2X2 aria-hidden="true" /></span>Dashboard
-                </button>
-              )}
+              {/* Dashboard = the analysis overview (the admin assistant sees its own branch only). */}
+              <button
+                className={`nav-btn ${isActive("/admin/analysis") ? "active" : ""}`}
+                onClick={() => navigate("/admin/analysis")}
+              >
+                <span className="nav-ico"><HiOutlineSquares2X2 aria-hidden="true" /></span>Dashboard
+              </button>
 
               {/* Jobs = the jobs board at /admin (and a job's own page). */}
               <button
@@ -526,16 +525,14 @@ export default function AdminLayout() {
               Overview
             </button>
           )}
-          {!isAssistant && (
-            <button
-              onClick={() => {
-                setMobilePanel(null);
-                navigate("/admin/analysis");
-              }}
-            >
-              Dashboard
-            </button>
-          )}
+          <button
+            onClick={() => {
+              setMobilePanel(null);
+              navigate("/admin/analysis");
+            }}
+          >
+            Dashboard
+          </button>
           {SHOW_BOOKINGS && (
             <button
               onClick={() => {

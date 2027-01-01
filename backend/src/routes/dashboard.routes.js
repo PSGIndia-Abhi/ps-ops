@@ -4,7 +4,8 @@ const { pool } = require("../../db");
 const auth = require("../middleware/auth.middleware");
 const requirePermission = require("../middleware/permission.middleware");
 const PERMISSIONS = require("../access/permissions");
-const { liveSite } = require("../utils/softDeleted");
+const { liveSite, liveCustomer } = require("../utils/softDeleted");
+const { BRIGADE_GROUP_NAME } = require("../services/brigade.service");
 
 // Parses "YYYY-MM-DD" into a local Date (NOT via `new Date(str)`, which
 // treats a date-only string as UTC midnight and can roll the calendar date
@@ -14,11 +15,30 @@ function parseYMD(str) {
   return new Date(y, m - 1, d);
 }
 
+// The calendar date of a Date in the server's own time zone (India). toISOString() gives the UTC
+// date, which is a day early for midnight dates and before 5:30 AM.
+function localYMD(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+// A filter's ticked ids: "a,b,c" -> ["a","b","c"].
+function idList(value) {
+  return typeof value === "string" ? [...new Set(value.split(",").map((v) => v.trim()).filter(Boolean))] : [];
+}
+
+// When the dates are just today, "overdue" means everything still open from all earlier days
+// (today's own work is never overdue). Any other dates: only the overdue work in those dates.
+function overdueRange(fromDate, toDate) {
+  const today = localYMD(new Date());
+  if (fromDate === today && toDate === today) return { allEarlier: true, sql: "1 = 1", params: [] };
+  return { allEarlier: false, sql: "DATE(j.start_date) BETWEEN ? AND ?", params: [fromDate, toDate] };
+}
+
 // Reads ?from=&to= off the Analysis tab's date filter, defaulting both to
 // today (so the page's default view matches the original "today" framing
 // before this filter existed) and guarding against an inverted range.
 function parseDateRange(req) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localYMD(new Date());
   const isValidDate = (v) =>
     typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(parseYMD(v).getTime());
 
@@ -124,8 +144,10 @@ async function buildJobScope(req) {
   }
 
   if (req.query.status) {
-    extra += " AND j.status = ?";
-    params.push(req.query.status);
+    // Grouped as everywhere on the dashboard: Created counts as not started, Paused as in progress.
+    const group = { NOT_STARTED: ["NOT_STARTED", "CREATED"], IN_PROGRESS: ["IN_PROGRESS", "PAUSED"] };
+    extra += " AND j.status IN (?)";
+    params.push(Object.hasOwn(group, req.query.status) ? group[req.query.status] : [String(req.query.status)]);
   }
 
   // Customer filter: jobs.company_id actually points at sites.id, not
@@ -135,11 +157,33 @@ async function buildJobScope(req) {
     params.push(req.query.companyId);
   }
 
+  // Several customers (?companyIds=a,b).
+  const companyIds = idList(req.query.companyIds);
+  if (companyIds.length) {
+    extra += " AND j.company_id IN (SELECT id FROM sites WHERE is_active = 1 AND company_id IN (?))";
+    params.push(companyIds);
+  }
+
+  // Several technicians (?technicianIds=1,2): jobs that any of them is on, by visit or by the job's team.
+  const technicianIds = idList(req.query.technicianIds).map(Number).filter(Boolean);
+  if (technicianIds.length) {
+    extra += ` AND (EXISTS (SELECT 1 FROM job_visits fv JOIN visit_technicians ft ON ft.visit_id = fv.id
+                            WHERE fv.job_id = j.id AND fv.status <> 'CANCELED' AND ft.technician_id IN (?))
+                    OR JSON_OVERLAPS(j.team, CAST(? AS JSON)))`;
+    params.push(technicianIds, JSON.stringify([...technicianIds, ...technicianIds.map(String)]));
+  }
+
+  // BestServe work only: Brigade Group customers have their own dashboard.
+  extra += ` AND NOT EXISTS (SELECT 1 FROM sites bs JOIN companies bc ON bc.id = bs.company_id
+                             JOIN group_name bg ON bg.id = bc.group_id
+                             WHERE bs.id = j.company_id AND bg.name = ?)`;
+  params.push(BRIGADE_GROUP_NAME);
+
   // Jobs of a deleted outlet / customer are not counted anywhere.
   extra += ` AND ${liveSite("j.company_id")}`;
 
   const where = `WHERE 1=1 AND COALESCE(j.is_archived, 0) = 0${extra}`;
-  return { where, extra, params, branchId };
+  return { where, extra, params, branchId, companyIds, technicianIds };
 }
 
 // Resolves the technician/supervisor ids on a batch of job rows (job.team
@@ -355,7 +399,7 @@ router.get("/summary", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), asyn
 // All six numbers are now scoped to the selected [from, to] date range
 // (defaulting to "today" when neither is supplied, matching the original
 // behavior). "Overdue" is evaluated against the real current moment
-// (start_date < NOW()) rather than the review window, so it always means
+// (start_date < CURDATE()) rather than the review window, so it always means
 // "of the jobs in this period, how many are overdue right now" — for the
 // default today-only range that naturally reduces to "today's jobs whose
 // time has already passed", the same definition the status donut already
@@ -375,11 +419,13 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
       SELECT
         COUNT(*) AS scheduled,
 
-        SUM(j.status IN ('CREATED','NOT_STARTED')) AS pending,
+        SUM(j.status IN ('CREATED','NOT_STARTED')) AS not_started,
+
+        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE()) AS pending,
 
         SUM(j.status = 'COMPLETED') AS completed,
 
-        SUM(j.start_date < NOW()
+        SUM(j.start_date < CURDATE()
             AND j.status NOT IN ('COMPLETED','CANCELED')) AS overdue,
 
         SUM(j.status = 'COMPLETED'
@@ -394,6 +440,15 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
     );
 
     const r = rows[0];
+    const late = overdueRange(fromDate, toDate);
+    if (late.allEarlier) {
+      const [[all]] = await pool.query(
+        `SELECT COUNT(*) AS n, MIN(j.start_date) AS oldest FROM jobs j ${where}${TILE_JOB_KINDS.overdue}`,
+        params
+      );
+      r.overdue = all.n;
+      r.oldest = all.oldest;
+    }
     const scheduled = Number(r.scheduled) || 0;
     const completed = Number(r.completed) || 0;
     const onTime = Number(r.on_time) || 0;
@@ -409,10 +464,12 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
     res.json({
       scheduled,
       completed,
+      notStarted: Number(r.not_started) || 0,
       pending: Number(r.pending) || 0,
       overdue: Number(r.overdue) || 0,
       completionPct,
       onTimePct,
+      overdueSince: r.oldest ? localYMD(new Date(r.oldest)) : null, // only when it covers every earlier day
       range: { from: fromDate, to: toDate },
     });
 
@@ -429,15 +486,17 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
 // matches the number on the tile:
 //   scheduled  every job in the range
 //   completed  status COMPLETED (also behind "Completion %")
-//   pending    status CREATED / NOT_STARTED
-//   overdue    start time passed, not COMPLETED / CANCELED
+//   notStarted status CREATED / NOT_STARTED, any day in the range (late ones too)
+//   pending    status CREATED / NOT_STARTED, dated today or later
+//   overdue    dated before today, not COMPLETED / CANCELED (see overdueRange)
 //   onTime     the completed jobs, each marked on time or late (behind "On-time %")
 // =====================================================
 const TILE_JOB_KINDS = {
   scheduled: "",
   completed: " AND j.status = 'COMPLETED'",
-  pending: " AND j.status IN ('CREATED','NOT_STARTED')",
-  overdue: " AND j.start_date < NOW() AND j.status NOT IN ('COMPLETED','CANCELED')",
+  notStarted: " AND j.status IN ('CREATED','NOT_STARTED')",
+  pending: " AND j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE()",
+  overdue: " AND j.start_date < CURDATE() AND j.status NOT IN ('COMPLETED','CANCELED')",
   onTime: " AND j.status = 'COMPLETED'",
 };
 const TILE_LIST_CAP = 5000;
@@ -454,6 +513,10 @@ router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS
     }
     const { where, params } = scope;
     const { fromDate, toDate } = parseDateRange(req);
+
+    const dates = kind === "overdue"
+      ? overdueRange(fromDate, toDate)
+      : { sql: "DATE(j.start_date) BETWEEN ? AND ?", params: [fromDate, toDate] };
 
     // LEFT JOINs: /top-tiles counts every job, even one whose site is missing.
     const [jobRows] = await pool.query(
@@ -476,11 +539,11 @@ router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS
       LEFT JOIN sites s      ON j.company_id = s.id
       LEFT JOIN companies co ON s.company_id = co.id
       ${where}
-        AND DATE(j.start_date) BETWEEN ? AND ?${TILE_JOB_KINDS[kind]}
+        AND ${dates.sql}${TILE_JOB_KINDS[kind]}
       ORDER BY j.start_date ASC
       LIMIT ${TILE_LIST_CAP}
       `,
-      [...params, fromDate, toDate]
+      [...params, ...dates.params]
     );
 
     const named = await resolveJobTeamNames(jobRows);
@@ -532,9 +595,9 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
 
         SUM(j.status = 'COMPLETED') AS completed,
 
-        SUM(j.status IN ('CREATED','NOT_STARTED')) AS pending,
+        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE()) AS pending,
 
-        SUM(j.start_date < NOW()
+        SUM(j.start_date < CURDATE()
             AND j.status NOT IN ('COMPLETED','CANCELED')) AS overdue,
 
         -- status donut: mutually exclusive buckets, always sum to 'scheduled'.
@@ -546,13 +609,13 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         -- Progress/Pending are narrowed to "...and NOT already overdue" so
         -- every job still lands in exactly one bucket.
         SUM(j.status NOT IN ('COMPLETED','CANCELED')
-            AND j.start_date < NOW()) AS status_overdue,
+            AND j.start_date < CURDATE()) AS status_overdue,
 
         SUM(j.status IN ('IN_PROGRESS','PAUSED')
-            AND j.start_date >= NOW()) AS status_in_progress,
+            AND j.start_date >= CURDATE()) AS status_in_progress,
 
         SUM(j.status IN ('CREATED','NOT_STARTED')
-            AND j.start_date >= NOW()) AS status_pending,
+            AND j.start_date >= CURDATE()) AS status_pending,
 
         SUM(j.status = 'CANCELED') AS status_cancelled
 
@@ -602,10 +665,10 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
       [...params, ...dateParams]
     );
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = localYMD(new Date());
     const customerPendingServices = pendingRows.map((row) => {
       const dueDateStr = row.oldest_due
-        ? new Date(row.oldest_due).toISOString().slice(0, 10)
+        ? localYMD(new Date(row.oldest_due))
         : null;
 
       let status = "Upcoming";
@@ -629,7 +692,7 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         SELECT
           co.id,
           SUM(j.status NOT IN ('COMPLETED','CANCELED')
-              AND j.start_date < NOW())                     AS overdue_count,
+              AND j.start_date < CURDATE())                     AS overdue_count,
           SUM(j.status NOT IN ('COMPLETED','CANCELED'))      AS pending_count,
           SUM(j.status = 'COMPLETED'
               AND j.completed_at IS NOT NULL
@@ -685,15 +748,16 @@ router.get("/team-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS)
     if (scope.forbidden) {
       return res.status(403).json({ error: "Branch not assigned" });
     }
-    const { extra, params, branchId } = scope;
+    const { extra, params, branchId, technicianIds } = scope;
     const { fromDate, toDate } = parseDateRange(req);
 
     // ---- 1. Employee Performance + Employee Workload (within range) ----
-    const technicianBranchFilter = branchId ? " AND u.branch_id = ?" : "";
+    const technicianBranchFilter = `${branchId ? " AND u.branch_id = ?" : ""}${technicianIds.length ? " AND u.id IN (?)" : ""}`;
     const employeeParams = [
       ...params,
       fromDate, toDate,
       ...(branchId ? [branchId] : []),
+      ...(technicianIds.length ? [technicianIds] : []),
     ];
 
     const [employeeRows] = await pool.query(
@@ -704,8 +768,8 @@ router.get("/team-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS)
 
         SUM(j.id IS NOT NULL)                                             AS assigned,
         SUM(j.status = 'COMPLETED')                                       AS completed,
-        SUM(j.status IN ('CREATED','NOT_STARTED'))                        AS pending,
-        SUM(j.start_date < NOW()
+        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE())                        AS pending,
+        SUM(j.start_date < CURDATE()
             AND j.status NOT IN ('COMPLETED','CANCELED'))                 AS overdue,
         SUM(j.status = 'COMPLETED'
             AND j.completed_at IS NOT NULL
@@ -800,7 +864,7 @@ router.get("/team-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS)
       const onTimeCount = row ? Number(row.on_time_count) || 0 : 0;
       const onTimePct = completedCount > 0
         ? Number(((onTimeCount / completedCount) * 100).toFixed(1))
-        : 0;
+        : null; // nothing completed that month: no point on the chart
 
       return { month: bucket.key, label: bucket.label, onTimePct };
     });
@@ -813,7 +877,7 @@ router.get("/team-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS)
     // dashboard card actually shows) so there's enough runway to find real
     // upcoming dates even when the near term is sparse; the card itself
     // filters out zero-count days and caps the count client-side.
-    const todayForUpcoming = new Date().toISOString().slice(0, 10);
+    const todayForUpcoming = localYMD(new Date());
     const upcomingWindowStart = fromDate > todayForUpcoming ? fromDate : todayForUpcoming;
     const upcomingWindowEndDate = parseYMD(upcomingWindowStart);
     upcomingWindowEndDate.setDate(upcomingWindowEndDate.getDate() + 30);
@@ -840,7 +904,7 @@ router.get("/team-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS)
 
     const upcomingMap = new Map(
       upcomingRows.map((row) => [
-        new Date(row.service_date).toISOString().slice(0, 10),
+        localYMD(new Date(row.service_date)),
         Number(row.cnt) || 0,
       ])
     );
@@ -871,7 +935,7 @@ router.get("/team-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS)
 //   Overdue Services - Action Required, Monthly Service Summary
 //
 // The overdue list is now scoped to jobs whose start_date falls in the
-// selected range (still requires start_date < NOW() to count as overdue).
+// selected range (still requires start_date < CURDATE() to count as overdue).
 // Monthly Service Summary re-buckets by month across the selected range
 // (capped at 12 months) instead of a fixed trailing 6.
 // Full query breakdown + definitions (pre-filter version): docs/SQL4.md
@@ -886,6 +950,7 @@ router.get("/overdue-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
     const { fromDate, toDate } = parseDateRange(req);
 
     // ---- 1. Overdue Services - Action Required (top 5, most overdue first) ----
+    const late = overdueRange(fromDate, toDate);
     const [overdueRows] = await pool.query(
       `
       SELECT
@@ -902,19 +967,20 @@ router.get("/overdue-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
       JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
       WHERE COALESCE(j.is_archived, 0) = 0
         AND j.status NOT IN ('COMPLETED','CANCELED')
-        AND j.start_date < NOW()
-        AND DATE(j.start_date) BETWEEN ? AND ?${extra}
+        AND j.start_date < CURDATE()
+        AND ${late.sql}${extra}
       ORDER BY j.start_date ASC
       LIMIT 5
       `,
-      [fromDate, toDate, ...params]
+      [...late.params, ...params]
     );
 
     const overdueServices = await resolveJobTeamNames(overdueRows);
 
     // ---- 2. Monthly Service Summary (months spanning the selected range) ----
     const monthBuckets = buildMonthBuckets(fromDate, toDate);
-    const monthlyStart = `${monthBuckets[0].key}-01`;
+    const firstBucket = `${monthBuckets[0].key}-01`;
+    const monthlyStart = fromDate > firstBucket ? fromDate : firstBucket;
 
     const [monthlyRows] = await pool.query(
       `
@@ -922,8 +988,8 @@ router.get("/overdue-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         DATE_FORMAT(j.start_date, '%Y-%m') AS month_key,
         COUNT(*) AS scheduled,
         SUM(j.status = 'COMPLETED')                                    AS completed,
-        SUM(j.status IN ('CREATED','NOT_STARTED'))                      AS pending,
-        SUM(j.start_date < NOW()
+        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE())                      AS pending,
+        SUM(j.start_date < CURDATE()
             AND j.status NOT IN ('COMPLETED','CANCELED'))               AS overdue,
         SUM(j.status = 'COMPLETED'
             AND j.completed_at IS NOT NULL
@@ -994,10 +1060,10 @@ router.get("/pending-customers", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
       [...params, fromDate, toDate]
     );
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = localYMD(new Date());
     const customerPendingServices = rows.map((row) => {
       const dueDateStr = row.oldest_due
-        ? new Date(row.oldest_due).toISOString().slice(0, 10)
+        ? localYMD(new Date(row.oldest_due))
         : null;
 
       let status = "Upcoming";
@@ -1040,7 +1106,7 @@ router.get("/at-risk-customers", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
           co.id   AS company_id,
           co.name AS company_name,
           SUM(j.status NOT IN ('COMPLETED','CANCELED')
-              AND j.start_date < NOW())                     AS overdue_count,
+              AND j.start_date < CURDATE())                     AS overdue_count,
           SUM(j.status NOT IN ('COMPLETED','CANCELED'))      AS pending_count,
           SUM(j.status = 'COMPLETED'
               AND j.completed_at IS NOT NULL
@@ -1098,14 +1164,15 @@ router.get("/employee-performance", auth, requirePermission(PERMISSIONS.VIEW_ANA
     if (scope.forbidden) {
       return res.status(403).json({ error: "Branch not assigned" });
     }
-    const { extra, params, branchId } = scope;
+    const { extra, params, branchId, technicianIds } = scope;
     const { fromDate, toDate } = parseDateRange(req);
 
-    const technicianBranchFilter = branchId ? " AND u.branch_id = ?" : "";
+    const technicianBranchFilter = `${branchId ? " AND u.branch_id = ?" : ""}${technicianIds.length ? " AND u.id IN (?)" : ""}`;
     const employeeParams = [
       ...params,
       fromDate, toDate,
       ...(branchId ? [branchId] : []),
+      ...(technicianIds.length ? [technicianIds] : []),
     ];
 
     const [employeeRows] = await pool.query(
@@ -1116,8 +1183,8 @@ router.get("/employee-performance", auth, requirePermission(PERMISSIONS.VIEW_ANA
 
         SUM(j.id IS NOT NULL)                                             AS assigned,
         SUM(j.status = 'COMPLETED')                                       AS completed,
-        SUM(j.status IN ('CREATED','NOT_STARTED'))                        AS pending,
-        SUM(j.start_date < NOW()
+        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE())                        AS pending,
+        SUM(j.start_date < CURDATE()
             AND j.status NOT IN ('COMPLETED','CANCELED'))                 AS overdue,
         SUM(j.status = 'COMPLETED'
             AND j.completed_at IS NOT NULL
@@ -1180,6 +1247,7 @@ router.get("/overdue-services", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
     const { extra, params } = scope;
     const { fromDate, toDate } = parseDateRange(req);
 
+    const late = overdueRange(fromDate, toDate);
     const [overdueRows] = await pool.query(
       `
       SELECT
@@ -1196,12 +1264,12 @@ router.get("/overdue-services", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
       JOIN companies co ON co.is_active = 1 AND s.company_id = co.id
       WHERE COALESCE(j.is_archived, 0) = 0
         AND j.status NOT IN ('COMPLETED','CANCELED')
-        AND j.start_date < NOW()
-        AND DATE(j.start_date) BETWEEN ? AND ?${extra}
+        AND j.start_date < CURDATE()
+        AND ${late.sql}${extra}
       ORDER BY j.start_date ASC
       LIMIT ${FULL_LIST_CAP}
       `,
-      [fromDate, toDate, ...params]
+      [...late.params, ...params]
     );
 
     const overdueServices = await resolveJobTeamNames(overdueRows);
@@ -1226,7 +1294,8 @@ router.get("/monthly-summary", auth, requirePermission(PERMISSIONS.VIEW_ANALYTIC
     const { fromDate, toDate } = parseDateRange(req);
 
     const monthBuckets = buildMonthBuckets(fromDate, toDate, 60);
-    const monthlyStart = `${monthBuckets[0].key}-01`;
+    const firstBucket = `${monthBuckets[0].key}-01`;
+    const monthlyStart = fromDate > firstBucket ? fromDate : firstBucket;
 
     const [monthlyRows] = await pool.query(
       `
@@ -1234,8 +1303,8 @@ router.get("/monthly-summary", auth, requirePermission(PERMISSIONS.VIEW_ANALYTIC
         DATE_FORMAT(j.start_date, '%Y-%m') AS month_key,
         COUNT(*) AS scheduled,
         SUM(j.status = 'COMPLETED')                                    AS completed,
-        SUM(j.status IN ('CREATED','NOT_STARTED'))                      AS pending,
-        SUM(j.start_date < NOW()
+        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE())                      AS pending,
+        SUM(j.start_date < CURDATE()
             AND j.status NOT IN ('COMPLETED','CANCELED'))               AS overdue,
         SUM(j.status = 'COMPLETED'
             AND j.completed_at IS NOT NULL
@@ -1273,7 +1342,7 @@ router.get("/upcoming-calendar", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
 
     const monthParam = /^\d{4}-\d{2}$/.test(req.query.month)
       ? req.query.month
-      : new Date().toISOString().slice(0, 7);
+      : localYMD(new Date()).slice(0, 7);
     const [y, m] = monthParam.split("-").map(Number);
     const monthStart = `${monthParam}-01`;
     // m is 1-based (from the "YYYY-MM" string), so new Date(y, m, 1) is
@@ -1296,7 +1365,7 @@ router.get("/upcoming-calendar", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
     );
 
     const days = rows.map((row) => ({
-      date: new Date(row.service_date).toISOString().slice(0, 10),
+      date: localYMD(new Date(row.service_date)),
       count: Number(row.cnt) || 0,
     }));
 
@@ -1304,6 +1373,203 @@ router.get("/upcoming-calendar", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
   } catch (err) {
     console.error("Dashboard upcoming-calendar error:", err);
     res.status(500).json({ error: "Failed to fetch upcoming calendar" });
+  }
+});
+
+// =====================================================
+// GET /api/dashboard/attention?from=&to=&status=&companyIds=&technicianIds=
+// The second row of cards and the Technicians list: what needs someone to act. Read only, same scope
+// as everything above. Counted by visit, because one job can have several visits on different days
+// with different technicians (a job with no visit counts once, on its start date).
+//   technicians  who has work today, not started first (dates without today: work in those dates)
+//   inProgress   visits going on right now, whatever their date
+//   unassigned   open visits in the chosen dates with no technician
+//   approvals    visits and service cards waiting for approval now, whatever their date
+//   newRequests  client service requests nobody has handled yet (they have no technician)
+// GET /api/dashboard/attention/list?kind=technicians|inProgress|unassigned|approvals -> { rows }
+// =====================================================
+function teamIds(team) {
+  let ids = team;
+  if (typeof team === "string") {
+    try { ids = JSON.parse(team); } catch { ids = []; }
+  }
+  return Array.isArray(ids) ? [...new Set(ids.map(Number).filter(Boolean))] : [];
+}
+
+async function loadAttention(req, scope) {
+  const { fromDate, toDate } = parseDateRange(req);
+  const { where, params, branchId, companyIds, technicianIds } = scope;
+  const today = localYMD(new Date());
+  const hasToday = fromDate <= today && today <= toDate;
+  const teamFrom = hasToday ? today : fromDate;
+  const teamTo = hasToday ? today : toDate;
+
+  const [found] = await pool.query(
+    `SELECT x.* FROM (
+       SELECT j.id AS job_id, v.id AS visit_id, j.team, COALESCE(j.sub_service, j.service_type) AS service,
+              co.name AS company_name, s.name AS site_name,
+              DATE_FORMAT(COALESCE(v.scheduled_date, j.start_date), '%Y-%m-%d') AS day,
+              DATE_FORMAT(COALESCE(v.scheduled_date, j.start_date), '%H:%i') AS time,
+              DATE_FORMAT(v.started_at, '%Y-%m-%d %H:%i:%s') AS started_at,
+              DATE_FORMAT(v.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
+              CASE WHEN j.status = 'COMPLETED' OR v.status = 'COMPLETED' THEN 'completed'
+                   WHEN v.status = 'AWAITING_APPROVAL' THEN 'approval'
+                   WHEN v.status = 'IN_PROGRESS' THEN 'inProgress'
+                   ELSE 'open' END AS state
+       FROM jobs j
+       LEFT JOIN job_visits v ON v.job_id = j.id AND v.status <> 'CANCELED'
+       LEFT JOIN sites s ON s.id = j.company_id
+       LEFT JOIN companies co ON co.id = s.company_id
+       ${where} AND j.status <> 'CANCELED'
+     ) x
+     WHERE x.day BETWEEN ? AND ?
+        OR x.state IN ('approval', 'inProgress')
+        OR (x.state = 'open' AND x.day BETWEEN ? AND ?)
+     ORDER BY x.day, x.time`,
+    [...params, teamFrom, teamTo, fromDate, toDate]
+  );
+
+  // Who does each visit: its own technicians (or temporary workers), else the job's team.
+  const visitTeam = new Map();
+  const tempNames = new Map();
+  const push = (map, key, value) => map.set(key, [...(map.get(key) || []), value]);
+  const visitIds = found.map((v) => v.visit_id).filter(Boolean);
+  if (visitIds.length) {
+    const [vt] = await pool.query("SELECT visit_id, technician_id FROM visit_technicians WHERE visit_id IN (?)", [visitIds]);
+    vt.forEach((v) => push(visitTeam, v.visit_id, Number(v.technician_id)));
+    const [temp] = await pool.query(
+      `SELECT vta.visit_id, ta.worker_name FROM visit_temporary_access vta
+       JOIN temporary_access ta ON ta.id = vta.temp_access_id WHERE vta.visit_id IN (?)`,
+      [visitIds]
+    );
+    temp.forEach((v) => push(tempNames, v.visit_id, v.worker_name || "Temporary worker"));
+  }
+  const teamOf = (v) => {
+    const own = [...new Set(visitTeam.get(v.visit_id) || [])];
+    return own.length || tempNames.has(v.visit_id) ? own : teamIds(v.team);
+  };
+  const isWanted = (id) => !technicianIds.length || technicianIds.includes(id);
+  const visits = technicianIds.length ? found.filter((v) => teamOf(v).some(isWanted)) : found;
+
+  const userIds = [...new Set(visits.flatMap(teamOf))];
+  const users = new Map();
+  if (userIds.length) {
+    const [rows] = await pool.query("SELECT id, name, phone FROM users WHERE id IN (?)", [userIds]);
+    rows.forEach((u) => users.set(Number(u.id), u));
+  }
+
+  const inProgress = [];
+  const unassigned = [];
+  const approvals = [];
+  const people = new Map();
+  for (const v of visits) {
+    const ids = teamOf(v);
+    const names = [...ids.map((id) => users.get(id)?.name?.trim()).filter(Boolean), ...(tempNames.get(v.visit_id) || [])];
+    const row = {
+      id: v.visit_id || v.job_id,
+      jobId: v.job_id,
+      companyName: v.company_name || "",
+      siteName: v.site_name || "",
+      service: v.service || "",
+      dueDate: v.day,
+      employee: names.join(", ") || "Not assigned",
+    };
+    if (v.state === "inProgress") inProgress.push({ ...row, startedAt: v.started_at });
+    if (v.state === "approval") approvals.push({ ...row, type: "Visit", since: v.updated_at });
+    if (v.state === "open" && !names.length && v.day >= fromDate && v.day <= toDate) unassigned.push(row);
+
+    if (v.day < teamFrom || v.day > teamTo) continue;
+    for (const id of ids) {
+      const user = users.get(id);
+      if (!user || !isWanted(id)) continue;
+      if (!people.has(id)) people.set(id, { technicianId: id, technicianName: user.name?.trim() || "", phone: user.phone || "", total: 0, done: 0, working: 0, next: "" });
+      const t = people.get(id);
+      t.total += 1;
+      if (v.state === "completed" || v.state === "approval") t.done += 1;
+      else if (v.state === "inProgress") t.working += 1;
+      else if (!t.next) t.next = [v.company_name, v.site_name].filter((x, i, all) => x && all.indexOf(x) === i).join(", ");
+    }
+  }
+  const RANK = { "Not started": 0, Working: 1, Done: 2 };
+  const technicians = [...people.values()].map((t) => ({
+    ...t,
+    status: t.done === t.total ? "Done" : t.done || t.working ? "Working" : "Not started",
+  })).sort((a, b) => RANK[a.status] - RANK[b.status] || a.technicianName.localeCompare(b.technicianName));
+
+  // Service cards waiting: the Service Cards page's own rules, without Brigade.
+  const noBrigade = (col) => `NOT EXISTS (SELECT 1 FROM companies bc JOIN group_name bg ON bg.id = bc.group_id WHERE bc.id = ${col} AND bg.name = ?)`;
+  const customers = [...companyIds, ...(req.query.companyId ? [req.query.companyId] : [])];
+  const [cards] = await pool.query(
+    `SELECT c.id, co.name AS company_name, s.name AS site_name, u.name AS technician_name,
+            DATE_FORMAT(c.period_month, '%Y-%m-%d') AS month, DATE_FORMAT(c.uploaded_at, '%Y-%m-%d %H:%i:%s') AS since
+     FROM service_cards c
+     JOIN companies co ON co.is_active = 1 AND co.id = c.company_id
+     JOIN users u ON u.id = c.technician_id
+     LEFT JOIN sites s ON s.id = c.site_id
+     WHERE c.status = 'PENDING' AND ${liveCustomer("c.company_id")} AND ${liveSite("c.site_id")} AND ${noBrigade("c.company_id")}
+       ${branchId ? "AND (s.branch_id = ? OR c.site_id IS NULL)" : ""}
+       ${customers.length ? "AND c.company_id IN (?)" : ""}
+       ${technicianIds.length ? "AND c.technician_id IN (?)" : ""}`,
+    [BRIGADE_GROUP_NAME, ...(branchId ? [branchId] : []), ...(customers.length ? [customers] : []), ...(technicianIds.length ? [technicianIds] : [])]
+  );
+  cards.forEach((c) => approvals.push({
+    id: c.id, jobId: null, companyName: c.company_name || "", siteName: c.site_name || "", service: "",
+    dueDate: c.month, employee: c.technician_name?.trim() || "", type: "Service card", since: c.since,
+  }));
+  approvals.sort((a, b) => String(a.since || "").localeCompare(String(b.since || ""))); // longest waiting first
+
+  const [[requests]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM client_service_requests r
+     JOIN sites s ON s.is_active = 1 AND s.id = r.site_id
+     WHERE r.status = 'NEW' AND ${noBrigade("s.company_id")}
+       ${branchId ? "AND s.branch_id = ?" : ""} ${customers.length ? "AND s.company_id IN (?)" : ""}`,
+    [BRIGADE_GROUP_NAME, ...(branchId ? [branchId] : []), ...(customers.length ? [customers] : [])]
+  );
+
+  return {
+    technicians, inProgress, unassigned, approvals,
+    newRequests: Number(requests.n) || 0,
+    cardApprovals: cards.length,
+    teamIsToday: hasToday,
+  };
+}
+
+router.get("/attention", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), async (req, res) => {
+  try {
+    const scope = await buildJobScope(req);
+    if (scope.forbidden) return res.status(403).json({ error: "Branch not assigned" });
+    const a = await loadAttention(req, scope);
+    res.json({
+      notStarted: a.technicians.filter((t) => t.status === "Not started").length,
+      withWork: a.technicians.length,
+      inProgress: a.inProgress.length,
+      unassigned: a.unassigned.length,
+      approvals: a.approvals.length,
+      visitApprovals: a.approvals.length - a.cardApprovals,
+      cardApprovals: a.cardApprovals,
+      newRequests: a.newRequests,
+      teamIsToday: a.teamIsToday,
+      technicians: a.technicians.slice(0, 6),
+    });
+  } catch (err) {
+    console.error("Dashboard attention error:", err);
+    res.status(500).json({ error: "Failed to load what needs attention" });
+  }
+});
+
+router.get("/attention/list", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), async (req, res) => {
+  try {
+    const kind = String(req.query.kind || "");
+    if (!["technicians", "inProgress", "unassigned", "approvals"].includes(kind)) {
+      return res.status(400).json({ error: "Unknown list" });
+    }
+    const scope = await buildJobScope(req);
+    if (scope.forbidden) return res.status(403).json({ error: "Branch not assigned" });
+    const rows = (await loadAttention(req, scope))[kind];
+    res.json({ rows: rows.slice(0, TILE_LIST_CAP) });
+  } catch (err) {
+    console.error("Dashboard attention list error:", err);
+    res.status(500).json({ error: "Failed to load the list" });
   }
 });
 

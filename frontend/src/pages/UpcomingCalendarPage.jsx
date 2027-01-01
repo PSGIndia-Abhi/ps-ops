@@ -41,7 +41,9 @@ export default function UpcomingCalendarPage() {
     const params = new URLSearchParams();
     if (searchParams.get("branchId")) params.set("branchId", searchParams.get("branchId"));
     if (searchParams.get("status")) params.set("status", searchParams.get("status"));
-    if (searchParams.get("companyId")) params.set("companyId", searchParams.get("companyId"));
+    for (const key of ["companyId", "companyIds", "technicianIds"]) {
+      if (searchParams.get(key)) params.set(key, searchParams.get(key));
+    }
     return params.toString();
   }, [searchParams]);
 
