@@ -67,6 +67,10 @@ export type AuthenticatedStackParamList = {
   /** Feedback on one technician: the supervisor gives it, the operations team reads it; and every technician's average (operations team). */
   TechnicianFeedback: { technicianId: string; name: string };
   FeedbackSummary: undefined;
+  /** Refer & Earn (technician / supervisor, from More): the choices + own referrals (`sent` = one was just sent), and the two forms. */
+  ReferEarn: { sent?: 'employee' | 'business' } | undefined;
+  ReferEmployee: undefined;
+  ReferBusiness: undefined;
 };
 
 /** The Jobs tab's filters, opened from the counts on the supervisor's Home. Their rules: utils/supervisorJobs.ts. */

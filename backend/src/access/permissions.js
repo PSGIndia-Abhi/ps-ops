@@ -123,6 +123,9 @@ const PERMISSIONS = {
   // Supervisor site visits (staff app): punch in / notes / photos / punch out with GPS
   SUPERVISOR_SITE_VISIT: 'SUPERVISOR_SITE_VISIT',           // Supervisor: make own site visits
   VIEW_SUPERVISOR_SITE_VISIT: 'VIEW_SUPERVISOR_SITE_VISIT', // Report: see every supervisor's site visits
+
+  // Refer & Earn (routes/referrals.routes.js, migration 20270101_refer_and_earn.sql)
+  MANAGE_REFERRALS: 'MANAGE_REFERRALS', // See every employee / business referral and set its status
 };
 
 module.exports = PERMISSIONS;

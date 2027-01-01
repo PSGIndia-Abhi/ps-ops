@@ -158,6 +158,9 @@ const FeedbackComplaintPage = lazy(() => import("./pages/feedback/complaints/Com
 // Technician leave waiting for the Service Coordinator / Operations Manager (supervisor approves in the app).
 const FeedbackLeaveList = lazy(() => import("./pages/feedback/leaves/LeaveList"));
 const FeedbackLeavePage = lazy(() => import("./pages/feedback/leaves/LeavePage"));
+// Refer & Earn: the tab at the bottom of every staff panel's menu (<panel>/refer); admin's list of referrals.
+const ReferAndEarn = lazy(() => import("./pages/referrals/ReferAndEarn"));
+const ReferralsAdmin = lazy(() => import("./pages/referrals/ReferralsAdmin"));
 const FeedbackTicketPage = lazy(() => import("./pages/feedback/TicketPage"));
 const FeedbackCustomerReport = lazy(() => import("./pages/feedback/CustomerReport"));
 const FeedbackAlerts = lazy(() => import("./pages/feedback/Alerts"));
@@ -242,6 +245,8 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
+      { path: "referrals", element: <ProtectedRoute allowedRoles={["admin"]}><ReferralsAdmin /></ProtectedRoute> }, // every referral (MANAGE_REFERRALS)
       { index: true, element: <AdminDashboard /> },
       { path: "analysis", element: <AdminAnalysis /> },
       { path: "analysis/upcoming-calendar", element: <UpcomingCalendarPage /> },
@@ -309,6 +314,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       // Jobs (same dashboard as admin, limited to Brigade Group by the backend) + Flats view.
       { index: true, element: <BrigadeDashboard /> },
       { path: "masters", element: <BrigadeMasters /> },
@@ -417,6 +423,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       { index: true, element: <StaffHome /> },
       { path: "profile", element: <ProfilePage /> },
     ],
@@ -431,6 +438,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       { index: true, element: <AccountantDashboard /> },
       {
         path: "invoices",
@@ -479,6 +487,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       { index: true, element: <LeadsHome /> },
       { path: "submit", element: <SubmitLead /> },
       { path: "all", element: <LeadsList /> },
@@ -531,6 +540,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       { index: true, element: <TaskDashboard /> },
       { path: "my-tasks", element: <TaskList mode="my" /> },
       { path: "team-tasks", element: <TaskList mode="team" /> },
@@ -573,6 +583,7 @@ const router = createBrowserRouter([
       </ProtectedRoute>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       { index: true, element: <BillingHome /> },
       // Service Coordinator: the monthly SOS (Accounts read it too). The old coordinator dashboard is gone.
       { path: "coordinator", element: <Navigate to="/billing/sos" replace /> },
@@ -627,6 +638,7 @@ const router = createBrowserRouter([
       </FeedbackGate>
     ),
     children: [
+      { path: "refer", element: <ReferAndEarn /> }, // Refer & Earn (pages/referrals)
       { index: true, element: <FeedbackCallList /> },
       { path: "calls/:id", element: <FeedbackCallPage /> },
       { path: "tickets", element: <FeedbackTicketList /> },

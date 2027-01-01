@@ -1,4 +1,4 @@
-import { FiBriefcase, FiCheckSquare, FiDollarSign, FiFileText, FiGrid, FiHome, FiMessageSquare, FiTool, FiUsers } from "react-icons/fi";
+import { FiBriefcase, FiCheckSquare, FiDollarSign, FiFileText, FiGift, FiGrid, FiHome, FiMessageSquare, FiTool, FiUsers } from "react-icons/fi";
 import { ACCOUNTANT_PANEL_ROLES, TASKPRO_HOME, TASKPRO_ROLES } from "../pages/taskpro/access";
 import { LEADS_HOME, LEADS_ROLES } from "../pages/leads/access";
 import { BILLING_HOME, BILLING_ROLES } from "../pages/billing/access";
@@ -25,6 +25,13 @@ const AREAS = [
   { key: "brigade", label: "Brigade Panel", path: "/brigade", Icon: FiHome, roles: ["brigade_executive"] },
 ];
 
+// Refer & Earn (pages/referrals/ReferAndEarn.jsx) opens inside the panel the user is in: <panel>/refer.
+// Every panel's router entry has a "refer" child for it.
+// Not in the Technician and Supervisor panels: those logins use the mobile app, which has its own Refer & Earn.
+const NO_REFER_PANELS = ["technician", "supervisor"];
+const PANEL_HOME = { ...Object.fromEntries(AREAS.map((a) => [a.key, a.path])), staff: "/staff" };
+const NO_REFER = ["client", "temporary_worker"];
+
 /**
  * The areas the signed-in user can open, except `current` (the area they are in), in a fixed order.
  * Each: { key, label, path, Icon }. Customer Feedback is opened by permission (GET /api/feedback/me),
@@ -34,11 +41,15 @@ export function useAreaSwitches(current) {
   const role = localStorage.getItem("role") || "";
   const { permissions, ticketsOnly } = useFeedbackPermissions();
   const feedbackOk = role === "admin" || (permissions.length > 0 && (!ticketsOnly || ACCOUNTS_ROLES.includes(role)));
-  return AREAS.filter((a) => a.key !== current && (a.feedback ? feedbackOk : a.roles.includes(role))).map((a) => ({
+  const areas = AREAS.filter((a) => a.key !== current && (a.feedback ? feedbackOk : a.roles.includes(role))).map((a) => ({
     key: a.key,
     // The Service Coordinator's part of Billing is the service plans.
     label: a.key === "billing" && role === "Service Coordinator" ? "Service Plans" : a.label,
     path: a.path,
     Icon: a.Icon,
   }));
+  // First of the bottom links in every staff panel: Refer & Earn, in this panel.
+  const home = PANEL_HOME[current];
+  if (!home || NO_REFER.includes(role) || NO_REFER_PANELS.includes(current)) return areas;
+  return [{ key: "refer", label: "Refer & Earn", path: `${home}/refer`, Icon: FiGift }, ...areas];
 }

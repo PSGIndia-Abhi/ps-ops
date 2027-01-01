@@ -6,6 +6,7 @@ import DashboardActions from "../components/DashboardActions";
 import NotificationsMenu from "../components/NotificationsMenu";
 import UserMenu from "../components/UserMenu";
 import { useAreaSwitches } from "../components/areaSwitch";
+import { useNewReferralCount } from "../pages/referrals/referralApi";
 import {
   HiOutlineBriefcase,
   HiOutlineBuildingOffice2,
@@ -15,6 +16,7 @@ import {
   HiOutlineQueueList,
   HiOutlineCalendarDays,
   HiOutlineClipboardDocumentCheck,
+  HiOutlineGift,
   HiOutlineClock,
   HiOutlineCog6Tooth,
   HiOutlineDocumentChartBar,
@@ -58,6 +60,7 @@ const ASSISTANT_PATHS = [
   /^\/admin\/service-cards(\/|$)/, // own branch only (the backend limits it)
   /^\/admin\/reassign-log\/?$/, // own branch only (the backend limits it)
   /^\/admin\/profile(\/|$)/,
+  /^\/admin\/refer\/?$/, // Refer & Earn: every staff login refers
   /^\/admin\/tracking\/history\//,
 ];
 
@@ -87,6 +90,9 @@ export default function AdminLayout() {
 
   /* ---------------- SERVICE CARDS WAITING FOR APPROVAL BADGE (admin; admin assistant: own branch) ---------------- */
   const serviceCardCount = useServiceCardCount(location.pathname, role?.trim() === "admin" || isAssistant);
+
+  /* ---------------- REFER & EARN: referrals still New (admin) ---------------- */
+  const newReferralCount = useNewReferralCount(role?.trim() === "admin", location.pathname);
 
   /* ---------------- MOBILE DETECTION ---------------- */
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -285,6 +291,17 @@ export default function AdminLayout() {
                 >
                   <span className="nav-ico"><HiOutlineClipboardDocumentCheck aria-hidden="true" /></span>Service Cards
                   {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
+                </button>
+              )}
+
+              {/* Refer & Earn: every employee / business referral staff sent (admin). */}
+              {isAdmin && (
+                <button
+                  className={`nav-btn ${isActive("/admin/referrals") ? "active" : ""}`}
+                  onClick={() => navigate("/admin/referrals")}
+                >
+                  <span className="nav-ico"><HiOutlineGift aria-hidden="true" /></span>Referrals
+                  {newReferralCount > 0 && <span className="nav-badge">{newReferralCount}</span>}
                 </button>
               )}
 
@@ -558,6 +575,17 @@ export default function AdminLayout() {
             >
               Service Cards
               {serviceCardCount > 0 && <span className="nav-badge">{serviceCardCount}</span>}
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setMobilePanel(null);
+                navigate("/admin/referrals");
+              }}
+            >
+              Referrals
+              {newReferralCount > 0 && <span className="nav-badge">{newReferralCount}</span>}
             </button>
           )}
           {!isAssistant && (

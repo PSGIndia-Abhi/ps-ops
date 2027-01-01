@@ -32,6 +32,9 @@ import { SiteVisitDetailScreen } from '../screens/supervisor/SiteVisitDetailScre
 import { MyLeaveScreen } from '../screens/leave/MyLeaveScreen';
 import { ApplyLeaveScreen } from '../screens/leave/ApplyLeaveScreen';
 import { LeaveRequestsScreen } from '../screens/leave/LeaveRequestsScreen';
+import { ReferEarnScreen } from '../screens/referrals/ReferEarnScreen';
+import { ReferEmployeeScreen } from '../screens/referrals/ReferEmployeeScreen';
+import { ReferBusinessScreen } from '../screens/referrals/ReferBusinessScreen';
 import { LeaveRequestScreen } from '../screens/leave/LeaveRequestScreen';
 import { ComplaintsScreen } from '../screens/complaints/ComplaintsScreen';
 import { ComplaintScreen } from '../screens/complaints/ComplaintScreen';
@@ -140,6 +143,10 @@ export function AuthenticatedNavigator() {
       {/* Feedback on technicians: the supervisor gives it from Team; the operations team reads it. */}
       <Stack.Screen name="TechnicianFeedback" component={TechnicianFeedbackScreen} options={{ headerShown: false }} />
       <Stack.Screen name="FeedbackSummary" component={FeedbackSummaryScreen} options={{ title: 'Technician feedback' }} />
+      {/* Refer & Earn: technician and supervisor (from More); other staff have it on the website. */}
+      <Stack.Screen name="ReferEarn" component={ReferEarnScreen} options={{ title: 'Refer & Earn' }} />
+      <Stack.Screen name="ReferEmployee" component={ReferEmployeeScreen} options={{ title: 'Employee referral' }} />
+      <Stack.Screen name="ReferBusiness" component={ReferBusinessScreen} options={{ title: 'Business referral' }} />
     </Stack.Navigator>
   );
 }

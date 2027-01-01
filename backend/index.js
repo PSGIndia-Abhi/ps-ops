@@ -185,6 +185,8 @@ app.use("/api/supervisor-site-visits", require("./src/routes/supervisor-site-vis
 app.use("/api/supervisor-complaints", require("./src/routes/supervisor-complaints.routes"));
 app.use("/api/technician-feedback", require("./src/routes/technician-feedback.routes"));
 app.use("/api/technician-leaves", require("./src/routes/technician-leaves.routes"));
+// Refer & Earn: staff refer a person for a job (with photo) or a business; admin works the list.
+app.use("/api/referrals", require("./src/routes/referrals.routes"));
 // Site Audits (supervisor inspections + Option B report)
 app.use("/api/audits", auditsRoutes);
 // Customer Feedback Tickets (feedback_* tables): questions master, tickets, desk.
