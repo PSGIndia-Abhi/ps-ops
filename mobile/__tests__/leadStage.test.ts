@@ -77,8 +77,17 @@ describe('leadActions', () => {
   });
 
   it('offers nothing on a closed lead', () => {
-    for (const stage of ['CONVERTED', 'LOST', 'NOT_GENUINE', 'CANCELLED', 'WON'] as PipelineStage[]) {
+    for (const stage of ['LOST', 'NOT_GENUINE', 'CANCELLED'] as PipelineStage[]) {
       expect(leadActions(lead(stage, { providerId: '3' }), 'sales_manager', '1')).toEqual([]);
+    }
+  });
+
+  it('still offers a customer follow-ups, and quotations from the sales manager', () => {
+    for (const stage of ['CONVERTED', 'WON'] as PipelineStage[]) {
+      const customer = lead(stage, { salesEmployeeId: '9' });
+      expect(leadActions(customer, 'sales_manager', '1')).toEqual(['followUp', 'quote']);
+      expect(leadActions(customer, 'sales', '9')).toEqual(['followUp']);
+      expect(leadActions(customer, 'sales', '8')).toEqual([]);
     }
   });
 
@@ -153,7 +162,7 @@ describe('visit outcomes', () => {
 describe('nextStepLabel', () => {
   it('names the next step for open leads and marks closed ones', () => {
     expect(nextStepLabel('NEW')).toBe('Call to verify');
-    expect(nextStepLabel('QUALIFIED')).toBe('Schedule meeting');
+    expect(nextStepLabel('QUALIFIED')).toBe('Schedule follow-up');
     expect(nextStepLabel('CONVERTED')).toBe('Customer created');
     expect(nextStepLabel('LOST')).toBe('Closed');
   });

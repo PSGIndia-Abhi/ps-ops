@@ -70,6 +70,7 @@ const auditsRoutes = require("./src/routes/audits.routes");
 const userActivityRoutes = require("./src/routes/user-activity.routes");
 const salesFieldTrackingRoutes = require("./src/routes/sales-field-tracking.routes");
 const { startSalesShiftAutoEndCron } = require("./src/jobs/salesShiftAutoEnd.cron");
+const { startSupervisorShiftAutoEndCron } = require("./src/jobs/supervisorShiftAutoEnd.cron");
 const { startSalesFieldAlertsCron } = require("./src/jobs/salesFieldAlerts.cron");
 const brigadeRoutes = require("./src/routes/brigade.routes");
 const feedbackRoutes = require("./src/routes/feedback.routes");
@@ -180,6 +181,13 @@ app.use("/api/work-task-series", workTaskSeriesRoutes);
 app.use("/api/user-activity", userActivityRoutes);
 // Sales Executive Field Tracking (shift, background GPS, manager's day review).
 app.use("/api/field-tracking", salesFieldTrackingRoutes);
+// Supervisor app: shifts (attendance + GPS), site visits, complaints to operations, technician feedback;
+// technician leave (supervisor -> Service Coordinator -> Operations Manager).
+app.use("/api/supervisor-shifts", require("./src/routes/supervisor-shifts.routes"));
+app.use("/api/supervisor-site-visits", require("./src/routes/supervisor-site-visits.routes"));
+app.use("/api/supervisor-complaints", require("./src/routes/supervisor-complaints.routes"));
+app.use("/api/technician-feedback", require("./src/routes/technician-feedback.routes"));
+app.use("/api/technician-leaves", require("./src/routes/technician-leaves.routes"));
 // Site Audits (supervisor inspections + Option B report)
 app.use("/api/audits", auditsRoutes);
 // Customer Feedback Tickets (feedback_* tables): questions master, tickets, desk.
@@ -224,6 +232,7 @@ const PORT = process.env.PORT || 3000;
     startLeadClosingDateCron(); // expected closing date: "closes tomorrow", reminder "closes today" (9:30 AM)
     startTaskReminderCron();
     startSalesShiftAutoEndCron();
+    startSupervisorShiftAutoEndCron(); // supervisor shifts (and their open site visits) left running: ended at 23:59 IST
     startSalesFieldAlertsCron();
     startUserActivityCleanupCron();
     startAuditQueueCron();

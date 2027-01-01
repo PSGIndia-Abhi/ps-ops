@@ -53,6 +53,11 @@ const BATCH = 500;
 
 const available = () => Platform.OS === 'android' && !!FieldTracking;
 
+/** A supervisor shift's tracking id ("ssh:<shiftId>") - its points go to their own endpoint. */
+export const SUPERVISOR_SHIFT_PREFIX = 'ssh:';
+const uploadPath = (shiftId: string) =>
+  shiftId.startsWith(SUPERVISOR_SHIFT_PREFIX) ? '/api/supervisor-shifts/points' : '/api/field-tracking/points';
+
 let uploadTimer: ReturnType<typeof setInterval> | null = null;
 let appStateSub: { remove(): void } | null = null;
 let flushing: Promise<void> | null = null;
@@ -89,7 +94,7 @@ export function flushPoints(): Promise<void> {
         const shiftId = queued[0].shiftId;
         const batch = queued.filter((p) => p.shiftId === shiftId);
         try {
-          await httpClient.post('/api/field-tracking/points', {
+          await httpClient.post(uploadPath(shiftId), {
             shiftId,
             points: batch.map(({ id: _id, shiftId: _s, ...p }) => p),
           });
@@ -137,10 +142,10 @@ export async function forgetUploadAuth(): Promise<void> {
 }
 
 /** Start recording for this shift (Start Shift). The app must be open - Android requires it. */
-export async function startTracking(shiftId: string): Promise<void> {
+export async function startTracking(shiftId: string, intervalMs: number = INTERVAL_MS): Promise<void> {
   if (!available()) return;
   await handOverAuth();
-  await FieldTracking!.start(shiftId, INTERVAL_MS);
+  await FieldTracking!.start(shiftId, intervalMs);
   startUploadLoop();
 }
 
@@ -172,12 +177,12 @@ export async function openBatterySettings(): Promise<void> {
  * Make sure the service is recording for the open shift - after the app was closed, the phone was
  * restarted, or Android stopped the service. Called whenever the shift is (re)loaded.
  */
-export async function ensureTracking(shiftId: string): Promise<void> {
+export async function ensureTracking(shiftId: string, intervalMs: number = INTERVAL_MS): Promise<void> {
   if (!available()) return;
   try {
     await handOverAuth();
     const status = await FieldTracking!.status();
-    if (!status.running || status.shiftId !== shiftId) await FieldTracking!.start(shiftId, INTERVAL_MS);
+    if (!status.running || status.shiftId !== shiftId) await FieldTracking!.start(shiftId, intervalMs);
     startUploadLoop();
     flushPoints();
   } catch {
@@ -197,13 +202,17 @@ export async function stopTracking(): Promise<void> {
   }
 }
 
+/** The shift id the service holds (recording, or told to record), or null. */
+export async function trackedShiftId(): Promise<string | null> {
+  if (!available()) return null;
+  try {
+    return (await FieldTracking!.status()).shiftId || null;
+  } catch {
+    return null;
+  }
+}
+
 /** True while the service holds a shift id (recording, or told to record). */
 export async function isTracking(): Promise<boolean> {
-  if (!available()) return false;
-  try {
-    const status = await FieldTracking!.status();
-    return !!status.shiftId;
-  } catch {
-    return false;
-  }
+  return !!(await trackedShiftId());
 }

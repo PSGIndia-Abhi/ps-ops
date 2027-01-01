@@ -119,6 +119,10 @@ const PERMISSIONS = {
   UPLOAD_SERVICE_CARD: 'UPLOAD_SERVICE_CARD',   // Technician: upload the signed card per outlet per month
   VIEW_SERVICE_CARD: 'VIEW_SERVICE_CARD',       // Admin panel: see the review page and the photos
   APPROVE_SERVICE_CARD: 'APPROVE_SERVICE_CARD', // Admin panel: approve, reject, withdraw
+
+  // Supervisor site visits (staff app): punch in / notes / photos / punch out with GPS
+  SUPERVISOR_SITE_VISIT: 'SUPERVISOR_SITE_VISIT',           // Supervisor: make own site visits
+  VIEW_SUPERVISOR_SITE_VISIT: 'VIEW_SUPERVISOR_SITE_VISIT', // Report: see every supervisor's site visits
 };
 
 module.exports = PERMISSIONS;

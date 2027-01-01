@@ -9,6 +9,8 @@ interface ConfirmSheetProps {
   title: string;
   description: string;
   confirmLabel: string;
+  /** For when plain "Cancel" would be unclear, e.g. when cancelling something. */
+  cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
   loading?: boolean;
@@ -25,6 +27,7 @@ export function ConfirmSheet({
   title,
   description,
   confirmLabel,
+  cancelLabel = 'Cancel',
   onConfirm,
   onCancel,
   loading,
@@ -43,7 +46,7 @@ export function ConfirmSheet({
           <Text style={styles.description}>{description}</Text>
 
           <View style={styles.actions}>
-            <Button label="Cancel" variant="secondary" onPress={onCancel} disabled={loading} style={styles.action} />
+            <Button label={cancelLabel} variant="secondary" onPress={onCancel} disabled={loading} style={styles.action} />
             <Button
               label={confirmLabel}
               variant="primary"

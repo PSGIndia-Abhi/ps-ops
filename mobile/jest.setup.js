@@ -84,3 +84,19 @@ jest.mock('react-native-razorpay', () => ({
   __esModule: true,
   default: { open: jest.fn(() => Promise.reject({ code: 0, description: 'Payment Cancelled' })) },
 }));
+
+jest.mock('react-native-blob-util', () => ({
+  __esModule: true,
+  default: {
+    config: jest.fn(() => ({ fetch: jest.fn(() => Promise.reject(new Error('No downloads in tests'))) })),
+    fs: {
+      dirs: { CacheDir: '/cache' },
+      exists: jest.fn(() => Promise.resolve(false)),
+      readFile: jest.fn(() => Promise.resolve('')),
+      writeFile: jest.fn(() => Promise.resolve(0)),
+      unlink: jest.fn(() => Promise.resolve()),
+    },
+    android: { actionViewIntent: jest.fn(() => Promise.resolve(true)) },
+    MediaCollection: { copyToMediaStore: jest.fn(() => Promise.resolve('')) },
+  },
+}));

@@ -21,6 +21,21 @@ import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
 import { ServiceCardsScreen } from '../screens/technician/ServiceCardsScreen';
 import { EmployeeReferenceScreen, NewLeadScreen } from '../staffForms/StaffFormScreens';
 import { ServiceCardReminder } from '../screens/technician/ServiceCardReminder';
+import { TeamCardsScreen } from '../screens/supervisor/TeamCardsScreen';
+import { TeamCardReviewScreen } from '../screens/supervisor/TeamCardReviewScreen';
+import { ApprovalsScreen } from '../screens/supervisor/ApprovalsScreen';
+import { SiteVisitStartScreen } from '../screens/supervisor/SiteVisitStartScreen';
+import { SiteVisitScreen } from '../screens/supervisor/SiteVisitScreen';
+import { MySiteVisitsScreen } from '../screens/supervisor/MySiteVisitsScreen';
+import { SiteVisitDetailScreen } from '../screens/supervisor/SiteVisitDetailScreen';
+import { MyLeaveScreen } from '../screens/leave/MyLeaveScreen';
+import { ApplyLeaveScreen } from '../screens/leave/ApplyLeaveScreen';
+import { LeaveRequestsScreen } from '../screens/leave/LeaveRequestsScreen';
+import { LeaveRequestScreen } from '../screens/leave/LeaveRequestScreen';
+import { ComplaintsScreen } from '../screens/complaints/ComplaintsScreen';
+import { ComplaintScreen } from '../screens/complaints/ComplaintScreen';
+import { FeedbackSummaryScreen } from '../screens/technicianFeedback/FeedbackSummaryScreen';
+import { TechnicianFeedbackScreen } from '../screens/technicianFeedback/TechnicianFeedbackScreen';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
 
@@ -104,6 +119,25 @@ export function AuthenticatedNavigator() {
       {/* Every staff login's More: refer someone for work / bring a new customer (app-only forms for now). */}
       <Stack.Screen name="StaffEmployeeReference" component={EmployeeReferenceScreen} options={{ title: 'Employee reference' }} />
       <Stack.Screen name="StaffNewLead" component={NewLeadScreen} options={{ title: 'New lead' }} />
+      {/* Supervisor: team service cards, visit approvals, site visits (opened from Home). */}
+      <Stack.Screen name="TeamCards" component={TeamCardsScreen} options={{ title: 'Service cards' }} />
+      <Stack.Screen name="TeamCardReview" component={TeamCardReviewScreen} options={{ title: 'Review card' }} />
+      <Stack.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Approvals' }} />
+      <Stack.Screen name="SiteVisitStart" component={SiteVisitStartScreen} options={{ title: 'Start site visit' }} />
+      <Stack.Screen name="SiteVisit" component={SiteVisitScreen} options={{ title: 'Site visit' }} />
+      <Stack.Screen name="MySiteVisits" component={MySiteVisitsScreen} options={{ title: 'My site visits' }} />
+      <Stack.Screen name="SiteVisitDetail" component={SiteVisitDetailScreen} options={{ title: 'Site visit' }} />
+      {/* Leave: the technician applies (from More); the supervisor and the operations team decide (from Home). */}
+      <Stack.Screen name="MyLeave" component={MyLeaveScreen} options={{ title: 'My leave' }} />
+      <Stack.Screen name="ApplyLeave" component={ApplyLeaveScreen} options={{ title: 'Apply for leave' }} />
+      <Stack.Screen name="LeaveRequests" component={LeaveRequestsScreen} options={{ title: 'Leave requests' }} />
+      <Stack.Screen name="LeaveRequest" component={LeaveRequestScreen} options={{ title: 'Leave request' }} />
+      {/* Complaints from site visits: the supervisor reads their own; the operations team acts on them. */}
+      <Stack.Screen name="Complaints" component={ComplaintsScreen} options={{ title: 'Complaints' }} />
+      <Stack.Screen name="Complaint" component={ComplaintScreen} options={{ title: 'Complaint' }} />
+      {/* Feedback on technicians: the supervisor gives it from Team; the operations team reads it. */}
+      <Stack.Screen name="TechnicianFeedback" component={TechnicianFeedbackScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="FeedbackSummary" component={FeedbackSummaryScreen} options={{ title: 'Technician feedback' }} />
     </Stack.Navigator>
   );
 }

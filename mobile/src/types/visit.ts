@@ -56,4 +56,6 @@ export interface JobVisit {
   notes: string | null;
   technicians: VisitTechnician[];
   temporary_workers: VisitTemporaryWorker[];
+  /** Set while a supervisor's Send back is open (visit IN_PROGRESS again): the latest reason. */
+  sent_back?: { reason: string; at: string; by: string | null };
 }

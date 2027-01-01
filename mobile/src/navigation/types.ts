@@ -1,4 +1,5 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { AuditsStackParamList } from '../audits/AuditsNavigator';
 
 export type RootStackParamList = {
   Login: undefined;
@@ -12,8 +13,8 @@ export type RootStackParamList = {
  * role needing its own parallel stack.
  */
 export type AuthenticatedStackParamList = {
-  /** The role's tabs; a screen may be named to open a technician tab, e.g. { screen: 'Performance' }. */
-  Tabs: NavigatorScreenParams<TechnicianTabParamList> | undefined;
+  /** The role's tabs; a screen may be named to open a technician or supervisor tab, e.g. { screen: 'Performance' }. */
+  Tabs: NavigatorScreenParams<TechnicianTabParamList> | NavigatorScreenParams<SupervisorTabParamList> | undefined;
   JobDetail: { jobId: string };
   TeamOverview: undefined;
   Companies: undefined;
@@ -42,19 +43,31 @@ export type AuthenticatedStackParamList = {
   StaffEmployeeReference: undefined;
   /** Every staff login's More: bring a new customer (app-only form for now - see staffForms/). */
   StaffNewLead: undefined;
+  /** Supervisor: the team's monthly service cards, and one card's review (Approve / Reject). */
+  TeamCards: undefined;
+  TeamCardReview: { cardId: string };
+  /** Supervisor: team visits waiting for approval (Approve / Send back). */
+  Approvals: undefined;
+  /** Supervisor site visits: pick a technician's service and punch in; the open visit; history. */
+  SiteVisitStart: undefined;
+  SiteVisit: { visitId: string; justStarted?: boolean };
+  MySiteVisits: undefined;
+  SiteVisitDetail: { visitId: string; justClosed?: boolean };
+  /** Technician leave: own requests (`sent` = one was just sent) and the form; the supervisor's list; one request. */
+  MyLeave: { sent?: boolean } | undefined;
+  ApplyLeave: undefined;
+  LeaveRequests: undefined;
+  LeaveRequest: { leaveId: string };
+  /** Complaints from site visits: the supervisor's own, or the branch's for the operations team; and one complaint. */
+  Complaints: undefined;
+  Complaint: { complaintId: string };
+  /** Feedback on one technician: the supervisor gives it, the operations team reads it; and every technician's average (operations team). */
+  TechnicianFeedback: { technicianId: string; name: string };
+  FeedbackSummary: undefined;
 };
 
-/**
- * Client-side-only status buckets for the Jobs list drill-down (Supervisor
- * Home's stat cards) - each mirrors the exact definition
- * GET /api/dashboard/summary's SQL already uses (backend/src/routes/
- * dashboard.routes.js), so a card's count and its filtered list always agree:
- *  - 'inProgress' -> status = 'IN_PROGRESS'
- *  - 'completed'  -> status = 'COMPLETED'
- *  - 'created'    -> status = 'CREATED' ("pending work")
- *  - 'overdue'    -> due_date < today AND status NOT IN (COMPLETED, CANCELED)
- */
-export type JobsListFilter = 'all' | 'inProgress' | 'completed' | 'created' | 'overdue';
+/** The Jobs tab's filters, opened from the counts on the supervisor's Home. Their rules: utils/supervisorJobs.ts. */
+export type JobsListFilter = 'all' | 'inProgress' | 'completed' | 'notStarted' | 'today' | 'overdue';
 
 export type AdminTabParamList = {
   Home: undefined;
@@ -70,7 +83,7 @@ export type SupervisorTabParamList = {
   Jobs: { filter?: JobsListFilter } | undefined;
   Team: undefined;
   /** Site Audits (audits/AuditsNavigator) - its own stack inside the tab. */
-  Audits: undefined;
+  Audits: NavigatorScreenParams<AuditsStackParamList> | undefined;
   More: undefined;
 };
 

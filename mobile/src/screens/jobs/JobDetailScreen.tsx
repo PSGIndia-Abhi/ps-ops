@@ -12,6 +12,8 @@ import { Toast } from '../../components/Toast';
 import { Skeleton } from '../../components/Skeleton';
 import { Button } from '../../components/Button';
 import { ConfirmSheet } from '../../components/ConfirmSheet';
+import { ReasonSheet } from '../../components/ReasonSheet';
+import * as supervisorApi from '../../api/supervisor';
 import { ReassignSheet } from '../../components/ReassignSheet';
 import { RescheduleVisitSheet } from '../../components/RescheduleVisitSheet';
 import { TechnicianPickerSheet } from '../../components/TechnicianPickerSheet';
@@ -119,6 +121,8 @@ export function JobDetailScreen({ route, navigation }: Props) {
   const role = useUserRole();
   const insets = useSafeAreaInsets();
   const isTechnician = role === 'technician';
+  // Supervisor: Send back a visit waiting for approval (with a reason) next to Approve.
+  const isSupervisor = role === 'supervisor';
   const canManageStatus = !isTechnician;
   const canReassign = !isTechnician;
 
@@ -291,6 +295,26 @@ export function JobDetailScreen({ route, navigation }: Props) {
       await load();
     } catch (err) {
       setFeedback(feedbackFromError(err, 'Unable to submit this visit.'));
+    } finally {
+      setVisitActionId(null);
+    }
+  }
+
+  const [sendBackTarget, setSendBackTarget] = useState<JobVisit | null>(null);
+  const [sendBackError, setSendBackError] = useState<string | null>(null);
+  async function handleSendBack(reason: string) {
+    const visit = sendBackTarget;
+    if (!visit || visitActionId) return;
+    setVisitActionId(visit.id);
+    setSendBackError(null);
+    setFeedback(null);
+    try {
+      await supervisorApi.sendBackVisit(visit.id, reason);
+      setSendBackTarget(null);
+      setFeedback({ message: 'Visit sent back to the technician', variant: 'success' });
+      await load();
+    } catch (err) {
+      setSendBackError(err instanceof ApiError ? err.message : 'Unable to send this visit back.');
     } finally {
       setVisitActionId(null);
     }
@@ -533,6 +557,7 @@ export function JobDetailScreen({ route, navigation }: Props) {
             onStart={() => handleStartVisit(visit)}
             onSubmit={() => handleSubmitVisit(visit)}
             onApprove={() => handleApproveVisit(visit)}
+            onSendBack={isSupervisor ? () => { setSendBackError(null); setSendBackTarget(visit); } : undefined}
             onReschedule={() => setRescheduleTarget(visit)}
             onChangeTechnicians={() => setTechnicianPickerTarget(visit)}
             onCancel={() => setCancelVisitTarget(visit)}
@@ -849,6 +874,18 @@ export function JobDetailScreen({ route, navigation }: Props) {
         error={technicianPickerError}
       />
 
+      <ReasonSheet
+        visible={!!sendBackTarget}
+        title="Send this visit back?"
+        description="It returns to In progress. The technician sees your reason, fixes it and ends the visit again."
+        placeholder="What needs to be fixed"
+        confirmLabel="Send back"
+        loading={!!sendBackTarget && visitActionId === sendBackTarget.id}
+        error={sendBackError}
+        onConfirm={handleSendBack}
+        onCancel={() => setSendBackTarget(null)}
+      />
+
       <ConfirmSheet
         visible={!!cancelVisitTarget}
         title="Cancel this visit?"
@@ -899,6 +936,8 @@ interface VisitRowProps {
   onStart: () => void;
   onSubmit: () => void;
   onApprove: () => void;
+  /** Supervisor only: send a visit waiting for approval back to the technician. */
+  onSendBack?: () => void;
   onReschedule: () => void;
   onChangeTechnicians: () => void;
   onCancel: () => void;
@@ -934,6 +973,7 @@ function VisitRow({
   onStart,
   onSubmit,
   onApprove,
+  onSendBack,
   onReschedule,
   onChangeTechnicians,
   onCancel,
@@ -955,6 +995,14 @@ function VisitRow({
       </Text>
       {visit.technicians.length > 0 && (
         <Text style={styles.visitMeta}>{visit.technicians.map((t) => t.name).join(', ')}</Text>
+      )}
+
+      {visit.status === 'IN_PROGRESS' && !!visit.sent_back && (
+        <View style={styles.sentBackNote}>
+          <Text style={styles.sentBackTitle}>Sent back{visit.sent_back.by ? ` by ${visit.sent_back.by}` : ''}</Text>
+          <Text style={styles.sentBackText}>{visit.sent_back.reason}</Text>
+          {isTechnician && <Text style={styles.sentBackHint}>Fix this, then submit the visit for approval again.</Text>}
+        </View>
       )}
 
       {!TERMINAL_VISIT_STATUSES.includes(visit.status) && visit.status !== 'MISSED' && (
@@ -979,6 +1027,15 @@ function VisitRow({
               variant="secondary"
               onPress={onSubmit}
               loading={actionLoading}
+              disabled={anyActionLoading}
+              style={styles.visitActionButton}
+            />
+          )}
+          {showApprove && !!onSendBack && (
+            <Button
+              label="Send back"
+              variant="secondary"
+              onPress={onSendBack}
               disabled={anyActionLoading}
               style={styles.visitActionButton}
             />
@@ -1650,6 +1707,26 @@ const styles = StyleSheet.create({
   visitActionButton: {
     flex: 1,
     minHeight: 48,
+  },
+  sentBackNote: {
+    backgroundColor: colors.warningBg,
+    borderRadius: radii.md,
+    padding: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  sentBackTitle: {
+    ...typography.captionMedium,
+    color: colors.warningText,
+  },
+  sentBackText: {
+    ...typography.body,
+    color: colors.textPrimary,
+    marginTop: 2,
+  },
+  sentBackHint: {
+    ...typography.caption,
+    color: colors.warningText,
+    marginTop: spacing.xxs,
   },
   progressWrap: {
     flexDirection: 'row',

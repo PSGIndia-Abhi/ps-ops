@@ -25,6 +25,11 @@ object FieldTrackingUploader {
   private const val KEY_TOKEN = "token"
   private const val BATCH = 500
   private const val TIMEOUT_MS = 20_000
+  /** A supervisor shift's tracking id ("ssh:<shiftId>") uploads to its own endpoint. */
+  private const val SUPERVISOR_SHIFT_PREFIX = "ssh:"
+
+  private fun pathFor(shiftId: String) =
+    if (shiftId.startsWith(SUPERVISOR_SHIFT_PREFIX)) "/api/supervisor-shifts/points" else "/api/field-tracking/points"
 
   fun setAuth(context: Context, baseUrl: String, token: String) {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -86,7 +91,7 @@ object FieldTrackingUploader {
     val body = JSONObject().put("shiftId", shiftId).put("points", points).toString().toByteArray(Charsets.UTF_8)
     var conn: HttpURLConnection? = null
     return try {
-      conn = (URL("$base/api/field-tracking/points").openConnection() as HttpURLConnection).apply {
+      conn = (URL("$base${pathFor(shiftId)}").openConnection() as HttpURLConnection).apply {
         requestMethod = "POST"
         connectTimeout = TIMEOUT_MS
         readTimeout = TIMEOUT_MS
