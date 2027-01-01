@@ -1,13 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { notificationsApi } from '../../api';
-import { Banner } from '../../components/Banner';
 import { BrandMark } from '../../components/BrandMark';
 import { ConfirmSheet } from '../../components/ConfirmSheet';
 import { BellIcon } from '../../components/icons';
-import * as tracking from '../../leads/fieldTracking';
 import { ThumbScanPad } from '../../leads/ThumbScan';
 import { GradientFill } from '../../leads/ui';
 import { colors, palette, radii, spacing, typography } from '../../theme';
@@ -166,32 +164,6 @@ export function ShiftDock({ state }: { state: ReturnType<typeof useSupervisorShi
         onCancel={() => setConfirmEnd(false)}
       />
     </View>
-  );
-}
-
-/** On shift: the hint to lift Android's battery limits, until it is allowed. */
-export function BatteryNotice({ state }: { state: ReturnType<typeof useSupervisorShift> }) {
-  const onShift = !!state.shift;
-  const [askBattery, setAskBattery] = useState(false);
-  // Asked again when the app comes back, so the hint goes once it was allowed in Android's settings.
-  useEffect(() => {
-    if (!onShift) {
-      setAskBattery(false);
-      return;
-    }
-    const check = () => tracking.backgroundAllowed().then((ok) => setAskBattery(!ok));
-    check();
-    const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') check();
-    });
-    return () => sub.remove();
-  }, [onShift]);
-
-  if (!askBattery) return null;
-  return (
-    <Pressable onPress={() => tracking.openBatterySettings()} accessibilityRole="button">
-      <Banner message="Tap to allow battery use, so your location keeps saving with the screen off." variant="validation" />
-    </Pressable>
   );
 }
 

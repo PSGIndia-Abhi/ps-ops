@@ -8,7 +8,7 @@ import { Skeleton } from '../../components/Skeleton';
 import { PinIcon } from '../../components/icons';
 import * as supervisorApi from '../../api/supervisor';
 import { leaveInboxCount } from '../../api/leaves';
-import { BatteryNotice, HERO_COLORS, HERO_OVERLAP, ShiftDock, ShiftHero } from './ShiftHero';
+import { HERO_COLORS, HERO_OVERLAP, ShiftDock, ShiftHero } from './ShiftHero';
 import {
   ApprovalsColorIcon,
   ComplaintsColorIcon,
@@ -149,7 +149,6 @@ export function SupervisorDashboardScreen() {
         <View style={styles.sheet}>
           <VisitsSummaryCard counts={visits && countVisits(visits)} onOpen={openVisits} />
           {!!error && <Banner message={error} variant="error" />}
-          <BatteryNotice state={shiftState} />
           <View style={styles.tiles}>
             <Tile label="Approvals" count={approvalCount} bg={palette.accentBg} onPress={() => navigation.navigate('Approvals')}>
               <ApprovalsColorIcon size={ICON} />
@@ -217,7 +216,7 @@ const styles = StyleSheet.create({
   sheet: { flexGrow: 1, marginTop: -HERO_OVERLAP, padding: spacing.lg, paddingTop: 0 },
   pressed: { opacity: 0.85 },
   // Three in a line.
-  tiles: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', rowGap: spacing.md, marginVertical: spacing.md },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', rowGap: spacing.sm, marginTop: spacing.xs, marginBottom: spacing.sm },
   tile: { width: '33.33%', alignItems: 'center' },
   tileIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   tileLabel: { fontSize: 12, lineHeight: 16, color: colors.textSecondary, marginTop: 6, textAlign: 'center' },

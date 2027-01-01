@@ -4,10 +4,10 @@ import type { SiteVisit } from '../../api/supervisor';
 import { colors, palette, radii, shadows, spacing, typography } from '../../theme';
 import { istTime } from './supervisorShared';
 
-/** Home shows this many of today's visits; the rest are behind "View all". */
-export const VISITS_PREVIEW = 3;
+/** Home shows only the newest visit, so it stays in view above the fingerprint; the rest are behind "View all". */
+export const VISITS_PREVIEW = 1;
 
-/** The sites the supervisor went to today, newest first, a few only. */
+/** The site the supervisor went to last today. */
 export function TodayVisitsCard({ visits, onOpen }: { visits: SiteVisit[]; onOpen: (visit: SiteVisit) => void }) {
   return (
     <View style={styles.card}>
@@ -22,10 +22,10 @@ export function TodayVisitsCard({ visits, onOpen }: { visits: SiteVisit[]; onOpe
             <Text style={styles.site} numberOfLines={1}>
               {v.site_name || v.company_name || 'Site'}
             </Text>
-            <Text style={styles.technician} numberOfLines={1}>
+            <Text style={styles.time} numberOfLines={1}>
               {v.technician.name}
             </Text>
-            <Text style={styles.time} numberOfLines={2}>
+            <Text style={styles.time} numberOfLines={1}>
               In {istTime(v.punch_in_at)}
               {v.punch_out_at ? ` · Out ${istTime(v.punch_out_at)}` : ''}
             </Text>
@@ -55,7 +55,6 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   body: { flex: 1 },
   site: { ...typography.bodyMedium, color: colors.textPrimary },
-  technician: { ...typography.caption, color: colors.textSecondary },
   time: { ...typography.caption, color: colors.textMuted },
   tag: {
     ...typography.captionMedium,
