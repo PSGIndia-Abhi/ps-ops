@@ -53,10 +53,10 @@ const BATCH = 500;
 
 const available = () => Platform.OS === 'android' && !!FieldTracking;
 
-/** A supervisor site visit's tracking id ("ssv:<visitId>") - its points go to its own endpoint. */
-export const SITE_VISIT_PREFIX = 'ssv:';
+/** A supervisor shift's tracking id ("ssh:<shiftId>") - its points go to their own endpoint. */
+export const SUPERVISOR_SHIFT_PREFIX = 'ssh:';
 const uploadPath = (shiftId: string) =>
-  shiftId.startsWith(SITE_VISIT_PREFIX) ? '/api/supervisor-site-visits/points' : '/api/field-tracking/points';
+  shiftId.startsWith(SUPERVISOR_SHIFT_PREFIX) ? '/api/supervisor-shifts/points' : '/api/field-tracking/points';
 
 let uploadTimer: ReturnType<typeof setInterval> | null = null;
 let appStateSub: { remove(): void } | null = null;
@@ -202,13 +202,17 @@ export async function stopTracking(): Promise<void> {
   }
 }
 
+/** The shift id the service holds (recording, or told to record), or null. */
+export async function trackedShiftId(): Promise<string | null> {
+  if (!available()) return null;
+  try {
+    return (await FieldTracking!.status()).shiftId || null;
+  } catch {
+    return null;
+  }
+}
+
 /** True while the service holds a shift id (recording, or told to record). */
 export async function isTracking(): Promise<boolean> {
-  if (!available()) return false;
-  try {
-    const status = await FieldTracking!.status();
-    return !!status.shiftId;
-  } catch {
-    return false;
-  }
+  return !!(await trackedShiftId());
 }

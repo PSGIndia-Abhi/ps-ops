@@ -19,74 +19,60 @@ describe('dueAlarmFor', () => {
   const payment: ReminderItem = { ...meeting, key: 'task:9', kind: 'payment', title: 'Payment Reminder - Kims', detail: undefined, route: null };
   const now = new Date(2030, 0, 15, 8, 0).getTime();
 
-  it('rings a payment reminder again at its own time', () => {
-    const early = alarmFor(payment, DEFAULT_SETTINGS, now)!;
+  const at11 = new Date(2030, 0, 15, 11, 0).getTime();
+
+  it('rings a payment reminder at its own time', () => {
     const due = dueAlarmFor(payment, now)!;
-    expect(early.title).toBe('Payment reminder in 30 min');
-    expect(due.title).toBe('Payment reminder due');
-    expect(due.fireAt).toBe(new Date(2030, 0, 15, 11, 0).getTime());
-    expect(due.id).not.toBe(early.id);
+    expect(due.kind).toBe('alarm');
+    expect(due.title).toBe('Payment reminder');
+    expect(due.fireAt).toBe(at11);
   });
 
-  it('still rings at the time when the early alarm has already passed', () => {
-    const soon = new Date(2030, 0, 15, 10, 57).getTime();
-    expect(alarmFor(payment, DEFAULT_SETTINGS, soon)).toBeNull();
-    expect(dueAlarmFor(payment, soon)).not.toBeNull();
-  });
-
-  it('rings a personal reminder 30 minutes before and at its time', () => {
+  it('announces a personal reminder by its own words', () => {
     const mine: ReminderItem = { ...meeting, kind: 'personal', title: 'Call Ravi', detail: undefined };
-    expect(alarmFor(mine, DEFAULT_SETTINGS, now)!.title).toBe('Reminder in 30 min');
-    expect(alarmFor(mine, DEFAULT_SETTINGS, now)!.fireAt).toBe(new Date(2030, 0, 15, 10, 30).getTime());
     expect(dueAlarmFor(mine, now)!.title).toBe('⏰ Call Ravi');
-    expect(dueAlarmFor(mine, now)!.fireAt).toBe(new Date(2030, 0, 15, 11, 0).getTime());
+    expect(dueAlarmFor(mine, now)!.fireAt).toBe(at11);
   });
 
-  it('rings lead meetings and follow-ups again at their time too', () => {
-    expect(dueAlarmFor(meeting, now)!.title).toBe('Meeting now');
-    expect(dueAlarmFor(meeting, now)!.fireAt).toBe(new Date(2030, 0, 15, 11, 0).getTime());
-    expect(dueAlarmFor({ ...meeting, kind: 'followup' }, now)!.title).toBe('Follow-up due');
+  it('rings follow-ups, call backs and tasks at their time, and opens the right screen', () => {
+    const due = dueAlarmFor(meeting, now)!;
+    expect(due.title).toBe('⏰ Follow-up reminder');
+    expect(due.fireAt).toBe(at11);
+    expect(due.body).toContain('TestToday');
+    expect(JSON.parse(due.route)).toEqual(meeting.route);
+    expect(dueAlarmFor({ ...meeting, kind: 'followup' }, now)!.title).toBe('⏰ Call back reminder');
+    expect(dueAlarmFor({ ...meeting, kind: 'task' }, now)!.title).toBe('⏰ Task reminder');
   });
 
-  it('is only for timed payment reminders, meetings and follow-ups that are still ahead', () => {
-    expect(dueAlarmFor({ ...meeting, kind: 'task' }, now)).toBeNull();
+  it('is only for items that ring, have a time and are still ahead', () => {
+    expect(dueAlarmFor({ ...meeting, ring: false }, now)).toBeNull();
     expect(dueAlarmFor({ ...payment, time: null }, now)).toBeNull();
     expect(dueAlarmFor(payment, new Date(2030, 0, 15, 11, 1).getTime())).toBeNull();
+  });
+
+  it('gives a moved meeting a new alarm id, so the old alarm is dropped', () => {
+    expect(dueAlarmFor(meeting, now)!.id).not.toBe(dueAlarmFor({ ...meeting, time: '12:00:00' }, now)!.id);
   });
 });
 
 describe('alarmFor', () => {
-  const now = new Date(2030, 0, 15, 8, 0).getTime();
+  const allDay: ReminderItem = { ...meeting, time: null };
+  const at7 = new Date(2030, 0, 15, 7, 0).getTime();
 
-  it('rings 30 minutes before a timed item', () => {
-    const alarm = alarmFor(meeting, DEFAULT_SETTINGS, now)!;
-    expect(alarm.fireAt).toBe(new Date(2030, 0, 15, 10, 30).getTime());
-    expect(alarm.kind).toBe('alarm');
-    expect(alarm.title).toBe('Meeting in 30 min');
-    expect(alarm.body).toContain('TestToday');
-    expect(JSON.parse(alarm.route)).toEqual(meeting.route);
-  });
-
-  it('follows the chosen lead time', () => {
-    const alarm = alarmFor(meeting, { enabled: true, leadMinutes: 15 }, now)!;
-    expect(alarm.fireAt).toBe(new Date(2030, 0, 15, 10, 45).getTime());
-    expect(alarm.title).toBe('Meeting in 15 min');
+  it('gives a timed item no early alarm, whatever the lead time', () => {
+    expect(alarmFor(meeting, DEFAULT_SETTINGS, at7)).toBeNull();
+    expect(alarmFor(meeting, { enabled: true, leadMinutes: 15 }, at7)).toBeNull();
   });
 
   it('rings at 9:00 on the day for an item with no time', () => {
-    const alarm = alarmFor({ ...meeting, time: null }, DEFAULT_SETTINGS, new Date(2030, 0, 15, 7, 0).getTime())!;
+    const alarm = alarmFor(allDay, DEFAULT_SETTINGS, at7)!;
     expect(alarm.fireAt).toBe(new Date(2030, 0, 15, 9, 0).getTime());
     expect(alarm.title).toBe('Follow-up today');
   });
 
-  it('skips an alarm whose moment has passed', () => {
-    expect(alarmFor(meeting, DEFAULT_SETTINGS, new Date(2030, 0, 15, 10, 45).getTime())).toBeNull();
-  });
-
-  it('gives a moved meeting a new alarm id, so the old alarm is dropped', () => {
-    const a = alarmFor(meeting, DEFAULT_SETTINGS, now)!;
-    const b = alarmFor({ ...meeting, time: '12:00:00' }, DEFAULT_SETTINGS, now)!;
-    expect(a.id).not.toBe(b.id);
+  it('skips an alarm whose moment has passed, or one that must not ring', () => {
+    expect(alarmFor(allDay, DEFAULT_SETTINGS, new Date(2030, 0, 15, 9, 1).getTime())).toBeNull();
+    expect(alarmFor({ ...allDay, ring: false }, DEFAULT_SETTINGS, at7)).toBeNull();
   });
 });
 

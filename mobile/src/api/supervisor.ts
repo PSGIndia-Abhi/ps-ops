@@ -1,8 +1,7 @@
 import { httpClient } from './httpClient';
-import type { LocalPhoto } from './serviceCards';
 
 /**
- * Supervisor app: the team's service cards, the Approvals list / Send back, and site visits.
+ * Supervisor app: the team's service cards, the Approvals list / Send back, shifts and site visits.
  * Everything is limited on the server to the supervisor's own team (supervisor_technicians).
  */
 
@@ -91,63 +90,137 @@ export async function sendBackVisit(visitId: string, reason: string): Promise<vo
   await httpClient.patch(`/api/visits/${encodeURIComponent(visitId)}/send-back`, { reason });
 }
 
-// ---------- site visits ----------
-
-export type SiteVisitStatus = 'OPEN' | 'CLOSED' | 'AUTO_CLOSED';
-
-export interface SiteVisit {
-  id: string;
-  supervisor: { id: string; name: string };
-  site_id: string;
-  site_name: string | null;
-  city: string | null;
-  address: string | null;
-  company_name: string | null;
-  job_id: string | null;
-  job_code: string | null;
-  service: string | null;
-  status: SiteVisitStatus;
-  punch_in_at: string;
-  distance_m: number | null;
-  away_from_site: boolean;
-  site_has_location: boolean;
-  quality_check: string | null;
-  customer_concern: string | null;
-  team_present: string[];
-  team_present_names?: { id: string; name: string }[];
-  team_other: string | null;
-  note: string | null;
-  punch_out_at: string | null;
-  point_count: number;
-  photo_count: number;
-  photos?: { id: string; file_name: string; path: string }[];
-  points?: { type: 'PUNCH_IN' | 'TRACK' | 'PUNCH_OUT'; captured_at: string; latitude: number; longitude: number; accuracy_m: number | null }[];
-}
-
-export interface SiteOption {
-  id: string;
-  name: string | null;
-  city: string | null;
-  address: string | null;
-  company_name: string | null;
-  has_location: boolean;
-}
-
-export interface TeamJobOption {
-  job_id: string;
-  job_code: string | null;
-  service: string | null;
-  site_id: string;
-  site_name: string | null;
-  city: string | null;
-  company_name: string | null;
-  technicians: string | null;
-}
-
 export interface Coords {
   latitude: number;
   longitude: number;
   accuracy_m?: number | null;
+}
+
+// ---------- shift ----------
+
+export interface SupervisorShift {
+  id: string;
+  status: 'ACTIVE' | 'ENDED' | 'AUTO_ENDED';
+  started_at: string;
+  ended_at: string | null;
+  minutes: number;
+  point_count: number;
+  visit_count: number;
+  /** The native tracker's id ("ssh:<shiftId>"): its points go to the supervisor-shift endpoint. */
+  tracking_id: string;
+}
+
+/** The open site visit, as the shift endpoint gives it (for Home). */
+export interface OpenVisitSummary {
+  id: string;
+  purpose: SiteVisitPurpose | null;
+  punch_in_at: string;
+  site_name: string | null;
+  technician_name: string | null;
+}
+
+export async function currentShift(): Promise<{ shift: SupervisorShift | null; open_visit: OpenVisitSummary | null }> {
+  const { data } = await httpClient.get('/api/supervisor-shifts/current');
+  return data;
+}
+
+export async function startShift(coords: Coords): Promise<SupervisorShift> {
+  const { data } = await httpClient.post<{ shift: SupervisorShift }>('/api/supervisor-shifts/start', coords);
+  return data.shift;
+}
+
+/** Ends the shift; a site visit still open is closed with it. */
+export async function endShift(coords: Coords): Promise<void> {
+  await httpClient.post('/api/supervisor-shifts/end', coords);
+}
+
+/** GPS point every 15 minutes while the shift runs. */
+export const SHIFT_TRACK_INTERVAL_MS = 15 * 60_000;
+
+// ---------- site visits ----------
+
+export type SiteVisitStatus = 'OPEN' | 'CLOSED' | 'AUTO_CLOSED';
+export type SiteVisitPurpose = 'AUDIT' | 'VISIT';
+
+export interface SiteVisitComplaint {
+  id: string;
+  complaint_number: string;
+  description: string;
+  status: string;
+  action_taken: string | null;
+  created_at: string;
+}
+
+export interface SiteVisit {
+  id: string;
+  shift_id: string;
+  technician: { id: string; name: string };
+  service: { job_visit_id: string; visit_number: number; job_id: string; job_code: string | null; name: string | null; date: string | null };
+  site_id: string;
+  site_name: string | null;
+  city: string | null;
+  address: string | null;
+  company_id: string | null;
+  company_name: string | null;
+  status: SiteVisitStatus;
+  purpose: SiteVisitPurpose | null;
+  audit: { id: string; audit_number: string; status: string } | null;
+  visit_reason: string | null;
+  punch_in_at: string;
+  distance_m: number | null;
+  away_from_site: boolean;
+  site_has_location: boolean;
+  punch_out_at: string | null;
+  complaint_count: number;
+  /** Only on one visit (getSiteVisit), not in the list. */
+  complaints?: SiteVisitComplaint[];
+  points?: { type: 'START' | 'TRACK' | 'END'; captured_at: string; latitude: number; longitude: number; accuracy_m: number | null }[];
+}
+
+export interface VisitTechnician {
+  id: string;
+  name: string;
+  phone: string | null;
+  services_30d: number;
+}
+
+/** A service a team technician did (completed or awaiting approval). */
+export interface TechnicianService {
+  job_visit_id: string;
+  visit_number: number;
+  job_code: string | null;
+  service: string | null;
+  service_date: string | null;
+  site_id: string;
+  site_name: string | null;
+  city: string | null;
+  company_name: string | null;
+  site_has_location: boolean;
+  checked_count: number;
+}
+
+/** What the audit page needs to open for the visit's site. */
+export interface AuditPage {
+  company_id: string;
+  company_name: string | null;
+  site_id: string;
+  site_name: string | null;
+  existing_audit: { id: string; audit_number: string } | null;
+}
+
+const visitUrl = (id: string) => `/api/supervisor-site-visits/${encodeURIComponent(id)}`;
+
+export async function listVisitTechnicians(): Promise<VisitTechnician[]> {
+  const { data } = await httpClient.get<{ technicians: VisitTechnician[] }>('/api/supervisor-site-visits/technicians');
+  return data.technicians || [];
+}
+
+/** The technician's services of the last 30 days, newest first. */
+export async function listTechnicianServices(technicianId: string): Promise<TechnicianService[]> {
+  const { data } = await httpClient.get<{ services: TechnicianService[] }>(
+    `/api/supervisor-site-visits/technicians/${encodeURIComponent(technicianId)}/services`,
+  );
+  return data.services || [];
 }
 
 export async function currentSiteVisit(): Promise<SiteVisit | null> {
@@ -155,46 +228,32 @@ export async function currentSiteVisit(): Promise<SiteVisit | null> {
   return data.visit;
 }
 
-export async function searchSites(q: string): Promise<SiteOption[]> {
-  const { data } = await httpClient.get<{ sites: SiteOption[] }>('/api/supervisor-site-visits/sites', { params: { q } });
-  return data.sites || [];
-}
-
-export async function teamJobsToday(): Promise<TeamJobOption[]> {
-  const { data } = await httpClient.get<{ jobs: TeamJobOption[] }>('/api/supervisor-site-visits/team-jobs');
-  return data.jobs || [];
-}
-
-export async function punchIn(target: { site_id?: string; job_id?: string }, coords: Coords) {
-  const { data } = await httpClient.post<{ visit: SiteVisit; tracking_id: string }>('/api/supervisor-site-visits/punch-in', {
-    ...target,
-    ...coords,
-  });
-  return data;
-}
-
-export async function saveSiteVisit(
-  id: string,
-  fields: Partial<Pick<SiteVisit, 'quality_check' | 'customer_concern' | 'team_present' | 'team_other' | 'note'>>,
-): Promise<SiteVisit> {
-  const { data } = await httpClient.put<{ visit: SiteVisit }>(`/api/supervisor-site-visits/${encodeURIComponent(id)}`, fields);
+export async function punchIn(target: { job_visit_id: string; technician_id: string }, coords: Coords): Promise<SiteVisit> {
+  const { data } = await httpClient.post<{ visit: SiteVisit }>('/api/supervisor-site-visits/punch-in', { ...target, ...coords });
   return data.visit;
 }
 
-export async function addSiteVisitPhotos(id: string, photos: LocalPhoto[]) {
-  const form = new FormData();
-  for (const p of photos) form.append('photos', { uri: p.uri, name: p.name, type: p.type } as unknown as Blob);
-  const { data } = await httpClient.post<{ photos: { id: string; file_name: string; path: string }[] }>(
-    `/api/supervisor-site-visits/${encodeURIComponent(id)}/photos`,
-    form,
-    { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 + photos.length * 20000 },
-  );
-  return data.photos;
+/** Purpose Audit: marks the visit and returns what the audit page needs. */
+export async function chooseAudit(id: string): Promise<AuditPage> {
+  const { data } = await httpClient.post<{ audit_page: AuditPage }>(`${visitUrl(id)}/audit`);
+  return data.audit_page;
 }
 
-export async function punchOut(id: string, coords: Coords): Promise<SiteVisit> {
-  const { data } = await httpClient.post<{ visit: SiteVisit }>(`/api/supervisor-site-visits/${encodeURIComponent(id)}/punch-out`, coords);
-  return data.visit;
+export async function linkAudit(id: string, auditId: string): Promise<void> {
+  await httpClient.patch(`${visitUrl(id)}/audit`, { audit_id: auditId });
+}
+
+/** Purpose Visit: the reason, and a complaint for the operations team when there is one. */
+export async function saveVisitReason(id: string, reason: string, complaint?: string): Promise<void> {
+  await httpClient.post(`${visitUrl(id)}/visit`, { reason, ...(complaint ? { complaint } : {}) });
+}
+
+export async function addComplaint(id: string, description: string): Promise<void> {
+  await httpClient.post(`${visitUrl(id)}/complaints`, { description });
+}
+
+export async function punchOut(id: string, coords: Coords): Promise<void> {
+  await httpClient.post(`${visitUrl(id)}/punch-out`, coords);
 }
 
 export async function listSiteVisits(params: { from?: string; to?: string } = {}): Promise<SiteVisit[]> {
@@ -203,11 +262,6 @@ export async function listSiteVisits(params: { from?: string; to?: string } = {}
 }
 
 export async function getSiteVisit(id: string): Promise<SiteVisit> {
-  const { data } = await httpClient.get<{ visit: SiteVisit }>(`/api/supervisor-site-visits/${encodeURIComponent(id)}`);
+  const { data } = await httpClient.get<{ visit: SiteVisit }>(visitUrl(id));
   return data.visit;
 }
-
-/** The native tracker's id for a site visit ("ssv:<id>"), so its points go to the site-visit endpoint. */
-export const trackingIdFor = (visitId: string) => `ssv:${visitId}`;
-/** GPS point every 15 minutes while a site visit is open. */
-export const SITE_VISIT_TRACK_INTERVAL_MS = 15 * 60_000;

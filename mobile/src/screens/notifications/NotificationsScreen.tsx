@@ -74,6 +74,8 @@ export function NotificationsScreen() {
 
     if (notification.entity_type === 'job' && notification.entity_id) {
       navigation.navigate('JobDetail', { jobId: notification.entity_id });
+    } else if (notification.entity_type === 'technician_leave' && notification.entity_id) {
+      navigation.navigate('LeaveRequest', { leaveId: notification.entity_id });
     }
   }
 

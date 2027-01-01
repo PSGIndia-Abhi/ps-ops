@@ -25,11 +25,11 @@ object FieldTrackingUploader {
   private const val KEY_TOKEN = "token"
   private const val BATCH = 500
   private const val TIMEOUT_MS = 20_000
-  /** A supervisor site visit's tracking id ("ssv:<visitId>") uploads to its own endpoint. */
-  const val SITE_VISIT_PREFIX = "ssv:"
+  /** A supervisor shift's tracking id ("ssh:<shiftId>") uploads to its own endpoint. */
+  private const val SUPERVISOR_SHIFT_PREFIX = "ssh:"
 
   private fun pathFor(shiftId: String) =
-    if (shiftId.startsWith(SITE_VISIT_PREFIX)) "/api/supervisor-site-visits/points" else "/api/field-tracking/points"
+    if (shiftId.startsWith(SUPERVISOR_SHIFT_PREFIX)) "/api/supervisor-shifts/points" else "/api/field-tracking/points"
 
   fun setAuth(context: Context, baseUrl: String, token: String) {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()

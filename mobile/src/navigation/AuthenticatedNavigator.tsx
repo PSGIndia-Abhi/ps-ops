@@ -28,6 +28,10 @@ import { SiteVisitStartScreen } from '../screens/supervisor/SiteVisitStartScreen
 import { SiteVisitScreen } from '../screens/supervisor/SiteVisitScreen';
 import { MySiteVisitsScreen } from '../screens/supervisor/MySiteVisitsScreen';
 import { SiteVisitDetailScreen } from '../screens/supervisor/SiteVisitDetailScreen';
+import { MyLeaveScreen } from '../screens/leave/MyLeaveScreen';
+import { ApplyLeaveScreen } from '../screens/leave/ApplyLeaveScreen';
+import { LeaveRequestsScreen } from '../screens/leave/LeaveRequestsScreen';
+import { LeaveRequestScreen } from '../screens/leave/LeaveRequestScreen';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
 
@@ -119,6 +123,11 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="SiteVisit" component={SiteVisitScreen} options={{ title: 'Site visit' }} />
       <Stack.Screen name="MySiteVisits" component={MySiteVisitsScreen} options={{ title: 'My site visits' }} />
       <Stack.Screen name="SiteVisitDetail" component={SiteVisitDetailScreen} options={{ title: 'Site visit' }} />
+      {/* Leave: the technician applies (from More); the supervisor decides (from Home). */}
+      <Stack.Screen name="MyLeave" component={MyLeaveScreen} options={{ title: 'My leave' }} />
+      <Stack.Screen name="ApplyLeave" component={ApplyLeaveScreen} options={{ title: 'Apply for leave' }} />
+      <Stack.Screen name="LeaveRequests" component={LeaveRequestsScreen} options={{ title: 'Leave requests' }} />
+      <Stack.Screen name="LeaveRequest" component={LeaveRequestScreen} options={{ title: 'Leave request' }} />
     </Stack.Navigator>
   );
 }

@@ -10,19 +10,18 @@ import * as supervisorApi from '../../api/supervisor';
 import type { SiteVisit } from '../../api/supervisor';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
-import { InfoLine, PhotoStrip, distanceLabel, durationLabel, istDate, istTime, useAuthHeader } from './supervisorShared';
+import { ComplaintList, InfoLine, distanceLabel, durationLabel, istDate, istTime } from './supervisorShared';
 
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'SiteVisitDetail'>;
 
 const STATUS = { OPEN: 'Open', CLOSED: 'Closed', AUTO_CLOSED: 'Auto closed at 23:59' } as const;
-const POINT = { PUNCH_IN: 'Punch in', TRACK: 'Location', PUNCH_OUT: 'Punch out' } as const;
+const POINT = { START: 'Shift start', TRACK: 'Location', END: 'Shift end' } as const;
 
 const openMap = (lat: number, lng: number) => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`).catch(() => {});
 
-/** A past site visit: times, distance, notes, team, photos and the route points (each opens Google Maps). */
+/** A past site visit: times, distance, purpose, complaints and the route points (each opens Google Maps). */
 export function SiteVisitDetailScreen({ route }: Props) {
   const { visitId, justClosed } = route.params;
-  const auth = useAuthHeader();
   const [visit, setVisit] = useState<SiteVisit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -62,23 +61,20 @@ export function SiteVisitDetailScreen({ route }: Props) {
               <InfoLine label="Time" value={`${istTime(visit.punch_in_at)} – ${visit.punch_out_at ? istTime(visit.punch_out_at) : 'now'} (${durationLabel(visit.punch_in_at, visit.punch_out_at)})`} />
               <InfoLine label="Status" value={STATUS[visit.status]} />
               <InfoLine label="Distance" value={`${distanceLabel(visit.distance_m)}${visit.away_from_site ? ' - Away from site' : ''}`} />
-              {!!visit.job_code && <InfoLine label="Job" value={`${visit.job_code}${visit.service ? ` · ${visit.service}` : ''}`} />}
+              <InfoLine label="Technician" value={visit.technician.name} />
+              <InfoLine label="Service" value={[visit.service.name, visit.service.job_code, istDate(visit.service.date)].filter(Boolean).join(' · ')} />
             </View>
 
-            <Text style={styles.sectionTitle}>Notes</Text>
+            <Text style={styles.sectionTitle}>Purpose</Text>
             <View style={styles.section}>
-              <InfoLine label="Quality check" value={visit.quality_check} />
-              <InfoLine label="Customer concern" value={visit.customer_concern} />
-              <InfoLine
-                label="Team present"
-                value={[...(visit.team_present_names || []).map((t) => t.name), ...(visit.team_other ? [visit.team_other] : [])].join(', ')}
-              />
-              <InfoLine label="Note" value={visit.note} />
+              <InfoLine label="Purpose" value={visit.purpose === 'AUDIT' ? 'Audit' : visit.purpose === 'VISIT' ? 'Visit' : 'Not chosen'} />
+              {!!visit.audit && <InfoLine label="Audit" value={visit.audit.audit_number} />}
+              {!!visit.visit_reason && <InfoLine label="Reason" value={visit.visit_reason} />}
             </View>
 
-            <Text style={styles.sectionTitle}>Photos ({visit.photos?.length || 0})</Text>
+            <Text style={styles.sectionTitle}>Complaints ({visit.complaints?.length || 0})</Text>
             <View style={styles.section}>
-              {visit.photos?.length ? <PhotoStrip photos={visit.photos} auth={auth} /> : <Text style={styles.muted}>No photos</Text>}
+              {visit.complaints?.length ? <ComplaintList complaints={visit.complaints} /> : <Text style={styles.muted}>No complaints</Text>}
             </View>
 
             <Text style={styles.sectionTitle}>Route ({visit.points?.length || 0} points)</Text>

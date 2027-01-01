@@ -9,7 +9,10 @@ import { Banner } from '../../components/Banner';
 import { Skeleton } from '../../components/Skeleton';
 import { BriefcaseIcon } from '../../components/icons';
 import { jobsApi, ApiError } from '../../api';
-import { formatDate, isBeforeToday } from '../../utils/date';
+import { useAuth } from '../../auth/AuthContext';
+import { useUserRole } from '../../auth/role';
+import { formatDate } from '../../utils/date';
+import { JOB_FILTERS, ownJobs } from '../../utils/supervisorJobs';
 import { colors, spacing, typography } from '../../theme';
 import type { Job } from '../../types/job';
 import type { AuthenticatedStackParamList, JobsListFilter, SupervisorTabParamList } from '../../navigation/types';
@@ -20,7 +23,8 @@ const TITLES: Record<JobsListFilter, string> = {
   all: 'Jobs',
   inProgress: 'In Progress',
   completed: 'Completed',
-  created: 'Pending Work',
+  notStarted: 'Not Started',
+  today: "Today's Jobs",
   overdue: 'Overdue Jobs',
 };
 
@@ -28,22 +32,19 @@ const EMPTY_COPY: Record<JobsListFilter, { title: string; subtitle: string }> = 
   all: { title: 'No jobs yet', subtitle: "Jobs within your scope will show up here as soon as they're created." },
   inProgress: { title: 'Nothing in progress', subtitle: 'Jobs your team starts will show up here.' },
   completed: { title: 'No completed jobs yet', subtitle: 'Finished jobs will show up here.' },
-  created: { title: 'No pending work', subtitle: "You're all caught up." },
+  notStarted: { title: 'Nothing waiting to start', subtitle: "You're all caught up." },
+  today: { title: 'No jobs today', subtitle: 'Jobs due or planned for today will show up here.' },
   overdue: { title: 'No overdue jobs', subtitle: 'Nothing is past its due date.' },
 };
 
 /**
- * Reused as-is by Supervisor's "Jobs" tab (Admin no longer reaches this
- * screen - see RoleTabs) and, via the optional `filter` param, by every
- * Supervisor Home stat-card drill-down. Each filter mirrors the exact
- * definition GET /api/dashboard/summary's SQL already uses
- * (backend/src/routes/dashboard.routes.js), computed here client-side over
- * the same GET /api/jobs list the unfiltered "Jobs" tab already shows -
- * this is what keeps a Home stat's count and its drill-down list in
- * agreement, since both read the same rows the same way.
+ * The Jobs tab. A supervisor sees the jobs assigned to them; the optional `filter` param opens it from
+ * a count on their Home, with the same rules that count used (utils/supervisorJobs.ts).
  */
 export function JobsListScreen() {
   const navigation = useNavigation<Nav>();
+  const { user } = useAuth();
+  const isSupervisor = useUserRole() === 'supervisor';
   const route = useRoute<RouteProp<SupervisorTabParamList, 'Jobs'>>();
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,29 +78,8 @@ export function JobsListScreen() {
 
   const filteredJobs = useMemo(() => {
     if (!jobs) return null;
-    switch (filter) {
-      case 'inProgress':
-        return jobs.filter((j) => j.status === 'IN_PROGRESS');
-      case 'completed':
-        return jobs.filter((j) => j.status === 'COMPLETED');
-      case 'created':
-        return jobs.filter((j) => j.status === 'CREATED');
-      case 'overdue':
-        // Deliberately only excludes COMPLETED, not CANCELED - mirrors the
-        // backend's actual (buggy) SQL exactly: dashboard.routes.js filters
-        // "status NOT IN ('COMPLETED','CANCELLED')", but the real jobs_status
-        // enum spells it CANCELED (one L, see prisma/schema.prisma) - so
-        // that clause can never match a canceled row and never excludes one
-        // in practice. Reproducing that exactly (rather than the "correct"
-        // version) is what keeps this list's count in agreement with the
-        // Overdue stat card, which comes from that same SQL. See this
-        // phase's final report for the backend bug this reveals.
-        return jobs.filter((j) => isBeforeToday(j.dueDate) && j.status !== 'COMPLETED');
-      case 'all':
-      default:
-        return jobs;
-    }
-  }, [jobs, filter]);
+    return (isSupervisor ? ownJobs(jobs, user?.id) : jobs).filter(JOB_FILTERS[filter]);
+  }, [jobs, filter, isSupervisor, user?.id]);
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
@@ -135,7 +115,7 @@ export function JobsListScreen() {
         }
         ListHeaderComponent={
           <>
-            <Text style={styles.title}>{TITLES[filter]}</Text>
+            <Text style={styles.title}>{isSupervisor && filter === 'notStarted' ? 'Pending' : TITLES[filter]}</Text>
             {!!error && <Banner message={error} variant="error" />}
             {filteredJobs === null && !error && (
               <View>

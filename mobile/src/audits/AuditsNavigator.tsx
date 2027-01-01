@@ -2,6 +2,7 @@ import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { colors } from '../theme';
 import { ag } from './theme';
+import type { SiteOption } from './api';
 import { AuditHomeScreen } from './screens/AuditHomeScreen';
 import { StartAuditScreen } from './screens/StartAuditScreen';
 import { AuditAreasScreen } from './screens/AuditAreasScreen';
@@ -13,8 +14,11 @@ import { ReviewSubmitScreen } from './screens/ReviewSubmitScreen';
 
 export type AuditsStackParamList = {
   AuditHome: undefined;
-  /** With auditId: edit that audit's details instead of starting a new one. */
-  StartAudit: { auditId?: string } | undefined;
+  /**
+   * With auditId: edit that audit's details instead of starting a new one. With site and siteVisitId:
+   * opened from a supervisor site visit - the site is fixed and the new audit is linked to the visit.
+   */
+  StartAudit: { auditId?: string; site?: SiteOption; siteVisitId?: string } | undefined;
   AuditAreas: { auditId: string; savedArea?: string };
   AreaInspect: { auditId: string; areaId?: string; savedArea?: string };
   AreaView: { auditId: string; areaId: string };

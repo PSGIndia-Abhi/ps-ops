@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getToken } from '../../auth/tokenStorage';
 import { API_BASE_URL } from '../../config/env';
 import { CloseIcon } from '../../components/icons';
+import type { SiteVisitComplaint } from '../../api/supervisor';
 import { colors, palette, radii, spacing, typography } from '../../theme';
 
 /**
@@ -140,6 +141,25 @@ export function InfoLine({ label, value }: { label: string; value: string | null
   );
 }
 
+const COMPLAINT_STATUS: Record<string, string> = { OPEN: 'Open', IN_PROGRESS: 'In progress', RESOLVED: 'Resolved', CLOSED: 'Closed' };
+
+/** The complaints raised on a site visit, with what the operations team did. */
+export function ComplaintList({ complaints }: { complaints: SiteVisitComplaint[] }) {
+  return (
+    <>
+      {complaints.map((c) => (
+        <View key={c.id} style={styles.complaint}>
+          <Text style={styles.infoLabelWide}>
+            {c.complaint_number} · {COMPLAINT_STATUS[c.status] || c.status} · {istDateTime(c.created_at)}
+          </Text>
+          <Text style={styles.complaintText}>{c.description}</Text>
+          {!!c.action_taken && <Text style={styles.infoLabelWide}>Action: {c.action_taken}</Text>}
+        </View>
+      ))}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
   placeholder: { backgroundColor: colors.surfaceAlt },
   strip: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
@@ -149,5 +169,8 @@ const styles = StyleSheet.create({
   close: { position: 'absolute', right: spacing.md, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: radii.pill, padding: spacing.xs },
   infoLine: { flexDirection: 'row', paddingVertical: spacing.xxs, gap: spacing.sm },
   infoLabel: { ...typography.caption, color: colors.textMuted, width: 110 },
+  infoLabelWide: { ...typography.caption, color: colors.textMuted },
+  complaint: { paddingVertical: spacing.xs, gap: 2 },
+  complaintText: { ...typography.body, color: colors.textPrimary },
   infoValue: { ...typography.body, color: colors.textPrimary, flex: 1 },
 });

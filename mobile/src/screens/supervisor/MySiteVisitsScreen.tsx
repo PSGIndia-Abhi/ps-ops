@@ -4,6 +4,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { Banner } from '../../components/Banner';
+import { Button } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
 import { Skeleton } from '../../components/Skeleton';
 import { ChevronRightIcon, PinIcon } from '../../components/icons';
@@ -49,11 +50,19 @@ export function MySiteVisitsScreen() {
     }, [load]),
   );
 
+  const running = visits?.find((v) => v.status === 'OPEN');
   let lastDate = '';
   return (
     <View style={styles.flex}>
       <ScreenContainer onRefresh={() => load(true)} refreshing={refreshing}>
         {!!error && <Banner message={error} variant="error" />}
+        {/* Site visits start here. Without a shift, that screen asks to start one first. */}
+        {(visits !== null || !!error) && (
+          <Button
+            label={running ? 'Continue site visit' : 'Start site visit'}
+            onPress={() => (running ? navigation.navigate('SiteVisit', { visitId: running.id }) : navigation.navigate('SiteVisitStart'))}
+          />
+        )}
         {visits === null && !error ? (
           <Skeleton height={80} radius={16} />
         ) : visits && visits.length === 0 ? (
@@ -79,8 +88,17 @@ export function MySiteVisitsScreen() {
                       {istTime(v.punch_in_at)} – {v.punch_out_at ? istTime(v.punch_out_at) : 'now'} · {durationLabel(v.punch_in_at, v.punch_out_at)}
                     </Text>
                     <Text style={styles.rowMeta} numberOfLines={1}>
-                      {STATUS[v.status]}
-                      {v.away_from_site ? ' · Away from site' : ''} · {v.photo_count} photo{v.photo_count === 1 ? '' : 's'} · {v.point_count} GPS points
+                      {[v.technician.name, v.service.name].filter(Boolean).join(' · ')}
+                    </Text>
+                    <Text style={styles.rowMeta} numberOfLines={1}>
+                      {[
+                        STATUS[v.status],
+                        v.purpose === 'AUDIT' ? 'Audit' : v.purpose === 'VISIT' ? 'Visit' : '',
+                        v.complaint_count ? `${v.complaint_count} complaint${v.complaint_count === 1 ? '' : 's'}` : '',
+                        v.away_from_site ? 'Away from site' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </Text>
                   </View>
                   <ChevronRightIcon size={18} color={colors.textMuted} />

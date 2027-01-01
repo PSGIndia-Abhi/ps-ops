@@ -3,6 +3,7 @@ import { Animated, Easing, Pressable, StyleSheet, Vibration, View } from 'react-
 import Svg, { Circle, Line } from 'react-native-svg';
 import { FingerprintIcon } from '../components/icons';
 import { CheckIcon } from '../crm/ui/crmIcons';
+import { GradientFill } from './ui';
 
 /**
  * The "thumb scan" control on the sales Shift card: a round pad with a thumbprint. Press and hold
@@ -17,7 +18,9 @@ const C = SIZE / 2;
 const TICKS = 60;
 const RING_R = C - 10; // the hold-progress ring, just inside the ticks
 const RING_STROKE = 4;
-const RING_LEN = 2 * Math.PI * RING_R;
+const SOLID_RING_R = 50; // 'solid' look: the soft halo right around the coloured pad
+const SOLID_RING_STROKE = 8;
+const SOLID_PAD = 92;
 const PAD = 88; // the glass pad
 const CORE = 70; // the white disc with the print
 const PRINT = 40;
@@ -59,6 +62,7 @@ export function ThumbScanPad({
   litSeconds,
   onComplete,
   onHoldChange,
+  look = 'onColor',
 }: {
   /** 'start' while off duty, 'end' while on duty. */
   mode: 'start' | 'end';
@@ -68,6 +72,8 @@ export function ThumbScanPad({
   litSeconds: number;
   onComplete: () => void;
   onHoldChange?: (holding: boolean) => void;
+  /** 'onColor': white pad and ticks for a coloured card (sales). 'solid': a coloured pad for a white background (supervisor). */
+  look?: 'onColor' | 'solid';
 }) {
   const progress = useRef(new Animated.Value(0)).current;
   const scan = useRef(new Animated.Value(0)).current;
@@ -187,11 +193,17 @@ export function ThumbScanPad({
   };
 
   const ending = mode === 'end';
-  const base = ending ? '#047857' : '#1D4ED8';
+  const solid = look === 'solid';
+  const base = solid ? '#FFFFFF' : ending ? '#047857' : '#1D4ED8';
   const fill = ending ? '#DC2626' : '#10B981';
-  const ringColor = ending ? '#FECACA' : '#FFFFFF';
+  const printFill = solid ? (ending ? '#FCA5A5' : '#6EE7B7') : fill;
+  const ringColor = solid ? fill : ending ? '#FECACA' : '#FFFFFF';
+  const trackColor = solid ? (ending ? '#D1FAE5' : '#DBEAFE') : 'rgba(255,255,255,0.14)';
+  const ringR = solid ? SOLID_RING_R : RING_R;
+  const ringStroke = solid ? SOLID_RING_STROKE : RING_STROKE;
+  const ringLen = 2 * Math.PI * ringR;
 
-  const dashOffset = progress.interpolate({ inputRange: [0, 1], outputRange: [RING_LEN, 0] });
+  const dashOffset = progress.interpolate({ inputRange: [0, 1], outputRange: [ringLen, 0] });
   const fillHeight = progress.interpolate({ inputRange: [0, 1], outputRange: [0, PRINT] });
   const scanY = scan.interpolate({ inputRange: [0, 1], outputRange: [-PRINT / 2 - 4, PRINT / 2 + 4] });
   const coreScale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] });
@@ -213,19 +225,19 @@ export function ThumbScanPad({
       onAccessibilityAction={(e) => e.nativeEvent.actionName === 'activate' && !busy && onComplete()}
       style={styles.wrap}
     >
-      <TickRing litSeconds={litSeconds} running={ending} />
+      {!solid && <TickRing litSeconds={litSeconds} running={ending} />}
 
       <Svg width={SIZE} height={SIZE} style={StyleSheet.absoluteFill}>
-        <Circle cx={C} cy={C} r={RING_R} stroke="rgba(255,255,255,0.14)" strokeWidth={RING_STROKE} fill="none" />
+        <Circle cx={C} cy={C} r={ringR} stroke={trackColor} strokeWidth={ringStroke} fill="none" />
         <AnimatedCircle
           cx={C}
           cy={C}
-          r={RING_R}
+          r={ringR}
           stroke={ringColor}
-          strokeWidth={RING_STROKE}
+          strokeWidth={ringStroke}
           fill="none"
           strokeLinecap="round"
-          strokeDasharray={`${RING_LEN} ${RING_LEN}`}
+          strokeDasharray={`${ringLen} ${ringLen}`}
           strokeDashoffset={dashOffset}
           transform={`rotate(-90 ${C} ${C})`}
         />
@@ -238,21 +250,22 @@ export function ThumbScanPad({
             <Circle
               cx={C}
               cy={C}
-              r={RING_R}
+              r={ringR}
               stroke={fill}
-              strokeWidth={RING_STROKE}
+              strokeWidth={ringStroke}
               fill="none"
               strokeLinecap="round"
-              strokeDasharray={`${RING_LEN * 0.22} ${RING_LEN}`}
+              strokeDasharray={`${ringLen * 0.22} ${ringLen}`}
             />
           </Svg>
         </Animated.View>
       )}
 
-      <Animated.View pointerEvents="none" style={[styles.ripple, { opacity: rippleOpacity, transform: [{ scale: rippleScale }] }]} />
+      <Animated.View pointerEvents="none" style={[styles.ripple, solid && [styles.rippleSolid, { borderColor: trackColor }], { opacity: rippleOpacity, transform: [{ scale: rippleScale }] }]} />
 
-      <View style={styles.pad}>
-        <Animated.View style={[styles.core, { transform: [{ scale: coreScale }] }]}>
+      <View style={[styles.pad, solid && styles.padSolid]}>
+        <Animated.View style={[styles.core, solid && [styles.coreSolid, { backgroundColor: ending ? '#065F46' : '#1E3A8A' }], { transform: [{ scale: coreScale }] }]}>
+          {solid && <GradientFill from={ending ? '#10B981' : '#3B82F6'} to={ending ? '#065F46' : '#1E3A8A'} />}
           {done ? (
             <Animated.View style={[styles.doneDot, { backgroundColor: fill, transform: [{ scale: pulseScale }] }]}>
               <CheckIcon size={26} color="#FFFFFF" />
@@ -263,11 +276,11 @@ export function ThumbScanPad({
               {/* The same print in the fill colour, revealed from the bottom as the hold goes on. */}
               <Animated.View style={[styles.printFill, { height: fillHeight }]}>
                 <View style={styles.printFillInner}>
-                  <FingerprintIcon size={PRINT} color={fill} strokeWidth={1.8} />
+                  <FingerprintIcon size={PRINT} color={printFill} strokeWidth={1.8} />
                 </View>
               </Animated.View>
               {holding && (
-                <Animated.View style={[styles.scanLine, { backgroundColor: fill, shadowColor: fill, transform: [{ translateY: scanY }] }]} />
+                <Animated.View style={[styles.scanLine, { backgroundColor: printFill, shadowColor: printFill, transform: [{ translateY: scanY }] }]} />
               )}
             </View>
           )}
@@ -311,6 +324,9 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
   },
+  rippleSolid: { width: SOLID_PAD, height: SOLID_PAD, borderRadius: SOLID_PAD / 2 },
+  padSolid: { width: SOLID_PAD, height: SOLID_PAD, borderRadius: SOLID_PAD / 2, borderWidth: 0, backgroundColor: 'transparent' },
+  coreSolid: { width: SOLID_PAD, height: SOLID_PAD, borderRadius: SOLID_PAD / 2, elevation: 0, shadowOpacity: 0 },
   print: { width: PRINT, height: PRINT, alignItems: 'center', justifyContent: 'center' },
   printFill: { position: 'absolute', left: 0, right: 0, bottom: 0, overflow: 'hidden' },
   printFillInner: { position: 'absolute', left: 0, bottom: 0, width: PRINT, height: PRINT },

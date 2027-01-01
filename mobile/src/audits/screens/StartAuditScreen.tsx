@@ -9,6 +9,7 @@ import { BottomBar, ChipRow, DateField, GreenButton, Input, MessageBox, PickerSh
 import { ag } from '../theme';
 import { PersonIcon } from '../../components/icons';
 import { ContactPickerSheet } from '../../crm/ui/ContactPickerSheet';
+import { linkAudit } from '../../api/supervisor';
 import type { AuditsStackParamList } from '../AuditsNavigator';
 
 type Nav = NativeStackNavigationProp<AuditsStackParamList>;
@@ -23,7 +24,7 @@ const tick = (label: string, on: boolean) => (on ? `${label} ✓` : label);
  */
 export function StartAuditScreen() {
   const navigation = useNavigation<Nav>();
-  const editId = useRoute<Route>().params?.auditId;
+  const { auditId: editId, site: visitSite, siteVisitId } = useRoute<Route>().params ?? {};
   const [editing, setEditing] = useState<Audit | null>(null);
   const [lookups, setLookups] = useState<Lookups | null>(null);
   const [sites, setSites] = useState<SiteOption[]>([]);
@@ -77,13 +78,18 @@ export function StartAuditScreen() {
     }).catch(e => setError(e.message));
   }, [editId, lookups]);
 
+  // From a supervisor site visit: the visit's site, already chosen.
   useEffect(() => {
-    if (editId) return undefined;
+    if (visitSite) chooseSite(visitSite);
+  }, [visitSite]);
+
+  useEffect(() => {
+    if (editId || visitSite) return undefined;
     const t = setTimeout(() => {
       auditsApi.siteOptions(query).then(r => setSites(r.items)).catch(e => setError(e.message));
     }, 250);
     return () => clearTimeout(t);
-  }, [query, editId]);
+  }, [query, editId, visitSite]);
 
   function chooseSite(s: SiteOption) {
     setSite(s);
@@ -126,6 +132,8 @@ export function StartAuditScreen() {
         ...details,
         areas,
       });
+      // Not linked (no network)? The visit's Start audit finds this audit again and links it.
+      if (siteVisitId) await linkAudit(siteVisitId, created.id).catch(() => {});
       navigation.replace('AuditAreas', { auditId: created.id });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start the audit');
@@ -147,7 +155,13 @@ export function StartAuditScreen() {
             {editing ? <Text style={a.muted} numberOfLines={2}>{[editing.site.name, editing.site.address].filter(Boolean).join(', ')}</Text> : null}
           </View>
         ) : null}
-        {editId ? null : <SelectField
+        {visitSite ? (
+          <View style={styles.fixedSite}>
+            <Text style={a.muted}>Customer / Site</Text>
+            <Text style={styles.bold}>{siteLabel(visitSite)}</Text>
+          </View>
+        ) : null}
+        {editId || visitSite ? null : <SelectField
           label="Customer / Site"
           required
           value={site ? `🔍  ${siteLabel(site)}` : null}

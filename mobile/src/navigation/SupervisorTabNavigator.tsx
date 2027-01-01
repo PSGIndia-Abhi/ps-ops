@@ -22,9 +22,9 @@ export function SupervisorTabNavigator() {
         component={SupervisorDashboardScreen}
         options={{ tabBarIcon: homeTabIcon }}
       />
-      <Tab.Screen name="Jobs" component={JobsListScreen} options={{ tabBarIcon: jobsTabIcon }} />
-      <Tab.Screen name="Team" component={TeamScreen} options={{ tabBarIcon: teamTabIcon }} />
       <Tab.Screen name="Audits" component={AuditsNavigator} options={{ tabBarIcon: auditsTabIcon }} />
+      <Tab.Screen name="Team" component={TeamScreen} options={{ tabBarIcon: teamTabIcon }} />
+      <Tab.Screen name="Jobs" component={JobsListScreen} options={{ tabBarIcon: jobsTabIcon }} />
       {/* Same fix as TechnicianTabNavigator - "More" used to open MoreScreen,
           which for a non-technician role was just an empty state pointing
           back at the header avatar. Renders Profile directly now.

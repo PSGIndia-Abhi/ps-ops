@@ -7,6 +7,7 @@ import { RichActionTile } from '../../components/RichActionTile';
 import { Banner } from '../../components/Banner';
 import {
   AvatarIcon,
+  CalendarIcon,
   DocumentIcon,
   EmailIcon,
   LockIcon,
@@ -129,6 +130,15 @@ export function ProfileScreen() {
             accentColor={colors.accent}
             style={styles.accountTile}
             onPress={() => navigation.navigate('ServiceCards')}
+          />
+          <RichActionTile
+            title="Leave"
+            description="Apply for leave and see the answer"
+            icon={<CalendarIcon size={20} color={colors.textOnPrimary} />}
+            ghostIcon={<CalendarIcon size={56} color={colors.success} />}
+            accentColor={colors.success}
+            style={styles.accountTile}
+            onPress={() => navigation.navigate('MyLeave')}
           />
         </>
       )}
