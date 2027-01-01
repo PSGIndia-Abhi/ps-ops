@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { useIsFocused } from '@react-navigation/native';
+import { Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useIsFocused, useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from '../../components/EmptyState';
 import { Banner } from '../../components/Banner';
@@ -8,10 +8,14 @@ import { Skeleton } from '../../components/Skeleton';
 import { AlertCircleIcon, CalendarIcon, UsersIcon } from '../../components/icons';
 import { GradientFill } from '../../leads/ui';
 import { jobsApi, teamsApi, ApiError } from '../../api';
+import { listTeamFeedback, type TeamFeedback } from '../../api/technicianFeedback';
+import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { colors, palette, radii, shadows, spacing, typography } from '../../theme';
 import type { Job } from '../../types/job';
 import type { TeamMember } from '../../types/team';
 import { countJobs, jobsOfTechnicians, type JobCounts } from '../../utils/supervisorJobs';
+import { averageLabel, ratingsLabel } from '../technicianFeedback/feedbackFormat';
+import { istDate } from './supervisorShared';
 import { JobsSummaryCard } from './JobsSummaryCard';
 import { HERO_COLORS, HERO_OVERLAP } from './ShiftHero';
 
@@ -89,12 +93,17 @@ function TechnicianCard({
   index,
   counts,
   active,
+  feedback,
+  onFeedback,
 }: {
   member: TeamMember;
   index: number;
   counts: JobCounts | null;
   /** null = unknown */
   active: boolean | null;
+  /** The supervisor's own feedback on this technician; undefined = unknown */
+  feedback?: TeamFeedback;
+  onFeedback: () => void;
 }) {
   const avatar = AVATARS[index % AVATARS.length];
   return (
@@ -133,6 +142,24 @@ function TechnicianCard({
           </View>
         </>
       )}
+      <View style={styles.feedback}>
+        <Text style={[styles.small, styles.flexOne]} numberOfLines={3}>
+          {!feedback ? '' : feedback.average === null ? 'No feedback yet' : (
+            <>
+              Feedback <Text style={styles.strong}>{averageLabel(feedback.average)}</Text>
+              {`\n${ratingsLabel(feedback.count)}, last ${istDate(feedback.last_at)}`}
+            </>
+          )}
+        </Text>
+        <Pressable
+          style={({ pressed }) => [styles.feedbackButton, pressed && styles.pressed]}
+          onPress={onFeedback}
+          accessibilityRole="button"
+          accessibilityLabel={`Give feedback to ${member.name}`}
+        >
+          <Text style={styles.feedbackButtonText}>Give feedback</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -144,9 +171,11 @@ function TechnicianCard({
 export function TeamScreen() {
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
+  const navigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
   const [team, setTeam] = useState<TeamMember[] | null>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [onShift, setOnShift] = useState<Set<string> | null>(null); // null = unknown
+  const [feedback, setFeedback] = useState<TeamFeedback[] | null>(null); // null = unknown
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   // Scrolled down: a strip in the header's colour stays behind the (white) status bar icons.
@@ -173,6 +202,12 @@ export function TeamScreen() {
     load();
   }, [load]);
 
+  // Read again whenever Team is shown, so feedback just given is counted.
+  const loadFeedback = useCallback(() => {
+    listTeamFeedback().then(setFeedback).catch(() => setFeedback(null));
+  }, []);
+  useFocusEffect(loadFeedback);
+
   const counts = team && jobs ? countJobs(jobsOfTechnicians(jobs, team.map((m) => m.id))) : null;
   const activeCount = team && onShift ? team.filter((m) => onShift.has(String(m.id))).length : null;
   const [from, to] = HERO_COLORS.off;
@@ -186,7 +221,16 @@ export function TeamScreen() {
         scrollEventThrottle={16}
         onScroll={(e) => setScrolled(e.nativeEvent.contentOffset.y > 8)}
         onMomentumScrollEnd={(e) => setScrolled(e.nativeEvent.contentOffset.y > 8)}
-        refreshControl={<RefreshControl refreshing={refreshing} progressViewOffset={insets.top} onRefresh={() => load(true)} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            progressViewOffset={insets.top}
+            onRefresh={() => {
+              load(true);
+              loadFeedback();
+            }}
+          />
+        }
       >
         <View style={[styles.hero, { paddingTop: insets.top + spacing.md }]}>
           <GradientFill from={from} to={to} />
@@ -239,6 +283,8 @@ export function TeamScreen() {
                   index={index}
                   counts={jobs && countJobs(jobsOfTechnicians(jobs, [member.id]))}
                   active={onShift && onShift.has(String(member.id))}
+                  feedback={feedback?.find((f) => f.id === String(member.id))}
+                  onFeedback={() => navigation.navigate('TechnicianFeedback', { technicianId: String(member.id), name: member.name })}
                 />
               ))}
             </>
@@ -316,5 +362,20 @@ const styles = StyleSheet.create({
   pill: { borderRadius: radii.pill, paddingHorizontal: spacing.sm, paddingVertical: 5, backgroundColor: palette.ink100 },
   pillOn: { backgroundColor: palette.successBg },
   pillText: { ...typography.captionMedium, color: colors.textSecondary },
+  feedback: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  feedbackButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.primarySoftBg,
+  },
+  feedbackButtonText: { ...typography.captionMedium, color: colors.primaryPressed },
+  pressed: { opacity: 0.8 },
   pillTextOn: { color: palette.success700 },
 });

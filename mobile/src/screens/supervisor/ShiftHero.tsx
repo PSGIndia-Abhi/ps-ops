@@ -67,6 +67,12 @@ export function ShiftHero({
             <Text style={styles.name} numberOfLines={1}>
               {userName}
             </Text>
+            <View style={styles.state}>
+              <View style={[styles.stateDot, !shift && styles.stateDotOff]} />
+              <Text style={styles.stateText} numberOfLines={1}>
+                {shift ? `On duty since ${istTime(shift.started_at)}` : shift === null ? 'Off duty' : ' '}
+              </Text>
+            </View>
           </View>
         </Pressable>
         <Pressable
@@ -82,13 +88,6 @@ export function ShiftHero({
             </View>
           )}
         </Pressable>
-      </View>
-
-      <View style={styles.state}>
-        <View style={[styles.stateDot, !shift && styles.stateDotOff]} />
-        <Text style={styles.stateText} numberOfLines={1}>
-          {shift ? `On duty since ${istTime(shift.started_at)}` : shift === null ? 'Off duty' : ' '}
-        </Text>
       </View>
     </View>
   );
@@ -199,7 +198,7 @@ export function BatteryNotice({ state }: { state: ReturnType<typeof useSuperviso
 const WHITE = palette.white;
 
 const styles = StyleSheet.create({
-  hero: { paddingHorizontal: spacing.lg, paddingBottom: HERO_OVERLAP + spacing.md, overflow: 'hidden' },
+  hero: { paddingHorizontal: spacing.lg, paddingBottom: HERO_OVERLAP + spacing.sm, overflow: 'hidden' },
   bubble: { position: 'absolute', borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.07)' },
   bubbleBig: { width: 240, height: 240, top: -80, right: -90 },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
@@ -229,10 +228,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   badgeText: { fontSize: 10, fontWeight: '700', color: WHITE },
-  state: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
-  stateDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: WHITE },
+  state: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
+  stateDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: WHITE },
   stateDotOff: { opacity: 0.6 },
-  stateText: { ...typography.body, flex: 1, color: WHITE },
+  stateText: { ...typography.caption, flex: 1, color: WHITE },
   dock: {
     alignItems: 'center',
     backgroundColor: colors.background,

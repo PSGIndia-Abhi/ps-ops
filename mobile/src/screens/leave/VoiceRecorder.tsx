@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { createSound } from 'react-native-nitro-sound';
 import { MicIcon, StopIcon } from '../../components/icons';
-import { colors, radii, spacing, typography } from '../../theme';
+import { colors, spacing, typography } from '../../theme';
 import { clock } from './leaveFormat';
 import { VoicePlayer } from './leaveParts';
 
@@ -105,23 +105,29 @@ export function VoiceRecorder({
   if (value) {
     return (
       <View>
+        <Text style={styles.label}>VOICE MESSAGE</Text>
         <VoicePlayer uri={value.uri} seconds={value.seconds} />
-        <Pressable style={styles.remove} onPress={() => onChange(null)} disabled={disabled} accessibilityRole="button">
-          <Text style={styles.removeText}>Delete voice message</Text>
-        </Pressable>
+        <View style={styles.under}>
+          <Text style={[styles.hint, styles.body]}>Listen before sending</Text>
+          <Pressable style={styles.remove} onPress={() => onChange(null)} disabled={disabled} accessibilityRole="button">
+            <Text style={styles.removeText}>Delete & record again</Text>
+          </Pressable>
+        </View>
       </View>
     );
   }
   return (
     <Pressable
-      style={({ pressed }) => [styles.box, recording && styles.boxOn, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.box, pressed && styles.pressed]}
       onPress={recording ? stop : start}
       disabled={disabled}
       accessibilityRole="button"
     >
-      {recording ? <StopIcon size={24} color={colors.danger} /> : <MicIcon size={26} color={colors.primary} />}
+      <View style={[styles.round, recording && styles.roundOn]}>
+        {recording ? <StopIcon size={22} color={colors.textOnPrimary} /> : <MicIcon size={26} color={colors.textOnPrimary} />}
+      </View>
       <View style={styles.body}>
-        <Text style={styles.title}>{recording ? `Recording ${clock(seconds)}` : 'Record voice'}</Text>
+        <Text style={styles.title}>{recording ? `Recording ${clock(seconds)}` : 'Record a voice message'}</Text>
         <Text style={styles.hint}>{recording ? 'Tap to stop' : 'Tap to start, tap again to stop'}</Text>
       </View>
     </Pressable>
@@ -129,23 +135,15 @@ export function VoiceRecorder({
 }
 
 const styles = StyleSheet.create({
-  box: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    minHeight: 72,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: '#93B4F8',
-    backgroundColor: colors.primarySoftBg,
-    paddingHorizontal: spacing.lg,
-  },
-  boxOn: { borderColor: colors.danger, backgroundColor: colors.dangerBg },
+  box: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 64 },
+  round: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
+  roundOn: { backgroundColor: colors.danger },
+  label: { ...typography.captionMedium, color: colors.textMuted },
+  under: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   body: { flex: 1 },
   title: { ...typography.bodyMedium, color: colors.textPrimary },
   hint: { ...typography.caption, color: colors.textMuted },
-  remove: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  remove: { minHeight: 44, justifyContent: 'center' },
   removeText: { ...typography.captionMedium, color: colors.dangerText },
   pressed: { opacity: 0.8 },
 });

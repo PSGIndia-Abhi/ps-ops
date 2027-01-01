@@ -134,6 +134,12 @@ export async function endShift(coords: Coords): Promise<void> {
   await httpClient.post('/api/supervisor-shifts/end', coords);
 }
 
+/** The supervisor's own shifts started on these days (YYYY-MM-DD), newest first. */
+export async function listShifts(params: { from: string; to: string }): Promise<SupervisorShift[]> {
+  const { data } = await httpClient.get<{ shifts: SupervisorShift[] }>('/api/supervisor-shifts', { params });
+  return data.shifts || [];
+}
+
 /** GPS point every 15 minutes while the shift runs. */
 export const SHIFT_TRACK_INTERVAL_MS = 15 * 60_000;
 
@@ -215,10 +221,11 @@ export async function listVisitTechnicians(): Promise<VisitTechnician[]> {
   return data.technicians || [];
 }
 
-/** The technician's services of the last 30 days, newest first. */
-export async function listTechnicianServices(technicianId: string): Promise<TechnicianService[]> {
+/** The technician's services of the last `days` days (at most 90), newest first. */
+export async function listTechnicianServices(technicianId: string, days: number): Promise<TechnicianService[]> {
   const { data } = await httpClient.get<{ services: TechnicianService[] }>(
     `/api/supervisor-site-visits/technicians/${encodeURIComponent(technicianId)}/services`,
+    { params: { days } },
   );
   return data.services || [];
 }

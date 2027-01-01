@@ -540,7 +540,8 @@ export function QuickAction({
   icon: React.ReactNode;
   label: string;
   tone: 'info' | 'accent' | 'success' | 'danger' | 'warning';
-  count: number;
+  /** Left out: no number on the icon. */
+  count?: number;
   onPress: () => void;
 }) {
   const { styles } = useCrmStyles(factory);
@@ -554,15 +555,17 @@ export function QuickAction({
         onPressOut={() => pressTo(1)}
         style={styles.quick}
         accessibilityRole="button"
-        accessibilityLabel={`${label}, ${count}`}
+        accessibilityLabel={count === undefined ? label : `${label}, ${count}`}
       >
         <View>
           <GradientBlock colors={TONE_GRADIENT[tone]} size={44} radius={14} glow>
             {icon}
           </GradientBlock>
-          <View style={[styles.quickCount, { borderColor: TONE_GRADIENT[tone][1] }]}>
-            <Text style={[styles.quickCountText, { color: TONE_GRADIENT[tone][1] }]}>{count > 99 ? '99+' : count}</Text>
-          </View>
+          {count !== undefined && (
+            <View style={[styles.quickCount, { borderColor: TONE_GRADIENT[tone][1] }]}>
+              <Text style={[styles.quickCountText, { color: TONE_GRADIENT[tone][1] }]}>{count > 99 ? '99+' : count}</Text>
+            </View>
+          )}
         </View>
         <Text style={styles.quickLabel} numberOfLines={1} adjustsFontSizeToFit>
           {label}

@@ -88,9 +88,9 @@ export function ServiceCardsScreen() {
   const [months, setMonths] = useState<ServiceCardMonth[] | null>(null);
   // Customers per month, for the months the filter shows and the month in the form.
   const [byMonth, setByMonth] = useState<Record<string, ServiceCardCustomer[]>>({});
-  const [filter, setFilter] = useState<string>(route.params?.month ?? ALL);
+  const [filter, setFilter] = useState<string>(route.params?.month ?? route.params?.show ?? ALL);
   // Year filter ("YYYY"): the month filter works inside it. Default: this year.
-  const [year, setYear] = useState<string>(route.params?.month?.slice(0, 4) ?? String(new Date().getFullYear()));
+  const [year, setYear] = useState<string>((route.params?.month ?? route.params?.show)?.slice(0, 4) ?? String(new Date().getFullYear()));
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);

@@ -115,24 +115,26 @@ export function ProfileScreen() {
         </>
       )}
 
-      {/* Technicians: monthly signed service cards (Performance has its own bottom tab). */}
-      {role === 'technician' && (
+      {/* Technicians: monthly signed service cards (Performance has its own bottom tab). Technicians and supervisors: own leave. */}
+      {(role === 'technician' || role === 'supervisor') && (
         <>
           <View style={styles.sectionHeaderRow}>
             <DocumentIcon size={14} color={colors.textMuted} />
             <Text style={styles.sectionTitle} textBreakStrategy="simple" numberOfLines={1}>WORK</Text>
           </View>
+          {role === 'technician' && (
+            <RichActionTile
+              title="Service cards"
+              description="Upload each customer's signed card"
+              icon={<DocumentIcon size={20} color={colors.textOnPrimary} />}
+              ghostIcon={<DocumentIcon size={56} color={colors.accent} />}
+              accentColor={colors.accent}
+              style={styles.accountTile}
+              onPress={() => navigation.navigate('ServiceCards')}
+            />
+          )}
           <RichActionTile
-            title="Service cards"
-            description="Upload each customer's signed card"
-            icon={<DocumentIcon size={20} color={colors.textOnPrimary} />}
-            ghostIcon={<DocumentIcon size={56} color={colors.accent} />}
-            accentColor={colors.accent}
-            style={styles.accountTile}
-            onPress={() => navigation.navigate('ServiceCards')}
-          />
-          <RichActionTile
-            title="Leave"
+            title="My leave"
             description="Apply for leave and see the answer"
             icon={<CalendarIcon size={20} color={colors.textOnPrimary} />}
             ghostIcon={<CalendarIcon size={56} color={colors.success} />}

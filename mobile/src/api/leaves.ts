@@ -3,7 +3,8 @@ import { httpClient } from './httpClient';
 /**
  * Technician leave (backend/src/routes/technician-leaves.routes.js). The technician applies with a
  * written reason and/or a voice message; it waits for the supervisor, then the Service Coordinator,
- * then the Operations Manager. Each one approves, rejects or (the first two) forwards it.
+ * then the Operations Manager. Each one approves, rejects or (the first two) forwards it. A
+ * supervisor applies the same way for their own leave, which starts at the Service Coordinator.
  */
 
 export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
@@ -11,7 +12,9 @@ export type LeaveLevel = 'SUPERVISOR' | 'SERVICE_COORDINATOR' | 'OPERATIONS_MANA
 
 export interface Leave {
   id: string;
+  /** Who applied: a technician, or a supervisor for their own leave (see applicant_role). */
   technician: { id: string; name: string; phone: string | null };
+  applicant_role?: string | null;
   /** The technician's branch when they applied. */
   branch: { id: string; name: string } | null;
   supervisor: { id: string; name: string } | null;
@@ -54,6 +57,9 @@ export const LEVEL_LABEL: Record<LeaveLevel, string> = {
   SERVICE_COORDINATOR: 'Service Coordinator',
   OPERATIONS_MANAGER: 'Operations Manager',
 };
+
+/** A supervisor's own leave: there is no supervisor step. */
+export const isSupervisorLeave = (leave: Pick<Leave, 'applicant_role'>): boolean => leave.applicant_role === 'supervisor';
 
 /** Who a request goes to when the level it waits at forwards it (null at the last level). */
 export function nextLevelLabel(level: LeaveLevel): string | null {

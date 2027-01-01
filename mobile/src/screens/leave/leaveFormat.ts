@@ -1,9 +1,10 @@
-import type { Leave } from '../../api/leaves';
+import { isSupervisorLeave, LEVEL_LABEL, type Leave, type LeaveDetail, type LeaveLevel, type LeaveStatus } from '../../api/leaves';
 
 /** Leave dates and texts. Dates are plain "YYYY-MM-DD" days: never shifted through a time zone. */
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const LONG_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const read = (day: string) => {
   const [y, m, d] = day.split('-').map(Number);
@@ -41,12 +42,75 @@ export function leaveRange(from: string, to: string): string {
   return a.m === b.m ? `${a.d} – ${end}` : `${a.d} ${MONTHS[a.m - 1]} – ${end}`;
 }
 
-/** Where a request stands, for the technician: who has it, who approved it, or why it was rejected. */
+/** "3 days · Tue to Thu", "1 day · Wednesday" */
+export function spanLabel(from: string, to: string): string {
+  const name = (day: string) => WEEKDAYS[new Date(utc(day)).getUTCDay()];
+  const days = leaveDays(from, to);
+  return `${daysLabel(days)} · ${days === 1 ? LONG_WEEKDAYS[new Date(utc(from)).getUTCDay()] : `${name(from)} to ${name(to)}`}`;
+}
+
+/** Own pending or approved leave that has one of these days: the server does not take them twice. */
+export const overlappingLeave = (leaves: Leave[], from: string, to: string): Leave | undefined =>
+  leavesInPeriod(leaves, from, to).find((l) => l.status === 'PENDING' || l.status === 'APPROVED');
+
+/** For the person who applied: who has the request, or at which step it was approved. */
 export function leaveNote(leave: Leave): string {
   if (leave.status === 'PENDING') return leave.current_level === 'SUPERVISOR' ? 'With your supervisor' : `With the ${leave.current_level_label}`;
-  if (leave.status === 'APPROVED') return leave.decided_by ? `Approved by ${leave.decided_by.name}` : '';
-  if (leave.status === 'REJECTED') return leave.decision_note ? `Reason: ${leave.decision_note}` : '';
-  return '';
+  return leave.status === 'APPROVED' ? `Approved by ${leave.current_level_label}` : '';
+}
+
+const LEVELS: LeaveLevel[] = ['SUPERVISOR', 'SERVICE_COORDINATOR', 'OPERATIONS_MANAGER'];
+const DECIDED: Record<LeaveStatus, string> = { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', CANCELLED: 'Cancelled' };
+
+export interface ApprovalStep {
+  label: string;
+  state: 'done' | 'current' | 'rejected' | 'off';
+  /** What happened there; empty for a level it has not reached. */
+  note: string;
+}
+
+/**
+ * Supervisor, Service Coordinator, Operations Manager: what each one did, and who has the request
+ * now. A supervisor's own leave has only the last two.
+ */
+export function approvalSteps(leave: Pick<LeaveDetail, 'status' | 'current_level' | 'history' | 'applicant_role'>): ApprovalStep[] {
+  const levels = isSupervisorLeave(leave) ? LEVELS.slice(1) : LEVELS;
+  const at = levels.indexOf(leave.current_level);
+  return levels.map((level, i) => {
+    const label = LEVEL_LABEL[level];
+    if (i > at) return { label, state: 'off', note: '' };
+    if (i < at) {
+      const forwarded = leave.history.some((h) => h.action === 'FORWARDED' && h.level === level);
+      return { label, state: forwarded ? 'done' : 'off', note: forwarded ? 'Forwarded' : 'Skipped' };
+    }
+    const state = leave.status === 'PENDING' ? 'current' : leave.status === 'APPROVED' ? 'done' : leave.status === 'REJECTED' ? 'rejected' : 'off';
+    return { label, state, note: DECIDED[leave.status] };
+  });
+}
+
+/**
+ * The steps of a request from a list, which has no history. Past the supervisor means they forwarded
+ * it. Null when it is not known whether the Service Coordinator forwarded it or was skipped.
+ */
+export function stepsFromList(leave: Leave): ApprovalStep[] | null {
+  if (leave.current_level === 'OPERATIONS_MANAGER') return null;
+  const passed = leave.current_level !== 'SUPERVISOR' && !!leave.supervisor;
+  return approvalSteps({
+    ...leave,
+    history: passed ? [{ action: 'FORWARDED', level: 'SUPERVISOR', to_level: null, note: null, by: '', at: '' }] : [],
+  });
+}
+
+/** Leave with a day in the period; an end left open (null) does not limit it. */
+export function leavesInPeriod(leaves: Leave[], from: string | null, to: string | null): Leave[] {
+  return leaves.filter((l) => (!from || l.to_date >= from) && (!to || l.from_date <= to));
+}
+
+/** Leave requests whose technician, phone, supervisor, branch or reason has the text. */
+export function searchLeaves(leaves: Leave[], text: string): Leave[] {
+  const q = text.trim().toLowerCase();
+  if (!q) return leaves;
+  return leaves.filter((l) => [l.technician.name, l.technician.phone, l.supervisor?.name, l.branch?.name, l.reason].some((v) => v?.toLowerCase().includes(q)));
 }
 
 /** "0:24" */

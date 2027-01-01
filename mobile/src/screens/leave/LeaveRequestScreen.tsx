@@ -1,28 +1,30 @@
 import React, { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ScreenContainer } from '../../components/ScreenContainer';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Banner } from '../../components/Banner';
 import { Button } from '../../components/Button';
 import { ConfirmSheet } from '../../components/ConfirmSheet';
 import { ReasonSheet } from '../../components/ReasonSheet';
+import { ScreenContainer } from '../../components/ScreenContainer';
 import { Skeleton } from '../../components/Skeleton';
 import { ApiError } from '../../api';
-import { cancelLeave, decideLeave, getLeave, LEVEL_LABEL as LEVEL, nextLevelLabel, type LeaveDetail, type LeaveHistoryEntry } from '../../api/leaves';
+import { cancelLeave, decideLeave, getLeave, isSupervisorLeave, LEVEL_LABEL as LEVEL, nextLevelLabel, type LeaveDetail, type LeaveHistoryEntry } from '../../api/leaves';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
-import { colors, palette, radii, spacing, typography } from '../../theme';
-import { istDateTime } from '../supervisor/supervisorShared';
-import { daysLabel, leaveRange } from './leaveFormat';
-import { LeaveDates, LeaveStatusPill, leaveStyles, VoicePlayer } from './leaveParts';
+import { colors, palette, shadows, spacing, typography } from '../../theme';
+import { InfoLine, istDateTime } from '../supervisor/supervisorShared';
+import { ApprovalLine } from './ApprovalLine';
+import { LeaveHeader } from './LeaveHeader';
+import { approvalSteps, daysLabel, leaveRange } from './leaveFormat';
+import { HistoryStep, LeaveStatusPill, leaveStyles, SoftButton, VoicePlayer } from './leaveParts';
 
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequest'>;
 type Action = 'approve' | 'reject' | 'forward' | 'cancel';
 
 const DONE: Record<Action, string> = {
-  approve: 'Leave approved. The technician is told.',
-  reject: 'Leave rejected. The technician is told.',
+  approve: 'Leave approved. The person who applied is told.',
+  reject: 'Leave rejected. The person who applied is told.',
   forward: 'Leave request forwarded.',
   cancel: 'Your leave request is cancelled.',
 };
@@ -32,30 +34,13 @@ function historyTitle(h: LeaveHistoryEntry): string {
   return { APPLIED: 'Applied', APPROVED: 'Approved', REJECTED: 'Rejected', CANCELLED: 'Cancelled' }[h.action];
 }
 
-function Step({ color, title, meta, note }: { color: string; title: string; meta: string; note?: string | null }) {
-  return (
-    <View style={styles.step}>
-      <View style={[styles.dot, { backgroundColor: color }]} />
-      <View style={styles.stepBody}>
-        <Text style={styles.stepTitle}>{title}</Text>
-        <Text style={leaveStyles.muted}>{meta}</Text>
-        {!!note && <Text style={leaveStyles.text}>{note}</Text>}
-      </View>
-    </View>
-  );
-}
-
-function SoftButton({ label, color, bg, onPress }: { label: string; color: string; bg: string; onPress: () => void }) {
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.soft, { backgroundColor: bg }, pressed && leaveStyles.pressed]}
-      onPress={onPress}
-      accessibilityRole="button"
-    >
-      <Text style={[typography.button, { color }]}>{label}</Text>
-    </Pressable>
-  );
-}
+const APPROVE_GREEN = '#15803D';
+/** What the box asks for each answer. A note is only needed to reject. */
+const BOX = {
+  approve: { title: 'Approve this leave?', label: 'Approve', placeholder: 'Write a note (if you want)', minLength: 0, color: APPROVE_GREEN },
+  forward: { title: 'Forward this request?', label: 'Forward', placeholder: 'Write a note (if you want)', minLength: 0, color: undefined },
+  reject: { title: 'Reject this leave?', label: 'Reject', placeholder: 'Write the reason', minLength: 3, color: undefined },
+};
 
 /** One leave request with its history. The server says what the person may do: approve, reject, forward or cancel. */
 export function LeaveRequestScreen({ route }: Props) {
@@ -67,7 +52,7 @@ export function LeaveRequestScreen({ route }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [asking, setAsking] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
-  const [rejectError, setRejectError] = useState<string | null>(null);
+  const [boxError, setBoxError] = useState<string | null>(null);
 
   const load = useCallback(
     async (isRefresh = false) => {
@@ -91,13 +76,13 @@ export function LeaveRequestScreen({ route }: Props) {
 
   function ask(action: Action) {
     setNotice(null);
-    setRejectError(null);
+    setBoxError(null);
     setAsking(action);
   }
 
   async function run(action: Action, note?: string) {
     setBusy(true);
-    setRejectError(null);
+    setBoxError(null);
     try {
       if (action === 'cancel') await cancelLeave(leaveId);
       else await decideLeave(leaveId, action, note);
@@ -106,11 +91,12 @@ export function LeaveRequestScreen({ route }: Props) {
       await load();
     } catch (err) {
       const message = err instanceof ApiError ? err.message : 'Could not save. Please try again.';
-      // The reject box stays open, so the written reason is not lost.
-      if (action === 'reject') setRejectError(message);
+      const changed = err instanceof ApiError && (err.status === 409 || err.status === 403); // someone else was first
+      // Otherwise the box stays open, so what was written is not lost.
+      if (action !== 'cancel' && !changed) setBoxError(message);
       else {
         setAsking(null);
-        await load(); // someone else may have decided it
+        await load();
         setError(message);
       }
     } finally {
@@ -121,45 +107,50 @@ export function LeaveRequestScreen({ route }: Props) {
   const what = leave ? `${leaveRange(leave.from_date, leave.to_date)} · ${daysLabel(leave.days)}` : '';
   // Supervisor -> Service Coordinator -> Operations Manager: who gets it when this level forwards.
   const nextLevel = leave ? nextLevelLabel(leave.current_level) : null;
-  const confirm: Record<Exclude<Action, 'reject'>, { title: string; description: string; label: string }> = {
-    approve: { title: 'Approve this leave?', description: `${leave?.technician.name ?? ''} · ${what}`, label: 'Approve' },
-    forward: {
-      title: 'Forward this request?',
-      description: `It goes to the ${nextLevel ?? 'next approver'} to decide. You cannot approve or reject it after that.`,
-      label: 'Forward',
-    },
-    cancel: { title: 'Cancel this request?', description: what, label: 'Yes, cancel' },
-  };
-  const sheet = asking && asking !== 'reject' ? confirm[asking] : null;
+  const answer = asking === null || asking === 'cancel' ? null : asking;
+  const box = BOX[answer ?? 'approve'];
+  const about =
+    answer === 'forward'
+      ? `It goes to the ${nextLevel ?? 'next approver'} to decide. You cannot approve or reject it after that.`
+      : answer === 'reject'
+        ? `${leave?.technician.name ?? 'The person who applied'} sees this reason.`
+        : `${leave?.technician.name ?? ''} · ${what}`;
 
   return (
     <View style={leaveStyles.flex}>
-      <ScreenContainer onRefresh={() => load(true)} refreshing={refreshing} edges={leave?.can_approve || leave?.can_cancel ? [] : ['bottom']}>
+      <LeaveHeader title={leave?.technician.name ?? 'Leave request'} note={leave ? what : ''} right={!!leave && <LeaveStatusPill status={leave.status} />} />
+      <ScreenContainer edges={[]} refreshing={refreshing} onRefresh={() => load(true)}>
         {!!notice && <Banner message={notice} variant="success" />}
         {!!error && <Banner message={error} variant="error" />}
         {!leave ? (
-          !error && <Skeleton height={160} radius={20} />
+          !error && <Skeleton height={160} radius={24} />
         ) : (
           <>
-            <View style={leaveStyles.card}>
-              <View style={leaveStyles.cardHead}>
-                <Text style={leaveStyles.cardTitle}>{leave.technician.name}</Text>
-                <LeaveStatusPill status={leave.status} />
-              </View>
-              {(!!leave.supervisor || !!leave.branch) && (
-                <Text style={leaveStyles.muted}>
-                  {[leave.supervisor && `Supervisor: ${leave.supervisor.name}`, leave.branch?.name].filter(Boolean).join(' · ')}
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Approval</Text>
+              <ApprovalLine steps={approvalSteps(leave)} plain={leave.status === 'PENDING'} />
+              {!!leave.decision_note && leave.status !== 'PENDING' && (
+                <Text style={styles.decision}>
+                  {leave.status === 'REJECTED' ? 'Reason: ' : 'Note: '}
+                  {leave.decision_note}
                 </Text>
               )}
-              <LeaveDates from={leave.from_date} to={leave.to_date} days={leave.days} />
-              {!!leave.reason && <Text style={leaveStyles.text}>{leave.reason}</Text>}
+            </View>
+            <View style={styles.card}>
+              {isSupervisorLeave(leave) && <InfoLine label="Role" value="Supervisor" />}
+              {!!leave.technician.phone && <InfoLine label="Phone" value={leave.technician.phone} />}
+              {!!leave.branch && <InfoLine label="Branch" value={leave.branch.name} />}
+              {!!leave.supervisor && <InfoLine label="Supervisor" value={leave.supervisor.name} />}
+              <InfoLine label="Applied" value={istDateTime(leave.created_at)} />
+              {!!leave.reason && <InfoLine label="Reason" value={leave.reason} />}
               {!!leave.voice && <VoicePlayer path={leave.voice.path} seconds={leave.voice.duration_seconds} />}
             </View>
-            <Text style={styles.section}>History</Text>
-            <View style={[leaveStyles.card, styles.history]}>
-              {leave.history.map((h, i) => (
-                <Step
-                  key={`${h.action}-${i}`}
+            <Text style={leaveStyles.section}>History</Text>
+            <View style={[styles.card, styles.history]}>
+              {/* Newest first. Who has it now is in the line above. */}
+              {[...leave.history].reverse().map((h, i) => (
+                <HistoryStep
+                  key={`${h.action}-${leave.history.length - i}`}
                   color={h.action === 'REJECTED' ? palette.danger600 : h.action === 'CANCELLED' ? palette.ink400 : palette.success600}
                   title={historyTitle(h)}
                   meta={`${h.by} · ${istDateTime(h.at)}`}
@@ -167,55 +158,54 @@ export function LeaveRequestScreen({ route }: Props) {
                   note={h.action === 'APPLIED' ? null : h.note}
                 />
               ))}
-              {leave.status === 'PENDING' && (
-                <Step color={palette.warning600} title={leave.can_approve ? 'Waiting for you' : 'Waiting'} meta={leave.current_level_label} />
-              )}
             </View>
           </>
         )}
       </ScreenContainer>
-
-      {!!leave && (leave.can_approve || leave.can_cancel) && (
-        <View style={[leaveStyles.bar, { paddingBottom: spacing.md + insets.bottom }]}>
-          {leave.can_approve && <Button label="Approve" onPress={() => ask('approve')} style={styles.approve} />}
-          {(leave.can_reject || leave.can_forward) && (
-            <View style={styles.pair}>
-              {leave.can_reject && (
-                <View style={styles.half}>
-                  <SoftButton label="Reject" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('reject')} />
+      {!!leave &&
+          (leave.can_approve || leave.can_cancel) && (
+            <View style={[leaveStyles.bar, { paddingBottom: insets.bottom + spacing.md }]}>
+              {leave.can_approve && <Button label="Approve" onPress={() => ask('approve')} style={styles.approve} />}
+              {(leave.can_reject || leave.can_forward) && (
+                <View style={styles.pair}>
+                  {leave.can_reject && (
+                    <View style={styles.half}>
+                      <SoftButton label="Reject" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('reject')} />
+                    </View>
+                  )}
+                  {leave.can_forward && (
+                    <View style={styles.half}>
+                      <SoftButton label="Forward" color={colors.primaryPressed} bg={colors.primarySoftBg} onPress={() => ask('forward')} />
+                    </View>
+                  )}
                 </View>
               )}
-              {leave.can_forward && (
-                <View style={styles.half}>
-                  <SoftButton label="Forward" color={colors.primaryPressed} bg={colors.primarySoftBg} onPress={() => ask('forward')} />
-                </View>
-              )}
+              {leave.can_cancel && <SoftButton label="Cancel request" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('cancel')} />}
             </View>
           )}
-          {leave.can_forward && <Text style={styles.hint}>Forward sends it to the {nextLevel ?? 'next approver'}</Text>}
-          {leave.can_cancel && <SoftButton label="Cancel request" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('cancel')} />}
-        </View>
-      )}
 
       <ConfirmSheet
-        visible={!!sheet}
-        title={sheet?.title ?? ''}
-        description={sheet?.description ?? ''}
-        confirmLabel={sheet?.label ?? ''}
-        cancelLabel={asking === 'cancel' ? 'No, keep it' : undefined}
-        destructive={asking === 'cancel'}
+        visible={asking === 'cancel'}
+        title="Cancel this request?"
+        description={what}
+        confirmLabel="Yes, cancel"
+        cancelLabel="No, keep it"
+        destructive
         loading={busy}
-        onConfirm={() => asking && run(asking)}
+        onConfirm={() => run('cancel')}
         onCancel={() => setAsking(null)}
       />
       <ReasonSheet
-        visible={asking === 'reject'}
-        title="Reject this leave?"
-        description="The technician sees this reason."
-        confirmLabel="Reject"
+        visible={answer !== null}
+        title={box.title}
+        description={about}
+        placeholder={box.placeholder}
+        confirmLabel={box.label}
+        confirmColor={box.color}
+        minLength={box.minLength}
         loading={busy}
-        error={rejectError}
-        onConfirm={(reason) => run('reject', reason)}
+        error={boxError}
+        onConfirm={(note) => answer && run(answer, note || undefined)}
         onCancel={() => setAsking(null)}
       />
     </View>
@@ -223,22 +213,11 @@ export function LeaveRequestScreen({ route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  section: {
-    ...typography.captionMedium,
-    color: colors.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginTop: spacing.xs,
-    marginBottom: spacing.sm,
-  },
+  card: { backgroundColor: colors.surface, borderRadius: 24, padding: spacing.md, marginBottom: spacing.sm, ...shadows.raised },
+  cardTitle: { ...typography.bodyMedium, color: colors.textPrimary, marginBottom: spacing.sm },
+  decision: { ...typography.body, color: colors.textSecondary, marginTop: spacing.sm },
   history: { gap: spacing.md },
-  step: { flexDirection: 'row', gap: spacing.sm },
-  dot: { width: 11, height: 11, borderRadius: 6, marginTop: 6 },
-  stepBody: { flex: 1 },
-  stepTitle: { ...typography.bodyMedium, color: colors.textPrimary },
-  approve: { backgroundColor: '#15803D', marginBottom: spacing.sm },
+  approve: { backgroundColor: APPROVE_GREEN, marginBottom: spacing.sm },
   pair: { flexDirection: 'row', gap: spacing.sm },
   half: { flex: 1 },
-  soft: { minHeight: 52, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center' },
-  hint: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginTop: spacing.xs },
 });

@@ -38,7 +38,8 @@ export type AuthenticatedStackParamList = {
   /** Technician's level / badges (also the Performance bottom tab). */
   MyPerformance: undefined;
   /** Technician's monthly signed service cards, opened from More. `month` = YYYY-MM to open on. */
-  ServiceCards: { month?: string } | undefined;
+  /** month: open the upload form for it. show: only filter the list to it. */
+  ServiceCards: { month?: string; show?: string } | undefined;
   /** Every staff login's More: refer someone for work (app-only form for now - see staffForms/). */
   StaffEmployeeReference: undefined;
   /** Every staff login's More: bring a new customer (app-only form for now - see staffForms/). */
@@ -52,12 +53,20 @@ export type AuthenticatedStackParamList = {
   SiteVisitStart: undefined;
   SiteVisit: { visitId: string; justStarted?: boolean };
   MySiteVisits: undefined;
+  /** Supervisor: own past shifts with hours worked, a month at a time. */
+  MyShifts: undefined;
   SiteVisitDetail: { visitId: string; justClosed?: boolean };
   /** Technician leave: own requests (`sent` = one was just sent) and the form; the supervisor's list; one request. */
   MyLeave: { sent?: boolean } | undefined;
   ApplyLeave: undefined;
   LeaveRequests: undefined;
   LeaveRequest: { leaveId: string };
+  /** Complaints from site visits: the supervisor's own, or the branch's for the operations team; and one complaint. */
+  Complaints: undefined;
+  Complaint: { complaintId: string };
+  /** Feedback on one technician: the supervisor gives it, the operations team reads it; and every technician's average (operations team). */
+  TechnicianFeedback: { technicianId: string; name: string };
+  FeedbackSummary: undefined;
   /** Refer & Earn (technician / supervisor, from More): the choices + own referrals (`sent` = one was just sent), and the two forms. */
   ReferEarn: { sent?: 'employee' | 'business' } | undefined;
   ReferEmployee: undefined;

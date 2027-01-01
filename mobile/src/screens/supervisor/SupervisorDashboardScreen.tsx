@@ -1,32 +1,34 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState } from '../../components/EmptyState';
 import { Banner } from '../../components/Banner';
 import { Skeleton } from '../../components/Skeleton';
-import { BriefcaseIcon } from '../../components/icons';
+import { PinIcon } from '../../components/icons';
 import * as supervisorApi from '../../api/supervisor';
 import { leaveInboxCount } from '../../api/leaves';
 import { BatteryNotice, HERO_COLORS, HERO_OVERLAP, ShiftDock, ShiftHero } from './ShiftHero';
 import {
   ApprovalsColorIcon,
+  ComplaintsColorIcon,
   LeaveColorIcon,
   ServiceCardsColorIcon,
+  ShiftsColorIcon,
   VisitsMapColorIcon,
 } from './ColorIcons';
-import { SCHEDULE_PREVIEW, TodayScheduleCard } from './TodayScheduleCard';
+import { TodayVisitsCard, VISITS_PREVIEW } from './TodayVisitsCard';
 import { useSupervisorShift } from './useSupervisorShift';
 import { useAuth } from '../../auth/AuthContext';
-import { jobsApi, ApiError } from '../../api';
-import { countJobs, JOB_FILTERS, ownJobs, type JobCounts } from '../../utils/supervisorJobs';
-import { JobsSummaryCard } from './JobsSummaryCard';
-import { colors, palette, spacing, typography } from '../../theme';
-import type { Job } from '../../types/job';
-import type { AuthenticatedStackParamList, JobsListFilter, SupervisorTabParamList } from '../../navigation/types';
+import { ApiError } from '../../api';
+import { countVisits, istToday, visitsToday } from '../../utils/supervisorVisits';
+import { VisitsSummaryCard } from './VisitsSummaryCard';
+import { colors, palette, radii, shadows, spacing, typography } from '../../theme';
+import type { AuthenticatedStackParamList, SupervisorTabParamList } from '../../navigation/types';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList & SupervisorTabParamList>;
+
+const ICON = 36;
 
 /** A coloured shortcut with a red number when something is waiting. */
 function Tile({
@@ -57,7 +59,7 @@ function Tile({
           </View>
         )}
       </View>
-      <Text style={styles.tileLabel} numberOfLines={1}>
+      <Text style={styles.tileLabel} numberOfLines={2} maxFontSizeMultiplier={1.1}>
         {label}
       </Text>
     </Pressable>
@@ -67,10 +69,9 @@ function Tile({
 export function SupervisorDashboardScreen() {
   const navigation = useNavigation<Nav>();
   const { user } = useAuth();
-  const userId = user?.id;
 
-  const [counts, setCounts] = useState<JobCounts | null>(null);
-  const [today, setToday] = useState<Job[] | null>(null);
+  // The supervisor's own site visits of the last 30 days (the technicians' jobs are on Team).
+  const [visits, setVisits] = useState<supervisorApi.SiteVisit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -78,25 +79,19 @@ export function SupervisorDashboardScreen() {
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
-      const jobs = ownJobs(await jobsApi.listJobs(), userId);
-      setCounts(countJobs(jobs));
-      setToday(jobs.filter(JOB_FILTERS.today));
+      setVisits(await supervisorApi.listSiteVisits({ from: istToday(Date.now() - 29 * 86_400_000) }));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setRefreshing(false);
     }
-  }, [userId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  }, []);
 
   // The shift (reads itself again whenever Home is shown).
   const shiftState = useSupervisorShift();
   const { shift } = shiftState;
 
-  // Approvals, Service cards and Leave requests: refreshed whenever Home is shown again
+  // Visits, Approvals, Service cards and Leave requests: refreshed whenever Home is shown again
   // (after approving on another screen). Each one on its own - a failure hides
   // only its count.
   const [approvalCount, setApprovalCount] = useState<number | null>(null);
@@ -109,8 +104,9 @@ export function SupervisorDashboardScreen() {
   }, []);
   useFocusEffect(
     useCallback(() => {
+      load();
       loadWork();
-    }, [loadWork]),
+    }, [load, loadWork]),
   );
 
   const insets = useSafeAreaInsets();
@@ -118,7 +114,8 @@ export function SupervisorDashboardScreen() {
   // Scrolled down: a strip in the hero's colour stays behind the (white) status bar icons.
   const [scrolled, setScrolled] = useState(false);
 
-  const openJobs = (filter: JobsListFilter) => navigation.navigate('Jobs', { filter });
+  const today = visits && visitsToday(visits);
+  const openVisits = () => navigation.navigate('MySiteVisits');
 
   return (
     <View style={styles.flex}>
@@ -150,29 +147,35 @@ export function SupervisorDashboardScreen() {
         />
 
         <View style={styles.sheet}>
-          <JobsSummaryCard counts={counts} onOpen={openJobs} />
+          <VisitsSummaryCard counts={visits && countVisits(visits)} onOpen={openVisits} />
           {!!error && <Banner message={error} variant="error" />}
           <BatteryNotice state={shiftState} />
           <View style={styles.tiles}>
             <Tile label="Approvals" count={approvalCount} bg={palette.accentBg} onPress={() => navigation.navigate('Approvals')}>
-              <ApprovalsColorIcon />
+              <ApprovalsColorIcon size={ICON} />
             </Tile>
             <Tile label="Service cards" count={cardCount} bg={palette.warningBg} onPress={() => navigation.navigate('TeamCards')}>
-              <ServiceCardsColorIcon />
+              <ServiceCardsColorIcon size={ICON} />
             </Tile>
-            <Tile label="My visits" bg={palette.infoBg} onPress={() => navigation.navigate('MySiteVisits')}>
-              <VisitsMapColorIcon />
+            <Tile label="My visits" bg={palette.infoBg} onPress={openVisits}>
+              <VisitsMapColorIcon size={ICON} />
             </Tile>
             <Tile label="Leave requests" count={leaveCount} bg={palette.successBg} onPress={() => navigation.navigate('LeaveRequests')}>
-              <LeaveColorIcon />
+              <LeaveColorIcon size={ICON} />
+            </Tile>
+            <Tile label="Complaints" bg={palette.dangerBg} onPress={() => navigation.navigate('Complaints')}>
+              <ComplaintsColorIcon size={ICON} />
+            </Tile>
+            <Tile label="My shifts" bg={palette.primary100} onPress={() => navigation.navigate('MyShifts')}>
+              <ShiftsColorIcon size={ICON} />
             </Tile>
           </View>
 
-          {/* Today's schedule */}
+          {/* My visits today */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Today's schedule</Text>
-            {!!today && today.length > SCHEDULE_PREVIEW && (
-              <Text style={styles.viewAll} onPress={() => openJobs('today')} accessibilityRole="button">
+            <Text style={styles.sectionTitle}>My visits today</Text>
+            {!!today && today.length > VISITS_PREVIEW && (
+              <Text style={styles.viewAll} onPress={openVisits} accessibilityRole="button">
                 View all ({today.length}) →
               </Text>
             )}
@@ -180,13 +183,20 @@ export function SupervisorDashboardScreen() {
           {!today && !error ? (
             <Skeleton height={130} radius={16} style={styles.skeletonGap} />
           ) : !today ? null : today.length === 0 ? (
-            <EmptyState
-              icon={<BriefcaseIcon size={28} color={colors.textMuted} />}
-              title="No jobs scheduled today"
-              subtitle="You're all caught up for today."
-            />
+            <View style={styles.empty}>
+              <View style={styles.emptyIcon}>
+                <PinIcon size={20} color={colors.textMuted} />
+              </View>
+              <View style={styles.flexText}>
+                <Text style={styles.emptyTitle}>No visits yet today</Text>
+                <Text style={styles.emptyText}>Sites you visit today show here.</Text>
+              </View>
+            </View>
           ) : (
-            <TodayScheduleCard jobs={today} onOpen={(job) => navigation.navigate('JobDetail', { jobId: job.id })} />
+            <TodayVisitsCard
+              visits={today}
+              onOpen={(v) => navigation.navigate(v.status === 'OPEN' ? 'SiteVisit' : 'SiteVisitDetail', { visitId: v.id })}
+            />
           )}
         </View>
       </ScrollView>
@@ -206,10 +216,11 @@ const styles = StyleSheet.create({
   strip: { position: 'absolute', top: 0, left: 0, right: 0 },
   sheet: { flexGrow: 1, marginTop: -HERO_OVERLAP, padding: spacing.lg, paddingTop: 0 },
   pressed: { opacity: 0.85 },
-  tiles: { flexDirection: 'row', marginVertical: spacing.md },
-  tile: { flex: 1, alignItems: 'center' },
-  tileIcon: { width: 62, height: 62, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  tileLabel: { fontSize: 12, lineHeight: 16, color: colors.textSecondary, marginTop: 6 },
+  // Three in a line.
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', rowGap: spacing.md, marginVertical: spacing.md },
+  tile: { width: '33.33%', alignItems: 'center' },
+  tileIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  tileLabel: { fontSize: 12, lineHeight: 16, color: colors.textSecondary, marginTop: 6, textAlign: 'center' },
   tileBadge: {
     position: 'absolute',
     top: -5,
@@ -240,6 +251,22 @@ const styles = StyleSheet.create({
     color: colors.primary,
     marginBottom: spacing.sm,
   },
+  // One low row, so the page stays short above the fingerprint.
+  empty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    ...shadows.card,
+  },
+  emptyIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceAlt },
+  flexText: { flex: 1 },
+  emptyTitle: { ...typography.bodyMedium, color: colors.textPrimary },
+  emptyText: { ...typography.caption, color: colors.textMuted },
   skeletonGap: {
     marginBottom: spacing.xl,
   },

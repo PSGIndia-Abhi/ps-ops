@@ -72,6 +72,22 @@ export function VisitsMapColorIcon({ size = 40 }: ColorIconProps) {
   );
 }
 
+export function ComplaintsColorIcon({ size = 40 }: ColorIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Defs>
+        <LinearGradient id="f1" x1={0} y1={0} x2={1} y2={1}>
+          <Stop offset={0} stopColor="#FB7185" />
+          <Stop offset={1} stopColor="#DC2626" />
+        </LinearGradient>
+      </Defs>
+      <Path d="M13 7h22a8 8 0 0 1 8 8v13a8 8 0 0 1-8 8H24l-9 8v-8h-2a8 8 0 0 1-8-8V15a8 8 0 0 1 8-8z" fill="url(#f1)" />
+      <Path d="M24 14v9" stroke="#fff" strokeWidth={4} strokeLinecap="round" />
+      <Circle cx={24} cy={29.5} r={2.4} fill="#fff" />
+    </Svg>
+  );
+}
+
 export function LeaveColorIcon({ size = 40 }: ColorIconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 48 48">
@@ -85,6 +101,22 @@ export function LeaveColorIcon({ size = 40 }: ColorIconProps) {
       <Path d="M6 20v-4a7 7 0 0 1 7-7h22a7 7 0 0 1 7 7v4z" fill="url(#e1)" />
       <Path d="M15 5v8M33 5v8" stroke="#064E3B" strokeWidth={3.4} strokeLinecap="round" />
       <Path d="M16.500 31.500l5.200 5.200 10-10.400" stroke="#059669" strokeWidth={4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function ShiftsColorIcon({ size = 40 }: ColorIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Defs>
+        <LinearGradient id="s1" x1={0} y1={0} x2={1} y2={1}>
+          <Stop offset={0} stopColor="#60A5FA" />
+          <Stop offset={1} stopColor="#1D4ED8" />
+        </LinearGradient>
+      </Defs>
+      <Circle cx={24} cy={24} r={19} fill="url(#s1)" />
+      <Circle cx={24} cy={24} r={13.5} fill="#fff" />
+      <Path d="M24 16v8.500l5.500 3.500" stroke="#1D4ED8" strokeWidth={3.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
 }

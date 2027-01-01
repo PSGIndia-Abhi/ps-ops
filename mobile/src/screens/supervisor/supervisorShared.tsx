@@ -3,7 +3,7 @@ import { Dimensions, FlatList, Image, Modal, Pressable, StyleSheet, Text, View, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getToken } from '../../auth/tokenStorage';
 import { API_BASE_URL } from '../../config/env';
-import { CloseIcon } from '../../components/icons';
+import { CloseIcon, EyeIcon } from '../../components/icons';
 import type { SiteVisitComplaint } from '../../api/supervisor';
 import { colors, palette, radii, spacing, typography } from '../../theme';
 
@@ -90,8 +90,12 @@ export function PhotoStrip({ photos, auth, size = 84 }: { photos: { id: string; 
     <>
       <View style={styles.strip}>
         {photos.map((p, i) => (
-          <Pressable key={p.id} onPress={() => setOpen(i)} accessibilityLabel={`Photo ${i + 1}`}>
+          <Pressable key={p.id} onPress={() => setOpen(i)} accessibilityRole="button" accessibilityLabel={`View photo ${i + 1}`}>
             <ApiPhoto path={p.path} auth={auth} style={[styles.thumb, { width: size, height: size }]} />
+            <View style={styles.view}>
+              <EyeIcon size={16} color={colors.primary} />
+              <Text style={styles.viewText}>View</Text>
+            </View>
           </Pressable>
         ))}
       </View>
@@ -161,6 +165,8 @@ export function ComplaintList({ complaints }: { complaints: SiteVisitComplaint[]
 }
 
 const styles = StyleSheet.create({
+  view: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 32 },
+  viewText: { ...typography.captionMedium, color: colors.primary },
   placeholder: { backgroundColor: colors.surfaceAlt },
   strip: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   thumb: { borderRadius: radii.md, backgroundColor: colors.surfaceAlt },

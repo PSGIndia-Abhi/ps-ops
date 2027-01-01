@@ -71,6 +71,14 @@ export function isTaskRole(role: string | null | undefined): boolean {
 }
 
 /**
+ * The operations team: works supervisors' complaints and is the 2nd / 3rd leave approver
+ * (the same two roles as backend/src/services/supervisorApp.common.js).
+ */
+export function isOperationsRole(role: string | null | undefined): boolean {
+  return ['service coordinator', 'operations manager'].includes((role || '').toLowerCase().trim());
+}
+
+/**
  * Task Management roles that also work in the Sales (CRM) app and switch between the two without
  * signing out. They see every lead, not only their own - the backend grants these two roles the
  * CRM permissions plus CRM_VIEW_ALL_LEADS.

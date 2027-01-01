@@ -10,7 +10,9 @@ interface ReasonSheetProps {
   description?: string;
   placeholder?: string;
   confirmLabel: string;
-  /** Shortest accepted reason (trimmed). */
+  /** A colour for the confirm button, e.g. green for Approve. */
+  confirmColor?: string;
+  /** Shortest accepted reason (trimmed). 0 = it may be left empty (the keyboard then waits for a tap). */
   minLength?: number;
   maxLength?: number;
   loading?: boolean;
@@ -29,6 +31,7 @@ export function ReasonSheet({
   description,
   placeholder = 'Write the reason',
   confirmLabel,
+  confirmColor,
   minLength = 3,
   maxLength = 500,
   loading,
@@ -60,7 +63,7 @@ export function ReasonSheet({
               multiline
               maxLength={maxLength}
               editable={!loading}
-              autoFocus
+              autoFocus={minLength > 0}
             />
             <Text style={styles.counter}>
               {reason.trim().length}/{maxLength}
@@ -68,7 +71,7 @@ export function ReasonSheet({
             {!!error && <Text style={styles.error}>{error}</Text>}
             <View style={styles.actions}>
               <Button label="Cancel" variant="secondary" onPress={onCancel} disabled={loading} style={styles.action} />
-              <Button label={confirmLabel} onPress={() => onConfirm(reason.trim())} disabled={!ok} loading={loading} style={styles.action} />
+              <Button label={confirmLabel} onPress={() => onConfirm(reason.trim())} disabled={!ok} loading={loading} style={[styles.action, !!confirmColor && { backgroundColor: confirmColor }]} />
             </View>
           </Pressable>
         </Pressable>

@@ -14,6 +14,7 @@ import type { TechnicianService, VisitTechnician } from '../../api/supervisor';
 import { getCurrentLocation, LocationError } from '../../utils/location';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
+import { FilterChips } from './FilterChips';
 import { istDate } from './supervisorShared';
 import { useSupervisorShift } from './useSupervisorShift';
 
@@ -22,12 +23,15 @@ type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'SiteVisitStart
 const has = (q: string, ...values: (string | null)[]) => values.some((v) => !!v && v.toLowerCase().includes(q));
 
 /** Pick a technician of the team, then a service they did, then Punch in at its site. Needs a running shift. */
+const PERIODS = [30, 60, 90].map((d) => ({ key: String(d), label: `Last ${d} days` }));
+
 export function SiteVisitStartScreen({ navigation }: Props) {
   const shiftState = useSupervisorShift();
   const { shift, openVisit } = shiftState;
   const [technicians, setTechnicians] = useState<VisitTechnician[] | null>(null);
   const [technician, setTechnician] = useState<VisitTechnician | null>(null);
   const [services, setServices] = useState<TechnicianService[] | null>(null);
+  const [days, setDays] = useState(PERIODS[0].key);
   const [q, setQ] = useState('');
   const [target, setTarget] = useState<TechnicianService | null>(null);
   const [phase, setPhase] = useState<'locating' | 'saving' | null>(null);
@@ -57,7 +61,7 @@ export function SiteVisitStartScreen({ navigation }: Props) {
     if (!technicianId) return undefined;
     let alive = true;
     supervisorApi
-      .listTechnicianServices(technicianId)
+      .listTechnicianServices(technicianId, Number(days))
       .then((list) => alive && setServices(list))
       .catch((err) => {
         if (!alive) return;
@@ -67,7 +71,14 @@ export function SiteVisitStartScreen({ navigation }: Props) {
     return () => {
       alive = false;
     };
-  }, [technicianId]);
+  }, [technicianId, days]);
+
+  function pickDays(next: string) {
+    if (next === days) return;
+    setError(null);
+    setServices(null);
+    setDays(next);
+  }
 
   function pickTechnician(t: VisitTechnician | null) {
     setError(null);
@@ -153,6 +164,11 @@ export function SiteVisitStartScreen({ navigation }: Props) {
           placeholder={technician ? 'Search site, customer or service' : 'Search technician'}
           placeholderTextColor={colors.textMuted}
         />
+        {!!technician && (
+          <View style={styles.periods}>
+            <FilterChips options={PERIODS} selected={days} onPick={pickDays} />
+          </View>
+        )}
 
         {!technician ? (
           technicians === null ? (
@@ -188,8 +204,8 @@ export function SiteVisitStartScreen({ navigation }: Props) {
         ) : shownServices.length === 0 ? (
           <EmptyState
             icon={<BriefcaseIcon size={28} color={colors.textMuted} />}
-            title={term ? 'No service found' : 'No services in the last 30 days'}
-            subtitle={term ? undefined : 'Choose another technician.'}
+            title={term ? 'No service found' : `No services in the last ${days} days`}
+            subtitle={term ? undefined : days === '90' ? 'Choose another technician.' : 'Try more days, or choose another technician.'}
           />
         ) : (
           shownServices.map((s) => (
@@ -207,7 +223,7 @@ export function SiteVisitStartScreen({ navigation }: Props) {
                 </Text>
                 {(s.checked_count > 0 || !s.site_has_location) && (
                   <Text style={styles.rowMeta}>
-                    {[s.checked_count > 0 ? 'Already visited' : '', s.site_has_location ? '' : 'No site location'].filter(Boolean).join(' · ')}
+                    {[s.checked_count > 0 ? `Checked ${s.checked_count} ${s.checked_count === 1 ? 'time' : 'times'}` : '', s.site_has_location ? '' : 'No site location'].filter(Boolean).join(' · ')}
                   </Text>
                 )}
               </View>
@@ -255,6 +271,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     marginBottom: spacing.md,
   },
+  periods: { marginHorizontal: -spacing.md, marginTop: -spacing.xs, marginBottom: spacing.sm },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

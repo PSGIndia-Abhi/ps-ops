@@ -1,18 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { Banner } from '../../components/Banner';
 import { Button } from '../../components/Button';
-import { CalendarIcon } from '../../components/icons';
 import { ApiError } from '../../api';
-import { applyForLeave, MAX_BACKDATE_DAYS, MAX_LEAVE_DAYS } from '../../api/leaves';
+import { applyForLeave, listMyLeaves, MAX_BACKDATE_DAYS, MAX_LEAVE_DAYS, type Leave } from '../../api/leaves';
+import { useUserRole } from '../../auth/role';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { todayStr } from '../../tasks/format';
 import { DateSheet } from '../../tasks/ui/sheets';
 import { colors, radii, spacing, typography } from '../../theme';
-import { addDays, daysLabel, leaveDays, longDay } from './leaveFormat';
+import { addDays, leaveDays, leaveRange, longDay, overlappingLeave, spanLabel } from './leaveFormat';
+import { LeaveHeader } from './LeaveHeader';
 import { leaveStyles } from './leaveParts';
 import { VoiceRecorder, type Recording } from './VoiceRecorder';
 
@@ -20,24 +21,35 @@ type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'ApplyLeave'>;
 
 function DayField({ label, value, onPress }: { label: string; value: string | null; onPress: () => void }) {
   return (
-    <>
-      <Text style={styles.label}>{label}</Text>
-      <Pressable
-        style={({ pressed }) => [styles.field, pressed && leaveStyles.pressed]}
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`${label}, ${value ? longDay(value) : 'choose a date'}`}
-      >
-        <CalendarIcon size={20} color={colors.primary} />
-        <Text style={[styles.fieldText, !value && styles.placeholder]}>{value ? longDay(value) : 'Choose a date'}</Text>
-      </Pressable>
-    </>
+    <Pressable
+      style={({ pressed }) => [styles.field, !!value && styles.fieldOn, pressed && leaveStyles.pressed]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${value ? longDay(value) : 'choose a date'}`}
+    >
+      <Text style={leaveStyles.muted}>{label}</Text>
+      <Text style={[styles.fieldText, !value && styles.placeholder]} numberOfLines={1} adjustsFontSizeToFit>
+        {value ? leaveRange(value, value) : 'Choose'}
+      </Text>
+    </Pressable>
   );
 }
 
-/** Technician: from / to dates, and the reason written or spoken (or both). */
+/** Technician or supervisor: from / to dates, and the reason written or spoken (or both). */
 export function ApplyLeaveScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
+  const role = useUserRole();
+  // Own leave, to warn about the same days before sending. The server checks it again.
+  const [mine, setMine] = useState<Leave[]>([]);
+  useEffect(() => {
+    let alive = true;
+    listMyLeaves()
+      .then((list) => alive && setMine(list))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [from, setFrom] = useState<string | null>(null);
   const [to, setTo] = useState<string | null>(null);
   const [picking, setPicking] = useState<'from' | 'to' | null>(null);
@@ -74,37 +86,67 @@ export function ApplyLeaveScreen({ navigation }: Props) {
     }
   }
 
+  const taken = from && to ? overlappingLeave(mine, from, to) : undefined;
+  const routes = navigation.getState().routes;
+  const cameFromMyLeave = routes[routes.length - 2]?.name === 'MyLeave';
   const earliest = addDays(todayStr(), -MAX_BACKDATE_DAYS);
   return (
-    <KeyboardAvoidingView style={leaveStyles.flex} behavior="padding" keyboardVerticalOffset={insets.top + 56}>
+    <KeyboardAvoidingView style={leaveStyles.flex} behavior="padding">
+      <LeaveHeader
+        title="Apply for leave"
+        note={role === 'supervisor' ? 'Goes to the Service Coordinator first' : 'Goes to your supervisor first'}
+        right={
+          !cameFromMyLeave && (
+            <Pressable style={styles.link} onPress={() => navigation.navigate('MyLeave')} accessibilityRole="button">
+              <Text style={styles.linkText}>My leave</Text>
+            </Pressable>
+          )
+        }
+      />
       <View style={leaveStyles.flex}>
         <ScreenContainer edges={[]} keyboardShouldPersistTaps="handled">
-          <DayField label="From" value={from} onPress={() => setPicking('from')} />
-          <DayField label="To" value={to} onPress={() => setPicking('to')} />
-          {!!from && !!to && (
-            <View style={styles.count}>
-              <Text style={styles.countText}>{daysLabel(leaveDays(from, to))} leave</Text>
+          <View style={styles.card}>
+            <Text style={styles.label}>LEAVE DATES</Text>
+            <View style={styles.days}>
+              <DayField label="From" value={from} onPress={() => setPicking('from')} />
+              <DayField label="To" value={to} onPress={() => setPicking('to')} />
             </View>
+            {!!from && !!to && <Text style={styles.count}>{spanLabel(from, to)}</Text>}
+          </View>
+          <View style={styles.card}>
+            <Text style={styles.label}>REASON</Text>
+            <TextInput
+              style={styles.reason}
+              value={reason}
+              onChangeText={setReason}
+              placeholder="Write the reason (optional when you record)"
+              placeholderTextColor={colors.textMuted}
+              accessibilityLabel="Reason"
+              multiline
+              maxLength={2000}
+              editable={!sending}
+            />
+            <View style={styles.or}>
+              <View style={styles.orLine} />
+              <Text style={styles.orText}>OR / AND</Text>
+              <View style={styles.orLine} />
+            </View>
+            <VoiceRecorder value={voice} onChange={setVoice} onRecordingChange={setRecording} onError={setError} disabled={sending} />
+          </View>
+          {taken ? (
+            <Text style={styles.taken}>
+              You already have leave for {leaveRange(taken.from_date, taken.to_date)}. Dates that overlap it cannot be sent.
+            </Text>
+          ) : (
+            <Text style={leaveStyles.muted}>
+              Write the reason or record your voice. One of them is needed. At most {MAX_LEAVE_DAYS} days in one request.
+            </Text>
           )}
-          <Text style={styles.label}>Reason</Text>
-          <TextInput
-            style={styles.reason}
-            value={reason}
-            onChangeText={setReason}
-            placeholder="Why do you need leave?"
-            placeholderTextColor={colors.textMuted}
-            accessibilityLabel="Reason"
-            multiline
-            maxLength={2000}
-            editable={!sending}
-          />
-          <Text style={styles.or}>or record a voice message</Text>
-          <VoiceRecorder value={voice} onChange={setVoice} onRecordingChange={setRecording} onError={setError} disabled={sending} />
         </ScreenContainer>
       </View>
       <View style={[leaveStyles.bar, { paddingBottom: spacing.md + insets.bottom }]}>
         {!!error && <Banner message={error} variant="error" />}
-        <Button label={recording ? 'Stop the recording first' : 'Send request'} onPress={send} loading={sending} disabled={recording} />
+        <Button label={recording ? 'Stop the recording first' : 'Send request'} onPress={send} loading={sending} disabled={recording || !!taken} />
       </View>
       <DateSheet
         visible={picking === 'from'}
@@ -129,40 +171,48 @@ export function ApplyLeaveScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  label: { ...typography.captionMedium, color: colors.textSecondary, marginBottom: spacing.xs },
+  card: { ...leaveStyles.card, gap: spacing.sm },
+  label: { ...typography.captionMedium, color: colors.textMuted },
+  days: { flexDirection: 'row', gap: spacing.sm },
   field: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    minHeight: 56,
-    borderRadius: radii.lg,
+    flex: 1,
+    minHeight: 60,
+    justifyContent: 'center',
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    paddingHorizontal: spacing.md,
-    marginBottom: spacing.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
   },
-  fieldText: { ...typography.body, color: colors.textPrimary },
+  fieldOn: { borderColor: colors.primary, backgroundColor: colors.primarySoftBg },
+  fieldText: { ...typography.bodyMedium, color: colors.textPrimary },
   placeholder: { color: colors.textMuted },
   count: {
+    ...typography.captionMedium,
     alignSelf: 'flex-start',
-    borderRadius: radii.pill,
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: spacing.md,
+    overflow: 'hidden',
+    borderRadius: radii.md,
+    backgroundColor: colors.primarySoftBg,
+    color: colors.primaryPressed,
+    paddingHorizontal: spacing.sm,
     paddingVertical: 6,
-    marginBottom: spacing.md,
   },
-  countText: { ...typography.captionMedium, color: colors.primaryPressed },
   reason: {
     ...typography.body,
     color: colors.textPrimary,
-    minHeight: 104,
+    minHeight: 96,
     textAlignVertical: 'top',
-    borderRadius: radii.lg,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    padding: spacing.md,
+    padding: spacing.sm,
   },
-  or: { ...typography.caption, color: colors.textMuted, textAlign: 'center', marginVertical: spacing.sm },
+  or: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  orLine: { flex: 1, height: 1, backgroundColor: colors.border },
+  orText: { ...typography.caption, color: colors.textMuted },
+  taken: { ...typography.caption, overflow: 'hidden', borderRadius: radii.md, padding: spacing.sm, backgroundColor: colors.warningBg, color: colors.warningText },
+  link: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.xs },
+  linkText: { ...typography.captionMedium, color: colors.primary },
 });
