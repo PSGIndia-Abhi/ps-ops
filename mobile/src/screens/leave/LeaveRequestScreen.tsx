@@ -10,7 +10,7 @@ import { ConfirmSheet } from '../../components/ConfirmSheet';
 import { ReasonSheet } from '../../components/ReasonSheet';
 import { Skeleton } from '../../components/Skeleton';
 import { ApiError } from '../../api';
-import { cancelLeave, decideLeave, getLeave, type LeaveDetail, type LeaveHistoryEntry, type LeaveLevel } from '../../api/leaves';
+import { cancelLeave, decideLeave, getLeave, LEVEL_LABEL as LEVEL, nextLevelLabel, type LeaveDetail, type LeaveHistoryEntry } from '../../api/leaves';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { colors, palette, radii, spacing, typography } from '../../theme';
 import { istDateTime } from '../supervisor/supervisorShared';
@@ -20,11 +20,6 @@ import { LeaveDates, LeaveStatusPill, leaveStyles, VoicePlayer } from './leavePa
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequest'>;
 type Action = 'approve' | 'reject' | 'forward' | 'cancel';
 
-const LEVEL: Record<LeaveLevel, string> = {
-  SUPERVISOR: 'Supervisor',
-  SERVICE_COORDINATOR: 'Service Coordinator',
-  OPERATIONS_MANAGER: 'Operations Manager',
-};
 const DONE: Record<Action, string> = {
   approve: 'Leave approved. The technician is told.',
   reject: 'Leave rejected. The technician is told.',
@@ -124,11 +119,13 @@ export function LeaveRequestScreen({ route }: Props) {
   }
 
   const what = leave ? `${leaveRange(leave.from_date, leave.to_date)} · ${daysLabel(leave.days)}` : '';
+  // Supervisor -> Service Coordinator -> Operations Manager: who gets it when this level forwards.
+  const nextLevel = leave ? nextLevelLabel(leave.current_level) : null;
   const confirm: Record<Exclude<Action, 'reject'>, { title: string; description: string; label: string }> = {
     approve: { title: 'Approve this leave?', description: `${leave?.technician.name ?? ''} · ${what}`, label: 'Approve' },
     forward: {
       title: 'Forward this request?',
-      description: 'It goes to the Service Coordinator to decide. You cannot approve or reject it after that.',
+      description: `It goes to the ${nextLevel ?? 'next approver'} to decide. You cannot approve or reject it after that.`,
       label: 'Forward',
     },
     cancel: { title: 'Cancel this request?', description: what, label: 'Yes, cancel' },
@@ -149,6 +146,11 @@ export function LeaveRequestScreen({ route }: Props) {
                 <Text style={leaveStyles.cardTitle}>{leave.technician.name}</Text>
                 <LeaveStatusPill status={leave.status} />
               </View>
+              {(!!leave.supervisor || !!leave.branch) && (
+                <Text style={leaveStyles.muted}>
+                  {[leave.supervisor && `Supervisor: ${leave.supervisor.name}`, leave.branch?.name].filter(Boolean).join(' · ')}
+                </Text>
+              )}
               <LeaveDates from={leave.from_date} to={leave.to_date} days={leave.days} />
               {!!leave.reason && <Text style={leaveStyles.text}>{leave.reason}</Text>}
               {!!leave.voice && <VoicePlayer path={leave.voice.path} seconds={leave.voice.duration_seconds} />}
@@ -190,7 +192,7 @@ export function LeaveRequestScreen({ route }: Props) {
               )}
             </View>
           )}
-          {leave.can_forward && <Text style={styles.hint}>Forward sends it to the Service Coordinator</Text>}
+          {leave.can_forward && <Text style={styles.hint}>Forward sends it to the {nextLevel ?? 'next approver'}</Text>}
           {leave.can_cancel && <SoftButton label="Cancel request" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('cancel')} />}
         </View>
       )}

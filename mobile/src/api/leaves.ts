@@ -12,6 +12,8 @@ export type LeaveLevel = 'SUPERVISOR' | 'SERVICE_COORDINATOR' | 'OPERATIONS_MANA
 export interface Leave {
   id: string;
   technician: { id: string; name: string; phone: string | null };
+  /** The technician's branch when they applied. */
+  branch: { id: string; name: string } | null;
   supervisor: { id: string; name: string } | null;
   /** YYYY-MM-DD */
   from_date: string;
@@ -45,6 +47,28 @@ export interface LeaveDetail extends Leave {
   can_reject: boolean;
   can_forward: boolean;
   can_cancel: boolean;
+}
+
+export const LEVEL_LABEL: Record<LeaveLevel, string> = {
+  SUPERVISOR: 'Supervisor',
+  SERVICE_COORDINATOR: 'Service Coordinator',
+  OPERATIONS_MANAGER: 'Operations Manager',
+};
+
+/** Who a request goes to when the level it waits at forwards it (null at the last level). */
+export function nextLevelLabel(level: LeaveLevel): string | null {
+  if (level === 'SUPERVISOR') return LEVEL_LABEL.SERVICE_COORDINATOR;
+  if (level === 'SERVICE_COORDINATOR') return LEVEL_LABEL.OPERATIONS_MANAGER;
+  return null;
+}
+
+/**
+ * The 2nd and 3rd approvers (the supervisor has their own Home tile). They reach Leave requests
+ * from Customer Feedback and Task Management. Matched on the raw role name.
+ */
+export function isLeaveDeskRole(role: string | null | undefined): boolean {
+  const r = (role || '').toLowerCase().trim();
+  return r === 'service coordinator' || r === 'operations manager';
 }
 
 /** The backend's limits. */

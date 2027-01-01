@@ -3,7 +3,9 @@ import { Pressable, Text, View } from 'react-native';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAuth } from '../../auth/AuthContext';
 import { useRawRole } from '../../auth/role';
-import { ChevronRightIcon, LockIcon, LogoutIcon } from '../../components/icons';
+import { CalendarIcon, ChevronRightIcon, LockIcon, LogoutIcon } from '../../components/icons';
+import { isLeaveDeskRole } from '../../api/leaves';
+import { useLeaveInboxCount } from '../../screens/leave/useLeaveInboxCount';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmScreen } from '../../crm/ui/CrmScreen';
 import { PrimaryButton } from '../../crm/ui/PrimaryButton';
@@ -40,6 +42,7 @@ const factory = (t: CrmTheme) => ({
   group: { backgroundColor: t.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: t.border, overflow: 'hidden' as const, marginBottom: spacing.lg },
   row: { flexDirection: 'row' as const, alignItems: 'center' as const, minHeight: 56, paddingHorizontal: spacing.md, gap: spacing.sm },
   rowDivider: { borderTopWidth: 1, borderTopColor: t.border },
+  rowDividerBelow: { borderBottomWidth: 1, borderBottomColor: t.border },
   rowIcon: { width: 36, height: 36, borderRadius: radii.md, backgroundColor: t.primarySoftBg, alignItems: 'center' as const, justifyContent: 'center' as const },
   rowIconDanger: { backgroundColor: t.dangerBg },
   rowLabel: { flex: 1, ...typography.bodyMedium, color: t.textPrimary },
@@ -59,6 +62,8 @@ export function FeedbackProfileScreen() {
   const { styles, theme } = useCrmStyles(factory);
   const { user, logout } = useAuth();
   const rawRole = useRawRole();
+  const leaveDesk = isLeaveDeskRole(rawRole);
+  const leaveWaiting = useLeaveInboxCount(leaveDesk);
   const [confirmOut, setConfirmOut] = useState(false);
   const { canSwitch, openSwitcher } = useAppSwitch();
   const role = rawRole ? rawRole.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '';
@@ -96,6 +101,17 @@ export function FeedbackProfileScreen() {
         )}
 
         <View style={styles.group}>
+          {/* Service Coordinator / Operations Manager: technician leave to approve, forward or reject. */}
+          {leaveDesk && (
+            <Pressable onPress={() => navigation.navigate('LeaveRequests')} style={({ pressed }) => [styles.row, styles.rowDividerBelow, pressed && styles.pressed]} accessibilityRole="button">
+              <View style={styles.rowIcon}>
+                <CalendarIcon size={18} color={theme.primary} />
+              </View>
+              <Text style={styles.rowLabel}>Leave requests</Text>
+              <CountBadge count={leaveWaiting} />
+              <ChevronRightIcon size={16} color={theme.textMuted} />
+            </Pressable>
+          )}
           <Pressable onPress={() => navigation.navigate('ChangePassword')} style={({ pressed }) => [styles.row, pressed && styles.pressed]} accessibilityRole="button">
             <View style={styles.rowIcon}>
               <LockIcon size={18} color={theme.primary} />

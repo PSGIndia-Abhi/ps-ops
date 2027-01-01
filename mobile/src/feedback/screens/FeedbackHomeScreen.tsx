@@ -5,7 +5,10 @@ import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navig
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/AuthContext';
 import { useRawRole } from '../../auth/role';
-import { AlertTriangleIcon, CheckCircleIcon, ChevronRightIcon, InboxIcon, PhoneIcon, SendIcon } from '../../components/icons';
+import { AlertTriangleIcon, CalendarIcon, CheckCircleIcon, ChevronRightIcon, InboxIcon, PhoneIcon, SendIcon } from '../../components/icons';
+import { isLeaveDeskRole } from '../../api/leaves';
+import { useLeaveInboxCount } from '../../screens/leave/useLeaveInboxCount';
+import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { initialsOf } from '../../crm/format';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScreen';
@@ -50,6 +53,13 @@ const factory = (t: CrmTheme) => ({
   seeAllText: { ...typography.bodyMedium, color: t.primary },
   skeleton: { marginBottom: spacing.sm },
   quickSection: { marginTop: spacing.md },
+  leaveCard: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: spacing.sm, backgroundColor: t.surface, borderRadius: radii.lg, borderWidth: 1, borderColor: t.border, padding: spacing.md, marginBottom: spacing.lg, ...t.cardShadow },
+  leaveCardHot: { borderColor: t.warning },
+  leaveIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: t.success, alignItems: 'center' as const, justifyContent: 'center' as const },
+  leaveTitle: { ...typography.bodyMedium, color: t.textPrimary },
+  leaveSub: { ...typography.caption, color: t.textMuted },
+  leaveCount: { minWidth: 26, height: 26, borderRadius: 13, paddingHorizontal: 7, backgroundColor: t.danger, alignItems: 'center' as const, justifyContent: 'center' as const },
+  leaveCountText: { ...typography.captionMedium, color: '#FFFFFF' },
   quickRow: { flexDirection: 'row' as const, gap: spacing.sm },
 });
 
@@ -74,6 +84,10 @@ export function FeedbackHomeScreen() {
   const { styles, theme } = useCrmStyles(factory);
   const { user } = useAuth();
   const rawRole = useRawRole();
+  // Leave is in the root stack (screens/leave), shared with the supervisor.
+  const rootNavigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
+  const leaveDesk = isLeaveDeskRole(rawRole);
+  const leaveWaiting = useLeaveInboxCount(leaveDesk);
   const myId = Number(user?.id);
   const month = thisMonth();
 
@@ -181,6 +195,30 @@ export function FeedbackHomeScreen() {
 
         <View style={styles.body}>
           <CrmErrorBanner message={error} onRetry={load} />
+
+          {/* Technician leave waiting for this Service Coordinator / Operations Manager (decided here or on the web). */}
+          {leaveDesk && (
+            <Pressable
+              onPress={() => rootNavigation.navigate('LeaveRequests')}
+              style={({ pressed }) => [styles.leaveCard, leaveWaiting > 0 && styles.leaveCardHot, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={`Leave requests, ${leaveWaiting} waiting for you`}
+            >
+              <View style={styles.leaveIcon}>
+                <CalendarIcon size={20} color="#FFFFFF" />
+              </View>
+              <View style={styles.flex1}>
+                <Text style={styles.leaveTitle}>Leave requests</Text>
+                <Text style={styles.leaveSub}>{leaveWaiting > 0 ? `${leaveWaiting} waiting for your decision` : 'Nothing waiting for you'}</Text>
+              </View>
+              {leaveWaiting > 0 && (
+                <View style={styles.leaveCount}>
+                  <Text style={styles.leaveCountText}>{leaveWaiting}</Text>
+                </View>
+              )}
+              <ChevronRightIcon size={16} color={theme.textMuted} />
+            </Pressable>
+          )}
 
           <View style={styles.sectionRow}>
             <View>
