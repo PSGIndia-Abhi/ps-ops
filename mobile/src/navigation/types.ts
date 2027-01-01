@@ -61,6 +61,9 @@ export type AuthenticatedStackParamList = {
   /** Complaints from site visits: the supervisor's own, or the branch's for the operations team; and one complaint. */
   Complaints: undefined;
   Complaint: { complaintId: string };
+  /** Feedback on one technician: the supervisor gives it, the operations team reads it; and every technician's average (operations team). */
+  TechnicianFeedback: { technicianId: string; name: string };
+  FeedbackSummary: undefined;
 };
 
 /** The Jobs tab's filters, opened from the counts on the supervisor's Home. Their rules: utils/supervisorJobs.ts. */

@@ -15,6 +15,7 @@ import { CrmEmptyState, CrmErrorBanner, CrmSkeleton } from '../../crm/ui/CrmScre
 import { BandBackground, QuickAction, Tile } from '../../tasks/screens/TaskHomeScreen';
 import { TaskBrandMark } from '../../tasks/ui/TaskBrandMark';
 import { ClipboardIcon, SwapIcon } from '../../tasks/ui/taskIcons';
+import { StarIcon } from '../../crm/ui/crmIcons';
 import { useAppSwitch } from '../../navigation/AppSwitchContext';
 import { radii, spacing, typography } from '../../theme';
 import { errorText, listCalls, listTickets, takeCall } from '../api';
@@ -72,7 +73,7 @@ function rank(r: CallRow): number {
  * Profile for a user with this app only).
  */
 export function FeedbackHomeScreen() {
-  const navigation = useNavigation<NavigationProp<FeedbackStackParamList & Pick<AuthenticatedStackParamList, 'Complaints' | 'LeaveRequests'>>>();
+  const navigation = useNavigation<NavigationProp<FeedbackStackParamList & Pick<AuthenticatedStackParamList, 'Complaints' | 'LeaveRequests' | 'FeedbackSummary'>>>();
   const { canSwitch, openSwitcher } = useAppSwitch();
   const insets = useSafeAreaInsets();
   const { styles, theme } = useCrmStyles(factory);
@@ -212,6 +213,7 @@ export function FeedbackHomeScreen() {
               <View style={styles.quickRow}>
                 <QuickAction icon={<AlertCircleIcon size={20} color="#FFFFFF" />} label="Complaints" tone="danger" count={complaints} onPress={() => navigation.navigate('Complaints')} />
                 <QuickAction icon={<CalendarIcon size={19} color="#FFFFFF" />} label="Leave requests" tone="success" count={leaves} onPress={() => navigation.navigate('LeaveRequests')} />
+                <QuickAction icon={<StarIcon size={20} color="#FFFFFF" />} label="Technician feedback" tone="warning" onPress={() => navigation.navigate('FeedbackSummary')} />
               </View>
             </View>
           )}

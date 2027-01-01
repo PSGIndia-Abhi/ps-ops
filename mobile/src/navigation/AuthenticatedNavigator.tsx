@@ -34,6 +34,8 @@ import { LeaveRequestsScreen } from '../screens/leave/LeaveRequestsScreen';
 import { LeaveRequestScreen } from '../screens/leave/LeaveRequestScreen';
 import { ComplaintsScreen } from '../screens/complaints/ComplaintsScreen';
 import { ComplaintScreen } from '../screens/complaints/ComplaintScreen';
+import { FeedbackSummaryScreen } from '../screens/technicianFeedback/FeedbackSummaryScreen';
+import { TechnicianFeedbackScreen } from '../screens/technicianFeedback/TechnicianFeedbackScreen';
 import { colors } from '../theme';
 import type { AuthenticatedStackParamList } from './types';
 
@@ -133,6 +135,9 @@ export function AuthenticatedNavigator() {
       {/* Complaints from site visits: the supervisor reads their own; the operations team acts on them. */}
       <Stack.Screen name="Complaints" component={ComplaintsScreen} options={{ title: 'Complaints' }} />
       <Stack.Screen name="Complaint" component={ComplaintScreen} options={{ title: 'Complaint' }} />
+      {/* Feedback on technicians: the supervisor gives it from Team; the operations team reads it. */}
+      <Stack.Screen name="TechnicianFeedback" component={TechnicianFeedbackScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="FeedbackSummary" component={FeedbackSummaryScreen} options={{ title: 'Technician feedback' }} />
     </Stack.Navigator>
   );
 }
