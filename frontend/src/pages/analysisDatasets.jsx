@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { FaEye } from "react-icons/fa";
-import { formatDate, formatDateTime } from "../utils/date";
+import { formatDate, formatDateTime, formatTime } from "../utils/date";
 
 // Config for the /admin/analysis/:dataset full-list pages — one entry per
 // dashboard card's "View All" / "View Full Report" link.
@@ -89,9 +89,11 @@ const TILE_DATASETS = {
     [{ key: "completedAt", label: "Completed on", render: (row) => (row.completedAt ? formatDate(row.completedAt) : "—") }],
     [18, 15, 22, 11, 14, 12, 8]),
   "tile-not-started": tileJobs("notStarted", "Jobs Not Started", "No job is waiting to start in this period.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
-  "tile-pending": tileJobs("pending", "Pending Services", "No pending services in this period.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
+  "tile-pending": tileJobs("pending", "Pending Jobs - Time Passed, Not Started", "No job has missed its time today.",
+    [{ key: "jobTime", label: "Time", render: (row) => <span className="adp-bad">{formatTime(row.jobTime)}</span> }],
+    [18, 15, 22, 11, 14, 12, 8], { key: "jobTime", dir: "asc" }),
   // The dashboard's Upcoming card: tomorrow's jobs still to be done (the card sends tomorrow's date).
-  "tile-tomorrow": tileJobs("pending", "Upcoming Jobs - Tomorrow", "No jobs for tomorrow.", [statusColumn], [18, 15, 22, 11, 14, 12, 8]),
+  "tile-tomorrow": tileJobs("notStarted", "Upcoming Jobs - Tomorrow", "No jobs for tomorrow.", [{ key: "jobTime", label: "Time", render: (row) => (row.jobTime ? formatTime(row.jobTime) : "—") }], [18, 15, 22, 11, 14, 12, 8]),
   "tile-overdue": tileJobs("overdue", "Overdue Services", "No overdue services in this period.",
     [{ key: "daysLate", label: "Days late", align: "right", render: (row) => <span className="adp-bad">{row.daysLate}</span> }],
     [18, 15, 22, 11, 14, 12, 8], { key: "daysLate", dir: "desc" }),
@@ -141,8 +143,10 @@ const ATTENTION_DATASETS = {
     ],
   },
   "attention-in-progress": attentionList("inProgress", "Visits In Progress Now", "No visit is going on right now.",
-    [{ key: "startedAt", label: "Started on", render: (row) => (row.startedAt ? formatDateTime(row.startedAt) : "—") }, viewJobColumn],
-    [18, 15, 21, 11, 13, 14, 8], { key: "startedAt", dir: "asc" }),
+    [{ key: "startedAt", label: "Started on", render: (row) => (row.startedAt ? formatDateTime(row.startedAt) : "—") },
+      { key: "daysOld", label: "From", render: (row) => (row.daysOld ? <span className="adp-bad">{row.daysOld === 1 ? "1 day ago" : `${row.daysOld} days ago`}</span> : "Today") },
+      viewJobColumn],
+    [17, 14, 18, 10, 13, 12, 9, 7], { key: "daysOld", dir: "asc" }),
   "attention-unassigned": attentionList("unassigned", "Services Not Assigned", "Every service in this period has a technician.",
     [viewJobColumn], [22, 18, 27, 12, 13, 8]),
   "attention-approvals": attentionList("approvals", "Waiting for Approval", "Nothing is waiting for approval.",

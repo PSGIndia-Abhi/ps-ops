@@ -130,7 +130,7 @@ const TILES = [
     key: "pending",
     dataset: "tile-pending",
     label: "Pending",
-    dynamicSub: true,
+    sub: (t) => `Time passed today${t?.noTimeToday ? `. ${plural(t.noTimeToday, "job")} without a time` : ""}`,
     color: "#c2570c",
     icon: "clock",
     format: (v) => v ?? 0,
@@ -152,7 +152,7 @@ const ATTENTION_CARDS = [
   { key: "notStarted", label: "Technicians not started", icon: "userCheck", tone: "violet", to: "/admin/analysis/attention-technicians",
     sub: (a) => (a.withWork ? `of ${a.withWork} with work${a.teamIsToday ? " today" : ""}` : `No one has work${a.teamIsToday ? " today" : ""}`) },
   { key: "inProgress", label: "In progress now", icon: "spinner", tone: "blue", to: "/admin/analysis/attention-in-progress",
-    sub: () => "Visits going on" },
+    sub: (a) => (a.inProgressOld ? `Today's visits. ${a.inProgressOld} more from earlier days` : "Today's visits") },
   { key: "upcoming", label: "Upcoming", icon: "clock", tone: "amber", to: "/admin/analysis/tile-tomorrow", tomorrow: true,
     sub: () => `Jobs for tomorrow, ${formatDate(todayStr(1))}` },
   { key: "approvals", label: "Approvals pending", icon: "clipboard", tone: "teal", to: "/admin/analysis/attention-approvals",
@@ -355,7 +355,7 @@ export default function AdminAnalysis() {
       setOverview(overviewData);
       setTeam(teamData);
       setActionItems(actionData);
-      setAttention({ ...attentionData, upcoming: tomorrowData.pending ?? 0 });
+      setAttention({ ...attentionData, upcoming: tomorrowData.notStarted ?? 0 });
     } catch (err) {
       console.error(err);
       if (isMounted()) setError(err.message || "Failed to load analysis data");

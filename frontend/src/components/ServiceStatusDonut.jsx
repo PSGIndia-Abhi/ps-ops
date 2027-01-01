@@ -10,12 +10,12 @@ import {
 import "./ServiceStatusDonut.css";
 
 // Keys of `statusBreakdown` from GET /api/dashboard/service-overview. It also has
-// overdue and cancelled, which this circle leaves out (Overdue has its own card), so
-// the total and the percentages here are of these three only.
+// overdue and cancelled, which this circle leaves out. Late jobs are inside In Progress and
+// Not started, so the three add up to every job in the dates that is not cancelled.
 const SEGMENTS = [
   { key: "completed", label: "Completed", color: "#16a34a" },
-  { key: "inProgress", label: "In Progress", color: "#2f6fed" },
-  { key: "pending", label: "Pending", color: "#f59e0b" },
+  { key: "allInProgress", label: "In Progress", color: "#2f6fed" },
+  { key: "allNotStarted", label: "Not started", color: "#f59e0b" },
 ];
 
 // Renders the hovered slice ~7px larger, matching the "enlarge outward on
@@ -113,7 +113,7 @@ export default function ServiceStatusDonut({ data, loading, error, onRetry }) {
   if (total === 0) {
     return (
       <div className="donut-state donut-state-empty">
-        No completed, in progress or pending services in these dates.
+        No services in these dates.
       </div>
     );
   }

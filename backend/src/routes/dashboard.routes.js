@@ -34,6 +34,27 @@ function overdueRange(fromDate, toDate) {
   return { allEarlier: false, sql: "DATE(j.start_date) BETWEEN ? AND ?", params: [fromDate, toDate] };
 }
 
+// A job's time: its own, else the earliest time on its visits that day. NULL when nobody entered
+// one (it is then saved as midnight).
+const JOB_TIME_SQL = `IF(TIME(j.start_date) <> '00:00:00', j.start_date,
+  (SELECT MIN(jv.scheduled_date) FROM job_visits jv
+   WHERE jv.job_id = j.id AND jv.status <> 'CANCELED'
+     AND DATE(jv.scheduled_date) = DATE(j.start_date) AND TIME(jv.scheduled_date) <> '00:00:00'))`;
+
+const notStartedTodaySql = (today) => `j.status IN ('CREATED','NOT_STARTED') AND DATE(j.start_date) = '${today}'`;
+
+// Pending = today's jobs nobody has started although their time has passed. The clock is this
+// server's (India time), not the database's.
+function missedTimeSql() {
+  const now = new Date();
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+  return `(${notStartedTodaySql(localYMD(now))} AND COALESCE(${JOB_TIME_SQL} < '${localYMD(now)} ${time}', 0))`;
+}
+
+function noTimeTodaySql() {
+  return `(${notStartedTodaySql(localYMD(new Date()))} AND ${JOB_TIME_SQL} IS NULL)`;
+}
+
 // Reads ?from=&to= off the Analysis tab's date filter, defaulting both to
 // today (so the page's default view matches the original "today" framing
 // before this filter existed) and guarding against an inverted range.
@@ -421,7 +442,9 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
 
         SUM(j.status IN ('CREATED','NOT_STARTED')) AS not_started,
 
-        SUM(j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE()) AS pending,
+        SUM(${missedTimeSql()}) AS pending,
+
+        SUM(${noTimeTodaySql()}) AS no_time_today,
 
         SUM(j.status = 'COMPLETED') AS completed,
 
@@ -466,6 +489,7 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
       completed,
       notStarted: Number(r.not_started) || 0,
       pending: Number(r.pending) || 0,
+      noTimeToday: Number(r.no_time_today) || 0, // today's jobs not started that have no time, so never pending
       overdue: Number(r.overdue) || 0,
       completionPct,
       onTimePct,
@@ -487,7 +511,7 @@ router.get("/top-tiles", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
 //   scheduled  every job in the range
 //   completed  status COMPLETED (also behind "Completion %")
 //   notStarted status CREATED / NOT_STARTED, any day in the range (late ones too)
-//   pending    status CREATED / NOT_STARTED, dated today or later
+//   pending    today's jobs not started whose time has passed (see missedTimeSql)
 //   overdue    dated before today, not COMPLETED / CANCELED (see overdueRange)
 //   onTime     the completed jobs, each marked on time or late (behind "On-time %")
 // =====================================================
@@ -495,7 +519,6 @@ const TILE_JOB_KINDS = {
   scheduled: "",
   completed: " AND j.status = 'COMPLETED'",
   notStarted: " AND j.status IN ('CREATED','NOT_STARTED')",
-  pending: " AND j.status IN ('CREATED','NOT_STARTED') AND j.start_date >= CURDATE()",
   overdue: " AND j.start_date < CURDATE() AND j.status NOT IN ('COMPLETED','CANCELED')",
   onTime: " AND j.status = 'COMPLETED'",
 };
@@ -504,7 +527,7 @@ const TILE_LIST_CAP = 5000;
 router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), async (req, res) => {
   try {
     const kind = String(req.query.kind || "");
-    if (!Object.prototype.hasOwnProperty.call(TILE_JOB_KINDS, kind)) {
+    if (kind !== "pending" && !Object.prototype.hasOwnProperty.call(TILE_JOB_KINDS, kind)) {
       return res.status(400).json({ error: "Unknown tile" });
     }
     const scope = await buildJobScope(req);
@@ -529,6 +552,7 @@ router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS
         j.supervisor_id,
         j.team,
         j.start_date AS due_date,
+        DATE_FORMAT(${JOB_TIME_SQL}, '%Y-%m-%d %H:%i:%s') AS job_time,
         DATEDIFF(CURDATE(), j.start_date) AS days_late,
         j.status,
         j.completed_at,
@@ -539,7 +563,7 @@ router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS
       LEFT JOIN sites s      ON j.company_id = s.id
       LEFT JOIN companies co ON s.company_id = co.id
       ${where}
-        AND ${dates.sql}${TILE_JOB_KINDS[kind]}
+        AND ${dates.sql}${kind === "pending" ? ` AND ${missedTimeSql()}` : TILE_JOB_KINDS[kind]}
       ORDER BY j.start_date ASC
       LIMIT ${TILE_LIST_CAP}
       `,
@@ -551,6 +575,7 @@ router.get("/top-tiles/jobs", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS
       ...row,
       daysLate: kind === "overdue" ? row.daysLate : undefined,
       status: jobRows[i].status,
+      jobTime: jobRows[i].job_time, // null when no time was entered
       completedAt: jobRows[i].completed_at,
       onTime: Number(jobRows[i].on_time) === 1,
     }));
@@ -614,6 +639,11 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
         SUM(j.status IN ('IN_PROGRESS','PAUSED')
             AND j.start_date >= CURDATE()) AS status_in_progress,
 
+        -- what the dashboard's circle shows: late jobs included, so with
+        -- completed and cancelled they add up to 'scheduled'
+        SUM(j.status IN ('IN_PROGRESS','PAUSED')) AS all_in_progress,
+        SUM(j.status IN ('CREATED','NOT_STARTED')) AS all_not_started,
+
         SUM(j.status IN ('CREATED','NOT_STARTED')
             AND j.start_date >= CURDATE()) AS status_pending,
 
@@ -641,6 +671,8 @@ router.get("/service-overview", auth, requirePermission(PERMISSIONS.VIEW_ANALYTI
       pending: Number(p.status_pending) || 0,
       overdue: Number(p.status_overdue) || 0,
       cancelled: Number(p.status_cancelled) || 0,
+      allInProgress: Number(p.all_in_progress) || 0,
+      allNotStarted: Number(p.all_not_started) || 0,
       total: Number(p.scheduled) || 0,
     };
 
@@ -1382,7 +1414,7 @@ router.get("/upcoming-calendar", auth, requirePermission(PERMISSIONS.VIEW_ANALYT
 // as everything above. Counted by visit, because one job can have several visits on different days
 // with different technicians (a job with no visit counts once, on its start date).
 //   technicians  who has work today, not started first (dates without today: work in those dates)
-//   inProgress   visits going on right now, whatever their date
+//   inProgress   visits going on right now: today's, and apart from them (inProgressOld) those of earlier days
 //   unassigned   open visits in the chosen dates with no technician
 //   approvals    visits and service cards waiting for approval now, whatever their date
 //   newRequests  client service requests nobody has handled yet (they have no technician)
@@ -1474,7 +1506,11 @@ async function loadAttention(req, scope) {
       dueDate: v.day,
       employee: names.join(", ") || "Not assigned",
     };
-    if (v.state === "inProgress") inProgress.push({ ...row, startedAt: v.started_at });
+    if (v.state === "inProgress") {
+      // Whole days between the visit's day and today; 0 = today's (or started early).
+      const daysOld = Math.max(0, Math.round((parseYMD(today) - parseYMD(v.day)) / 86400000));
+      inProgress.push({ ...row, startedAt: v.started_at, daysOld });
+    }
     if (v.state === "approval") approvals.push({ ...row, type: "Visit", since: v.updated_at });
     if (v.state === "open" && !names.length && v.day >= fromDate && v.day <= toDate) unassigned.push(row);
 
@@ -1542,7 +1578,8 @@ router.get("/attention", auth, requirePermission(PERMISSIONS.VIEW_ANALYTICS), as
     res.json({
       notStarted: a.technicians.filter((t) => t.status === "Not started").length,
       withWork: a.technicians.length,
-      inProgress: a.inProgress.length,
+      inProgress: a.inProgress.filter((v) => !v.daysOld).length,
+      inProgressOld: a.inProgress.filter((v) => v.daysOld).length, // started on an earlier day, never finished
       unassigned: a.unassigned.length,
       approvals: a.approvals.length,
       visitApprovals: a.approvals.length - a.cardApprovals,
