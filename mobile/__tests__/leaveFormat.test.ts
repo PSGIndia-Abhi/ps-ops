@@ -1,5 +1,5 @@
 import type { Leave, LeaveDetail } from '../src/api/leaves';
-import { addDays, approvalSteps, clock, leaveDays, leaveNote, leaveRange, leavesInPeriod, longDay, searchLeaves } from '../src/screens/leave/leaveFormat';
+import { addDays, approvalSteps, clock, leaveDays, leaveNote, leaveRange, leavesInPeriod, longDay, overlappingLeave, searchLeaves, spanLabel, stepsFromList } from '../src/screens/leave/leaveFormat';
 
 describe('leave dates', () => {
   it('counts the first and the last day', () => {
@@ -33,8 +33,7 @@ describe('leaveNote', () => {
   it('tells the technician where the request stands', () => {
     expect(leaveNote(leave)).toBe('With your supervisor');
     expect(leaveNote({ ...leave, current_level: 'SERVICE_COORDINATOR', current_level_label: 'Service Coordinator' })).toBe('With the Service Coordinator');
-    expect(leaveNote({ ...leave, status: 'APPROVED', decided_by: { id: '2', name: 'Ravi' } })).toBe('Approved by Ravi');
-    expect(leaveNote({ ...leave, status: 'REJECTED', decision_note: 'Too many jobs' })).toBe('Reason: Too many jobs');
+    expect(leaveNote({ ...leave, status: 'APPROVED' })).toBe('Approved by Supervisor');
     expect(leaveNote({ ...leave, status: 'CANCELLED' })).toBe('');
   });
 });
@@ -50,6 +49,10 @@ describe('approvalSteps', () => {
 
   it('marks a level nobody was at as skipped', () => {
     expect(steps({ current_level: 'SERVICE_COORDINATOR' })[0]).toBe('off:Skipped');
+  });
+
+  it('has no supervisor step for a supervisor\'s own leave', () => {
+    expect(steps({ applicant_role: 'supervisor', current_level: 'SERVICE_COORDINATOR' })).toEqual(['current:Waiting', 'off:']);
   });
 
   it('shows the decision where it was made', () => {
@@ -77,4 +80,25 @@ test('leavesInPeriod keeps leave that touches the period', () => {
   expect(leavesInPeriod([a, b], '2027-01-02', '2027-01-09')).toEqual([a]);
   expect(leavesInPeriod([a, b], '2027-01-03', null)).toEqual([b]);
   expect(leavesInPeriod([a, b], null, '2026-12-29')).toEqual([]);
+});
+
+test('spanLabel names the days', () => {
+  expect(spanLabel('2027-01-12', '2027-01-14')).toBe('3 days · Tue to Thu');
+  expect(spanLabel('2027-02-03', '2027-02-03')).toBe('1 day · Wednesday');
+});
+
+test('overlappingLeave looks at pending and approved leave only', () => {
+  const at = (status: Leave['status']) => ({ from_date: '2027-01-12', to_date: '2027-01-14', status }) as Leave;
+  expect(overlappingLeave([at('PENDING')], '2027-01-14', '2027-01-20')).toBeTruthy();
+  expect(overlappingLeave([at('APPROVED')], '2027-01-15', '2027-01-20')).toBeUndefined();
+  expect(overlappingLeave([at('CANCELLED'), at('REJECTED')], '2027-01-12', '2027-01-12')).toBeUndefined();
+});
+
+test('stepsFromList knows the steps up to the Service Coordinator', () => {
+  const leave = { status: 'PENDING', current_level: 'SERVICE_COORDINATOR', supervisor: { id: '1', name: 'A' } } as Leave;
+  const states = (l: Leave) => stepsFromList(l)?.map((s) => s.state);
+  expect(states(leave)).toEqual(['done', 'current', 'off']);
+  expect(states({ ...leave, supervisor: null })).toEqual(['off', 'current', 'off']);
+  expect(states({ ...leave, supervisor: null, applicant_role: 'supervisor' })).toEqual(['current', 'off']);
+  expect(stepsFromList({ ...leave, current_level: 'OPERATIONS_MANAGER' })).toBeNull();
 });

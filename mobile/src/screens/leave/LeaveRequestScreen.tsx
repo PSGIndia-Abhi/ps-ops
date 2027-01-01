@@ -1,19 +1,21 @@
 import React, { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Banner } from '../../components/Banner';
 import { Button } from '../../components/Button';
 import { ConfirmSheet } from '../../components/ConfirmSheet';
 import { ReasonSheet } from '../../components/ReasonSheet';
+import { ScreenContainer } from '../../components/ScreenContainer';
 import { Skeleton } from '../../components/Skeleton';
 import { ApiError } from '../../api';
-import { cancelLeave, decideLeave, getLeave, LEVEL_LABEL as LEVEL, nextLevelLabel, type LeaveDetail, type LeaveHistoryEntry } from '../../api/leaves';
+import { cancelLeave, decideLeave, getLeave, isSupervisorLeave, LEVEL_LABEL as LEVEL, nextLevelLabel, type LeaveDetail, type LeaveHistoryEntry } from '../../api/leaves';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { colors, palette, shadows, spacing, typography } from '../../theme';
-import { BluePage, BluePerson } from '../supervisor/BluePage';
 import { InfoLine, istDateTime } from '../supervisor/supervisorShared';
 import { ApprovalLine } from './ApprovalLine';
+import { LeaveHeader } from './LeaveHeader';
 import { approvalSteps, daysLabel, leaveRange } from './leaveFormat';
 import { HistoryStep, LeaveStatusPill, leaveStyles, SoftButton, VoicePlayer } from './leaveParts';
 
@@ -21,8 +23,8 @@ type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequest'>
 type Action = 'approve' | 'reject' | 'forward' | 'cancel';
 
 const DONE: Record<Action, string> = {
-  approve: 'Leave approved. The technician is told.',
-  reject: 'Leave rejected. The technician is told.',
+  approve: 'Leave approved. The person who applied is told.',
+  reject: 'Leave rejected. The person who applied is told.',
   forward: 'Leave request forwarded.',
   cancel: 'Your leave request is cancelled.',
 };
@@ -43,6 +45,7 @@ const BOX = {
 /** One leave request with its history. The server says what the person may do: approve, reject, forward or cancel. */
 export function LeaveRequestScreen({ route }: Props) {
   const { leaveId } = route.params;
+  const insets = useSafeAreaInsets();
   const [leave, setLeave] = useState<LeaveDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -110,40 +113,13 @@ export function LeaveRequestScreen({ route }: Props) {
     answer === 'forward'
       ? `It goes to the ${nextLevel ?? 'next approver'} to decide. You cannot approve or reject it after that.`
       : answer === 'reject'
-        ? 'The technician sees this reason.'
+        ? `${leave?.technician.name ?? 'The person who applied'} sees this reason.`
         : `${leave?.technician.name ?? ''} · ${what}`;
 
   return (
-    <>
-      <BluePage
-        title="Leave request"
-        refreshing={refreshing}
-        onRefresh={() => load(true)}
-        top={!!leave && <BluePerson name={leave.technician.name} note={what} right={<LeaveStatusPill status={leave.status} />} />}
-        footer={
-          !!leave &&
-          (leave.can_approve || leave.can_cancel) && (
-            <>
-              {leave.can_approve && <Button label="Approve" onPress={() => ask('approve')} style={styles.approve} />}
-              {(leave.can_reject || leave.can_forward) && (
-                <View style={styles.pair}>
-                  {leave.can_reject && (
-                    <View style={styles.half}>
-                      <SoftButton label="Reject" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('reject')} />
-                    </View>
-                  )}
-                  {leave.can_forward && (
-                    <View style={styles.half}>
-                      <SoftButton label="Forward" color={colors.primaryPressed} bg={colors.primarySoftBg} onPress={() => ask('forward')} />
-                    </View>
-                  )}
-                </View>
-              )}
-              {leave.can_cancel && <SoftButton label="Cancel request" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('cancel')} />}
-            </>
-          )
-        }
-      >
+    <View style={leaveStyles.flex}>
+      <LeaveHeader title={leave?.technician.name ?? 'Leave request'} note={leave ? what : ''} right={!!leave && <LeaveStatusPill status={leave.status} />} />
+      <ScreenContainer edges={[]} refreshing={refreshing} onRefresh={() => load(true)}>
         {!!notice && <Banner message={notice} variant="success" />}
         {!!error && <Banner message={error} variant="error" />}
         {!leave ? (
@@ -152,7 +128,7 @@ export function LeaveRequestScreen({ route }: Props) {
           <>
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Approval</Text>
-              <ApprovalLine steps={approvalSteps(leave)} />
+              <ApprovalLine steps={approvalSteps(leave)} plain={leave.status === 'PENDING'} />
               {!!leave.decision_note && leave.status !== 'PENDING' && (
                 <Text style={styles.decision}>
                   {leave.status === 'REJECTED' ? 'Reason: ' : 'Note: '}
@@ -161,6 +137,7 @@ export function LeaveRequestScreen({ route }: Props) {
               )}
             </View>
             <View style={styles.card}>
+              {isSupervisorLeave(leave) && <InfoLine label="Role" value="Supervisor" />}
               {!!leave.technician.phone && <InfoLine label="Phone" value={leave.technician.phone} />}
               {!!leave.branch && <InfoLine label="Branch" value={leave.branch.name} />}
               {!!leave.supervisor && <InfoLine label="Supervisor" value={leave.supervisor.name} />}
@@ -184,7 +161,28 @@ export function LeaveRequestScreen({ route }: Props) {
             </View>
           </>
         )}
-      </BluePage>
+      </ScreenContainer>
+      {!!leave &&
+          (leave.can_approve || leave.can_cancel) && (
+            <View style={[leaveStyles.bar, { paddingBottom: insets.bottom + spacing.md }]}>
+              {leave.can_approve && <Button label="Approve" onPress={() => ask('approve')} style={styles.approve} />}
+              {(leave.can_reject || leave.can_forward) && (
+                <View style={styles.pair}>
+                  {leave.can_reject && (
+                    <View style={styles.half}>
+                      <SoftButton label="Reject" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('reject')} />
+                    </View>
+                  )}
+                  {leave.can_forward && (
+                    <View style={styles.half}>
+                      <SoftButton label="Forward" color={colors.primaryPressed} bg={colors.primarySoftBg} onPress={() => ask('forward')} />
+                    </View>
+                  )}
+                </View>
+              )}
+              {leave.can_cancel && <SoftButton label="Cancel request" color={colors.dangerText} bg={colors.dangerBg} onPress={() => ask('cancel')} />}
+            </View>
+          )}
 
       <ConfirmSheet
         visible={asking === 'cancel'}
@@ -210,7 +208,7 @@ export function LeaveRequestScreen({ route }: Props) {
         onConfirm={(note) => answer && run(answer, note || undefined)}
         onCancel={() => setAsking(null)}
       />
-    </>
+    </View>
   );
 }
 

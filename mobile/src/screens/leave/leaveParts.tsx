@@ -9,7 +9,7 @@ import { colors, palette, radii, shadows, spacing, typography } from '../../them
 import { clock, daysLabel, leaveRange } from './leaveFormat';
 
 const STATUS: Record<LeaveStatus, { label: string; bg: string; text: string }> = {
-  PENDING: { label: 'Waiting', bg: colors.warningBg, text: colors.warningText },
+  PENDING: { label: 'Pending', bg: colors.warningBg, text: colors.warningText },
   APPROVED: { label: 'Approved', bg: colors.successBg, text: colors.successText },
   REJECTED: { label: 'Rejected', bg: colors.dangerBg, text: colors.dangerText },
   CANCELLED: { label: 'Cancelled', bg: colors.surfaceAlt, text: colors.textMuted },
@@ -170,6 +170,10 @@ export const leaveStyles = StyleSheet.create({
   text: { ...typography.body, color: colors.textSecondary },
   muted: { ...typography.caption, color: colors.textMuted },
   bar: { backgroundColor: colors.surface, paddingHorizontal: spacing.lg, paddingTop: spacing.md, ...shadows.floating },
+  /** "Approved by ..." and the reason of a rejected one. */
+  approved: { ...typography.captionMedium, alignSelf: 'flex-start', overflow: 'hidden', borderRadius: radii.pill, paddingHorizontal: spacing.sm, paddingVertical: 4, marginTop: spacing.xxs, backgroundColor: palette.accentBg, color: palette.accent700 },
+  rejected: { ...typography.caption, overflow: 'hidden', borderRadius: radii.md, padding: spacing.sm, marginTop: spacing.xs, backgroundColor: colors.dangerBg, color: colors.dangerText },
+  bold: { fontWeight: '700' },
   pressed: { opacity: 0.8 },
   gap: { marginBottom: spacing.sm },
   section: {

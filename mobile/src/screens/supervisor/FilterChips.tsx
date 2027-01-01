@@ -23,8 +23,8 @@ export function FilterChips<K extends string | null>({ options, selected, onPick
 
 const styles = StyleSheet.create({
   row: { gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  chip: { minHeight: 40, justifyContent: 'center', borderRadius: radii.pill, paddingHorizontal: spacing.md, backgroundColor: colors.surfaceAlt },
-  chipOn: { backgroundColor: colors.primary },
+  chip: { minHeight: 40, justifyContent: 'center', borderRadius: radii.pill, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  chipOn: { borderColor: colors.primary, backgroundColor: colors.primary },
   text: { ...typography.captionMedium, color: colors.textSecondary },
   textOn: { color: colors.textOnPrimary },
 });

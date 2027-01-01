@@ -1,4 +1,4 @@
-// Technician leave - /api/technician-leaves
+// Technician and supervisor leave - /api/technician-leaves
 //
 // The technician applies in the app with a text reason and/or a voice message. It goes up a chain:
 //   1. SUPERVISOR           the supervisor the technician is mapped to (supervisor_technicians)
@@ -6,10 +6,12 @@
 //   3. OPERATIONS_MANAGER   Operations Manager(s) of the technician's branch
 // Each level approves or rejects; levels 1 and 2 may forward it to the next level instead. A level
 // with nobody to act (no supervisor mapped, no one with that role in the branch) is skipped.
+// A supervisor applies the same way for their own leave; it starts at level 2. Their request is kept
+// in the same table: technician_id is the supervisor who applied, supervisor_id is NULL.
 // Admin may act at any level. Supervisor and technician: app; Service Coordinator / Operations
 // Manager: web and app.
 //
-// Technician:
+// Technician, and a supervisor for their own leave:
 //   POST /                 multipart: from_date, to_date (YYYY-MM-DD), reason?, voice? (audio file),
 //                          voice_duration_seconds? - reason or voice is required
 //   GET  /mine             own requests, newest first
@@ -59,7 +61,7 @@ function levelOf(req) {
   return null;
 }
 
-const needTechnician = C.needRole(C.isTechnician, "Only a technician applies for leave here");
+const needApplicant = C.needRole((req) => C.isTechnician(req) || C.isSupervisor(req), "Only a technician or a supervisor applies for leave here");
 const needApprover = C.needRole((req) => !!levelOf(req), "You do not approve leave");
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_VOICE_BYTES, files: 1, fields: 10 } });
@@ -109,7 +111,7 @@ async function scope(req) {
 }
 
 const SELECT = `
-  SELECT l.id, l.technician_id, tu.name AS technician_name, tu.phone AS technician_phone, l.branch_id, b.name AS branch_name,
+  SELECT l.id, l.technician_id, tu.name AS technician_name, tu.phone AS technician_phone, tr.name AS applicant_role, l.branch_id, b.name AS branch_name,
          l.supervisor_id, su.name AS supervisor_name,
          DATE_FORMAT(l.from_date, '%Y-%m-%d') AS from_date, DATE_FORMAT(l.to_date, '%Y-%m-%d') AS to_date, l.days,
          l.reason, l.voice_object_key, l.voice_file_type, l.voice_duration_seconds,
@@ -118,6 +120,7 @@ const SELECT = `
          DATE_FORMAT(l.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
     FROM technician_leave_requests l
     JOIN users tu ON tu.id = l.technician_id
+    LEFT JOIN roles tr ON tr.id = tu.role_id
     LEFT JOIN users su ON su.id = l.supervisor_id
     LEFT JOIN users du ON du.id = l.decided_by
     LEFT JOIN branches b ON b.id = l.branch_id`;
@@ -126,6 +129,8 @@ function shape(r) {
   return {
     id: r.id,
     technician: { id: String(r.technician_id), name: r.technician_name, phone: r.technician_phone },
+    // "supervisor" when a supervisor applied for their own leave.
+    applicant_role: r.applicant_role || null,
     branch: r.branch_id ? { id: r.branch_id, name: r.branch_name } : null,
     supervisor: r.supervisor_id ? { id: String(r.supervisor_id), name: r.supervisor_name } : null,
     from_date: r.from_date,
@@ -159,9 +164,9 @@ function notify(userIds, title, message, leaveId, exceptUserId) {
 
 const range = (r) => (r.from_date === r.to_date ? r.from_date : `${r.from_date} to ${r.to_date}`);
 
-// ---------- technician ----------
+// ---------- technician, or a supervisor for their own leave ----------
 
-router.post("/", needTechnician, acceptVoice, async (req, res) => {
+router.post("/", needApplicant, acceptVoice, async (req, res) => {
   let voiceKey = null;
   try {
     const from = C.readDate(req.body?.from_date);
@@ -190,7 +195,10 @@ router.post("/", needTechnician, acceptVoice, async (req, res) => {
     if (overlap) throw new C.HttpError(409, "You already have leave applied for some of these days");
 
     const branchId = await C.userBranch(req.user.id);
-    const [[map]] = await pool.query("SELECT supervisor_id FROM supervisor_technicians WHERE technician_id = ? LIMIT 1", [req.user.id]);
+    // A supervisor has no supervisor above them: theirs starts at the Service Coordinator.
+    const [[map]] = C.isSupervisor(req)
+      ? [[null]]
+      : await pool.query("SELECT supervisor_id FROM supervisor_technicians WHERE technician_id = ? LIMIT 1", [req.user.id]);
     const draft = { supervisor_id: map?.supervisor_id || null, branch_id: branchId };
     const level = await firstStaffedLevel("SUPERVISOR", draft);
 
@@ -222,7 +230,7 @@ router.post("/", needTechnician, acceptVoice, async (req, res) => {
   }
 });
 
-router.get("/mine", needTechnician, async (req, res) => {
+router.get("/mine", needApplicant, async (req, res) => {
   try {
     const [rows] = await pool.query(`${SELECT} WHERE l.technician_id = ? ORDER BY l.created_at DESC LIMIT 200`, [req.user.id]);
     res.json({ leaves: rows.map(shape) });
@@ -231,7 +239,7 @@ router.get("/mine", needTechnician, async (req, res) => {
   }
 });
 
-router.post("/:id/cancel", needTechnician, async (req, res) => {
+router.post("/:id/cancel", needApplicant, async (req, res) => {
   try {
     const [[row]] = await pool.query(`${SELECT} WHERE l.id = ? AND l.technician_id = ?`, [req.params.id, req.user.id]);
     if (!row) throw new C.HttpError(404, "Leave request not found");

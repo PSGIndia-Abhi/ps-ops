@@ -130,8 +130,8 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="MySiteVisits" component={MySiteVisitsScreen} options={{ title: 'My site visits' }} />
       <Stack.Screen name="SiteVisitDetail" component={SiteVisitDetailScreen} options={{ title: 'Site visit' }} />
       {/* Leave: the technician applies (from More); the supervisor and the operations team decide (from Home). */}
-      <Stack.Screen name="MyLeave" component={MyLeaveScreen} options={{ title: 'My leave' }} />
-      <Stack.Screen name="ApplyLeave" component={ApplyLeaveScreen} options={{ title: 'Apply for leave' }} />
+      <Stack.Screen name="MyLeave" component={MyLeaveScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="ApplyLeave" component={ApplyLeaveScreen} options={{ headerShown: false }} />
       <Stack.Screen name="LeaveRequests" component={LeaveRequestsScreen} options={{ headerShown: false }} />
       <Stack.Screen name="LeaveRequest" component={LeaveRequestScreen} options={{ headerShown: false }} />
       {/* Complaints from site visits: the supervisor reads their own; the operations team acts on them. */}
