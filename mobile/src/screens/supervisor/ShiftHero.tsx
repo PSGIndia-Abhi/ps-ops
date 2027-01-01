@@ -94,9 +94,15 @@ export function ShiftHero({
 /**
  * Start / End shift, in its own space at the bottom of Home above the tabs, like a phone's fingerprint
  * lock: the page scrolls above it, never behind it. The sales thumb pad: press and hold to start or end;
- * ending asks first.
+ * ending asks first, and waits until the open site visit is punched out.
  */
-export function ShiftDock({ state }: { state: ReturnType<typeof useSupervisorShift> }) {
+export function ShiftDock({
+  state,
+  onOpenVisit,
+}: {
+  state: ReturnType<typeof useSupervisorShift>;
+  onOpenVisit: (visitId: string) => void;
+}) {
   const { shift, openVisit, busy, loadError, actionError, reload, start, end } = state;
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [holding, setHolding] = useState(false);
@@ -152,15 +158,20 @@ export function ShiftDock({ state }: { state: ReturnType<typeof useSupervisorShi
       )}
       <ConfirmSheet
         visible={confirmEnd}
-        title="End your shift?"
+        title={openVisit ? 'Finish your visit first' : 'End your shift?'}
         description={
           openVisit
-            ? `Your open site visit at ${openVisit.site_name || 'the site'} is closed too. Your time and location are saved.`
+            ? `Your visit at ${openVisit.site_name || 'the site'} is pending. Choose Audit or Visit and punch out, then end your shift.`
             : 'Your time and location are saved and location tracking stops.'
         }
-        confirmLabel="End shift"
+        confirmLabel={openVisit ? 'Open visit' : 'End shift'}
         loading={busy}
-        onConfirm={() => end().then(() => setConfirmEnd(false))}
+        onConfirm={() => {
+          if (openVisit) {
+            setConfirmEnd(false);
+            onOpenVisit(openVisit.id);
+          } else end().then(setConfirmEnd); // stays open to say so when a visit is still open
+        }}
         onCancel={() => setConfirmEnd(false)}
       />
     </View>

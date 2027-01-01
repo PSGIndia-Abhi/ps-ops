@@ -6,19 +6,20 @@ export const istToday = (now = Date.now()) => new Date(now + 330 * 60_000).toISO
 export interface VisitCounts {
   audits: number;
   checks: number;
-  open: number;
-  /** Closed without choosing Audit or Visit. */
-  noPurpose: number;
+  /** Not finished: see isPending. */
+  pending: number;
 }
 
-/** Every visit is counted once: still open, or by what it was for. */
+/** Still at the site, or closed (by itself at 23:59, or before this was a must) without choosing Audit or Visit. */
+export const isPending = (v: Pick<SiteVisit, 'status' | 'purpose'>) => v.status === 'OPEN' || !v.purpose;
+
+/** Every visit is counted once: pending, or by what it was for. */
 export function countVisits(visits: Pick<SiteVisit, 'status' | 'purpose'>[]): VisitCounts {
-  const counts: VisitCounts = { audits: 0, checks: 0, open: 0, noPurpose: 0 };
+  const counts: VisitCounts = { audits: 0, checks: 0, pending: 0 };
   visits.forEach((v) => {
-    if (v.status === 'OPEN') counts.open += 1;
+    if (isPending(v)) counts.pending += 1;
     else if (v.purpose === 'AUDIT') counts.audits += 1;
-    else if (v.purpose === 'VISIT') counts.checks += 1;
-    else counts.noPurpose += 1;
+    else counts.checks += 1;
   });
   return counts;
 }

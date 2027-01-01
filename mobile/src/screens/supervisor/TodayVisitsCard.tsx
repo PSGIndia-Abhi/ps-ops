@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { SiteVisit } from '../../api/supervisor';
 import { colors, palette, radii, shadows, spacing, typography } from '../../theme';
+import { isPending } from '../../utils/supervisorVisits';
 import { istTime } from './supervisorShared';
 
 /** Home shows only the newest visit, so it stays in view above the fingerprint; the rest are behind "View all". */
@@ -30,11 +31,11 @@ export function TodayVisitsCard({ visits, onOpen }: { visits: SiteVisit[]; onOpe
               {v.punch_out_at ? ` · Out ${istTime(v.punch_out_at)}` : ''}
             </Text>
           </View>
-          {v.status === 'OPEN' ? (
-            <Text style={[styles.tag, styles.tagOpen]}>Open now</Text>
-          ) : v.purpose ? (
+          {isPending(v) ? (
+            <Text style={[styles.tag, styles.tagPending]}>Pending</Text>
+          ) : (
             <Text style={styles.tag}>{v.purpose === 'AUDIT' ? 'Audit' : 'Service check'}</Text>
-          ) : null}
+          )}
         </Pressable>
       ))}
     </View>
@@ -65,5 +66,5 @@ const styles = StyleSheet.create({
     color: colors.primaryPressed,
     backgroundColor: colors.primarySoftBg,
   },
-  tagOpen: { color: palette.warning700, backgroundColor: palette.warningBg },
+  tagPending: { color: palette.warning700, backgroundColor: palette.warningBg },
 });

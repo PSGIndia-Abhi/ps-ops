@@ -8,8 +8,7 @@ export function VisitsSummaryCard({ counts, onOpen }: { counts: VisitCounts | nu
   const rows: RingRow<keyof VisitCounts>[] = [
     { key: 'audits', label: 'Audits', value: counts?.audits ?? 0, color: palette.primary600 },
     { key: 'checks', label: 'Service checks', value: counts?.checks ?? 0, color: palette.success600 },
-    { key: 'open', label: 'Open now', value: counts?.open ?? 0, color: palette.warning600 },
+    { key: 'pending', label: 'Pending', value: counts?.pending ?? 0, color: palette.warning600 },
   ];
-  if (counts?.noPurpose) rows.push({ key: 'noPurpose', label: 'Not filled', value: counts.noPurpose, color: palette.ink400 });
   return <RingCard label="My visits" caption="Last 30 days" rows={rows} loaded={!!counts} compact onOpen={onOpen} />;
 }

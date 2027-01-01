@@ -13,11 +13,12 @@ import * as supervisorApi from '../../api/supervisor';
 import type { SiteVisit } from '../../api/supervisor';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
+import { isPending } from '../../utils/supervisorVisits';
 import { durationLabel, istDate, istTime } from './supervisorShared';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList>;
 
-const STATUS = { OPEN: 'Open', CLOSED: 'Closed', AUTO_CLOSED: 'Auto closed' } as const;
+const STATUS = { OPEN: 'Pending', CLOSED: 'Closed', AUTO_CLOSED: 'Auto closed' } as const;
 
 function ymd(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -92,7 +93,7 @@ export function MySiteVisitsScreen() {
                     </Text>
                     <Text style={styles.rowMeta} numberOfLines={1}>
                       {[
-                        STATUS[v.status],
+                        isPending(v) ? 'Pending' : STATUS[v.status],
                         v.purpose === 'AUDIT' ? 'Audit' : v.purpose === 'VISIT' ? 'Visit' : '',
                         v.complaint_count ? `${v.complaint_count} complaint${v.complaint_count === 1 ? '' : 's'}` : '',
                         v.away_from_site ? 'Away from site' : '',

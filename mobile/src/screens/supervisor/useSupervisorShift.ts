@@ -75,16 +75,24 @@ export function useSupervisorShift() {
     [run],
   );
 
-  const end = useCallback(
-    () =>
-      run(async () => {
-        await supervisorApi.endShift(coordsOf(await getQuickLocation()));
-        setShift(null);
-        setOpenVisit(null);
-        tracking.stopTracking().catch(() => {});
-      }, 'Could not end your shift. Please try again.'),
-    [run],
-  );
+  /** Ends the shift, unless a site visit is still open: that one is punched out first (with Audit or Visit chosen). True when it is. */
+  const end = useCallback(async (): Promise<boolean> => {
+    let visitOpen = false;
+    await run(async () => {
+      // Asked again here: the server would close an open visit with the shift, without its reason.
+      const { open_visit } = await supervisorApi.currentShift();
+      if (open_visit) {
+        setOpenVisit(open_visit);
+        visitOpen = true;
+        return;
+      }
+      await supervisorApi.endShift(coordsOf(await getQuickLocation()));
+      setShift(null);
+      setOpenVisit(null);
+      tracking.stopTracking().catch(() => {});
+    }, 'Could not end your shift. Please try again.');
+    return visitOpen;
+  }, [run]);
 
   return { shift, openVisit, busy, loadError, actionError, reload, start, end };
 }

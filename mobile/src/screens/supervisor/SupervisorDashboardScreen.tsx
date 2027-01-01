@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -90,6 +90,14 @@ export function SupervisorDashboardScreen() {
   // The shift (reads itself again whenever Home is shown).
   const shiftState = useSupervisorShift();
   const { shift } = shiftState;
+
+  // The shift started or ended while Home is open: the visits are read again.
+  const shiftId = shift === undefined ? undefined : shift?.id ?? null;
+  const shownShiftId = useRef(shiftId);
+  useEffect(() => {
+    if (shownShiftId.current !== undefined && shiftId !== shownShiftId.current) load();
+    shownShiftId.current = shiftId;
+  }, [shiftId, load]);
 
   // Visits, Approvals, Service cards and Leave requests: refreshed whenever Home is shown again
   // (after approving on another screen). Each one on its own - a failure hides
@@ -199,7 +207,7 @@ export function SupervisorDashboardScreen() {
           )}
         </View>
       </ScrollView>
-      <ShiftDock state={shiftState} />
+      <ShiftDock state={shiftState} onOpenVisit={(visitId) => navigation.navigate('SiteVisit', { visitId })} />
       {scrolled && <View style={[styles.strip, { height: insets.top, backgroundColor: HERO_COLORS[shift ? 'on' : 'off'][0] }]} />}
     </View>
   );

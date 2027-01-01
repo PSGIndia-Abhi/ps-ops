@@ -9,7 +9,7 @@ test('each visit is counted once', () => {
       { status: 'AUTO_CLOSED', purpose: 'VISIT' },
       { status: 'AUTO_CLOSED', purpose: null },
     ]),
-  ).toEqual({ open: 1, audits: 1, checks: 2, noPurpose: 1 });
+  ).toEqual({ audits: 1, checks: 2, pending: 2 });
 });
 
 test('today is the date in India', () => {
