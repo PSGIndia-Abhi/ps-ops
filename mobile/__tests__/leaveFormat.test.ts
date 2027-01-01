@@ -1,5 +1,5 @@
-import type { Leave } from '../src/api/leaves';
-import { addDays, clock, leaveDays, leaveNote, leaveRange, longDay } from '../src/screens/leave/leaveFormat';
+import type { Leave, LeaveDetail } from '../src/api/leaves';
+import { addDays, approvalSteps, clock, leaveDays, leaveNote, leaveRange, longDay, searchLeaves } from '../src/screens/leave/leaveFormat';
 
 describe('leave dates', () => {
   it('counts the first and the last day', () => {
@@ -37,4 +37,35 @@ describe('leaveNote', () => {
     expect(leaveNote({ ...leave, status: 'REJECTED', decision_note: 'Too many jobs' })).toBe('Reason: Too many jobs');
     expect(leaveNote({ ...leave, status: 'CANCELLED' })).toBe('');
   });
+});
+
+describe('approvalSteps', () => {
+  const steps = (leave: Partial<LeaveDetail>) => approvalSteps({ status: 'PENDING', current_level: 'SUPERVISOR', history: [], ...leave }).map((s) => `${s.state}:${s.note}`);
+  const forwarded = { action: 'FORWARDED', level: 'SUPERVISOR', to_level: 'SERVICE_COORDINATOR', note: null, by: 'A', at: '' } as const;
+
+  it('shows who has it and who forwarded it', () => {
+    expect(steps({})).toEqual(['current:Waiting', 'off:', 'off:']);
+    expect(steps({ current_level: 'SERVICE_COORDINATOR', history: [forwarded] })).toEqual(['done:Forwarded', 'current:Waiting', 'off:']);
+  });
+
+  it('marks a level nobody was at as skipped', () => {
+    expect(steps({ current_level: 'SERVICE_COORDINATOR' })[0]).toBe('off:Skipped');
+  });
+
+  it('shows the decision where it was made', () => {
+    expect(steps({ status: 'APPROVED' })[0]).toBe('done:Approved');
+    expect(steps({ status: 'REJECTED', current_level: 'SERVICE_COORDINATOR', history: [forwarded] })[1]).toBe('rejected:Rejected');
+    expect(steps({ status: 'CANCELLED' })[0]).toBe('off:Cancelled');
+  });
+});
+
+test('searchLeaves looks in the names, branch and reason', () => {
+  const leaves = [
+    { technician: { name: 'Ravi', phone: null }, supervisor: { name: 'Suresh' }, branch: { name: 'Mysuru' }, reason: 'Doctor' },
+    { technician: { name: 'Anil', phone: '98' }, supervisor: null, branch: null, reason: null },
+  ] as Leave[];
+  expect(searchLeaves(leaves, ' ')).toHaveLength(2);
+  expect(searchLeaves(leaves, 'mysu')).toEqual([leaves[0]]);
+  expect(searchLeaves(leaves, 'anil')).toEqual([leaves[1]]);
+  expect(searchLeaves(leaves, 'zzz')).toEqual([]);
 });

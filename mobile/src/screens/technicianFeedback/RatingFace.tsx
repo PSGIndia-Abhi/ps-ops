@@ -6,11 +6,11 @@ import { ratingTone } from './feedbackFormat';
 
 const FACE = {
   low: { color: '#F87171', mouth: 'M17 33Q24 29.5 31 33' },
-  middle: { color: palette.warning600, mouth: 'M15 32H33' },
+  middle: { color: palette.warning600, mouth: 'M16 31Q24 35.5 32 31' },
   good: { color: palette.success600, mouth: 'M14 28Q24 41 34 28' },
 };
 
-/** One of three faces for the rating: a little sad (1-4), plain (5-6), smile (7-10). Grey and plain before a rating. */
+/** One of three faces for the rating: a little sad (1-3), small smile (4-6), big smile (7-10). Grey and plain before a rating. */
 export function RatingFace({ rating, size = 88 }: { rating: number | null; size?: number }) {
   const scale = useRef(new Animated.Value(1)).current;
   const tone = rating === null ? null : ratingTone(rating);
@@ -26,7 +26,7 @@ export function RatingFace({ rating, size = 88 }: { rating: number | null; size?
         <Circle cx={24} cy={24} r={23} fill={tone ? FACE[tone].color : palette.ink400} />
         <Circle cx={17} cy={20} r={2.8} fill={palette.white} />
         <Circle cx={31} cy={20} r={2.8} fill={palette.white} />
-        <Path d={FACE[tone ?? 'middle'].mouth} stroke={palette.white} strokeWidth={3} strokeLinecap="round" fill="none" />
+        <Path d={tone ? FACE[tone].mouth : 'M15 32H33'} stroke={palette.white} strokeWidth={3} strokeLinecap="round" fill="none" />
       </Svg>
     </Animated.View>
   );
