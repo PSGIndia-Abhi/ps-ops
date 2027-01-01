@@ -4,7 +4,9 @@ import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navig
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../auth/AuthContext';
 import { useRawRole } from '../../auth/role';
-import { BellIcon, ChevronRightIcon, LockIcon, LogoutIcon, SparkleIcon } from '../../components/icons';
+import { BellIcon, CalendarIcon, ChevronRightIcon, LockIcon, LogoutIcon, SparkleIcon } from '../../components/icons';
+import { isLeaveDeskRole } from '../../api/leaves';
+import { useLeaveInboxCount } from '../../screens/leave/useLeaveInboxCount';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import type { TaskStackParamList } from '../navigation';
 import { useCrmStyles, type CrmTheme } from '../../crm/theme';
@@ -74,7 +76,10 @@ export function TaskProfileScreen() {
   const { user, logout } = useAuth();
   const { viewer, tasks, refresh } = useTasks();
   // Employee feedback is the Managing Director's alone.
-  const isMD = useRawRole() === FEEDBACK_ROLE;
+  const rawRole = useRawRole();
+  const isMD = rawRole === FEEDBACK_ROLE;
+  const leaveDesk = isLeaveDeskRole(rawRole);
+  const leaveWaiting = useLeaveInboxCount(leaveDesk);
   // Read the tasks again each time Profile opens, so "My reminders" counts a reminder just set.
   useFocusEffect(
     useCallback(() => {
@@ -133,6 +138,17 @@ export function TaskProfileScreen() {
           <Text style={styles.rowHint}>{upcomingReminders > 0 ? `${upcomingReminders} upcoming` : 'None'}</Text>
           <ChevronRightIcon size={16} color={theme.textMuted} />
         </Pressable>
+        {/* Service Coordinator / Operations Manager: technician leave to approve, forward or reject. */}
+        {leaveDesk && (
+          <Pressable onPress={() => navigation.navigate('LeaveRequests')} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button">
+            <View style={styles.rowIcon}>
+              <CalendarIcon size={18} color={theme.primary} />
+            </View>
+            <Text style={styles.rowLabel}>Leave requests</Text>
+            <CountBadge count={leaveWaiting} />
+            <ChevronRightIcon size={16} color={theme.textMuted} />
+          </Pressable>
+        )}
         <Pressable onPress={() => navigation.navigate('ChangePassword')} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button">
           <View style={styles.rowIcon}>
             <LockIcon size={18} color={theme.primary} />

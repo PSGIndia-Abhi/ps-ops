@@ -6,6 +6,7 @@ import useMe from "../../hooks/useMe";
 import UserMenu from "../../components/UserMenu";
 import NotificationsMenu from "../../components/NotificationsMenu";
 import { complaintRequest } from "./complaints/complaintApi";
+import { LEAVE_ROLES, leaveRequest } from "./leaves/leaveApi";
 import { FEEDBACK_HOME } from "./access";
 import { useAreaSwitches } from "../../components/areaSwitch";
 import { getBadges, getDepartments, getMyAccess, getSchedules } from "./feedbackApi";
@@ -108,6 +109,25 @@ export default function FeedbackLayout() {
     };
   }, [access, location.pathname]);
 
+  // Leave requests menu: Service Coordinator / Operations Manager (and admin); the number = waiting at their level.
+  // The login role is the real role name; access.role is the data-scope role.
+  const leaveApprover = [role, access?.role].some((r) => LEAVE_ROLES.includes(r));
+  const [leavePending, setLeavePending] = useState(0);
+  useEffect(() => {
+    if (!access || !leaveApprover) return undefined;
+    let live = true;
+    const load = () =>
+      leaveRequest("/count")
+        .then((d) => live && setLeavePending(Number(d?.pending) || 0))
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 60000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [access, leaveApprover, location.pathname]);
+
   // The number on the "Task Management" switch: its menu's red numbers added up (Overdue + Requests).
   const switchesToTasks = switches.some((a) => a.key === "taskpro");
   const [taskUpdates, setTaskUpdates] = useState(null);
@@ -167,7 +187,7 @@ export default function FeedbackLayout() {
 
   const navByPermission = NAV.filter((item) => !item.needs || item.needs.some((p) => context.permissions.includes(p)));
   // Complaints (client complaints): feedback collector and service coordinator only, after Tickets.
-  const nav = complaintDesk?.allowed
+  const withComplaints = complaintDesk?.allowed
     ? (() => {
         const item = { path: `${FEEDBACK_HOME}/complaints`, label: "Complaints", count: complaintDesk.open };
         const at = navByPermission.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
@@ -176,6 +196,17 @@ export default function FeedbackLayout() {
         return list;
       })()
     : navByPermission;
+  // Leave requests: after Complaints (or Tickets), before the reports and masters.
+  const nav = leaveApprover
+    ? (() => {
+        const item = { path: `${FEEDBACK_HOME}/leaves`, label: "Leave requests", count: leavePending };
+        const after = withComplaints.findIndex((n) => n.path === `${FEEDBACK_HOME}/complaints`);
+        const at = after >= 0 ? after : withComplaints.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
+        const list = [...withComplaints];
+        list.splice(at >= 0 ? at + 1 : list.length, 0, item);
+        return list;
+      })()
+    : withComplaints;
 
   function go(path) {
     setMenuOpen(false);

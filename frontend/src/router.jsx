@@ -155,6 +155,9 @@ const FeedbackCallPage = lazy(() => import("./pages/feedback/CallPage"));
 const FeedbackTicketList = lazy(() => import("./pages/feedback/TicketList"));
 const FeedbackComplaintList = lazy(() => import("./pages/feedback/complaints/ComplaintList"));
 const FeedbackComplaintPage = lazy(() => import("./pages/feedback/complaints/ComplaintPage"));
+// Technician leave waiting for the Service Coordinator / Operations Manager (supervisor approves in the app).
+const FeedbackLeaveList = lazy(() => import("./pages/feedback/leaves/LeaveList"));
+const FeedbackLeavePage = lazy(() => import("./pages/feedback/leaves/LeavePage"));
 const FeedbackTicketPage = lazy(() => import("./pages/feedback/TicketPage"));
 const FeedbackCustomerReport = lazy(() => import("./pages/feedback/CustomerReport"));
 const FeedbackAlerts = lazy(() => import("./pages/feedback/Alerts"));
@@ -630,6 +633,8 @@ const router = createBrowserRouter([
       { path: "tickets/:id", element: <FeedbackTicketPage /> },
       { path: "complaints", element: <FeedbackComplaintList /> },
       { path: "complaints/:id", element: <FeedbackComplaintPage /> },
+      { path: "leaves", element: <FeedbackLeaveList /> },
+      { path: "leaves/:id", element: <FeedbackLeavePage /> },
       { path: "report", element: <FeedbackCustomerReport /> },
       { path: "alerts", element: <FeedbackAlerts /> },
       { path: "questions", element: <FeedbackQuestions /> },
