@@ -104,3 +104,19 @@ export function LeaveColorIcon({ size = 40 }: ColorIconProps) {
     </Svg>
   );
 }
+
+export function ShiftsColorIcon({ size = 40 }: ColorIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Defs>
+        <LinearGradient id="s1" x1={0} y1={0} x2={1} y2={1}>
+          <Stop offset={0} stopColor="#60A5FA" />
+          <Stop offset={1} stopColor="#1D4ED8" />
+        </LinearGradient>
+      </Defs>
+      <Circle cx={24} cy={24} r={19} fill="url(#s1)" />
+      <Circle cx={24} cy={24} r={13.5} fill="#fff" />
+      <Path d="M24 16v8.500l5.500 3.500" stroke="#1D4ED8" strokeWidth={3.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}

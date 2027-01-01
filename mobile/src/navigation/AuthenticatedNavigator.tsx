@@ -26,6 +26,7 @@ import { TeamCardReviewScreen } from '../screens/supervisor/TeamCardReviewScreen
 import { ApprovalsScreen } from '../screens/supervisor/ApprovalsScreen';
 import { SiteVisitStartScreen } from '../screens/supervisor/SiteVisitStartScreen';
 import { SiteVisitScreen } from '../screens/supervisor/SiteVisitScreen';
+import { MyShiftsScreen } from '../screens/supervisor/MyShiftsScreen';
 import { MySiteVisitsScreen } from '../screens/supervisor/MySiteVisitsScreen';
 import { SiteVisitDetailScreen } from '../screens/supervisor/SiteVisitDetailScreen';
 import { MyLeaveScreen } from '../screens/leave/MyLeaveScreen';
@@ -125,6 +126,7 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Approvals' }} />
       <Stack.Screen name="SiteVisitStart" component={SiteVisitStartScreen} options={{ title: 'Start site visit' }} />
       <Stack.Screen name="SiteVisit" component={SiteVisitScreen} options={{ title: 'Site visit' }} />
+      <Stack.Screen name="MyShifts" component={MyShiftsScreen} options={{ headerShown: false }} />
       <Stack.Screen name="MySiteVisits" component={MySiteVisitsScreen} options={{ title: 'My site visits' }} />
       <Stack.Screen name="SiteVisitDetail" component={SiteVisitDetailScreen} options={{ title: 'Site visit' }} />
       {/* Leave: the technician applies (from More); the supervisor and the operations team decide (from Home). */}

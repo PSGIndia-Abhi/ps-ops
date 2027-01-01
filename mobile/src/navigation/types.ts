@@ -53,6 +53,8 @@ export type AuthenticatedStackParamList = {
   SiteVisitStart: undefined;
   SiteVisit: { visitId: string; justStarted?: boolean };
   MySiteVisits: undefined;
+  /** Supervisor: own past shifts with hours worked, a month at a time. */
+  MyShifts: undefined;
   SiteVisitDetail: { visitId: string; justClosed?: boolean };
   /** Technician leave: own requests (`sent` = one was just sent) and the form; the supervisor's list; one request. */
   MyLeave: { sent?: boolean } | undefined;

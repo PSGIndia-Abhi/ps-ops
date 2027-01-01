@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ScreenContainer } from '../../components/ScreenContainer';
@@ -15,6 +15,7 @@ import type { CardStatus, TeamCard } from '../../api/supervisor';
 import { colors, radii, shadows, spacing, typography } from '../../theme';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { recentMonths } from '../../utils/serviceCardMonths';
+import { MonthChips } from './MonthChips';
 import { ApiPhoto, useAuthHeader } from './supervisorShared';
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList>;
@@ -131,19 +132,7 @@ export function TeamCardsScreen() {
         ))}
       </View>
       <View style={styles.months}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.monthRow}>
-          {[{ key: null, label: 'All months' }, ...months].map((m) => (
-            <Pressable
-              key={m.key ?? 'ALL'}
-              onPress={() => switchMonth(m.key)}
-              style={[styles.month, month === m.key && styles.monthOn]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: month === m.key }}
-            >
-              <Text style={[styles.monthText, month === m.key && styles.monthTextOn]}>{m.label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <MonthChips months={[{ key: null, label: 'All months' }, ...months]} selected={month} onPick={switchMonth} />
       </View>
       <ScreenContainer onRefresh={() => load(tab, month, true)} refreshing={refreshing}>
         {!!error && <Banner message={error} variant="error" />}
@@ -238,11 +227,6 @@ const styles = StyleSheet.create({
   tabText: { ...typography.captionMedium, color: colors.textMuted },
   tabTextOn: { color: colors.primary },
   months: { backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  monthRow: { gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
-  month: { minHeight: 40, justifyContent: 'center', borderRadius: radii.pill, paddingHorizontal: spacing.md, backgroundColor: colors.surfaceAlt },
-  monthOn: { backgroundColor: colors.primary },
-  monthText: { ...typography.captionMedium, color: colors.textSecondary },
-  monthTextOn: { color: colors.textOnPrimary },
   status: { ...typography.captionMedium, borderRadius: radii.pill, overflow: 'hidden', paddingHorizontal: spacing.xs, paddingVertical: 3 },
   right: { alignItems: 'center', gap: spacing.xs },
   view: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: radii.pill, paddingHorizontal: spacing.sm, paddingVertical: 6, backgroundColor: colors.primarySoftBg },

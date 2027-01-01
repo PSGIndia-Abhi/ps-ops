@@ -134,6 +134,12 @@ export async function endShift(coords: Coords): Promise<void> {
   await httpClient.post('/api/supervisor-shifts/end', coords);
 }
 
+/** The supervisor's own shifts started on these days (YYYY-MM-DD), newest first. */
+export async function listShifts(params: { from: string; to: string }): Promise<SupervisorShift[]> {
+  const { data } = await httpClient.get<{ shifts: SupervisorShift[] }>('/api/supervisor-shifts', { params });
+  return data.shifts || [];
+}
+
 /** GPS point every 15 minutes while the shift runs. */
 export const SHIFT_TRACK_INTERVAL_MS = 15 * 60_000;
 

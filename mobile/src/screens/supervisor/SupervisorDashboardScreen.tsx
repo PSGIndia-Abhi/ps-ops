@@ -14,6 +14,7 @@ import {
   ComplaintsColorIcon,
   LeaveColorIcon,
   ServiceCardsColorIcon,
+  ShiftsColorIcon,
   VisitsMapColorIcon,
 } from './ColorIcons';
 import { TodayVisitsCard, VISITS_PREVIEW } from './TodayVisitsCard';
@@ -27,7 +28,6 @@ import type { AuthenticatedStackParamList, SupervisorTabParamList } from '../../
 
 type Nav = NativeStackNavigationProp<AuthenticatedStackParamList & SupervisorTabParamList>;
 
-/** Five shortcuts share one row. */
 const ICON = 36;
 
 /** A coloured shortcut with a red number when something is waiting. */
@@ -165,6 +165,9 @@ export function SupervisorDashboardScreen() {
             </Tile>
             <Tile label="Complaints" bg={palette.dangerBg} onPress={() => navigation.navigate('Complaints')}>
               <ComplaintsColorIcon size={ICON} />
+            </Tile>
+            <Tile label="My shifts" bg={palette.primary100} onPress={() => navigation.navigate('MyShifts')}>
+              <ShiftsColorIcon size={ICON} />
             </Tile>
           </View>
 
