@@ -8,7 +8,7 @@ import { Skeleton } from '../../components/Skeleton';
 import { CalendarIcon, MicIcon } from '../../components/icons';
 import { ApiError } from '../../api';
 import { ScreenContainer } from '../../components/ScreenContainer';
-import { getLeave, isSupervisorLeave, listAllLeaves, listLeaveInbox, type Leave, type LeaveStatus } from '../../api/leaves';
+import { getLeave, isSupervisorLeave, listAllLeaves, listLeaveInbox, listMyLeaves, type Leave, type LeaveStatus } from '../../api/leaves';
 import { useUserRole } from '../../auth/role';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { DateSheet } from '../../tasks/ui/sheets';
@@ -22,7 +22,8 @@ import { LeaveHeader } from './LeaveHeader';
 import { LeaveStatusPill, leaveStyles } from './leaveParts';
 
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'LeaveRequests'>;
-type Filter = 'ALL' | Exclude<LeaveStatus, 'CANCELLED'>;
+type Filter = 'ALL' | LeaveStatus;
+type Whose = 'OWN' | 'TEAM';
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'PENDING', label: 'Pending' },
@@ -30,16 +31,21 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'REJECTED', label: 'Rejected' },
   { key: 'ALL', label: 'All' },
 ];
+/** Only for your own requests. */
+const CANCELLED: { key: Filter; label: string } = { key: 'CANCELLED', label: 'Cancelled' };
 
 /**
  * Approvers' leave: the supervisor (their team), the Service Coordinator and the Operations Manager
  * (their branch). Pending starts with the ones that need an answer from you (oldest first). A
- * cancelled request is not shown here: only the person who took it back sees it, on My leave.
+ * cancelled request is shown only to the person who took it back. A supervisor also has Mine: the
+ * leave they asked for themselves.
  */
 export function LeaveRequestsScreen({ navigation }: Props) {
   const role = useUserRole();
   const [view, setView] = useState<Filter>('PENDING');
-  const [lists, setLists] = useState<{ mine: Set<string>; all: Leave[] } | null>(null);
+  const [lists, setLists] = useState<{ waiting: Set<string>; team: Leave[]; own: Leave[] } | null>(null);
+  const [whose, setWhose] = useState<Whose>('TEAM');
+  const hasOwn = role === 'supervisor';
   const [text, setText] = useState('');
   const [from, setFrom] = useState<string | null>(null);
   const [to, setTo] = useState<string | null>(null);
@@ -54,20 +60,20 @@ export function LeaveRequestsScreen({ navigation }: Props) {
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
-      const [waiting, all] = await Promise.all([listLeaveInbox(), listAllLeaves()]);
-      const mine = new Set(waiting.map((l) => l.id));
-      const atLast = all.filter((l) => l.status === 'PENDING' && !stepsFromList(l)).slice(0, 20);
+      const [inbox, all, own] = await Promise.all([listLeaveInbox(), listAllLeaves(), hasOwn ? listMyLeaves() : []]);
+      const waiting = new Set(inbox.map((l) => l.id));
+      const atLast = [...all, ...own].filter((l) => l.status === 'PENDING' && !stepsFromList(l)).slice(0, 20);
       // One that does not load only misses its line.
       Promise.all(atLast.map((l) => getLeave(l.id).catch(() => null))).then((found) =>
         setLastSteps(Object.fromEntries(found.flatMap((d) => (d ? [[d.id, approvalSteps(d)]] : [])))),
       );
-      setLists({ mine, all: [...waiting, ...all.filter((l) => l.status !== 'CANCELLED' && !mine.has(l.id))] });
+      setLists({ waiting, team: [...inbox, ...all.filter((l) => l.status !== 'CANCELLED' && !waiting.has(l.id))], own });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load the leave requests.');
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [hasOwn]);
   useFocusEffect(
     useCallback(() => {
       load();
@@ -75,20 +81,25 @@ export function LeaveRequestsScreen({ navigation }: Props) {
   );
 
   // The counts are of the chosen dates only.
-  const pick = (key: Filter) =>
-    !lists ? [] : leavesInPeriod(key === 'ALL' ? lists.all : lists.all.filter((l) => l.status === key), from, to);
+  const list = !lists ? [] : whose === 'OWN' ? lists.own : lists.team;
+  const pick = (key: Filter) => leavesInPeriod(key === 'ALL' ? list : list.filter((l) => l.status === key), from, to);
+  const filters = whose === 'OWN' ? [...FILTERS, CANCELLED] : FILTERS;
+  const pendingOf = (leaves: Leave[]) => leaves.filter((l) => l.status === 'PENDING').length;
+  const switchTo = (next: Whose) => {
+    setWhose(next);
+    if (view === 'CANCELLED') setView('PENDING');
+  };
   const datesOpen = showDates || !!from || !!to;
   const narrowed = !!text.trim() || !!from || !!to;
   const shown = lists && searchLeaves(pick(view), text);
-  const waiting = lists?.mine.size ?? 0;
+  const waiting = lists?.waiting.size ?? 0;
   return (
     <View style={leaveStyles.flex}>
       <LeaveHeader
         title="Leave requests"
         note={!lists ? 'Your team' : waiting ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} your answer` : 'Nothing waiting for you'}
         right={
-          // The supervisor's own leave; this page is the team's.
-          role === 'supervisor' && (
+          hasOwn && (
             <Pressable
               style={({ pressed }) => [styles.request, pressed && leaveStyles.pressed]}
               onPress={() => navigation.navigate('ApplyLeave')}
@@ -101,8 +112,29 @@ export function LeaveRequestsScreen({ navigation }: Props) {
         }
       />
       <ScreenContainer refreshing={refreshing} onRefresh={() => load(true)} keyboardShouldPersistTaps="handled">
+        {hasOwn && (
+          <View style={styles.tabs}>
+            {(['OWN', 'TEAM'] as const).map((key) => {
+              const label = key === 'OWN' ? 'Mine' : 'Team';
+              const pending = !lists ? 0 : pendingOf(key === 'OWN' ? lists.own : lists.team);
+              return (
+                <Pressable
+                  key={key}
+                  style={[styles.tab, whose === key && styles.tabOn]}
+                  onPress={() => switchTo(key)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: whose === key }}
+                  accessibilityLabel={`${label}, ${pending} pending`}
+                >
+                  <Text style={[styles.tabText, whose === key && styles.tabTextOn]}>{label}</Text>
+                  {pending > 0 && <Text style={styles.tabCount}>{pending}</Text>}
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
         <View style={styles.filters}>
-          <FilterChips options={FILTERS.map((f) => ({ key: f.key, label: lists ? `${f.label} (${pick(f.key).length})` : f.label }))} selected={view} onPick={setView} />
+          <FilterChips options={filters.map((f) => ({ key: f.key, label: lists ? `${f.label} (${pick(f.key).length})` : f.label }))} selected={view} onPick={setView} />
         </View>
         <View style={styles.search}>
           <SearchIcon size={18} color={colors.textMuted} />
@@ -190,7 +222,7 @@ export function LeaveRequestsScreen({ navigation }: Props) {
             subtitle={
               narrowed
                 ? 'Try another word or other dates, or look in All.'
-                : 'Leave people apply for appears here.'
+                : whose === 'OWN' ? 'Leave you ask for appears here.' : 'Leave people apply for appears here.'
             }
           />
         ) : (
@@ -240,7 +272,7 @@ export function LeaveRequestsScreen({ navigation }: Props) {
                     <Text style={leaveStyles.bold}>Reason:</Text> {leave.decision_note}
                   </Text>
                 )}
-                {lists?.mine.has(leave.id) && <Text style={styles.mine}>Needs your answer</Text>}
+                {whose === 'TEAM' && lists?.waiting.has(leave.id) && <Text style={styles.mine}>Needs your answer</Text>}
               </Pressable>
             );
           })
@@ -251,6 +283,12 @@ export function LeaveRequestsScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
+  tabs: { flexDirection: 'row', padding: 4, borderRadius: radii.pill, marginBottom: spacing.md, backgroundColor: palette.ink100 },
+  tab: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, borderRadius: radii.pill },
+  tabOn: { backgroundColor: colors.surface },
+  tabText: { ...typography.bodyMedium, color: colors.textMuted },
+  tabTextOn: { color: colors.primary },
+  tabCount: { ...typography.captionMedium, minWidth: 24, textAlign: 'center', overflow: 'hidden', borderRadius: 12, paddingHorizontal: 6, paddingVertical: 2, backgroundColor: palette.warningBg, color: palette.warning700 },
   filters: { marginHorizontal: -spacing.md, marginTop: -spacing.xs, marginBottom: spacing.xs },
   request: { minHeight: 40, justifyContent: 'center', borderRadius: 20, paddingHorizontal: spacing.md, backgroundColor: colors.primary },
   requestText: { ...typography.captionMedium, color: colors.textOnPrimary },
