@@ -4,10 +4,11 @@ import { FiCheck, FiChevronDown, FiSearch, FiUsers, FiX } from "react-icons/fi";
 // Customer filter: a drop-down with checkboxes. Customers are listed under their group with their
 // outlets underneath; ticking a group ticks all its customers. Search, Select all and Clear.
 // options: [{ id, name, group, outlets }]   value: [ids] - empty = all customers   onChange(ids)
+// label / icon / ungrouped: for other lists (e.g. technicians on the Monthly SOS).
 
 const NO_GROUP = "Other customers";
 
-export default function CustomerFilter({ options, value, onChange, label = "customers" }) {
+export default function CustomerFilter({ options, value, onChange, label = "customers", icon: Icon = FiUsers, ungrouped = NO_GROUP }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const ref = useRef(null);
@@ -32,12 +33,12 @@ export default function CustomerFilter({ options, value, onChange, label = "cust
   const groups = useMemo(() => {
     const map = new Map();
     for (const o of shown) {
-      const g = o.group || NO_GROUP;
+      const g = o.group || ungrouped;
       if (!map.has(g)) map.set(g, []);
       map.get(g).push(o);
     }
-    return [...map.entries()].sort(([a], [b]) => (a === NO_GROUP) - (b === NO_GROUP) || a.localeCompare(b));
-  }, [shown]);
+    return [...map.entries()].sort(([a], [b]) => (a === ungrouped) - (b === ungrouped) || a.localeCompare(b));
+  }, [shown, ungrouped]);
 
   // "All" is stored as an empty list, so a new customer is included automatically.
   const isOn = (id) => all || picked.has(id);
@@ -66,8 +67,8 @@ export default function CustomerFilter({ options, value, onChange, label = "cust
 
   return (
     <div className="cf" ref={ref}>
-      <button type="button" className={`cf-trigger ${!all || none ? "on" : ""}`} onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} disabled={!options.length} title={!options.length ? "No customers to filter yet" : undefined}>
-        <FiUsers className="cf-ic" />
+      <button type="button" className={`cf-trigger ${!all || none ? "on" : ""}`} onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} disabled={!options.length} title={!options.length ? `No ${label} to filter yet` : undefined}>
+        {Icon && <Icon className="cf-ic" />}
         <span className="cf-text">{text}</span>
         {(!all || none) && <span className="cf-badge">{count}</span>}
         <FiChevronDown className={`cf-chev ${open ? "up" : ""}`} />

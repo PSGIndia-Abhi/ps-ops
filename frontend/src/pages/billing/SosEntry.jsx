@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowUp, FiCalendar, FiCheckCircle, FiChevronLeft, FiChevronRight, FiClipboard, FiClock, FiInfo,
-  FiArrowDown, FiLayers, FiLock, FiMessageSquare, FiMinus, FiMinusCircle, FiPlus, FiPlayCircle, FiPlusCircle, FiRotateCcw, FiSend, FiUsers, FiX,
+  FiArrowDown, FiLayers, FiLock, FiMessageSquare, FiMinus, FiMinusCircle, FiPlus, FiPlayCircle, FiPlusCircle, FiRotateCcw, FiSend, FiTool, FiUsers, FiX,
 } from "react-icons/fi";
 import { billingPost, billingPut, qs, useBilling } from "./billingApi";
 import { dmy, monthLabel, periodLabel, rupees, thisMonth } from "./format";
@@ -12,6 +12,7 @@ import { SOS_STATUS } from "./sosStatus";
 import { BILLING_HOME } from "./access";
 import { PageSkeleton } from "./Skeletons";
 import SosFiles from "./SosFiles";
+import TechNames from "./TechNames";
 import { ServiceCardButton } from "./ServiceCardDialog";
 import useServiceCardCounts, { useApprovedOutlets } from "./useServiceCardCounts";
 
@@ -59,6 +60,8 @@ export default function SosEntry() {
   const { me } = useOutletContext();
   const canFill = me.can("MANAGE_SERVICE_PLANS");
   const canSendBack = me.can("GENERATE_INVOICE");
+  // Rates and amounts are for Accounts; the Service Coordinator sees the numbers only.
+  const showMoney = me.can("VIEW_BILLING");
   const navigate = useNavigate();
   const { data, error, loading, reload } = useBilling(`/sos/${encodeURIComponent(companyId)}${qs({ month })}`);
   const { data: options } = useBilling(canFill ? `/service-options${qs({ company_id: companyId })}` : null);
@@ -272,7 +275,7 @@ export default function SosEntry() {
   }
 
   return (
-    <div className="ac-page sos-page">
+    <div className={`ac-page sos-page${showMoney ? "" : " sos-nomoney"}`}>
       <div className="sos-top">
         <button type="button" className="page-back" onClick={() => navigate(fromRun ? `${BILLING_HOME}/run${runBack}` : backDate ? `${BILLING_HOME}/sos?date=${backDate}` : `${BILLING_HOME}/sos?month=${month}${params.get("view") === "month" ? "&view=month" : ""}`)}
           title={fromRun ? "Back to Bill Run" : "Back to Monthly SOS"}><FiArrowLeft aria-hidden="true" /> {fromRun ? "Back to Bill Run" : "Back to Monthly SOS"}</button>
@@ -282,6 +285,8 @@ export default function SosEntry() {
             <span className={`bl-status ${STATUS_TONE[statusCls] || "grey"}`}><span className="bl-status-dot" />{statusLabel}</span>
             {data.structures.map((st) => <span key={st}><FiLayers /> {st === "FIXED" ? "Fixed amount" : "Service based"}</span>)}
             {data.group && <span><FiUsers /> {data.group}</span>}
+            {data.technicians?.length > 0 && <span className="sos-meta-techs" title="Technicians who served this customer this month"><FiTool /> {data.technicians.map((t) => t.name).join(", ")}</span>}
+            {data.status === "SUBMITTED" && data.submitted_by && <span title="Submitted to Accounts"><FiSend /> {data.submitted_by} · {when(data.submitted_at)}</span>}
             {data.bill_date && <span><FiCalendar /> Bill date {new Date(`${data.bill_date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" })}</span>}
             {data.missed_days > 0 && (
               <span className="br-tag missed" style={{ marginTop: 0 }} title="The Bill date has passed and this SOS is not submitted yet - Accounts are waiting for it">
@@ -291,7 +296,21 @@ export default function SosEntry() {
           </div>
         </div>
         <div className="sos-top-right">
-          <ServiceCardButton companyId={companyId} month={month} count={cardCounts[`${companyId}|${month}`]} className="scard-btn-lg" />
+          {/* Service cards: outlets with an approved card / all outlets, and how many are still pending. */}
+          {(() => {
+            const cc = cardCounts[`${companyId}|${month}`];
+            const pending = cc ? Math.max(cc.outlets - cc.approved, 0) : 0;
+            return (
+              <div className="sos-card-stack">
+                {cc && cc.outlets > 0 && (
+                  <span className={`sos-card-count${pending ? "" : " done"}`} title={`${cc.approved} of ${cc.outlets} outlet${cc.outlets === 1 ? "" : "s"} have an approved service card`}>
+                    <b>{cc.approved}/{cc.outlets}</b> uploaded{pending > 0 && <> · <span className="sos-card-pending">{pending} pending</span></>}
+                  </span>
+                )}
+                <ServiceCardButton companyId={companyId} month={month} count={cc} className="scard-btn-lg" />
+              </div>
+            );
+          })()}
           <div className="sos-monthpill">
             <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} aria-label="Previous month"><FiChevronLeft /></button>
             <b>{monthLabel(month)}</b>
@@ -359,7 +378,7 @@ export default function SosEntry() {
                 <SumCard tone="slate" icon={LuClipboardList} label="Areas to enter" value={areaRows.length} note={`period${areaRows.length === 1 ? "" : "s"} this month`} />
                 <SumCard tone="green" icon={LuClipboardCheck} label="Entered" value={entered.length} note={entered.length === areaRows.length ? "all entered" : `${areaRows.length - entered.length} not entered`} />
                 <SumCard tone={entered.length === areaRows.length ? "green" : "amber"} icon={LuScale} label="Not entered" value={areaRows.length - entered.length} note={entered.length === areaRows.length ? "ready to submit" : "enter the treated area"} />
-                <SumCard tone="purple" icon={LuListPlus} label="To bill (₹)" value={Math.round(toBill)} note="area × rate, before GST" />
+                {showMoney && <SumCard tone="purple" icon={LuListPlus} label="To bill (₹)" value={Math.round(toBill)} note="area × rate, before GST" />}
               </div>
             )}
             <div className="sos-card priced">
@@ -455,14 +474,14 @@ export default function SosEntry() {
                 })}
                 <div className="sos-item sos-grp-tot">
                   <span className="sos-grp-totlbl">
-                    Total to bill
+                    {showMoney ? "Total to bill" : "Total"}
                     <span className="sos-grp-calc">{entered.length ? <>{entered.length} of {areaRows.length} entered · <b>{money(toBill)}</b></> : "Nothing entered yet"}</span>
                   </span>
                   <span className="sos-num muted">—</span>
                   <span className="sos-num">{entered.length ? `${entered.length} / ${areaRows.length}` : <span className="sos-muted">—</span>}</span>
                   <span className="sos-grp-note">{entered.length === areaRows.length ? "Area × rate billed" : "Enter every area"}</span>
-                  <span />
-                  <span />
+                  <span className="sos-money" />
+                  <span className="sos-money" />
                   <span className="sos-money"><b>{money(toBill)}</b></span>
                   <span />
                 </div>
@@ -501,10 +520,14 @@ export default function SosEntry() {
               <h3>{card.name}</h3>
               <span className="ac-sub">{card.outlet && card.outlet !== card.name ? `${card.outlet} · ` : ""}{`${lines.length} service${lines.length === 1 ? "" : "s"}`}</span>
               {cards.length > 1 && lines.length > 0 && <span className={c < a ? "sos-amber" : "sos-green"}><b>{c}</b> / {a}</span>}
+              {card.id !== ALL && (() => {
+                const techs = data.outlets.find((o) => o.site_id === card.id)?.technicians;
+                return techs?.length ? <span className="sos-card-techs"><FiTool /> <TechNames technicians={techs} /></span> : null;
+              })()}
               <span className="sos-card-right">
                 {/* This outlet's service card (cards are per outlet; none for "All outlets"). */}
                 {card.id !== ALL && <ServiceCardButton companyId={companyId} month={month} siteId={card.id} approved={approvedOutlets.has(card.id)} />}
-                {lines.length > 0 && <span className="sos-bill-note">{fixedCard ? "Fixed amount: assigned services are billed" : "Service based: completed services are billed"}</span>}
+                {showMoney && lines.length > 0 && <span className="sos-bill-note">{fixedCard ? "Fixed amount: assigned services are billed" : "Service based: completed services are billed"}</span>}
                 {canFillCard && <button type="button" className="bl-link" onClick={() => fillLines(lines)}><FiClipboard /> Fill as assigned</button>}
                 {editable && (!grp || card.extras) && <button type="button" className="ac-btn sos-addbtn" onClick={() => addExtra(card.id)}><FiPlusCircle /> Add extra service</button>}
               </span>
@@ -588,7 +611,7 @@ export default function SosEntry() {
                 return (
                   <div className="sos-item sos-grp-tot">
                     <span className="sos-grp-totlbl">
-                      Total to bill
+                      {showMoney ? "Total to bill" : "Total"}
                       <span className="sos-grp-calc">
                         {anyEntered || fixedCard ? <>{billQty} service{billQty === 1 ? "" : "s"} · <b>{money(billAmt)}</b></> : note}
                         {ifAll ? ` · ${ifAll}` : ""}{unpriced > 0 ? ` + ${unpriced} extra, rate by Accounts` : ""}
@@ -597,7 +620,7 @@ export default function SosEntry() {
                     <span className="sos-num">{a}</span>
                     <span className="sos-num">{anyEntered ? c : <span className="sos-muted">—</span>}</span>
                     <span className="sos-grp-note">{note}</span>
-                    <span />
+                    <span className="sos-money" />
                     <span className="sos-money"><b>{billQty}</b></span>
                     <span className="sos-money">
                       <b>{money(billAmt)}</b>
@@ -615,7 +638,7 @@ export default function SosEntry() {
       })}
 
       {/* group based: all its companies are on one invoice */}
-      {grp && cards.length > 1 && (() => {
+      {showMoney && grp && cards.length > 1 && (() => {
         const bills = [
           ...agreed.map((l) => lineBill(l, num(editable ? done[lineKey(l)] : l.completed))),
           ...(editable ? extras : data.lines.filter((x) => x.is_extra)).map((x) => billOf(editable ? rateOf(x.site_id, x.service) : x.rate, Number(x.completed) || 0)),

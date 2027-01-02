@@ -547,6 +547,19 @@
 .bl-nav-item.active::before { content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: #2563eb; }
 .bl-nav-item.active .acc-icon { color: #2563eb; }
 
+/* Collapse / expand the desktop menu (BillingLayout.jsx): collapsed shows the icons only. */
+.bl-app .bl-nav-item.bl-nav-collapse { color: #64748b; margin-bottom: 6px; border-bottom: 1px solid #f1f5f9; border-radius: 10px 10px 0 0; }
+.bl-app .bl-nav-item.bl-nav-collapse:hover { color: #0f172a; }
+.bl-app .sidebar.acc-sidebar { transition: width .18s ease; }
+.bl-app .sidebar.acc-sidebar.bl-collapsed { width: 68px; padding-left: 10px; padding-right: 10px; overflow-x: hidden; }
+.bl-collapsed .bl-nav-heading,
+.bl-collapsed .acc-label { display: none; }
+.bl-collapsed .bl-nav-item,
+.bl-collapsed .acc-item { justify-content: center; gap: 0; padding: 10px 0; }
+.bl-collapsed .bl-nav-item.active::before { left: -10px; }
+/* The Draft count becomes a small number on the icon's corner. */
+.bl-collapsed .bl-nav-badge { position: absolute; top: 2px; right: 6px; min-width: 0; height: auto; padding: 0; font-size: 10.5px; }
+
 /* Masters: one page of cards. */
 .bl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
 .bl-cardlink { display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid #e5e7eb; border-radius: 16px; background: #fff; text-align: left; cursor: pointer; transition: box-shadow .15s, transform .15s, border-color .15s; font: inherit; color: inherit; }
@@ -2236,6 +2249,58 @@ button.dc-ring:hover:not(:disabled) { background: #f8fafc; }
 button.dc-ring:hover:not(:disabled) b { color: #1d4ed8; text-decoration: underline; }
 button.dc-fstep:disabled, button.dc-ring:disabled, button.dc-fdrop:disabled { cursor: default; }
 button.dc-fstep:focus-visible, button.dc-ring:focus-visible, button.dc-fdrop:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+
+/* ---------- Monthly SOS list: narrower Customer column, Technicians column (SosList.jsx) ---------- */
+.ac-table th.sos-col-customer, .ac-table td.sos-col-customer { width: 26%; max-width: 300px; }
+.sos-col-customer b { display: block; overflow: hidden; text-overflow: ellipsis; }
+.sos-ellipsis { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-table th.sos-col-tech, .ac-table td.sos-col-tech { width: 16%; max-width: 220px; }
+.sos-techs { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; min-width: 0; font-size: 13px; color: #334155; white-space: nowrap; vertical-align: middle; }
+.sos-techs-names { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Status on one line: the tag and who submitted (Monthly SOS list) */
+.sos-status-cell { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.sos-status-by { font-size: 12.5px; color: #64748b; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.sos-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 4px 2px; }
+.sos-pager .pagination { margin: 0; }
+/* Monthly SOS list: fixed column widths on wide screens, so the columns do not move from page to page.
+   Phones and tablets keep the stacked cards (ac-stack). */
+@media (min-width: 901px) {
+  .sos-list-table { table-layout: fixed; width: 100%; }
+  .sos-list-table col.sos-w-cb { width: 44px; }
+  .sos-list-table col.sos-w-customer { width: 24%; }
+  .sos-list-table col.sos-w-tech { width: 15%; }
+  .sos-list-table col.sos-w-group { width: 13%; }
+  .sos-list-table col.sos-w-n { width: 72px; }
+  .sos-list-table col.sos-w-n2 { width: 92px; }
+  .sos-list-table col.sos-w-date { width: 112px; }
+  .sos-list-table col.sos-w-status { width: 150px; }
+  .sos-list-table col.sos-w-act { width: 212px; }
+  .sos-list-table td, .sos-list-table th { overflow: hidden; }
+  .sos-list-table td.sos-col-customer, .sos-list-table th.sos-col-customer,
+  .sos-list-table td.sos-col-tech, .sos-list-table th.sos-col-tech { width: auto; max-width: none; }
+  .sos-list-table .sos-techs, .sos-list-table .sos-ellipsis, .sos-list-table .sos-status-cell { max-width: 100%; }
+  .sos-list-table .sos-status-by { min-width: 0; }
+  .sos-list-table .bl-group { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* SOS page header: the service card count above the Service card button */
+.sos-card-stack { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.sos-card-count { font-size: 12px; color: #475569; white-space: nowrap; }
+.sos-card-count b { color: #b45309; }
+.sos-card-count.done b { color: #15803d; }
+.sos-card-pending { color: #b45309; font-weight: 600; }
+.sos-meta-techs { white-space: normal; }
+
+/* SOS page: technicians in the header and on each outlet's card */
+.sos-meta-techs, .sos-card-techs { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sos-card-techs { font-size: 13px; color: #475569; }
+.sos-card-techs .sos-techs { max-width: 260px; }
+/* Service Coordinator: no rates or amounts on the SOS (Accounts see them) */
+.sos-nomoney .sos-money, .sos-nomoney .sos-grp-calc, .sos-nomoney .sos-grp-ifall, .sos-nomoney .sos-grp-pending { display: none !important; }
+/* wide only: narrow screens keep the stacked layout (the @container rule above) */
+@container (min-width: 901px) {
+  .sos-page.sos-nomoney .sos-card.priced .sos-item { grid-template-columns: minmax(0, 1fr) 84px 140px 140px 64px; }
+}
+.sos-techs-more { flex-shrink: 0; padding: 1px 7px; border-radius: 999px; background: #eef2ff; color: #4338ca; font-size: 11.5px; font-weight: 600; }
 
 /* ---------- Service card filter on the Monthly SOS list (SosList.jsx CardFilter) ---------- */
 .scf-trigger { min-width: 200px; }

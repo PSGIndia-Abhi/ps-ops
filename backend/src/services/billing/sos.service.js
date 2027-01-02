@@ -279,6 +279,29 @@ async function groupBillingFor(db, companyIds) {
   return out;
 }
 
+/** Technicians who served each outlet in the month (visits not cancelled or missed): Map site_id -> [{ id, name }]. */
+async function siteTechnicians(db, siteIds, monthFirst, monthEnd) {
+  const out = new Map();
+  if (!siteIds.length) return out;
+  const [rows] = await db.query(
+    `SELECT DISTINCT j.company_id AS site_id, u.id, TRIM(u.name) AS name
+       FROM job_visits v
+       JOIN jobs j ON j.id = v.job_id
+       JOIN visit_technicians vt ON vt.visit_id = v.id
+       JOIN users u ON u.id = vt.technician_id
+      WHERE j.company_id IN (?) AND v.status NOT IN ('CANCELED', 'MISSED')
+        AND COALESCE(v.completed_at, v.scheduled_date) >= ? AND COALESCE(v.completed_at, v.scheduled_date) < DATE_ADD(?, INTERVAL 1 DAY)
+      ORDER BY name`,
+    [siteIds, monthFirst, monthEnd]
+  );
+  for (const r of rows) {
+    const key = String(r.site_id);
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push({ id: String(r.id), name: r.name });
+  }
+  return out;
+}
+
 async function sosView(db, companyId, month) {
   const m = monthStart(month);
   const [[company]] = await db.query(
@@ -355,6 +378,9 @@ async function sosView(db, companyId, month) {
   const invoiced = so ? await invoicedFor(db, companyId, m) : [];
   const billingGroup = (await groupBillingFor(db, [companyId])).get(companyId) || null;
   const agreedLinesCount = lines.filter((l) => !l.is_extra).length;
+  const techBySite = await siteTechnicians(db, sites.map((x) => x.id), m, C.monthRange(m.slice(0, 7)).end);
+  const allTechs = new Map();
+  for (const list of techBySite.values()) for (const t of list) allTechs.set(t.id, t);
   return {
     company_id: company.id,
     customer: company.name,
@@ -376,7 +402,9 @@ async function sosView(db, companyId, month) {
     // nothing to report this month: a Termite contract's area is entered on the SOS of the month its period starts
     termite_next: agreed.length > 0 || areas.length > 0 || submitted ? [] : await termiteNext(db, companyId),
     structures: [...new Set(agreed.map((a) => a.structure))],
-    outlets: sites.map((s) => ({ site_id: s.id, name: s.name })),
+    outlets: sites.map((s) => ({ site_id: s.id, name: s.name, technicians: techBySite.get(String(s.id)) || [] })),
+    // who served the customer's outlets this month
+    technicians: [...allTechs.values()].sort((a, b) => String(a.name).localeCompare(String(b.name))),
     lines,
     // Termite: one row per billing period of the month - the treated area completed
     area_lines: areas,
@@ -647,6 +675,49 @@ function billDateInfo(month, day, status) {
   return { bill_day: d, bill_date: billDate, missed_days: status !== "SUBMITTED" && billDate < today ? C.daysBetween(billDate, today) : 0 };
 }
 
+/**
+ * Technicians who served each customer in the month: visits (not cancelled or missed) at the
+ * customer's outlets, and for a group contract at every company of the group. Map company_id ->
+ * [{ id, name }] sorted by name.
+ */
+async function techniciansFor(db, companyIds, monthFirst, monthEnd) {
+  const out = new Map();
+  if (!companyIds.length) return out;
+  // company the SOS row is for -> the companies whose outlets count for it (itself + its group)
+  const members = new Map(companyIds.map((id) => [String(id), new Set([String(id)])]));
+  const [groupRows] = await db.query(
+    `SELECT bc.company_id, cc.company_id AS member_id
+       FROM billing_contracts bc JOIN billing_contract_companies cc ON cc.contract_id = bc.id
+      WHERE bc.contract_kind = 'GROUP' AND bc.status = 'ACTIVE' AND bc.company_id IN (?)`,
+    [companyIds]
+  );
+  for (const r of groupRows) members.get(String(r.company_id))?.add(String(r.member_id));
+  const allIds = [...new Set([...members.values()].flatMap((set) => [...set]))];
+  const [rows] = await db.query(
+    `SELECT DISTINCT s.company_id, u.id, TRIM(u.name) AS name
+       FROM job_visits v
+       JOIN jobs j ON j.id = v.job_id
+       JOIN sites s ON s.id = j.company_id
+       JOIN visit_technicians vt ON vt.visit_id = v.id
+       JOIN users u ON u.id = vt.technician_id
+      WHERE s.company_id IN (?) AND v.status NOT IN ('CANCELED', 'MISSED')
+        AND COALESCE(v.completed_at, v.scheduled_date) >= ? AND COALESCE(v.completed_at, v.scheduled_date) < DATE_ADD(?, INTERVAL 1 DAY)`,
+    [allIds, monthFirst, monthEnd]
+  );
+  const bySite = new Map();
+  for (const r of rows) {
+    const key = String(r.company_id);
+    if (!bySite.has(key)) bySite.set(key, new Map());
+    bySite.get(key).set(String(r.id), r.name);
+  }
+  for (const [companyId, set] of members) {
+    const techs = new Map();
+    for (const member of set) for (const [id, name] of bySite.get(member) || []) techs.set(id, name);
+    out.set(companyId, [...techs].map(([id, name]) => ({ id, name })).sort((a, b) => String(a.name).localeCompare(String(b.name))));
+  }
+  return out;
+}
+
 /** Month overview: every customer with services to report, and where its SOS stands. */
 async function monthOverview(db, month, { q = null, groupId = null, companyIds = [] } = {}) {
   const m = monthStart(month);
@@ -683,6 +754,7 @@ async function monthOverview(db, month, { q = null, groupId = null, companyIds =
     [m, end, m, end, m, end, groupId, groupId, ...(companyIds.length ? [companyIds] : []), q, q, q, q]
   );
   const groups = await groupBillingFor(db, rows.map((r) => r.company_id));
+  const technicians = await techniciansFor(db, rows.map((r) => r.company_id), m, end);
   const list = rows.map((r) => ({
     company_id: r.company_id,
     customer: r.name,
@@ -693,6 +765,8 @@ async function monthOverview(db, month, { q = null, groupId = null, companyIds =
     services: Number(r.services),
     outlets: Number(r.outlets),
     outlet_names: r.outlet_names || "",
+    // who served the customer's outlets this month (the Technician column and filter)
+    technicians: technicians.get(String(r.company_id)) || [],
     assigned: Number(r.assigned),
     // only Termite (area) lines: nothing is counted, so Assigned / Completed do not apply
     area_only: Number(r.counted_lines) === 0,

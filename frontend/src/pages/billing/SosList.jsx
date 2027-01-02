@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { FiActivity, FiAlertTriangle, FiCheck, FiCheckCircle, FiChevronDown, FiChevronLeft, FiClipboard, FiChevronRight, FiClock, FiEdit3, FiLayers, FiSearch, FiSend, FiUsers } from "react-icons/fi";
+import { FiActivity, FiAlertTriangle, FiCheck, FiCheckCircle, FiChevronDown, FiChevronLeft, FiClipboard, FiChevronRight, FiClock, FiEdit3, FiLayers, FiSearch, FiSend, FiTool, FiUsers } from "react-icons/fi";
 import { EmptyRow } from "../accountant/ui";
 import { billingPost, qs, useBilling } from "./billingApi";
 import { monthLabel, thisMonth, today } from "./format";
@@ -11,6 +11,11 @@ import { SOS_STATUS } from "./sosStatus";
 import CustomerFilter from "./CustomerFilter";
 import { ServiceCardButton } from "./ServiceCardDialog";
 import useServiceCardCounts from "./useServiceCardCounts";
+import TechNames from "./TechNames";
+import Pagination from "../../components/Pagination";
+import { getTotalPages, paginate } from "../../utils/pagination";
+
+const PAGE_SIZE = 50;
 
 // Monthly SOS: every customer with services to report for the month, and where its SOS stands.
 // The Service Coordinator fills and submits them; Accounts reads them (and can send one back).
@@ -53,6 +58,7 @@ export default function SosList() {
   const [search, setSearch] = useState("");
   const [cardFilter, setCardFilter] = useState(""); // "" | UPLOADED | NOT_UPLOADED
   const [picked, setPicked] = useState([]); // customer filter: [] = all
+  const [pickedTechs, setPickedTechs] = useState([]); // technician filter: [] = all
   const q = useDebounced(search);
   // Date view: an SOS is due on its Bill date after its month ends, so the SOS due (or missed) on a
   // date are mostly of the month before - the date's month and the two before it are loaded.
@@ -96,11 +102,29 @@ export default function SosList() {
   const lateText = (n) => `${n} day${n === 1 ? "" : "s"} late`;
   // Customer filter (checkboxes): the cards and counts follow the customers picked (each customer once).
   const options = useMemo(() => [...new Map(all.map((r) => [r.company_id, { id: r.company_id, name: r.customer, group: r.group, outlets: r.outlet_names }])).values()], [all]);
+  // Technician filter: the technicians who served the customers listed this month (with how many).
+  const techOptions = useMemo(() => {
+    const map = new Map();
+    for (const r of all) for (const t of r.technicians || []) {
+      const e = map.get(t.id) || { id: t.id, name: t.name, group: null, n: 0 };
+      e.n += 1;
+      map.set(t.id, e);
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name))
+      .map((e) => ({ ...e, outlets: `${e.n} customer${e.n === 1 ? "" : "s"}` }));
+  }, [all]);
   const inScope = useMemo(() => {
-    if (!picked.length) return all;
-    const set = new Set(picked);
-    return all.filter((r) => set.has(r.company_id));
-  }, [all, picked]);
+    let out = all;
+    if (picked.length) {
+      const set = new Set(picked);
+      out = out.filter((r) => set.has(r.company_id));
+    }
+    if (pickedTechs.length) {
+      const set = new Set(pickedTechs);
+      out = out.filter((r) => (r.technicians || []).some((t) => set.has(t.id)));
+    }
+    return out;
+  }, [all, picked, pickedTechs]);
   // Missed bill dates first (the longest overdue on top), then still to do; submitted ones at the bottom.
   // Service cards: approved / outlets per row (the "Service card" button), for every customer in scope
   // so the service card filter can count them.
@@ -119,6 +143,12 @@ export default function SosList() {
   for (const r of byStatus) { const st = cardState(r); if (st) cardTotals[st] += 1; }
   const rows = byStatus.filter((r) => !cardFilter || cardState(r) === cardFilter)
     .sort((a, b) => (b.missed_days || 0) - (a.missed_days || 0) || (a.status === "SUBMITTED") - (b.status === "SUBMITTED"));
+  // 50 rows a page. Any change of search, filter, month or date starts again on page 1.
+  const filtersKey = [month, date, status, q, cardFilter, picked.join(","), pickedTechs.join(",")].join("|");
+  const [pageState, setPageState] = useState({ key: filtersKey, page: 1 });
+  const page = Math.min(pageState.key === filtersKey ? pageState.page : 1, getTotalPages(rows.length, PAGE_SIZE));
+  const setPage = (p) => setPageState({ key: filtersKey, page: p });
+  const pageRows = paginate(rows, page, PAGE_SIZE);
   const missedCount = inScope.filter((r) => r.missed_days > 0).length;
   const oldestMissed = inScope.reduce((t, r) => Math.max(t, r.missed_days || 0), 0);
   const s = useMemo(() => {
@@ -139,7 +169,8 @@ export default function SosList() {
   const viewLabel = wholeMonth ? monthLabel(month) : dateLabel(date);
   // Switching to the date view: today in the current month, else the 1st of the month shown.
   const toDateView = () => setParams({ date: month === thisMonth() ? today() : `${month}-01` });
-  const tickable = rows.filter(canTick);
+  // the header box ticks the rows on this page
+  const tickable = pageRows.filter(canTick);
   // Every ticked SOS, also those hidden by the search or a filter (their latest row when loaded).
   const latest = useMemo(() => new Map((list || []).map((r) => [r.key, r])), [list]);
   const chosen = [...tickedRows.values()].map((r) => latest.get(r.key) || r).filter(canTick);
@@ -229,6 +260,7 @@ export default function SosList() {
             <input className="ac-input" placeholder="Search customer or group…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
           </div>
           <CustomerFilter options={options} value={picked} onChange={setPicked} />
+          <CustomerFilter options={techOptions} value={pickedTechs} onChange={setPickedTechs} label="technicians" icon={FiTool} ungrouped="Technicians" />
           <CardFilter value={cardFilter} onChange={setCardFilter} totals={cardTotals} all={byStatus.length} />
           <div className="bl-seg2" role="group" aria-label="Status">
             {FILTERS.map(([v, l]) => {
@@ -273,7 +305,14 @@ export default function SosList() {
           </div>
         )}
         <div className="ac-table-wrap">
-          <table className="ac-table ac-stack bl-tabstack">
+          {/* Fixed column widths: every page of 50 lines up the same, whatever names are on it. */}
+          <table className="ac-table ac-stack bl-tabstack sos-list-table">
+            <colgroup>
+              {canFill && <col className="sos-w-cb" />}
+              <col className="sos-w-customer" /><col className="sos-w-tech" /><col className="sos-w-group" />
+              <col className="sos-w-n" /><col className="sos-w-n" /><col className="sos-w-n2" /><col className="sos-w-n" />
+              <col className="sos-w-date" /><col className="sos-w-status" /><col className="sos-w-act" />
+            </colgroup>
             <thead>
               <tr>
                 {canFill && (
@@ -282,18 +321,18 @@ export default function SosList() {
                       title={tickable.length ? "Select every In progress SOS shown" : "No In progress SOS to select"} aria-label="Select all In progress" />
                   </th>
                 )}
-                <th>Customer</th><th>Group</th><th className="ac-num">Outlets</th><th className="ac-num">Assigned</th><th className="ac-num">Completed</th>
+                <th className="sos-col-customer">Customer</th><th className="sos-col-tech">Technicians</th><th>Group</th><th className="ac-num">Outlets</th><th className="ac-num">Assigned</th><th className="ac-num">Completed</th>
                 <th className="ac-num">Extra</th><th>Bill date</th><th>Status</th><th aria-label="Open" />
               </tr>
             </thead>
             <tbody>
               {loading || !rows.length ? (
-                <EmptyRow cols={canFill ? 10 : 9} loading={loading} text={cardFilter && byStatus.length
+                <EmptyRow cols={canFill ? 11 : 10} loading={loading} text={cardFilter && byStatus.length
                   ? `No SOS here with service cards ${CARD_FILTERS.find(([v]) => v === cardFilter)?.[1].toLowerCase()}.`
                   : wholeMonth
                   ? "No customer has services to report for this month (services are set in each customer's billing profile)."
                   : `No SOS due on ${viewLabel} and none missed. Pick another date or see the whole month (customers without a Bill date show there).`} />
-              ) : rows.map((r) => {
+              ) : pageRows.map((r) => {
                 const [label, cls] = SOS_STATUS[r.status];
                 const short = r.completed !== null && r.completed < r.assigned;
                 return (
@@ -304,19 +343,21 @@ export default function SosList() {
                           onChange={() => toggle(r)} title={tickHint(r)} aria-label={`Select ${nameOf(r)}`} />
                       </td>
                     )}
-                    <td>
+                    <td className="sos-col-customer">
                       {r.billing_group ? (
                         <>
                           <b>{r.billing_group.group}</b>
                           {/* the group's customers on one line, cut with "…" when long; the full list on hover */}
-                          <div className="bl-sub" title={r.billing_group.companies.join(", ")}
-                            style={{ maxWidth: 560, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          <div className="bl-sub sos-ellipsis" title={r.billing_group.companies.join(", ")}>
                             {r.billing_group.companies.join(", ")}
                           </div>
                         </>
                       ) : <b>{r.customer}</b>}
                       {/* date view: rows can be SOS of different months */}
                       {!wholeMonth && <div className="bl-sub">{monthLabel(r.sos_month)} SOS</div>}
+                    </td>
+                    <td className="sos-col-tech">
+                      <TechNames technicians={r.technicians} emptyTitle="No service by a technician at this customer this month" />
                     </td>
                     <td>{r.group ? <span className="bl-group"><FiLayers />{r.group}</span> : <span className="ac-sub">—</span>}</td>
                     <td className="bl-num">{r.outlets || "—"}</td>
@@ -334,8 +375,11 @@ export default function SosList() {
                       ) : <span className="ac-sub" title="No Bill date on the customer's contract">—</span>}
                     </td>
                     <td>
-                      <span className={`bl-tag ${cls}`}>{label}</span>
-                      {r.status === "SUBMITTED" && <div className="bl-sub">{r.submitted_by} · {when(r.submitted_at)}</div>}
+                      {/* one line: the status and who submitted (date and time on hover and inside the SOS) */}
+                      <span className="sos-status-cell" title={r.status === "SUBMITTED" ? `Submitted by ${r.submitted_by || "-"} on ${when(r.submitted_at)}` : undefined}>
+                        <span className={`bl-tag ${cls}`}>{label}</span>
+                        {r.status === "SUBMITTED" && r.submitted_by && <span className="sos-status-by">{r.submitted_by}</span>}
+                      </span>
                     </td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="scard-row-actions">
@@ -351,6 +395,12 @@ export default function SosList() {
             </tbody>
           </table>
         </div>
+        {!loading && rows.length > PAGE_SIZE && (
+          <div className="sos-pager">
+            <span className="ac-sub">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, rows.length)} of {rows.length}</span>
+            <Pagination page={page} totalItems={rows.length} pageSize={PAGE_SIZE} onChange={setPage} />
+          </div>
+        )}
       </div>
 
       {confirming && (
