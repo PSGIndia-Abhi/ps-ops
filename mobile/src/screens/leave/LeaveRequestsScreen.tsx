@@ -9,7 +9,7 @@ import { CalendarIcon, MicIcon } from '../../components/icons';
 import { ApiError } from '../../api';
 import { ScreenContainer } from '../../components/ScreenContainer';
 import { getLeave, isSupervisorLeave, listAllLeaves, listLeaveInbox, listMyLeaves, type Leave, type LeaveStatus } from '../../api/leaves';
-import { useUserRole } from '../../auth/role';
+import { useRawRole, useUserRole } from '../../auth/role';
 import type { AuthenticatedStackParamList } from '../../navigation/types';
 import { DateSheet } from '../../tasks/ui/sheets';
 import { SearchIcon } from '../../tasks/ui/taskIcons';
@@ -17,7 +17,7 @@ import { colors, palette, radii, spacing, typography } from '../../theme';
 import { FilterChips } from '../supervisor/FilterChips';
 import { istDateTime } from '../supervisor/supervisorShared';
 import { ApprovalLine } from './ApprovalLine';
-import { approvalSteps, daysLabel, leaveNote, leaveRange, leavesInPeriod, searchLeaves, stepsFromList, type ApprovalStep } from './leaveFormat';
+import { approvalSteps, daysLabel, leaveNote, leaveRange, leavesInPeriod, reachedRole, searchLeaves, stepsFromList, type ApprovalStep } from './leaveFormat';
 import { LeaveHeader } from './LeaveHeader';
 import { LeaveStatusPill, leaveStyles } from './leaveParts';
 
@@ -36,12 +36,13 @@ const CANCELLED: { key: Filter; label: string } = { key: 'CANCELLED', label: 'Ca
 
 /**
  * Approvers' leave: the supervisor (their team), the Service Coordinator and the Operations Manager
- * (their branch). Pending starts with the ones that need an answer from you (oldest first). A
+ * (their branch, once a request has come up to them). Pending starts with the ones that need an answer from you (oldest first). A
  * cancelled request is shown only to the person who took it back. A supervisor also has Mine: the
  * leave they asked for themselves.
  */
 export function LeaveRequestsScreen({ navigation }: Props) {
   const role = useUserRole();
+  const rawRole = useRawRole();
   const [view, setView] = useState<Filter>('PENDING');
   const [lists, setLists] = useState<{ waiting: Set<string>; team: Leave[]; own: Leave[] } | null>(null);
   const [whose, setWhose] = useState<Whose>('TEAM');
@@ -60,7 +61,8 @@ export function LeaveRequestsScreen({ navigation }: Props) {
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
-      const [inbox, all, own] = await Promise.all([listLeaveInbox(), listAllLeaves(), hasOwn ? listMyLeaves() : []]);
+      const [inbox, branch, own] = await Promise.all([listLeaveInbox(), listAllLeaves(), hasOwn ? listMyLeaves() : []]);
+      const all = branch.filter((l) => reachedRole(l, rawRole));
       const waiting = new Set(inbox.map((l) => l.id));
       const atLast = [...all, ...own].filter((l) => l.status === 'PENDING' && !stepsFromList(l)).slice(0, 20);
       // One that does not load only misses its line.
@@ -73,7 +75,7 @@ export function LeaveRequestsScreen({ navigation }: Props) {
     } finally {
       setRefreshing(false);
     }
-  }, [hasOwn]);
+  }, [hasOwn, rawRole]);
   useFocusEffect(
     useCallback(() => {
       load();

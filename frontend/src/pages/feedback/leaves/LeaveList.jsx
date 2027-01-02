@@ -4,18 +4,20 @@ import { FiArchive, FiCheckCircle, FiChevronRight, FiInbox, FiLayers, FiMic, FiS
 import { Chip, Empty, ErrorBox, Loading, PageHead, Tiles } from "../ui";
 import { FEEDBACK_HOME } from "../access";
 import { useFeedbackAccess } from "../feedbackContext";
-import { LEAVE_STATUS, LEVEL_LABEL, LEAVES_IN_REQUESTS, leaveRange, leaveRequest, leaveWhen, applicantLabel, isRequestDeskRole, isSupervisorLeave } from "./leaveApi";
+import { LEAVE_STATUS, LEVEL_LABEL, LEAVE_PAGE_TAB, leaveRange, leaveRequest, leaveWhen, applicantLabel, isRequestDeskRole, isSupervisorLeave, reachedLevel } from "./leaveApi";
 import "./leaves.css";
 
 // Feedback Desk > Leave requests. "Waiting for me" = pending at the caller's level (GET /inbox);
-// the other tiles = every request of their branch by status (GET /?status=).
+// the other tiles = requests of their branch that reached their level, by status (GET /?status=). One still
+// with a lower level is not shown to the higher one. Admin sees all.
 
-// `embedded`: shown inside Requests > Leaves (Service Coordinator / Operations Manager) - no page title.
-export default function LeaveList({ embedded = false }) {
+// `embedded`: shown inside the Leave page (Service Coordinator / Operations Manager) - no page title, and no reason in the table (it is in the request).
+// `onOpen(id)`: the Leave page opens a request in itself instead of going to /feedback-desk/leaves/:id.
+export default function LeaveList({ embedded = false, onOpen }) {
   const navigate = useNavigate();
   const { role } = useFeedbackAccess();
-  // Service Coordinator / Operations Manager open leave from Requests; an old link lands there too.
-  const inRequests = !embedded && isRequestDeskRole(localStorage.getItem("role"), role);
+  // Service Coordinator / Operations Manager have this on the Leave page; an old link lands there too.
+  const onLeavePage = !embedded && isRequestDeskRole(localStorage.getItem("role"), role);
   const [view, setView] = useState("MINE");
   const [inbox, setInbox] = useState(null);
   const [all, setAll] = useState(null);
@@ -34,7 +36,7 @@ export default function LeaveList({ embedded = false }) {
       .then(([i, a]) => {
         if (!live) return;
         setInbox(i);
-        setAll(a.leaves || []);
+        setAll((a.leaves || []).filter((l) => reachedLevel(l, i.level)));
         setError(null);
       })
       .catch((err) => live && setError(err));
@@ -67,7 +69,7 @@ export default function LeaveList({ embedded = false }) {
   const tile = (key, label, tone, icon) => ({ label, tone, icon, value: counts[key] ?? 0, active: view === key, onClick: () => setView(key) });
   const loading = !error && (!inbox || !all);
 
-  if (inRequests) return <Navigate replace to={LEAVES_IN_REQUESTS} />;
+  if (onLeavePage) return <Navigate replace to={LEAVE_PAGE_TAB} />;
 
   return (
     <div className="lv-page">
@@ -122,7 +124,7 @@ export default function LeaveList({ embedded = false }) {
                   <th>Applied by</th>
                   <th>Leave dates</th>
                   <th className="fb-right">Days</th>
-                  <th>Reason</th>
+                  {!embedded && <th>Reason</th>}
                   <th>Status</th>
                   <th>Applied</th>
                   <th aria-hidden="true" />
@@ -131,26 +133,33 @@ export default function LeaveList({ embedded = false }) {
               <tbody>
                 {rows.map((l) => {
                   const st = LEAVE_STATUS[l.status] || { label: l.status, tone: "muted" };
-                  const open = () => navigate(`${FEEDBACK_HOME}/leaves/${l.id}`);
+                  const open = () => (onOpen ? onOpen(l.id) : navigate(`${FEEDBACK_HOME}/leaves/${l.id}`));
                   return (
                     <tr key={l.id} className="is-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
                       <td>
                         <strong>{l.technician?.name}</strong>{" "}
                         <span className={`fb-chip ${isSupervisorLeave(l) ? "fb-tone-violet" : "fb-tone-muted"}`}>{applicantLabel(l)}</span>
+                        {embedded && l.voice && (
+                          <span className="lv-voice-tag lv-voice-inline" title="Has a voice message">
+                            <FiMic aria-hidden="true" /> Voice
+                          </span>
+                        )}
                         <small className="lv-meta">
                           {[l.branch?.name, l.supervisor?.name && `Supervisor: ${l.supervisor.name}`].filter(Boolean).join(" · ") || "—"}
                         </small>
                       </td>
                       <td className="lv-nowrap">{leaveRange(l)}</td>
                       <td className="fb-right fb-num">{l.days}</td>
-                      <td className="lv-reason">
-                        {l.reason ? <span title={l.reason}>{l.reason}</span> : <span className="fb-muted">—</span>}
-                        {l.voice && (
-                          <span className="lv-voice-tag" title="Has a voice message">
-                            <FiMic aria-hidden="true" /> Voice
-                          </span>
-                        )}
-                      </td>
+                      {!embedded && (
+                        <td className="lv-reason">
+                          {l.reason ? <span title={l.reason}>{l.reason}</span> : <span className="fb-muted">—</span>}
+                          {l.voice && (
+                            <span className="lv-voice-tag" title="Has a voice message">
+                              <FiMic aria-hidden="true" /> Voice
+                            </span>
+                          )}
+                        </td>
+                      )}
                       <td>
                         <Chip tone={st.tone}>{st.label}</Chip>
                         {l.status === "PENDING" && <small className="lv-meta">With {LEVEL_LABEL[l.current_level]}</small>}

@@ -19,16 +19,16 @@ import { VoiceRecorder, type Recording } from './VoiceRecorder';
 
 type Props = NativeStackScreenProps<AuthenticatedStackParamList, 'ApplyLeave'>;
 
-function DayField({ label, value, onPress }: { label: string; value: string | null; onPress: () => void }) {
+export function DayField({ label, value, onPress }: { label: string; value: string | null; onPress: () => void }) {
   return (
     <Pressable
-      style={({ pressed }) => [styles.field, !!value && styles.fieldOn, pressed && leaveStyles.pressed]}
+      style={({ pressed }) => [applyStyles.field, !!value && applyStyles.fieldOn, pressed && leaveStyles.pressed]}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`${label}, ${value ? longDay(value) : 'choose a date'}`}
     >
       <Text style={leaveStyles.muted}>{label}</Text>
-      <Text style={[styles.fieldText, !value && styles.placeholder]} numberOfLines={1} adjustsFontSizeToFit>
+      <Text style={[applyStyles.fieldText, !value && applyStyles.placeholder]} numberOfLines={1} adjustsFontSizeToFit>
         {value ? leaveRange(value, value) : 'Choose'}
       </Text>
     </Pressable>
@@ -97,26 +97,26 @@ export function ApplyLeaveScreen({ navigation }: Props) {
         note={role === 'supervisor' ? 'Goes to the Service Coordinator first' : 'Goes to your supervisor first'}
         right={
           !cameFromMyLeave && (
-            <Pressable style={styles.link} onPress={() => navigation.navigate('MyLeave')} accessibilityRole="button">
-              <Text style={styles.linkText}>My leave</Text>
+            <Pressable style={applyStyles.link} onPress={() => navigation.navigate('MyLeave')} accessibilityRole="button">
+              <Text style={applyStyles.linkText}>My leave</Text>
             </Pressable>
           )
         }
       />
       <View style={leaveStyles.flex}>
         <ScreenContainer edges={[]} keyboardShouldPersistTaps="handled">
-          <View style={styles.card}>
-            <Text style={styles.label}>LEAVE DATES</Text>
-            <View style={styles.days}>
+          <View style={applyStyles.card}>
+            <Text style={applyStyles.label}>LEAVE DATES</Text>
+            <View style={applyStyles.days}>
               <DayField label="From" value={from} onPress={() => setPicking('from')} />
               <DayField label="To" value={to} onPress={() => setPicking('to')} />
             </View>
-            {!!from && !!to && <Text style={styles.count}>{spanLabel(from, to)}</Text>}
+            {!!from && !!to && <Text style={applyStyles.count}>{spanLabel(from, to)}</Text>}
           </View>
-          <View style={styles.card}>
-            <Text style={styles.label}>REASON</Text>
+          <View style={applyStyles.card}>
+            <Text style={applyStyles.label}>REASON</Text>
             <TextInput
-              style={styles.reason}
+              style={applyStyles.reason}
               value={reason}
               onChangeText={setReason}
               placeholder="Write the reason (optional when you record)"
@@ -126,15 +126,15 @@ export function ApplyLeaveScreen({ navigation }: Props) {
               maxLength={2000}
               editable={!sending}
             />
-            <View style={styles.or}>
-              <View style={styles.orLine} />
-              <Text style={styles.orText}>OR / AND</Text>
-              <View style={styles.orLine} />
+            <View style={applyStyles.or}>
+              <View style={applyStyles.orLine} />
+              <Text style={applyStyles.orText}>OR / AND</Text>
+              <View style={applyStyles.orLine} />
             </View>
             <VoiceRecorder value={voice} onChange={setVoice} onRecordingChange={setRecording} onError={setError} disabled={sending} />
           </View>
           {taken ? (
-            <Text style={styles.taken}>
+            <Text style={applyStyles.taken}>
               You already have leave for {leaveRange(taken.from_date, taken.to_date)}. Dates that overlap it cannot be sent.
             </Text>
           ) : (
@@ -170,7 +170,8 @@ export function ApplyLeaveScreen({ navigation }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+/** Also used by the staff form (screens/staffLeave). */
+export const applyStyles = StyleSheet.create({
   card: { ...leaveStyles.card, gap: spacing.sm },
   label: { ...typography.captionMedium, color: colors.textMuted },
   days: { flexDirection: 'row', gap: spacing.sm },

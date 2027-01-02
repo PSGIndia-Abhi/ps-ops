@@ -36,7 +36,7 @@ export interface Leave {
 }
 
 export interface LeaveHistoryEntry {
-  action: 'APPLIED' | 'FORWARDED' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  action: 'APPLIED' | 'FORWARDED' | 'TAKEN_BACK' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   level: LeaveLevel | null;
   to_level: LeaveLevel | null;
   note: string | null;
@@ -50,6 +50,8 @@ export interface LeaveDetail extends Leave {
   can_reject: boolean;
   can_forward: boolean;
   can_cancel: boolean;
+  /** I forwarded it and the next level has not acted yet. */
+  can_take_back?: boolean;
 }
 
 export const LEVEL_LABEL: Record<LeaveLevel, string> = {
@@ -132,6 +134,11 @@ export async function listAllLeaves(): Promise<Leave[]> {
 export async function leaveInboxCount(): Promise<number> {
   const { data } = await httpClient.get<{ pending: number }>('/api/technician-leaves/count');
   return Number(data.pending) || 0;
+}
+
+/** Back to me from the level I forwarded it to. */
+export async function takeBackLeave(id: string): Promise<void> {
+  await httpClient.post(`${leaveUrl(id)}/take-back`, {});
 }
 
 export async function decideLeave(id: string, action: 'approve' | 'reject' | 'forward', note?: string): Promise<void> {

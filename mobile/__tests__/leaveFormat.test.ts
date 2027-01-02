@@ -102,3 +102,27 @@ test('stepsFromList knows the steps up to the Service Coordinator', () => {
   expect(states({ ...leave, supervisor: null, applicant_role: 'supervisor' })).toEqual(['current', 'off']);
   expect(stepsFromList({ ...leave, current_level: 'OPERATIONS_MANAGER' })).toBeNull();
 });
+
+test('forwardNote is the note of the last forward, while it waits', () => {
+  const { forwardNote } = require('../src/screens/leave/leaveFormat');
+  const step = (action: string, note: string | null) => ({ action, note, by: 'Asha' });
+  const sent = { status: 'PENDING', history: [step('APPLIED', 'x'), step('FORWARDED', 'please check')] };
+  expect(forwardNote(sent)).toEqual({ by: 'Asha', note: 'please check' });
+  expect(forwardNote({ ...sent, status: 'APPROVED' })).toBeNull();
+  expect(forwardNote({ ...sent, history: [...sent.history, step('TAKEN_BACK', null)] })).toBeNull();
+  expect(forwardNote({ ...sent, history: [step('APPLIED', 'x')] })).toBeNull();
+});
+
+describe('reachedRole', () => {
+  const { reachedRole } = require('../src/screens/leave/leaveFormat');
+  const at = (current_level: string) => ({ current_level });
+  it('hides a request from the higher approver until it comes up to them', () => {
+    expect(reachedRole(at('SERVICE_COORDINATOR'), 'Operations Manager')).toBe(false);
+    expect(reachedRole(at('OPERATIONS_MANAGER'), 'Operations Manager')).toBe(true);
+    expect(reachedRole(at('SUPERVISOR'), 'Service Coordinator')).toBe(false);
+  });
+  it('keeps what the lower approver sent up', () => {
+    expect(reachedRole(at('OPERATIONS_MANAGER'), 'Service Coordinator')).toBe(true);
+    expect(reachedRole(at('OPERATIONS_MANAGER'), 'supervisor')).toBe(true);
+  });
+});

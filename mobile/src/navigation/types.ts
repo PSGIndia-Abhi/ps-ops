@@ -61,6 +61,10 @@ export type AuthenticatedStackParamList = {
   ApplyLeave: undefined;
   LeaveRequests: undefined;
   LeaveRequest: { leaveId: string };
+  /** Staff leave up the reporting line (every other staff login): mine + my team's (`sentTo` = one was just sent), the form, one request. */
+  StaffLeave: { sentTo?: string } | undefined;
+  StaffLeaveApply: undefined;
+  StaffLeaveRequest: { leaveId: string };
   /** Complaints from site visits: the supervisor's own, or the branch's for the operations team; and one complaint. */
   Complaints: undefined;
   Complaint: { complaintId: string };

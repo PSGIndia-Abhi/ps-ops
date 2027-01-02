@@ -1,28 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { FiCheck, FiCornerUpRight, FiMic, FiX } from "react-icons/fi";
+import { FiCheck, FiClock, FiCornerUpLeft, FiCornerUpRight, FiMapPin, FiMessageSquare, FiMic, FiPhone, FiUser, FiUserCheck, FiX } from "react-icons/fi";
 import { apiFetch } from "../../../api";
-import { Card, Chip, ErrorBox, Loading, Modal, PageHead, Steps, Timeline, Toast } from "../ui";
+import { BackButton, Card, Chip, ErrorBox, Loading, Modal, PageHead, Steps, Toast } from "../ui";
 import { FEEDBACK_HOME } from "../access";
-import { LEAVE_STATUS, LEVELS, LEVEL_LABEL, leaveRange, leaveRequest, leaveWhen, applicantLabel, isSupervisorLeave, LEAVES_IN_REQUESTS, isRequestDeskRole } from "./leaveApi";
+import { forwardNote, LEAVE_STATUS, LEVELS, LEVEL_LABEL, leaveRange, leaveRequest, leaveWhen, applicantLabel, isSupervisorLeave, LEAVE_PAGE_TAB, isRequestDeskRole } from "./leaveApi";
 import { useFeedbackAccess } from "../feedbackContext";
 import "./leaves.css";
 
 // Feedback Desk > Leave requests > one request: details, the voice message, where it is in the
-// chain, its history, and Approve / Forward / Reject when it waits at the caller's level.
+// chain, and Approve / Forward / Reject when it waits at the caller's level, or Take back
+// what they forwarded while the next level has not acted.
 
 const ACTIONS = {
   approve: { title: "Approve leave", button: "Approve", tone: "fb-btn-ok", noteLabel: "Note (optional)", required: false, done: "Leave approved" },
   forward: { title: "Forward leave", button: "Forward", tone: "fb-btn-primary", noteLabel: "Note (optional)", required: false, done: "Leave forwarded" },
   reject: { title: "Reject leave", button: "Reject", tone: "fb-btn-danger", noteLabel: "Reason for rejecting", required: true, done: "Leave rejected" },
-};
-
-const HISTORY = {
-  APPLIED: { title: "Applied", event: "OPENED", tone: "info" },
-  FORWARDED: { title: "Forwarded", event: "ASSIGNED", tone: "violet" },
-  APPROVED: { title: "Approved", event: "DONE", tone: "ok" },
-  REJECTED: { title: "Rejected", event: "CANCELLED", tone: "danger" },
-  CANCELLED: { title: "Cancelled by the person who applied", event: "CANCELLED", tone: "muted" },
 };
 
 // The voice message, loaded with the login token (an <audio src> cannot send it).
@@ -53,6 +46,29 @@ function VoicePlayer({ voice }) {
         <track kind="captions" />
       </audio>
       {voice.duration_seconds ? <span className="fb-muted fb-small">{Math.round(voice.duration_seconds)} s</span> : null}
+    </div>
+  );
+}
+
+const initials = (name) =>
+  String(name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join("");
+
+/** One detail of the request: a coloured icon, what it is, and the value. */
+function Fact({ icon, tone, label, children }) {
+  return (
+    <div className="lv-fact">
+      <span className={`lv-fact-icon fb-tl-${tone}`} aria-hidden="true">
+        {icon}
+      </span>
+      <div>
+        <dt>{label}</dt>
+        <dd>{children}</dd>
+      </div>
     </div>
   );
 }
@@ -88,11 +104,13 @@ function chainSteps(leave) {
   });
 }
 
-export default function LeavePage() {
+// `leaveId`, `backTo`, `onChanged`: when the Leave page (pages/leave) shows the request inside itself.
+export default function LeavePage({ leaveId, backTo, onChanged }) {
   const { role: scopeRole } = useFeedbackAccess();
-  // Service Coordinator / Operations Manager: back to Requests > Leaves; admin: the Leave requests page.
-  const leavesBack = isRequestDeskRole(localStorage.getItem("role"), scopeRole) ? LEAVES_IN_REQUESTS : `${FEEDBACK_HOME}/leaves`;
-  const { id } = useParams();
+  // Service Coordinator / Operations Manager: back to the Leave page; admin: the Leave requests page.
+  const leavesBack = backTo || (isRequestDeskRole(localStorage.getItem("role"), scopeRole) ? LEAVE_PAGE_TAB : `${FEEDBACK_HOME}/leaves`);
+  const params = useParams();
+  const id = leaveId || params.id;
   const [leave, setLeave] = useState(null);
   const [error, setError] = useState(null);
   const [action, setAction] = useState(null); // "approve" | "forward" | "reject"
@@ -130,6 +148,7 @@ export default function LeavePage() {
       await leaveRequest(`/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(text ? { note: text } : {}) });
       setAction(null);
       setNotice({ text: a.done });
+      onChanged?.();
       load();
     } catch (err) {
       setActionError(err.message);
@@ -138,6 +157,20 @@ export default function LeavePage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function takeBack() {
+    setSaving(true);
+    try {
+      await leaveRequest(`/${encodeURIComponent(id)}/take-back`, { method: "POST", body: "{}" });
+      setNotice({ text: "Taken back. It waits for your answer." });
+      onChanged?.();
+    } catch (err) {
+      setNotice({ text: err.message, tone: "warn" });
+    }
+    // Also after a refusal: the next level may just have answered it.
+    load();
+    setSaving(false);
   }
 
   const closeNotice = useCallback(() => setNotice(null), []);
@@ -155,35 +188,54 @@ export default function LeavePage() {
 
   const st = LEAVE_STATUS[leave.status] || { label: leave.status, tone: "muted" };
   const canAct = leave.can_approve || leave.can_reject || leave.can_forward;
+  const sentNote = canAct ? forwardNote(leave) : null; // only for who answers it now
   const nextLevel = LEVEL_LABEL[LEVELS[LEVELS.indexOf(leave.current_level) + 1]];
-  const history = [...(leave.history || [])].reverse().map((h, i) => {
-    const m = HISTORY[h.action] || { title: h.action, event: "", tone: "muted" };
-    const title =
-      h.action === "FORWARDED" && h.to_level
-        ? `Forwarded to ${LEVEL_LABEL[h.to_level]}`
-        : h.action === "APPLIED" && h.to_level
-          ? `Applied · sent to ${LEVEL_LABEL[h.to_level]}`
-          : h.level && (h.action === "APPROVED" || h.action === "REJECTED")
-            ? `${m.title} by the ${LEVEL_LABEL[h.level]}`
-            : m.title;
-    return { key: `${h.at}-${i}`, title, detail: h.note || "", sub: `${h.by} · ${leaveWhen(h.at)}`, event: m.event, tone: m.tone };
-  });
-
   return (
     <div className="lv-page">
-      <PageHead
-        title={`Leave: ${leave.technician?.name}`}
-        sub={`${leaveRange(leave)} · ${leave.days} day${leave.days === 1 ? "" : "s"}`}
-        after={<Chip tone={st.tone}>{st.label}</Chip>}
-        back={leavesBack}
-      />
+      <header className="lv-hero">
+        <BackButton fallback={leavesBack} />
+        <div className="lv-hero-who">
+          <span className="lv-avatar" aria-hidden="true">
+            {initials(leave.technician?.name)}
+          </span>
+          <div className="lv-hero-text">
+            <h1>{leave.technician?.name}</h1>
+            <div className="lv-hero-sub">
+              <span className="lv-hero-role">{applicantLabel(leave)}</span>
+              {leave.branch?.name && (
+                <span>
+                  <FiMapPin aria-hidden="true" /> {leave.branch.name}
+                </span>
+              )}
+              {leave.technician?.phone && (
+                <span>
+                  <FiPhone aria-hidden="true" /> {leave.technician.phone}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="lv-hero-when">
+          <div>
+            <small>Leave dates</small>
+            <strong>{leaveRange(leave)}</strong>
+          </div>
+          <div className="lv-hero-days">
+            <strong>{leave.days}</strong>
+            <small>day{leave.days === 1 ? "" : "s"}</small>
+          </div>
+        </div>
+        <Chip tone={st.tone}>{st.label}</Chip>
+      </header>
 
-      <div className="fb-grid-side lv-grid">
+      <div className={`fb-grid-side lv-grid ${canAct || leave.can_take_back ? "" : "is-single"}`}>
         <div className="lv-main">
-          <Card title="Approval">
+          <Card title="Approval" className="lv-card lv-approval">
             <Steps steps={chainSteps(leave)} label="Approval chain" />
             {leave.status === "PENDING" && !canAct && (
-              <p className="fb-muted fb-small lv-wait">This request is with the {leave.current_level_label}. You can act when it reaches you.</p>
+              <p className="fb-muted fb-small lv-wait">
+                This request is with the {leave.current_level_label}. {leave.can_take_back ? "They have not answered yet, so you can take it back." : "You can act when it reaches you."}
+              </p>
             )}
             {leave.decision_note && leave.status !== "PENDING" && (
               <p className="lv-decision">
@@ -192,77 +244,85 @@ export default function LeavePage() {
             )}
           </Card>
 
-          <Card title="Request">
-            <dl className="fb-kv">
-              <dt>{applicantLabel(leave)}</dt>
-              <dd>
-                {leave.technician?.name}
-                {leave.technician?.phone && <span className="fb-muted"> · {leave.technician.phone}</span>}
-              </dd>
-              <dt>Branch</dt>
-              <dd>{leave.branch?.name || "—"}</dd>
+          <Card title="Request" className="lv-card">
+            <dl className="lv-facts">
+              <Fact icon={<FiClock />} tone="violet" label="Applied">
+                {leaveWhen(leave.created_at)}
+              </Fact>
+              <Fact icon={<FiMapPin />} tone="ok" label="Branch">
+                {leave.branch?.name || "—"}
+              </Fact>
               {!isSupervisorLeave(leave) && (
-                <>
-                  <dt>Supervisor</dt>
-                  <dd>{leave.supervisor?.name || "—"}</dd>
-                </>
-              )}
-              <dt>Leave dates</dt>
-              <dd>
-                {leaveRange(leave)} ({leave.days} day{leave.days === 1 ? "" : "s"})
-              </dd>
-              <dt>Applied</dt>
-              <dd>{leaveWhen(leave.created_at)}</dd>
-              <dt>Reason</dt>
-              <dd className="lv-reason-full">{leave.reason || <span className="fb-muted">No written reason</span>}</dd>
-              {leave.voice && (
-                <>
-                  <dt>
-                    <FiMic aria-hidden="true" /> Voice
-                  </dt>
-                  <dd>
-                    <VoicePlayer voice={leave.voice} />
-                  </dd>
-                </>
+                <Fact icon={<FiUser />} tone="warn" label="Supervisor">
+                  {leave.supervisor?.name || "—"}
+                </Fact>
               )}
               {leave.decided_by && (
-                <>
-                  <dt>{LEAVE_STATUS[leave.status]?.label || "Decided"} by</dt>
-                  <dd>
-                    {leave.decided_by.name} · {leaveWhen(leave.decided_at)}
-                  </dd>
-                </>
+                <Fact icon={<FiUserCheck />} tone={leave.status === "REJECTED" ? "danger" : "ok"} label={`${LEAVE_STATUS[leave.status]?.label || "Decided"} by`}>
+                  {leave.decided_by.name} · {leaveWhen(leave.decided_at)}
+                </Fact>
               )}
             </dl>
+            {sentNote && (
+              <div className="lv-reason-box lv-note-box">
+                <h3>
+                  <FiCornerUpRight aria-hidden="true" /> Note from {sentNote.by}
+                </h3>
+                <p className="lv-reason-full">{sentNote.note}</p>
+              </div>
+            )}
+            <div className="lv-reason-box">
+              <h3>
+                <FiMessageSquare aria-hidden="true" /> Reason
+              </h3>
+              <p className="lv-reason-full">{leave.reason || <span className="fb-muted">No written reason</span>}</p>
+            </div>
+            {leave.voice && (
+              <div className="lv-reason-box lv-voice-box">
+                <h3>
+                  <FiMic aria-hidden="true" /> Voice message
+                </h3>
+                <VoicePlayer voice={leave.voice} />
+              </div>
+            )}
           </Card>
         </div>
 
-        <div className="lv-side">
-          {canAct && (
-            <Card title="Your decision">
-              <div className="lv-actions">
-                {leave.can_approve && (
-                  <button type="button" className="fb-btn fb-btn-ok fb-btn-block" onClick={() => openAction("approve")}>
-                    <FiCheck aria-hidden="true" /> Approve
+        {(canAct || leave.can_take_back) && (
+          <div className="lv-side">
+            {leave.can_take_back && (
+              <Card title="Your decision" className="lv-card lv-decide">
+                <div className="lv-actions">
+                  <p className="fb-muted fb-small lv-take">Take it back to approve, reject or forward it yourself.</p>
+                  <button type="button" className="fb-btn fb-btn-primary fb-btn-block" onClick={takeBack} disabled={saving}>
+                    <FiCornerUpLeft aria-hidden="true" /> {saving ? "Taking back…" : "Take back"}
                   </button>
-                )}
-                {leave.can_forward && nextLevel && (
-                  <button type="button" className="fb-btn fb-btn-block" onClick={() => openAction("forward")}>
-                    <FiCornerUpRight aria-hidden="true" /> Forward to {nextLevel}
-                  </button>
-                )}
-                {leave.can_reject && (
-                  <button type="button" className="fb-btn fb-btn-danger-outline fb-btn-block" onClick={() => openAction("reject")}>
-                    <FiX aria-hidden="true" /> Reject
-                  </button>
-                )}
-              </div>
-            </Card>
-          )}
-          <Card title="History">
-            <Timeline items={history} limit={8} />
-          </Card>
-        </div>
+                </div>
+              </Card>
+            )}
+            {canAct && (
+              <Card title="Your decision" className="lv-card lv-decide">
+                <div className="lv-actions">
+                  {leave.can_approve && (
+                    <button type="button" className="fb-btn fb-btn-ok fb-btn-block" onClick={() => openAction("approve")}>
+                      <FiCheck aria-hidden="true" /> Approve
+                    </button>
+                  )}
+                  {leave.can_forward && nextLevel && (
+                    <button type="button" className="fb-btn fb-btn-block" onClick={() => openAction("forward")}>
+                      <FiCornerUpRight aria-hidden="true" /> Forward to {nextLevel}
+                    </button>
+                  )}
+                  {leave.can_reject && (
+                    <button type="button" className="fb-btn fb-btn-danger-outline fb-btn-block" onClick={() => openAction("reject")}>
+                      <FiX aria-hidden="true" /> Reject
+                    </button>
+                  )}
+                </div>
+              </Card>
+            )}
+          </div>
+        )}
       </div>
 
       {action && (

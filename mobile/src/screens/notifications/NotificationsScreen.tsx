@@ -77,6 +77,8 @@ export function NotificationsScreen() {
       navigation.navigate('JobDetail', { jobId: notification.entity_id });
     } else if (notification.entity_type === 'technician_leave' && notification.entity_id) {
       navigation.navigate('LeaveRequest', { leaveId: notification.entity_id });
+    } else if (notification.entity_type === 'staff_leave' && notification.entity_id) {
+      navigation.navigate('StaffLeaveRequest', { leaveId: notification.entity_id });
     } else if (notification.entity_type === 'supervisor_complaint' && notification.entity_id) {
       navigation.navigate('Complaint', { complaintId: notification.entity_id });
     } else if (notification.type === 'SERVICE_CARD_UPLOADED' && notification.entity_id) {

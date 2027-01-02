@@ -20,7 +20,6 @@ export const STATUS = {
 };
 
 export const MAX_DAYS = 60;
-export const MAX_BACKDATE_DAYS = 30;
 
 const fmtDay = (d) => {
   const x = new Date(`${d}T00:00:00`);

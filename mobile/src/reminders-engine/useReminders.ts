@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Alert, AppState } from 'react-native';
 import { kvGet, kvSet } from '../crm/secureKv';
 import { syncReminders, type ReminderRoute } from './engine';
-import { canScheduleExactAlarms, consumeOpenedRoute, onReminderOpened, openExactAlarmSettings, remindersAvailable } from './native';
-import { listenForPush, registerForPush } from './push';
+import { canScheduleExactAlarms, clearOpenedRoute, consumeOpenedRoute, onReminderOpened, openExactAlarmSettings, remindersAvailable } from './native';
+import { listenForPush } from './push';
 import { myUpcomingTasks, tasksToReminders } from './sources';
 
 /** While an app is open its reminders are refreshed this often (plus on open and on return). */
@@ -87,16 +87,15 @@ export function useReminders(myId: string, app: ReminderRoute['app'], open: (rou
     };
     consumeOpenedRoute().then(handle);
     const off = onReminderOpened((raw) => {
-      consumeOpenedRoute();
+      clearOpenedRoute();
       handle(raw);
     });
     return off;
   }, [app]);
 
-  // Push notifications: register this phone, and open the right screen when a push is tapped.
+  // Push notifications: open the right screen when one is tapped (PushBridge registers this phone).
   useEffect(() => {
     if (!myId) return;
-    registerForPush();
     return listenForPush(
       (route) => {
         if (route.app === app) openRef.current(route);

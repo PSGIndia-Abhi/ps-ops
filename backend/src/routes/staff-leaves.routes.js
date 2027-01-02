@@ -6,9 +6,10 @@
 // the top of the chain (nobody above) approves or rejects. Admin may act on any pending request.
 // Without a reporting manager a login cannot apply (admin sets it in the hierarchy).
 // Technicians and supervisors are not here: their leave is /api/technician-leaves (app).
+// Who forwarded a request may take it back until the next manager acts on it; then it waits for them again.
 // Migration: data/migrations/20270103_staff_leaves.sql.
 //
-//   GET  /me                  { manager: {id,name} | null, can_apply, reason? } - who my leave goes to
+//   GET  /me                  { manager: {id,name} | null, can_apply, reason?, has_team } - who my leave goes to
 //   POST /                    { from_date, to_date, reason }
 //   GET  /mine                my requests, newest first
 //   POST /:id/cancel          mine, while pending
@@ -17,6 +18,7 @@
 //   GET  /team?status=&from=&to=   requests waiting for me or that passed through me (admin: all)
 //   GET  /:id                 one request + history + what I may do
 //   POST /:id/approve|reject|forward   { note? } - reject needs a note
+//   POST /:id/take-back       mine to take back: I forwarded it and nobody has acted since
 
 const express = require("express");
 const crypto = require("crypto");
@@ -29,7 +31,6 @@ const router = express.Router();
 router.use(auth);
 
 const MAX_DAYS = 60;
-const MAX_BACKDATE_DAYS = 30;
 const NOT_HERE = ["client", "temporary_worker", "technician", "supervisor"];
 const STATUSES = ["PENDING", "APPROVED", "REJECTED", "CANCELLED"];
 const LINE_NOW = "h.effective_from <= CURDATE() AND (h.effective_to IS NULL OR h.effective_to >= CURDATE())";
@@ -83,6 +84,14 @@ function shape(r) {
   };
 }
 
+// A take-back is kept as a FORWARDED step to oneself (a real forward never is); the API calls it TAKEN_BACK.
+const isTakeBack = (h) => h.action === "FORWARDED" && h.to_user_id !== null && String(h.actor_id) === String(h.to_user_id);
+
+// Step x was taken back: the very next step of that request is a take-back.
+const TAKEN_BACK_X = `EXISTS (SELECT 1 FROM staff_leave_history b
+   WHERE b.leave_id = x.leave_id AND b.action = 'FORWARDED' AND b.actor_id = b.to_user_id
+     AND b.id = (SELECT MIN(n.id) FROM staff_leave_history n WHERE n.leave_id = x.leave_id AND n.id > x.id))`;
+
 const range = (r) => (r.from_date === r.to_date ? r.from_date : `${r.from_date} to ${r.to_date}`);
 
 function notify(userIds, title, message, leaveId, exceptUserId) {
@@ -90,11 +99,12 @@ function notify(userIds, title, message, leaveId, exceptUserId) {
     .catch((err) => console.error("Staff leave notification failed:", err?.message || err));
 }
 
-// Requests the caller may see: own, waiting for them, or that passed through them (admin: all).
+// Requests the caller may see: own, waiting for them, or that passed through them (admin: all). One that
+// was taken back from them before they acted is no longer theirs to see.
 function visibleSql(req) {
   if (C.isAdmin(req)) return { sql: "1 = 1", params: [] };
   return {
-    sql: `(l.user_id = ? OR l.current_approver_id = ? OR EXISTS (SELECT 1 FROM staff_leave_history x WHERE x.leave_id = l.id AND (x.actor_id = ? OR x.to_user_id = ?)))`,
+    sql: `(l.user_id = ? OR l.current_approver_id = ? OR EXISTS (SELECT 1 FROM staff_leave_history x WHERE x.leave_id = l.id AND (x.actor_id = ? OR (x.to_user_id = ? AND NOT ${TAKEN_BACK_X}))))`,
     params: [req.user.id, req.user.id, req.user.id, req.user.id],
   };
 }
@@ -110,13 +120,20 @@ const canAct = (req, row) =>
   row.status === "PENDING" && (C.isAdmin(req) || String(row.current_approver_id) === String(req.user.id)) && String(row.user_id) !== String(req.user.id);
 
 // Where a forward goes: the current approver's reporting manager - not the applicant, nor someone it
-// already passed (reporting loops exist in the hierarchy).
+// already passed (reporting loops exist in the hierarchy). One it was taken back from may get it again.
 async function forwardTarget(row, conn = pool) {
   const next = await reportingManager(row.current_approver_id, conn);
   if (!next) return null;
   if (next.id === String(row.user_id)) return null;
-  const [[seen]] = await conn.query("SELECT 1 AS hit FROM staff_leave_history WHERE leave_id = ? AND to_user_id = ? LIMIT 1", [row.id, next.id]);
+  const [[seen]] = await conn.query(`SELECT 1 AS hit FROM staff_leave_history x WHERE x.leave_id = ? AND x.to_user_id = ? AND NOT ${TAKEN_BACK_X} LIMIT 1`, [row.id, next.id]);
   return seen ? null : next;
+}
+
+// May the caller take it back: the last step is their own forward, so nobody has acted since.
+async function canTakeBack(req, row, conn = pool) {
+  if (row.status !== "PENDING" || C.isAdmin(req)) return false;
+  const [[last]] = await conn.query("SELECT action, actor_id, to_user_id FROM staff_leave_history WHERE leave_id = ? ORDER BY id DESC LIMIT 1", [row.id]);
+  return !!last && last.action === "FORWARDED" && !isTakeBack(last) && String(last.actor_id) === String(req.user.id);
 }
 
 // ---------- applicant ----------
@@ -124,7 +141,14 @@ async function forwardTarget(row, conn = pool) {
 router.get("/me", needStaff, async (req, res) => {
   try {
     const manager = await reportingManager(req.user.id);
+    // Does anyone report to them (the Team requests tab)?
+    const [[report]] = await pool.query(
+      `SELECT 1 AS hit FROM user_hierarchy h JOIN users u ON u.id = h.user_id
+        WHERE h.manager_user_id = ? AND h.user_id <> h.manager_user_id AND u.is_active = 1 AND ${LINE_NOW} LIMIT 1`,
+      [req.user.id]
+    );
     res.json({
+      has_team: !!report,
       manager,
       can_apply: !!manager,
       reason: manager ? null : "You have no reporting manager in the hierarchy yet. Ask admin to set it, then apply.",
@@ -142,7 +166,7 @@ router.post("/", needStaff, async (req, res) => {
     if (to < from) throw new C.HttpError(400, "The last day cannot be before the first day");
     const [[{ days, back }]] = await pool.query("SELECT DATEDIFF(?, ?) + 1 AS days, DATEDIFF(CURDATE(), ?) AS back", [to, from, from]);
     if (Number(days) > MAX_DAYS) throw new C.HttpError(400, `At most ${MAX_DAYS} days in one request`);
-    if (Number(back) > MAX_BACKDATE_DAYS) throw new C.HttpError(400, `Leave can start at most ${MAX_BACKDATE_DAYS} days ago`);
+    if (Number(back) > 0) throw new C.HttpError(400, "Leave cannot start on a past date");
     const reason = C.readText(req.body?.reason, "Reason", { required: true, min: 3, max: 2000 });
 
     const manager = await reportingManager(req.user.id);
@@ -257,7 +281,7 @@ router.get("/:id", async (req, res) => {
   try {
     const row = await visible(req, req.params.id);
     const [history] = await pool.query(
-      `SELECT h.action, h.note, u.name AS by_name, t.name AS to_name, DATE_FORMAT(h.created_at, '%Y-%m-%d %H:%i:%s') AS at
+      `SELECT h.action, h.actor_id, h.to_user_id, h.note, u.name AS by_name, t.name AS to_name, DATE_FORMAT(h.created_at, '%Y-%m-%d %H:%i:%s') AS at
          FROM staff_leave_history h JOIN users u ON u.id = h.actor_id LEFT JOIN users t ON t.id = h.to_user_id
         WHERE h.leave_id = ? ORDER BY h.created_at, h.id`,
       [row.id]
@@ -267,11 +291,16 @@ router.get("/:id", async (req, res) => {
     res.json({
       leave: {
         ...shape(row),
-        history: history.map((h) => ({ action: h.action, note: h.note, by: h.by_name, to: h.to_name || null, at: h.at })),
+        history: history.map((h) =>
+          isTakeBack(h)
+            ? { action: "TAKEN_BACK", note: h.note, by: h.by_name, to: null, at: h.at }
+            : { action: h.action, note: h.note, by: h.by_name, to: h.to_name || null, at: h.at }
+        ),
         can_approve: act,
         can_reject: act,
         can_forward: !!next,
         forward_to: next,
+        can_take_back: await canTakeBack(req, row),
         can_cancel: row.status === "PENDING" && String(row.user_id) === String(req.user.id),
       },
     });
@@ -316,6 +345,27 @@ async function act(req, res, action) {
     C.sendError(res, err, "update the leave request", "staff-leaves");
   }
 }
+
+router.post("/:id/take-back", async (req, res) => {
+  try {
+    const row = await visible(req, req.params.id);
+    let from = null;
+    await C.inTransaction(async (conn) => {
+      const [[cur]] = await conn.query("SELECT id, user_id, status, current_approver_id FROM staff_leave_requests WHERE id = ? FOR UPDATE", [row.id]);
+      if (cur.status !== "PENDING") throw new C.HttpError(409, `This request is already ${cur.status.toLowerCase()}`);
+      if (!(await canTakeBack(req, cur, conn))) throw new C.HttpError(409, "It can no longer be taken back");
+      from = cur.current_approver_id;
+      await conn.query("UPDATE staff_leave_requests SET current_approver_id = ? WHERE id = ?", [req.user.id, cur.id]);
+      await conn.query("INSERT INTO staff_leave_history (leave_id, action, actor_id, to_user_id) VALUES (?, 'FORWARDED', ?, ?)", [cur.id, req.user.id, req.user.id]);
+    });
+    const [[after]] = await pool.query(`${SELECT} WHERE l.id = ?`, [row.id]);
+    res.json({ leave: shape(after) });
+    notify([from], `Leave request taken back: ${after.applicant_name}`, `${after.approver_name} will answer it - ${range(after)}`, row.id, req.user.id);
+    notify([row.user_id], "Leave request update", `Your leave (${range(after)}) is with ${after.approver_name} again`, row.id, req.user.id);
+  } catch (err) {
+    C.sendError(res, err, "take back the leave request", "staff-leaves");
+  }
+});
 
 router.post("/:id/approve", (req, res) => act(req, res, "APPROVED"));
 router.post("/:id/reject", (req, res) => act(req, res, "REJECTED"));

@@ -16,6 +16,7 @@ import { StatusBadge } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
 import { useHelpRow } from '../../helpdesk/useHelpRow';
 import { useStaffFormRows } from '../../staffForms/useStaffFormRows';
+import { useStaffLeaveRow } from '../../screens/staffLeave/useStaffLeaveRow';
 import { CountBadge } from '../../helpdesk/ui';
 import { FEEDBACK_ROLE } from '../feedbackApi';
 import { isActive } from '../format';
@@ -70,6 +71,7 @@ const factory = (t: CrmTheme) => ({
 export function TaskProfileScreen() {
   const navigation = useNavigation<NavigationProp<AuthenticatedStackParamList>>();
   const staffForms = useStaffFormRows();
+  const leave = useStaffLeaveRow();
   const help = useHelpRow('Profile · Task Management');
   const taskNavigation = useNavigation<NavigationProp<TaskStackParamList>>();
   const { styles, theme } = useCrmStyles(factory);
@@ -144,7 +146,7 @@ export function TaskProfileScreen() {
             <View style={styles.rowIcon}>
               <CalendarIcon size={18} color={theme.primary} />
             </View>
-            <Text style={styles.rowLabel}>Leave requests</Text>
+            <Text style={styles.rowLabel}>Technician leave requests</Text>
             <CountBadge count={leaveWaiting} />
             <ChevronRightIcon size={16} color={theme.textMuted} />
           </Pressable>
@@ -156,6 +158,17 @@ export function TaskProfileScreen() {
           <Text style={styles.rowLabel}>Change password</Text>
           <ChevronRightIcon size={16} color={theme.textMuted} />
         </Pressable>
+        {/* Own leave, and the team's to answer. */}
+        {!!leave && (
+          <Pressable onPress={leave.open} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button" accessibilityLabel={`${leave.label}, ${leave.hint}`}>
+            <View style={styles.rowIcon}>
+              <leave.Icon size={18} color={theme.primary} />
+            </View>
+            <Text style={styles.rowLabel}>{leave.label}</Text>
+            <CountBadge count={leave.badge} />
+            <ChevronRightIcon size={16} color={theme.textMuted} />
+          </Pressable>
+        )}
         {/* Every staff login: refer someone for work, bring a new customer (app-only forms for now). */}
         {staffForms.map((row) => (
           <Pressable key={row.key} onPress={row.open} style={({ pressed }) => [styles.row, styles.rowDivider, pressed && { opacity: 0.7 }]} accessibilityRole="button">

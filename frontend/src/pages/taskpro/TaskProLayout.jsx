@@ -40,6 +40,7 @@ import { Avatar } from "./ui";
 import { isHelpdeskAgentRole, useHelpdeskSummary } from "../../helpdesk/helpdeskHooks";
 import { FiLifeBuoy } from "react-icons/fi";
 import { useAreaSwitches } from "../../components/areaSwitch";
+import { useLeaveWaiting } from "../leave/useLeaveWaiting";
 import "./taskpro.css";
 import { showRole } from "../../utils/roleDisplay";
 
@@ -108,6 +109,7 @@ function TaskProShell() {
   // The other areas this user can open, at the bottom of the sidebar (Customer Feedback among them
   // when they have a feedback permission - see components/areaSwitch.js).
   const switches = useAreaSwitches("taskpro");
+  const leaveWaiting = useLeaveWaiting(); // the number on the Leave link
   const showTickets = feedbackPerms.some((p) => TICKET_PERMISSIONS.includes(p));
   const navigate = useNavigate();
   const location = useLocation();
@@ -280,6 +282,7 @@ function TaskProShell() {
               >
                 <Icon className="tp-nav-icon" />
                 <span className="tp-nav-label">{area.label}</span>
+                {area.key === "leave" && leaveWaiting > 0 && <span className="tp-nav-badge">{leaveWaiting}</span>}
                 {area.key === "feedback" && unseen("feedback") > 0 && <span className="tp-nav-badge">{unseen("feedback")}</span>}
               </button>
             );

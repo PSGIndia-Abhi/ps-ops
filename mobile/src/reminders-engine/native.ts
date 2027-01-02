@@ -45,8 +45,36 @@ export function openExactAlarmSettings(): void {
   native?.openExactAlarmSettings();
 }
 
+/**
+ * The native side gives the route the app was started with only once, but two places ask for it: the
+ * open app (its own reminders) and PushBridge (leave). Each keeps the other's for it here.
+ */
+let forLeave: string | null = null;
+let forApps: string | null = null;
+async function readOpenedRoute(): Promise<void> {
+  const raw = native ? await native.consumeOpenedRoute() : null;
+  if (!raw) return;
+  if (raw.includes('"app":"leave"')) forLeave = raw;
+  else forApps = raw;
+}
+
 export async function consumeOpenedRoute(): Promise<string | null> {
-  return native ? native.consumeOpenedRoute() : null;
+  await readOpenedRoute();
+  const raw = forApps;
+  forApps = null;
+  return raw;
+}
+
+export async function consumeOpenedLeave(): Promise<string | null> {
+  await readOpenedRoute();
+  const raw = forLeave;
+  forLeave = null;
+  return raw;
+}
+
+/** The tap was handled through onReminderOpened: forget it, so it is not opened again later. */
+export function clearOpenedRoute(): void {
+  native?.consumeOpenedRoute().catch(() => {});
 }
 
 /** Fires with the route JSON when a reminder is tapped while the app is running. */

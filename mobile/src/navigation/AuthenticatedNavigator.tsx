@@ -16,6 +16,10 @@ import { HelpdeskNewTicketScreen } from '../helpdesk/screens/HelpdeskNewTicketSc
 import { HelpdeskTicketScreen } from '../helpdesk/screens/HelpdeskTicketScreen';
 import { HelpdeskDeskScreen } from '../helpdesk/screens/HelpdeskDeskScreen';
 import { HelpdeskPushBridge } from '../helpdesk/HelpdeskPushBridge';
+import { PushBridge } from '../reminders-engine/PushBridge';
+import { StaffLeaveScreen } from '../screens/staffLeave/StaffLeaveScreen';
+import { StaffLeaveApplyScreen } from '../screens/staffLeave/StaffLeaveApplyScreen';
+import { StaffLeaveRequestScreen } from '../screens/staffLeave/StaffLeaveRequestScreen';
 import { FeedbackTicketsPage } from '../feedback/FeedbackTicketsTab';
 import { MyPerformanceScreen } from '../screens/technician/MyPerformanceScreen';
 import { ServiceCardsScreen } from '../screens/technician/ServiceCardsScreen';
@@ -51,6 +55,8 @@ function TabsRoot() {
     <>
       <RoleTabs />
       <HelpdeskPushBridge />
+      {/* Registers the phone for pushes, and shows / opens the leave ones, for every role. */}
+      <PushBridge />
       {/* Technicians: pending monthly service cards (shows nothing for other roles). */}
       <ServiceCardReminder />
     </>
@@ -136,7 +142,11 @@ export function AuthenticatedNavigator() {
       <Stack.Screen name="MyLeave" component={MyLeaveScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ApplyLeave" component={ApplyLeaveScreen} options={{ headerShown: false }} />
       <Stack.Screen name="LeaveRequests" component={LeaveRequestsScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="LeaveRequest" component={LeaveRequestScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="LeaveRequest" component={LeaveRequestScreen} getId={({ params }) => params.leaveId} options={{ headerShown: false }} />
+      {/* Staff leave: every other staff login, up their reporting line (from Profile / More). */}
+      <Stack.Screen name="StaffLeave" component={StaffLeaveScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="StaffLeaveApply" component={StaffLeaveApplyScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="StaffLeaveRequest" component={StaffLeaveRequestScreen} getId={({ params }) => params.leaveId} options={{ headerShown: false }} />
       {/* Complaints from site visits: the supervisor reads their own; the operations team acts on them. */}
       <Stack.Screen name="Complaints" component={ComplaintsScreen} options={{ title: 'Complaints' }} />
       <Stack.Screen name="Complaint" component={ComplaintScreen} options={{ title: 'Complaint' }} />

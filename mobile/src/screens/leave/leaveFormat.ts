@@ -50,7 +50,7 @@ export function spanLabel(from: string, to: string): string {
 }
 
 /** Own pending or approved leave that has one of these days: the server does not take them twice. */
-export const overlappingLeave = (leaves: Leave[], from: string, to: string): Leave | undefined =>
+export const overlappingLeave = <T extends Pick<Leave, 'from_date' | 'to_date' | 'status'>>(leaves: T[], from: string, to: string): T | undefined =>
   leavesInPeriod(leaves, from, to).find((l) => l.status === 'PENDING' || l.status === 'APPROVED');
 
 /** For the person who applied: who has the request, or at which step it was approved. */
@@ -101,8 +101,14 @@ export function stepsFromList(leave: Leave): ApprovalStep[] | null {
   });
 }
 
+/** The note of whoever forwarded it to the person who has it now, or null. Technician and staff leave. */
+export function forwardNote(leave: { status: LeaveStatus; history: { action: string; note: string | null; by: string }[] }): { by: string; note: string } | null {
+  const last = leave.history[leave.history.length - 1];
+  return leave.status === 'PENDING' && last?.action === 'FORWARDED' && last.note ? { by: last.by, note: last.note } : null;
+}
+
 /** Leave with a day in the period; an end left open (null) does not limit it. */
-export function leavesInPeriod(leaves: Leave[], from: string | null, to: string | null): Leave[] {
+export function leavesInPeriod<T extends Pick<Leave, 'from_date' | 'to_date'>>(leaves: T[], from: string | null, to: string | null): T[] {
   return leaves.filter((l) => (!from || l.to_date >= from) && (!to || l.from_date <= to));
 }
 
@@ -117,4 +123,13 @@ export function searchLeaves(leaves: Leave[], text: string): Leave[] {
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+const LEVEL_ORDER: LeaveLevel[] = ['SUPERVISOR', 'SERVICE_COORDINATOR', 'OPERATIONS_MANAGER'];
+
+/** Has a request come up to this approver? One still with a lower level is not shown to the higher one. */
+export function reachedRole(leave: Pick<Leave, 'current_level'>, role: string | null | undefined): boolean {
+  const r = (role || '').toLowerCase().trim();
+  const mine: LeaveLevel = r === 'operations manager' ? 'OPERATIONS_MANAGER' : r === 'service coordinator' ? 'SERVICE_COORDINATOR' : 'SUPERVISOR';
+  return LEVEL_ORDER.indexOf(leave.current_level) >= LEVEL_ORDER.indexOf(mine);
 }

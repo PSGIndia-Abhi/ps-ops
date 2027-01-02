@@ -25,6 +25,22 @@ type RemoteMessage = Parameters<Parameters<typeof onMessage>[1]>[0];
 
 let lastToken: string | null = null;
 
+/** A leave request to open: a technician's / supervisor's (screens/leave) or a staff one (screens/staffLeave). */
+export interface LeaveRoute {
+  app: 'leave';
+  screen: 'LeaveRequest' | 'StaffLeaveRequest';
+  params: { leaveId: string };
+}
+
+const LEAVE_SCREENS: Record<string, LeaveRoute['screen']> = { technician_leave: 'LeaveRequest', staff_leave: 'StaffLeaveRequest' };
+
+/** The leave request a push is about, or null for any other push. */
+export function leaveRouteOfPush(data: Record<string, unknown> | undefined): LeaveRoute | null {
+  const screen = LEAVE_SCREENS[String(data?.entityType ?? '')];
+  const leaveId = String(data?.entityId ?? '');
+  return screen && leaveId ? { app: 'leave', screen, params: { leaveId } } : null;
+}
+
 /** Where a push should open, from the entity it is about. */
 export function routeOfPush(data: Record<string, unknown> | undefined): ReminderRoute | null {
   const type = String(data?.entityType ?? '');
@@ -61,9 +77,58 @@ export async function unregisterFromPush(): Promise<void> {
   }
 }
 
+function showPush(msg: RemoteMessage, route: ReminderRoute | LeaveRoute | null): void {
+  showReminderNow({
+    id: `push:${msg.messageId ?? Date.now()}`,
+    kind: 'popup',
+    title: msg.notification?.title ?? 'BestServe',
+    body: msg.notification?.body ?? '',
+    fireAt: Date.now(),
+    route: route ? JSON.stringify(route) : '',
+  });
+}
+
+/** The push that started the app is reported again after a sign-out / sign-in: open it once. */
+const openedLeave = new Set<string>();
+
 /**
- * Listens while an app is signed in: shows pushes that arrive with the app open, re-registers when
- * Firebase renews the token, and reports taps. `onArrive` lets the caller refresh its reminders
+ * Leave pushes, for every signed-in person (PushBridge): shown while the app is open, and `onOpen`
+ * when one is tapped. Also registers again when Firebase renews the phone's token.
+ */
+export function listenForLeavePush(onOpen: (route: LeaveRoute) => void): () => void {
+  if (Platform.OS !== 'android') return () => {};
+  try {
+    const messaging = getMessaging();
+    const open = (msg: RemoteMessage | null) => {
+      const route = msg ? leaveRouteOfPush(msg.data) : null;
+      if (!msg || !route) return;
+      if (msg.messageId) {
+        if (openedLeave.has(msg.messageId)) return;
+        openedLeave.add(msg.messageId);
+      }
+      onOpen(route);
+    };
+    getInitialNotification(messaging).then(open).catch(() => {});
+    const offs = [
+      onNotificationOpenedApp(messaging, open),
+      onMessage(messaging, (msg) => {
+        const route = leaveRouteOfPush(msg.data);
+        if (route) showPush(msg, route);
+      }),
+      onTokenRefresh(messaging, () => {
+        registerForPush();
+      }),
+    ];
+    return () => offs.forEach((off) => off());
+  } catch {
+    // No Google Play services - nothing to listen to.
+    return () => {};
+  }
+}
+
+/**
+ * Listens while an app is signed in: shows pushes that arrive with the app open (leave ones are
+ * listenForLeavePush's), and reports taps. `onArrive` lets the caller refresh its reminders
  * (a new meeting gets its alarm straight away).
  */
 export function listenForPush(onOpen: (route: ReminderRoute) => void, onArrive: () => void): () => void {
@@ -82,24 +147,13 @@ export function listenForPush(onOpen: (route: ReminderRoute) => void, onArrive: 
       syncInBackground();
       return;
     }
-    const route = routeOfPush(msg.data);
-    showReminderNow({
-      id: `push:${msg.messageId ?? Date.now()}`,
-      kind: 'popup',
-      title: msg.notification?.title ?? 'BestServe',
-      body: msg.notification?.body ?? '',
-      fireAt: Date.now(),
-      route: route ? JSON.stringify(route) : '',
-    });
+    if (leaveRouteOfPush(msg.data)) return;
+    showPush(msg, routeOfPush(msg.data));
     onArrive();
-  });
-  const offRefresh = onTokenRefresh(messaging, () => {
-    registerForPush();
   });
   return () => {
     offOpened();
     offMessage();
-    offRefresh();
   };
 }
 

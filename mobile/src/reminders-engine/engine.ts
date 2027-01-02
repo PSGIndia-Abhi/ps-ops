@@ -17,7 +17,7 @@ export type ReminderKind = 'meeting' | 'followup' | 'task' | 'payment' | 'person
 
 /** Where a tap on the reminder goes. `app` lets each app open only its own screens. */
 export interface ReminderRoute {
-  app: 'lead' | 'task' | 'payment';
+  app: 'lead' | 'task' | 'payment' | 'leave';
   screen: string;
   params?: Record<string, unknown>;
 }
@@ -141,21 +141,20 @@ export function dueAlarmFor(item: ReminderItem, now = Date.now()): NativeReminde
   };
 }
 
-let asked = false;
+let asking: Promise<boolean> | null = null;
 /** Android 13+ needs the person's yes before any notification shows. Asked once per app run. */
-async function ensurePermission(): Promise<boolean> {
+export async function ensurePermission(): Promise<boolean> {
   if (Platform.OS !== 'android' || Number(Platform.Version) < 33) return true;
   const perm = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
   if (await PermissionsAndroid.check(perm)) return true;
-  if (asked) return false;
-  asked = true;
-  const res = await PermissionsAndroid.request(perm, {
-    title: 'Allow reminders',
-    message: 'BestServe rings before your follow-ups, call backs and tasks, and lets you know when one is set for you.',
+  // Two callers at once (PushBridge and an app's first sync) share the one question.
+  asking ??= PermissionsAndroid.request(perm, {
+    title: 'Allow notifications',
+    message: 'BestServe tells you about your leave requests, tasks, follow-ups and other work.',
     buttonPositive: 'Allow',
     buttonNegative: 'Not now',
-  });
-  return res === PermissionsAndroid.RESULTS.GRANTED;
+  }).then((res) => res === PermissionsAndroid.RESULTS.GRANTED);
+  return asking;
 }
 
 /**

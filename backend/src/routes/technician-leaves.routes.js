@@ -23,6 +23,7 @@
 //   POST /:id/approve      { note? }
 //   POST /:id/reject       { note } (required)
 //   POST /:id/forward      { note? } - supervisor -> Service Coordinator -> Operations Manager
+//   POST /:id/take-back    who forwarded it, until the next level acts on it; then it waits for them again
 // All who can see it (the technician, approvers in scope):
 //   GET  /:id              one request with its history and what the caller can do
 //   GET  /:id/voice        the voice message (audio stream)
@@ -96,6 +97,19 @@ async function canAct(req, row) {
   if (level === "SUPERVISOR") return String(row.supervisor_id) === String(req.user.id);
   const branch = await C.userBranch(req.user.id);
   return !branch || !row.branch_id || String(branch) === String(row.branch_id);
+}
+
+// A take-back is kept as a FORWARDED step to the same level (a real forward always goes up); the API
+// calls it TAKEN_BACK.
+const isTakeBack = (h) => h.action === "FORWARDED" && !!h.level && h.level === h.to_level;
+
+// May the caller take it back: the last step is their own forward, so nobody has acted since. Returns
+// the level it goes back to, or null.
+async function takeBackLevel(req, row, conn = pool) {
+  if (row.status !== "PENDING") return null;
+  const [[last]] = await conn.query("SELECT action, level, to_level, actor_id FROM technician_leave_history WHERE leave_id = ? ORDER BY id DESC LIMIT 1", [row.id]);
+  if (!last || last.action !== "FORWARDED" || isTakeBack(last)) return null;
+  return String(last.actor_id) === String(req.user.id) && levelOf(req) === last.level ? last.level : null;
 }
 
 // What requests the caller may see: { sql, params } on alias l.
@@ -340,10 +354,11 @@ router.get("/:id", async (req, res) => {
     res.json({
       leave: {
         ...shape(row),
-        history: history.map((h) => ({ action: h.action, level: h.level, to_level: h.to_level, note: h.note, by: h.by_name, at: h.at })),
+        history: history.map((h) => ({ action: isTakeBack(h) ? "TAKEN_BACK" : h.action, level: h.level, to_level: h.to_level, note: h.note, by: h.by_name, at: h.at })),
         can_approve: act,
         can_reject: act,
         can_forward: act && level !== "OPERATIONS_MANAGER",
+        can_take_back: !!(await takeBackLevel(req, row)),
         can_cancel: row.status === "PENDING" && String(row.technician_id) === String(req.user.id),
       },
     });
@@ -412,6 +427,29 @@ async function act(req, res, action) {
     C.sendError(res, err, "update the leave request", "technician-leaves");
   }
 }
+
+router.post("/:id/take-back", needApprover, async (req, res) => {
+  try {
+    const row = await visible(req, req.params.id);
+    let from = null;
+    let level = null;
+    await C.inTransaction(async (conn) => {
+      const [[cur]] = await conn.query("SELECT id, status, current_level FROM technician_leave_requests WHERE id = ? FOR UPDATE", [row.id]);
+      if (cur.status !== "PENDING") throw new C.HttpError(409, `This request is already ${cur.status.toLowerCase()}`);
+      level = await takeBackLevel(req, cur, conn);
+      if (!level) throw new C.HttpError(409, "It can no longer be taken back");
+      from = cur.current_level;
+      await conn.query("UPDATE technician_leave_requests SET current_level = ? WHERE id = ?", [level, row.id]);
+      await conn.query("INSERT INTO technician_leave_history (leave_id, action, level, to_level, actor_id) VALUES (?, 'FORWARDED', ?, ?, ?)", [row.id, level, level, req.user.id]);
+    });
+    const [[after]] = await pool.query(`${SELECT} WHERE l.id = ?`, [row.id]);
+    res.json({ leave: shape(after) });
+    notify(await approversAt(from, row), `Leave request taken back: ${row.technician_name}`, `The ${LEVEL_LABEL[level]} will answer it - ${range(row)}`, row.id, req.user.id);
+    notify([row.technician_id], "Leave request update", `Your leave (${range(row)}) is with the ${LEVEL_LABEL[level]} again`, row.id, req.user.id);
+  } catch (err) {
+    C.sendError(res, err, "take back the leave request", "technician-leaves");
+  }
+});
 
 router.post("/:id/approve", needApprover, (req, res) => act(req, res, "APPROVED"));
 router.post("/:id/reject", needApprover, (req, res) => act(req, res, "REJECTED"));

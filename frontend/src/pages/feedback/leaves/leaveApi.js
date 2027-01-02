@@ -17,11 +17,11 @@ export async function leaveRequest(endpoint, options) {
 // The roles that approve leave on the web (the supervisor acts in the app).
 export const LEAVE_ROLES = ["Service Coordinator", "Operations Manager", "admin"];
 
-// Service Coordinator and Operations Manager have leave inside Requests (Leaves / Numbers / Others),
-// not as a menu item of its own. Admin keeps the separate "Leave requests" menu item.
+// Service Coordinator and Operations Manager have it on the Leave page (pages/leave, its "Technicians &
+// supervisors" tab), not as a menu item of its own. Admin keeps the separate "Leave requests" menu item.
 export const REQUEST_DESK_ROLES = ["Service Coordinator", "Operations Manager"];
 export const isRequestDeskRole = (...roles) => roles.some((r) => REQUEST_DESK_ROLES.includes(String(r || "").trim()));
-export const LEAVES_IN_REQUESTS = "/feedback-desk/requests?section=leaves";
+export const LEAVE_PAGE_TAB = "/feedback-desk/leave?tab=app";
 
 export const LEAVE_STATUS = {
   PENDING: { label: "Pending", tone: "warn" },
@@ -40,6 +40,13 @@ export const LEVEL_LABEL = {
   SERVICE_COORDINATOR: "Service Coordinator",
   OPERATIONS_MANAGER: "Operations Manager",
 };
+/** The note of whoever forwarded it to the person who has it now ({ by, note }), or null. */
+export function forwardNote(leave) {
+  const last = leave.history?.[leave.history.length - 1];
+  return leave.status === "PENDING" && last?.action === "FORWARDED" && last.note ? last : null;
+}
+/** Has the request come up to this approver's level (waiting there, decided there or sent on)? Admin ("ANY"): always. */
+export const reachedLevel = (l, level) => LEVELS.indexOf(l.current_level) >= LEVELS.indexOf(level);
 
 const fmtDay = (ymd) =>
   ymd ? new Date(`${ymd}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—";

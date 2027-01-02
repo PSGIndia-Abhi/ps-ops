@@ -17,6 +17,7 @@ import { useUnseenCounts } from "./unseenCounts";
 import { BILLING_HOME } from "../billing/access";
 import { FeedbackContext } from "./feedbackContext";
 import { ErrorBox, Loading } from "./ui";
+import { useLeaveWaiting } from "../leave/useLeaveWaiting";
 import "./feedback.css";
 
 // Customer Feedback desk. Same shell classes as the admin panel; the sidebar shows only the
@@ -111,7 +112,10 @@ export default function FeedbackLayout() {
     };
   }, [access, location.pathname]);
 
-  // Leave requests menu: Service Coordinator / Operations Manager (and admin); the number = waiting at their level.
+  // The number on the Leave link at the bottom.
+  const leaveWaiting = useLeaveWaiting();
+
+  // Leave requests menu (admin; the Service Coordinator / Operations Manager have it on the Leave page): all pending.
   // The login role is the real role name; access.role is the data-scope role.
   const leaveApprover = [role, access?.role].some((r) => LEAVE_ROLES.includes(r));
   const [leavePending, setLeavePending] = useState(0);
@@ -214,23 +218,21 @@ export default function FeedbackLayout() {
       })()
     : navByPermission;
   // Requests is in every login's menu ("Send request" to a department). Its number: department requests
-  // waiting for my departments, plus (Service Coordinator / Operations Manager) the leave waiting for them -
-  // leave lives inside Requests for them (Leaves / Numbers).
+  // waiting for my departments. Leave is not here: it is the Leave link at the bottom, with its own number.
   const requestDesk = isRequestDeskRole(role, access?.role);
   const REQUESTS_PATH = `${FEEDBACK_HOME}/requests`;
   const requestsItem = NAV.find((n) => n.path === REQUESTS_PATH);
-  const requestsCount = deptOpen + (requestDesk ? leavePending : 0);
-  // With department requests off, only Service Coordinator / Operations Manager get Requests added.
-  const withDeskRequests = !access || (!DEPT_REQUESTS_ON && !requestDesk)
+  // With department requests off, Requests is only for those who may see the number requests.
+  const withDeskRequests = !access || !DEPT_REQUESTS_ON
     ? withComplaints
     : withComplaints.some((n) => n.path === REQUESTS_PATH)
-      ? withComplaints.map((n) => (n.path === REQUESTS_PATH ? { ...n, count: requestsCount } : n))
+      ? withComplaints.map((n) => (n.path === REQUESTS_PATH ? { ...n, count: deptOpen } : n))
       : (() => {
           const list = [...withComplaints];
           const after = list.findIndex((n) => n.path === `${FEEDBACK_HOME}/complaints`);
           const at = after >= 0 ? after : list.findIndex((n) => n.path === `${FEEDBACK_HOME}/tickets`);
           // No number-request permission: the item without its number-request badge.
-          list.splice(at >= 0 ? at + 1 : list.length, 0, { ...requestsItem, badge: undefined, count: requestsCount });
+          list.splice(at >= 0 ? at + 1 : list.length, 0, { ...requestsItem, badge: undefined, count: deptOpen });
           return list;
         })();
   // Leave requests (admin): after Complaints (or Tickets), before the reports and masters.
@@ -311,7 +313,7 @@ export default function FeedbackLayout() {
                       }}
                     >
                       <span>{item.label}</span>
-                      {/* One number: the item's unseen badge and its own count added up (Requests = numbers + leave). */}
+                      {/* One number: the item's unseen badge and its own count added up. */}
                       {(item.badge ? unseen(item.badge) : 0) + (item.count || 0) > 0 && (
                         <span className="fb-nav-count">{(item.badge ? unseen(item.badge) : 0) + (item.count || 0)}</span>
                       )}
@@ -337,6 +339,7 @@ export default function FeedbackLayout() {
                     <Icon aria-hidden="true" />
                     <span>{area.label}</span>
                     {area.key === "taskpro" && unseen("tasks") > 0 && <span className="fb-nav-count">{unseen("tasks")}</span>}
+                    {area.key === "leave" && leaveWaiting > 0 && <span className="fb-nav-count">{leaveWaiting}</span>}
                   </button>
                 );
               })}
@@ -376,6 +379,7 @@ export default function FeedbackLayout() {
             <button key={area.key} onClick={() => openArea(area)}>
               {area.label}
               {area.key === "taskpro" && unseen("tasks") > 0 ? ` (${unseen("tasks")})` : ""}
+              {area.key === "leave" && leaveWaiting > 0 ? ` (${leaveWaiting})` : ""}
             </button>
           ))}
           <button onClick={logout}>Logout</button>

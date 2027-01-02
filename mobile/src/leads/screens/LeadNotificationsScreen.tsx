@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { listNotifications, markAllNotificationsRead, markNotificationRead } from '../../api/notifications';
 import {
@@ -19,6 +19,7 @@ import { useCrmStyles, type CrmTheme } from '../../crm/theme';
 import { CrmEmptyState, CrmErrorBanner, } from '../../crm/ui/CrmScreen';
 import { toneColors, type Tone } from '../../crm/ui/StatusBadge';
 import { radii, spacing, typography } from '../../theme';
+import type { AuthenticatedStackParamList } from '../../navigation/types';
 import type { AppNotification } from '../../types/notification';
 import type { LeadStackParamList } from '../navigation';
 import { useLoad, LeadTopBar as TopBar, LeadScreen } from '../ui';
@@ -64,6 +65,7 @@ function lookOf(type: string): { tone: Tone; Icon: IconType } {
   if (type.includes('QUOTATION')) return { tone: 'info', Icon: DocumentIcon };
   if (type.includes('CONVERTED') || type.includes('WON')) return { tone: 'success', Icon: UsersIcon };
   if (type.includes('FOLLOW_UP')) return { tone: 'warning', Icon: ClockIcon };
+  if (type === 'STAFF_LEAVE') return { tone: 'accent', Icon: CalendarIcon };
   if (type.includes('LOST') || type.includes('NOT_GENUINE')) return { tone: 'danger', Icon: CloseIcon };
   return { tone: 'neutral', Icon: BellIcon };
 }
@@ -105,6 +107,8 @@ export function LeadNotificationsScreen() {
       markNotificationRead(n.id).catch(() => {});
     }
     if (n.entity_type === 'lead' && n.entity_id) navigation.navigate('LeadDetail', { leadId: n.entity_id });
+    // Leave opens above the Lead app, in the signed-in stack.
+    if (n.entity_type === 'staff_leave' && n.entity_id) navigation.getParent<NavigationProp<AuthenticatedStackParamList>>()?.navigate('StaffLeaveRequest', { leaveId: n.entity_id });
   };
 
   const readAll = () => {

@@ -1,13 +1,6 @@
-/* Feedback Desk > Requests sections (Leaves / Numbers / Others) for Service Coordinator and Operations Manager. */
+/* Feedback Desk > Requests. */
 .rq-page { display: flex; flex-direction: column; gap: 16px; }
-.rq-tabs { display: inline-flex; align-self: flex-start; gap: 4px; padding: 4px; border-radius: 12px; background: #eef2f7; }
-.rq-tab { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 18px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: #475569; cursor: pointer; }
-.rq-tab:hover { color: #0f172a; }
-.rq-tab.is-on { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); }
-.rq-count { min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
-.rq-count.is-new { background: #dc2626; color: #fff; }
 .rq-sub { margin: -4px 0 12px; }
-.rq-page .lv-page { gap: 16px; }
 .rq-send { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Department requests (DepartmentRequests.jsx) */
