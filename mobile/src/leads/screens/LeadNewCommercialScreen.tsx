@@ -13,7 +13,8 @@ import { useMe } from '../ui';
  * residential leads are added here too now. A saved lead opens on its details page; one kept on the phone for lack of a
  * connection has no server id yet, so the form just closes (the CRM outbox sends it later).
  *
- * A Hot / Warm lead of their own goes straight to its quotation; closing it shows the lead's page.
+ * A Hot / Warm lead of their own goes straight to its quotation, which cannot be left until it is
+ * saved (closing the app is not stopped); then the lead's page shows.
  */
 export function LeadNewCommercialScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<LeadStackParamList>>();
@@ -30,7 +31,8 @@ export function LeadNewCommercialScreen() {
         routes: [
           ...state.routes.slice(0, -1),
           { name: 'LeadDetail', params: { leadId } },
-          { name: 'LeadQuoteBuild', params: { leadId, name: lead.companyName } },
+          // Held until the quotation is saved (Hot / Warm must get one).
+          { name: 'LeadQuoteBuild', params: { leadId, name: lead.companyName, mustQuote: lead.temperature === 'HOT' ? 'HOT' : 'WARM' } },
         ],
         index: state.routes.length,
       }),

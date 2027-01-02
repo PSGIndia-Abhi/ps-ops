@@ -34,7 +34,7 @@ const WELCOME = {
     ["14+", "Years of experience"],
     ["400+", "Corporate clients"],
     ["100+", "Trained technicians"],
-    ["20 Lakh+", "Services"],
+    ["20 Lakhs+", "Services"],
   ],
   deliver: ["Trained technicians", "Approved chemicals used as per guidelines", "Service report after every visit", "Responsive support"],
   nextStep: "Choose an option below. Our team will connect with you to confirm the next step and schedule the first service.",

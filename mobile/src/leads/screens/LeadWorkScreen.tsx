@@ -48,7 +48,7 @@ import * as api from '../api';
 import type { LeadRootStackParamList, LeadStackParamList } from '../navigation';
 import { SiteVisitsCard } from '../SiteVisitsCard';
 import { ClosingDateField } from '../../crm/ui/ClosingDateField';
-import { TEMPERATURE_LABEL } from '../Temperature';
+import { needsQuotation, TEMPERATURE_LABEL } from '../Temperature';
 import { actionLabel, isCold, isConvertedStage, isOwnLead, isTerminal, leadActions, leadStatus, type LeadAction } from '../stage';
 import type { PipelineLead, PipelineStage, TimelineEntry } from '../types';
 import { errorMessage, GradientFill, meetingWhen, personTone, useLoad, useMe, LeadButton, LeadTopBar as TopBar, LeadScreen } from '../ui';
@@ -929,6 +929,9 @@ export function LeadWorkScreen() {
               reload();
               // Warm or Hot now and still without services (it was Cold): open its form to complete it.
               if (now && now !== 'COLD' && canEdit && !(crm.servicesRequested ?? []).length) edit(now);
+              // Warm or Hot now, with services but no quotation yet: straight on to it, held until saved.
+              else if (now && now !== 'COLD' && needsQuotation({ ...lead, temperature: now }) && leadActions({ ...lead, temperature: now }, persona, myId).includes('quote'))
+                navigation.navigate('LeadQuoteBuild', { leadId: lead.id, name, mustQuote: now });
             }}
           />
         )}

@@ -22,6 +22,11 @@ export const planVisits = (plan) => (!plan || plan.billing === "ONE_TIME" ? 1 : 
 
 /** A Daily plan ("Daily", "Daily (Weekly 6 Days)"): its Frequency follows the month's days. */
 export const isDailyPlan = (plan) => /\bdaily\b/i.test(plan?.name || "");
+/**
+ * The "Other" plan (named Other / Others in the Quotation Master): the salesperson types the plan as it
+ * is printed, the number of services and the price - nothing comes from the master or the Price Table.
+ */
+export const isOtherPlan = (plan) => /^\s*others?\s*$/i.test(plan?.name || "");
 
 /**
  * The Frequency filled in when a plan is picked, for a quotation dated `ymd` ("YYYY-MM-DD"):

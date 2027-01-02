@@ -117,6 +117,11 @@ export const planVisits = (plan?: MasterPlan | null) => (!plan || plan.billing =
 
 /** A Daily plan ("Daily", "Daily (Weekly 6 Days)"): its Frequency follows the month's days. */
 export const isDailyPlan = (plan?: MasterPlan | null) => /\bdaily\b/i.test(plan?.name || '');
+/**
+ * The "Other" plan (named Other / Others in the Quotation Master): the salesperson types the plan as it
+ * is printed, the number of services and the price - nothing comes from the master or the Price Table.
+ */
+export const isOtherPlan = (plan?: MasterPlan | null) => /^\s*others?\s*$/i.test(plan?.name || '');
 
 /**
  * The Frequency filled in when a plan is picked, for a quotation dated `ymd` ("YYYY-MM-DD"), as on the web:

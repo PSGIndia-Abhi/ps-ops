@@ -24,7 +24,7 @@ import { serviceArea, siteArea, calculatePricing, generateQuotation, getActiveQu
 import { useToast } from "./hooks";
 import { PriceTableEditor } from "./PriceTable";
 import { priceTableForSave, priceTableFromContent, priceTableTotal } from "./priceTableData";
-import { frequencyNames, frequencyOptions, isDailyPlan, planVisits, planVisitsOn, servicePrice, sortPlans, startPlanFor, unitPriceOf } from "./quoteOptions";
+import { frequencyNames, frequencyOptions, isDailyPlan, isOtherPlan, planVisits, planVisitsOn, servicePrice, sortPlans, startPlanFor, unitPriceOf } from "./quoteOptions";
 import { Alert, Badge, Button, Empty, Field, Modal, Note, SkeletonRows } from "./ui";
 
 /** Today as 'YYYY-MM-DD' in the browser's local time (the default quotation date). */
@@ -32,6 +32,9 @@ const todayYmd = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+
+/** The Specific request box on the quotation (hidden for now - set true to bring it back). */
+const SHOW_SPECIFIC_REQUEST = false;
 
 const ROW_KEYS = ["defense_area", "material_used", "treatment_area", "frequency"];
 const BLANK_ROW = { defense_area: "", material_used: "", treatment_area: "", frequency: "" };
@@ -139,6 +142,13 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
   function choosePlan(planId) {
     const next = plans.find((p) => p.id === planId);
     if (!next) return onChange({ planId });
+    if (isOtherPlan(next)) {
+      // Typed by hand: the plan's text, the number of services and the price (kept when they were there).
+      const visits = Number(pick.visits) >= 1 ? pick.visits : "1";
+      const price = Number(pick.price) > 0 ? pick.price : "";
+      const rate = price && Number(visits) > 0 ? String(Math.round((Number(price) / Number(visits)) * 100) / 100) : "";
+      return onChange({ planId, visits, visitsAuto: false, price, rate, planText: pick.planText || "", rows: pick.rows.map((r) => ({ ...r, frequency: pick.planText || "" })) });
+    }
     // Priced by the Pricing Master: the plan's own number (Weekly Once = 4); a plan with none keeps
     // the Frequency as typed (at least 1).
     const filled = locked ? Number(next.visits_per_month) || null : planVisitsOn(next, quotationDate);
@@ -162,15 +172,29 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
     onChange({ rate, visits, ...(rate !== "" && Number(rate) >= 0 ? { price: priceText(plan, visits, rate) } : {}) });
   }
 
+  // The "Other" plan's own boxes: the price is typed; the rate per service follows from it.
+  function setOther({ text, count, price: priceIn }) {
+    if (text !== undefined) {
+      const planText = text.slice(0, 60);
+      return onChange({ planText, rows: pick.rows.map((r) => ({ ...r, frequency: planText })) });
+    }
+    const visits = count !== undefined ? count.replace(/\D/g, "").slice(0, 4) : pick.visits;
+    const price = priceIn !== undefined ? priceIn.replace(/[^\d.]/g, "").slice(0, 10) : pick.price;
+    const n = Number(visits) || 0;
+    onChange({ visits, price, visitsAuto: false, rate: n > 0 && Number(price) > 0 ? String(Math.round((Number(price) / n) * 100) / 100) : "" });
+  }
+
   const plan = plans.find((p) => p.id === pick.planId);
+  const other = isOtherPlan(plan);
   // planOnly: the plans that give a number of services (priced: the plan's own number; termite keeps
   // its one-time plan); the picked one stays listed, e.g. on an older quotation.
   const countOf = (p) => (locked ? (calcRow.termite ? 1 : Number(p.visits_per_month) || null) : planVisitsOn(p, quotationDate));
   const countedPlans = (() => {
-    const list = plans.filter((p) => p.id === pick.planId || countOf(p) !== null);
+    const list = plans.filter((p) => p.id === pick.planId || isOtherPlan(p) || countOf(p) !== null);
     return list.length ? list : plans;
   })();
   const planLabel = (p) => {
+    if (isOtherPlan(p)) return `${p.name} (type your own)`;
     const n = countOf(p) ?? 1; // no number of its own: 1 service
     return n && !String(p.name).includes(String(n)) ? `${p.name} (${n}x)` : p.name;
   };
@@ -195,7 +219,7 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
       </div>
 
       {/* Plan, then the price as a sum: Frequency x Rate = Price - every box the same height, one line of label each. */}
-      <div className="lm-qs-price">
+      <div className={`lm-qs-price${other ? " lm-qs-other" : ""}`}>
         <label className="lm-field lm-qs-plan">
           <span className="lm-label">Plan <i>*</i></span>
           <select
@@ -207,12 +231,49 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
           >
             <option value="">Select plan</option>
             {sortPlans(planOnly ? countedPlans : plans).map((p) => (
-              <option key={p.id} value={p.id}>{planOnly ? planLabel(p) : p.name}</option>
+              <option key={p.id} value={p.id}>{planOnly || isOtherPlan(p) ? planLabel(p) : p.name}</option>
             ))}
           </select>
         </label>
+        {/* "Other": the plan as it is printed, typed in */}
+        {other && (
+          <label className="lm-field">
+            <span className="lm-label">Plan on the quotation <i>*</i></span>
+            <input
+              className={`lm-input${tried && !(pick.planText || "").trim() ? " bad" : ""}`}
+              value={pick.planText || ""}
+              onChange={(e) => setOther({ text: e.target.value })}
+              maxLength={60}
+              placeholder="e.g. Once in 45 days"
+              aria-label={`${service.name} plan on the quotation`}
+            />
+          </label>
+        )}
         {inManpower ? (
           <div className="lm-in-manpower">In the manpower price</div>
+        ) : other ? (
+          // "Other": the number of services and the price are typed (in both price modes).
+          <>
+            <label className="lm-field">
+              <span className="lm-label">No. of services <i>*</i></span>
+              <span className={`lm-qs-unit${tried && !(Number(pick.visits) >= 1) ? " bad" : ""}`}>
+                <input inputMode="numeric" value={pick.visits} onChange={(e) => setOther({ count: e.target.value })} placeholder="0" aria-label={`${service.name} number of services`} />
+                <em>{periodWord === "in all" ? "services" : `/ ${periodWord.replace("a ", "")}`}</em>
+              </span>
+            </label>
+            <label className="lm-field">
+              <span className="lm-label">Price (Rs.) {per} <i>*</i></span>
+              <input
+                className={`lm-input lm-qs-total${tried && !(Number(pick.price) > 0) ? " bad" : ""}`}
+                inputMode="decimal"
+                value={pick.price}
+                onChange={(e) => setOther({ price: e.target.value })}
+                placeholder="0"
+                aria-label={`${service.name} price`}
+              />
+              {hasRate && Number(pick.visits) > 1 && <span className="lm-hint">{money(Number(pick.rate))} per service</span>}
+            </label>
+          </>
         ) : planOnly ? (
           // Only a service with no price in the Price Table asks its rate: price = rate x the plan's services.
           // A plan with no number of its own (e.g. As and When Required) counts as 1 service - nothing is asked.
@@ -290,7 +351,7 @@ function ServicePick({ service, pick, plans, frequencies, quotationDate, onChang
         </div>
       )}
       {/* Shown under the whole row so the fields above stay aligned. */}
-      {plan && !hasRate && !calcRow && !inManpower && !planOnly && (
+      {plan && !other && !hasRate && !calcRow && !inManpower && !planOnly && (
         <div style={{ marginTop: 10 }}>
           <Note tone="warn">
             No price per service in the master for <b>{service.name}</b>. Enter the rate here, or set it once in Quotation Master &rarr; Price per Service.
@@ -389,8 +450,11 @@ function stateFromContent(content, master) {
       if (!service) missing.push(s.name);
       continue;
     }
-    const plan =
+    const named =
       master.plans.find((p) => sameText(p.name, s.plan) && p.billing === s.billing) || master.plans.find((p) => sameText(p.name, s.plan));
+    // A plan typed on "Other" (no plan of that name): back on the Other plan, with its text.
+    const other = !named && s.plan ? master.plans.find((p) => isOtherPlan(p) && p.billing === s.billing) || master.plans.find((p) => isOtherPlan(p)) : undefined;
+    const plan = named || other;
     // Saved before the frequency was kept: the plan's own frequency. A package quotation saved no
     // price per service: it is worked out again from the master.
     const visits = s.visits ? Number(s.visits) : planVisits(plan);
@@ -401,7 +465,8 @@ function stateFromContent(content, master) {
       visits: String(visits),
       // the rate this quotation used, else today's from the master
       rate: s.unitPrice !== undefined && s.unitPrice !== null ? String(s.unitPrice) : unit !== null ? String(unit) : "",
-      price: s.price !== null && s.price !== undefined ? String(s.price) : again !== undefined ? String(again) : "",
+      price: s.price !== null && s.price !== undefined ? String(s.price) : other && s.unitPrice ? String(Math.round(s.unitPrice * visits * 100) / 100) : again !== undefined ? String(again) : "",
+      ...(other ? { planText: s.plan } : {}),
       rows: (s.rows || []).map((r) => Object.fromEntries(ROW_KEYS.map((k) => [k, r[k] || ""]))),
       open: false,
     };
@@ -679,7 +744,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
   const serviceById = useMemo(() => new Map((master?.services || []).map((s) => [s.id, s])), [master]);
 
   // ---- Pricing Master calculator -------------------------------------------------------------
-  const rateFor = (id) => pricing?.services?.find((x) => x.id === id)?.rate || null;
+  // A service on the "Other" plan is priced by hand (its own boxes), never from the Price Table.
+  const rateFor = (id) => (isOtherPlan(master?.plans.find((p) => p.id === picks[id]?.planId)) ? null : pricing?.services?.find((x) => x.id === id)?.rate || null);
   const pricedIds = order.filter((id) => rateFor(id));
   // With manpower every service is in its price, also one that is not in the Price Table.
   const manpowerOn = !!pricing && Number(calcIn.technicians) > 0;
@@ -797,6 +863,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
             const next = { ...all };
             for (const l of result.lines) {
               if (!next[l.service_id] || !pricing?.services?.find((x) => x.id === l.service_id)?.rate) continue;
+              if (isOtherPlan(master?.plans.find((p) => p.id === next[l.service_id].planId))) continue;
               next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
             }
             return next;
@@ -813,7 +880,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       alive = false;
       clearTimeout(timer);
     };
-  }, [wantKey, pricing]);
+  }, [wantKey, pricing, master?.plans]);
   const myLimitPct = pricing?.my_discount_limit_pct;
 
   const PER_TEXT = { MONTHLY: "/ month", YEARLY: "/ year (AMC)", ONE_TIME: "one-time" };
@@ -872,6 +939,8 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Open "Edit rows" and fill every column or remove the row.` };
       const plan = master.plans.find((x) => x.id === p.planId);
       if (!plan) return { problem: `${s.name}: select a plan.` };
+      const other = isOtherPlan(plan);
+      if (other && !(p.planText || "").trim()) return { problem: `${s.name}: type the plan (e.g. Once in 45 days).` };
       const rate = rateFor(id);
       if (rate && rate.is_termite && plan.billing !== "ONE_TIME") return { problem: `${s.name} is priced as a one-time termite job: pick a one-time plan.` };
       // With manpower the Frequency is not asked: 1 when the plan has no number of its own.
@@ -883,7 +952,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
       const unit = !manpowerOn && p.rate !== "" && Number(p.rate) >= 0 ? Number(p.rate) : null;
       services.push({
         name: s.name,
-        plan: plan.name,
+        plan: other ? p.planText.trim() : plan.name,
         billing: plan.billing,
         price: priceMode === "PER_SERVICE" ? Number(p.price) : null,
         visits,
@@ -1160,19 +1229,22 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
             )}
           </Step>
 
-          <Step no={!pricing ? "3" : manpowerMode ? "4" : "5"} title="Specific request">
-            <textarea
-              className="lm-textarea"
-              style={{ minHeight: 80, width: "100%" }}
-              value={specificRequest}
-              maxLength={1000}
-              onChange={(e) => setSpecificRequest(e.target.value)}
-              placeholder="e.g. Treatment only on Sundays; odourless chemicals in the kitchen area; monthly report to the facility manager."
-              aria-label="Specific request"
-            />
-          </Step>
+          {/* Specific request: hidden for now (SHOW_SPECIFIC_REQUEST). An edited quotation keeps its text. */}
+          {SHOW_SPECIFIC_REQUEST && (
+            <Step no={!pricing ? "3" : manpowerMode ? "4" : "5"} title="Specific request">
+              <textarea
+                className="lm-textarea"
+                style={{ minHeight: 80, width: "100%" }}
+                value={specificRequest}
+                maxLength={1000}
+                onChange={(e) => setSpecificRequest(e.target.value)}
+                placeholder="e.g. Treatment only on Sundays; odourless chemicals in the kitchen area; monthly report to the facility manager."
+                aria-label="Specific request"
+              />
+            </Step>
+          )}
 
-          <Step no={!pricing ? "4" : manpowerMode ? "5" : "6"} title="Price">
+          <Step no={String((!pricing ? 4 : manpowerMode ? 5 : 6) - (SHOW_SPECIFIC_REQUEST ? 0 : 1))} title="Price">
             {calcIds.length > 0 && (
               <CalculatorNotes
                 calc={calcPending ? null : calc}
@@ -1305,7 +1377,7 @@ export default function QuotationBuilder({ lead, from = null, mode: openMode = "
             </div>
           </Step>
 
-          <Step no={!pricing ? "5" : manpowerMode ? "6" : "7"} title="Proposal details">
+          <Step no={String((!pricing ? 5 : manpowerMode ? 6 : 7) - (SHOW_SPECIFIC_REQUEST ? 0 : 1))} title="Proposal details">
             {/* The title printed on the quotation, in bold. */}
             <div className="lm-label" style={{ marginBottom: 8 }}>Proposal title</div>
             <div className="lm-choice" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))", marginBottom: 14 }}>

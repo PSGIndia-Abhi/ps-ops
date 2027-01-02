@@ -24,7 +24,7 @@ import type { LeadStackParamList } from '../navigation';
 import * as quote from '../quotation';
 import { PriceTableEditor, priceTableForSave, priceTableFromContent, priceTableTotal, type PriceTable } from '../PriceTableEditor';
 import { QuotationPdfDialog, SendQuotationDialog } from '../QuotationDialogs';
-import { isDailyPlan, planVisits, planVisitsOn, servicePrice, startPlanFor, type Billing, type ContractType, type MasterPlan, type MasterService, type QuoteMaster, type SavedQuotationContent, type TreatmentRow } from '../quotation';
+import { isDailyPlan, isOtherPlan, planVisits, planVisitsOn, servicePrice, startPlanFor, type Billing, type ContractType, type MasterPlan, type MasterService, type QuoteMaster, type SavedQuotationContent, type TreatmentRow } from '../quotation';
 import { isConvertedStage } from '../stage';
 import { clearQuoteDraft, loadQuoteDraft, quoteDraftKey, saveQuoteDraft, type QuoteDraft } from '../quoteDraft';
 import { errorMessage, FieldRow, LeadButton, LeadScreen, LeadTopBar, PickField, useLoad, useMe } from '../ui';
@@ -50,6 +50,8 @@ type Pick = {
   visitsAuto?: boolean;
   rate: string;
   price: string;
+  /** The "Other" plan: the plan as typed, printed on the quotation in place of "Other". */
+  planText?: string;
   rows: TreatmentRow[];
   open: boolean;
 };
@@ -83,6 +85,9 @@ function fitPricedPick(pick: Pick, rate: ServiceRate | undefined, plans: MasterP
 type CalcIn = { technicians: string; infestation: string; areas: Record<string, string>; siteType: string };
 const NO_CALC: CalcIn = { technicians: '', infestation: '', areas: {}, siteType: '' };
 
+/** The Specific request box on the quotation (hidden for now - set true to bring it back). */
+const SHOW_SPECIFIC_REQUEST = false;
+
 const BLANK_ROW: TreatmentRow = { defense_area: '', material_used: '', treatment_area: '', frequency: '' };
 const ROW_KEYS: (keyof TreatmentRow)[] = ['defense_area', 'material_used', 'treatment_area', 'frequency'];
 const PER: Record<Billing, string> = { MONTHLY: '/ month', YEARLY: '/ year', ONE_TIME: 'one-time' };
@@ -98,7 +103,7 @@ const digits = (v: string) => v.replace(/[^\d.]/g, '');
 
 export function LeadQuoteBuilderScreen() {
   const navigation = useNavigation<Nav>();
-  const { leadId, name, fromId, mode } = useRoute<RouteProp<LeadStackParamList, 'LeadQuoteBuild'>>().params;
+  const { leadId, name, fromId, mode, mustQuote } = useRoute<RouteProp<LeadStackParamList, 'LeadQuoteBuild'>>().params;
   const { styles, theme } = useCrmStyles(factory);
   const { session } = useAuth();
   const scope = session?.userId ?? 'anon';
@@ -119,6 +124,25 @@ export function LeadQuoteBuilderScreen() {
     return { master, lead, saved, draft, pricing };
   }, [leadId, fromId, scope, draftKey]);
   const { data, loading, error, reload } = useLoad(loader, fromId ? 'Could not load the quotation.' : 'Could not load the quotation master.');
+  // Just made Hot / Warm (new lead, or a nearer closing date): the quotation must be saved before this
+  // screen is left - back, the top bar's close or a swipe only shows why. Closing the app is not
+  // stopped. When the form could not load at all, they may leave (nothing to make it with).
+  const quoted = useRef(false);
+  const loaded = useRef(false);
+  loaded.current = !!data;
+  useEffect(() => {
+    if (!mustQuote) return undefined;
+    return navigation.addListener('beforeRemove', (e) => {
+      if (quoted.current || !loaded.current) return;
+      e.preventDefault();
+      appAlert(
+        'Make the quotation first',
+        `This lead is ${mustQuote === 'HOT' ? 'Hot' : 'Warm'} now, so its quotation has to be made and saved before you leave this screen.`,
+        [{ text: 'Continue quotation' }],
+        { tone: 'primary', Icon: DocumentIcon, chip: data?.lead.companyName || name },
+      );
+    });
+  }, [mustQuote, navigation, data, name]);
   // An unfinished quotation was found: ask Continue / Start over before the form opens.
   const [choice, setChoice] = useState<'' | 'continue' | 'fresh'>('');
   const askDraft = !!data?.draft && !choice;
@@ -183,6 +207,9 @@ export function LeadQuoteBuilderScreen() {
       customerLead={isConvertedStage(data.lead.stage)}
       pricing={data.pricing}
       theme={theme}
+      onQuoted={() => {
+        quoted.current = true;
+      }}
     />
   );
 }
@@ -299,7 +326,10 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
       if (!service) missing.push(s.name);
       continue;
     }
-    const plan = master.plans.find((p) => sameText(p.name, s.plan) && p.billing === s.billing) || master.plans.find((p) => sameText(p.name, s.plan));
+    const named = master.plans.find((p) => sameText(p.name, s.plan) && p.billing === s.billing) || master.plans.find((p) => sameText(p.name, s.plan));
+    // A plan typed on "Other" (no plan of that name): back on the Other plan, with its text.
+    const other = !named && s.plan ? master.plans.find((p) => isOtherPlan(p) && p.billing === s.billing) || master.plans.find((p) => isOtherPlan(p)) : undefined;
+    const plan = named || other;
     // Saved before the frequency was kept: the plan's own. A package quotation saved no price per
     // service: it is worked out again from the master.
     const visits = s.visits ? Number(s.visits) : planVisits(plan);
@@ -309,7 +339,8 @@ function startFromSaved(content: SavedQuotationContent, master: QuoteMaster): St
       visits: String(visits),
       // the rate this quotation used, else today's from the master
       rate: s.unitPrice !== undefined && s.unitPrice !== null ? String(s.unitPrice) : service.servicePrice !== null ? String(service.servicePrice) : '',
-      price: s.price !== null && s.price !== undefined ? String(s.price) : again !== undefined ? String(again) : '',
+      price: s.price !== null && s.price !== undefined ? String(s.price) : other && s.unitPrice ? String(Math.round(s.unitPrice * visits * 100) / 100) : again !== undefined ? String(again) : '',
+      ...(other ? { planText: s.plan } : {}),
       rows: (s.rows || []).map((r) => ({ defense_area: r.defense_area || '', material_used: r.material_used || '', treatment_area: r.treatment_area || '', frequency: r.frequency || '' })),
       open: false,
     };
@@ -423,7 +454,10 @@ function Builder({
   customerLead,
   pricing,
   theme,
+  onQuoted,
 }: {
+  /** Called once the quotation is saved (the screen may then be left). */
+  onQuoted?: () => void;
   leadId: string;
   master: QuoteMaster;
   title: string;
@@ -516,7 +550,7 @@ function Builder({
   // ---- keep the unfinished quotation on the phone (a moment after each change), so a call or the
   // app closing loses nothing. An untouched form is not kept; saving the quotation clears it.
   // (the calculator's rates and prices are left out: they are worked out again, and are not something typed)
-  const typedPicks = Object.fromEntries(Object.entries(picks).map(([id, p]) => [id, pricing?.rates[id] ? { ...p, rate: '', price: '' } : p]));
+  const typedPicks = Object.fromEntries(Object.entries(picks).map(([id, p]) => [id, pricing?.rates[id] && !isOtherPlan(master.plans.find((x) => x.id === p.planId)) ? { ...p, rate: '', price: '' } : p]));
   const snapshot = JSON.stringify({ customer, order, picks: typedPicks, mode, pkg, table, perOutlet, subject, subjectEdited, specificRequest, proposalType, pkgEdited, billingEdited, validDays, contractMonths, oneTimeService: pkg.billing === 'ONE_TIME', contractPeriodText, revised, quotationDate, discount, calcIn });
   const firstSnapshot = useRef(snapshot);
   const savedQuote = useRef(false);
@@ -541,7 +575,8 @@ function Builder({
   const priceMode = 'PACKAGE' as 'PER_SERVICE' | 'PACKAGE';
   // ---- Pricing Master: the priced services' rate and price come from the server's calculator, from
   // the sq ft, the plan and the infestation - or, with manpower, one monthly price for everything.
-  const rateFor = (id: string) => pricing?.rates[id];
+  // A service on the "Other" plan is priced by hand (its own boxes), never from the Price Table.
+  const rateFor = (id: string) => (isOtherPlan(planById.get(picks[id]?.planId)) ? undefined : pricing?.rates[id]);
   const pricedIds = order.filter((id) => rateFor(id));
   const technicians = Number(calcIn.technicians) || 0;
   // With manpower every service is in its price, also one that is not in the Price Table.
@@ -555,11 +590,13 @@ function Builder({
   // and there is no price until the number of manpower is typed.
   const manpowerMode = siteOn && manpowerTicked;
   // With manpower ticked Site details is not shown, so the numbers close up.
-  const N = !siteOn
+  const base = !siteOn
     ? { site: 0, manpower: 0, services: 2, request: 3, price: 4, discount: 5, proposal: 6 }
     : manpowerMode
     ? { site: 0, manpower: 2, services: 3, request: 4, price: 5, discount: 6, proposal: 7 }
     : { site: 2, manpower: 3, services: 4, request: 5, price: 6, discount: 7, proposal: 8 };
+  // Specific request hidden: the sections after it close up.
+  const N = SHOW_SPECIFIC_REQUEST ? base : { ...base, request: 0, price: base.price - 1, discount: base.discount - 1, proposal: base.proposal - 1 };
   const calcIds = manpowerOn ? order : manpowerMode ? [] : pricedIds;
   // The site type priced for: the one picked if the master still has it, else the first.
   const siteTypes = pricing?.siteTypes ?? [];
@@ -652,7 +689,7 @@ function Builder({
           setPicks((all) => {
             const next = { ...all };
             for (const l of answer.lines) {
-              if (next[l.service_id] && pricing?.rates[l.service_id]) next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
+              if (next[l.service_id] && pricing?.rates[l.service_id] && !isOtherPlan(master.plans.find((x) => x.id === next[l.service_id].planId))) next[l.service_id] = { ...next[l.service_id], rate: String(l.is_termite ? l.price : l.price_per_visit), price: String(l.price) };
             }
             return next;
           });
@@ -663,7 +700,7 @@ function Builder({
       alive = false;
       clearTimeout(timer);
     };
-  }, [wantKey, calcTry, pricing]);
+  }, [wantKey, calcTry, pricing, master.plans]);
 
   // ---- services
   function toggleService(service: MasterService) {
@@ -686,10 +723,11 @@ function Builder({
   // With the Pricing Master the plan sets the number of services (nothing typed): only plans that
   // have one are offered (the picked one stays listed, e.g. on an older quotation).
   const countedPlans = (keep?: string) => {
-    const counted = master ? master.plans.filter((pl) => pl.id === keep || planVisitsOn(pl, quotationDate) !== null) : [];
+    const counted = master ? master.plans.filter((pl) => pl.id === keep || isOtherPlan(pl) || planVisitsOn(pl, quotationDate) !== null) : [];
     return counted.length ? counted : master?.plans ?? [];
   };
   const planName = (pl: MasterPlan) => {
+    if (isOtherPlan(pl)) return `${pl.name} (type your own)`;
     const n = planVisitsOn(pl, quotationDate) ?? 1; // no number of its own: 1 service
     return n && !pl.name.includes(String(n)) ? `${pl.name} (${n}×)` : pl.name;
   };
@@ -697,6 +735,13 @@ function Builder({
     const plan = planById.get(planId);
     const p = picks[service.id];
     if (!plan) return updatePick(service.id, { planId });
+    if (isOtherPlan(plan)) {
+      // Typed by hand: the plan's text, the number of services and the price (kept when they were there).
+      const visits = Number(p.visits) >= 1 ? p.visits : '1';
+      const price = Number(p.price) > 0 ? p.price : '';
+      const rate = price && Number(visits) > 0 ? String(Math.round((Number(price) / Number(visits)) * 100) / 100) : '';
+      return updatePick(service.id, { planId, visits, visitsAuto: false, price, rate, planText: p.planText || '', rows: p.rows.map((r) => ({ ...r, frequency: p.planText || '' })) });
+    }
     const filled = planVisitsOn(plan, quotationDate);
     const visits = filled === null ? (siteOn && !(Number(p.visits) >= 1) ? '1' : p.visits) : String(filled);
     const price = hasRate(p.rate) ? priceFor(service, plan, visits, p.rate) : undefined;
@@ -708,7 +753,20 @@ function Builder({
       rows: p.rows.map((r) => ({ ...r, frequency: plan.name })),
     });
   }
+  // The "Other" plan's own boxes: the price is typed; the rate per service follows from it.
+  function setOtherText(id: string, text: string) {
+    const planText = text.slice(0, 60);
+    updatePick(id, { planText, rows: picks[id].rows.map((r) => ({ ...r, frequency: planText })) });
+  }
+  function setOtherPrice(id: string, text: string, visitsText?: string) {
+    const price = visitsText === undefined ? digits(text).slice(0, 10) : picks[id].price;
+    const visits = visitsText === undefined ? picks[id].visits : visitsText.replace(/\D/g, '').slice(0, 4);
+    const n = Number(visits) || 0;
+    const rate = n > 0 && Number(price) > 0 ? String(Math.round((Number(price) / n) * 100) / 100) : '';
+    updatePick(id, { price, visits, visitsAuto: false, rate });
+  }
   function setVisits(service: MasterService, text: string) {
+    if (isOtherPlan(planById.get(picks[service.id]?.planId))) return setOtherPrice(service.id, '', text);
     const visits = text.replace(/\D/g, '').slice(0, 4);
     const p = picks[service.id];
     const price = hasRate(p.rate) ? priceFor(service, planById.get(p.planId), visits, p.rate) : undefined;
@@ -786,6 +844,8 @@ function Builder({
       if (rows.some((r) => ROW_KEYS.some((k) => !r[k].trim()))) return { problem: `${s.name}: a treatment row is not complete. Tap it to fill every field.` };
       const plan = planById.get(p.planId);
       if (!plan) return { problem: `${s.name}: choose a plan.` };
+      const other = isOtherPlan(plan);
+      if (other && !(p.planText || '').trim()) return { problem: `${s.name}: type the plan (e.g. Once in 45 days).` };
       // With manpower or the Pricing Master the count is not asked: 1 when the plan has no number of its own.
       const visits = Number(p.visits) || (manpowerOn || siteOn ? 1 : 0);
       if (!Number.isInteger(visits) || visits < 1 || visits > 1000) return { problem: `${s.name}: enter the frequency (number of services).` };
@@ -799,7 +859,7 @@ function Builder({
       if (!manpowerOn && !(Number(p.price) > 0)) return { problem: `${s.name}: enter the price.` };
       services.push({
         name: s.name,
-        plan: plan.name,
+        plan: other ? (p.planText || '').trim() : plan.name,
         billing: plan.billing,
         price: priceMode === 'PER_SERVICE' ? Number(p.price) : null,
         visits,
@@ -886,6 +946,7 @@ function Builder({
     try {
       const q = await quote.generateQuotation(leadId, content, from?.editing ? from.id : undefined);
       savedQuote.current = true;
+      onQuoted?.();
       clearQuoteDraft(draft.scope, draft.key);
       // Only saved: it is emailed to the customer when they tap Email, on this card or in the list.
       setBusy('');
@@ -1069,7 +1130,8 @@ function Builder({
               const rate = rateFor(id);
               const p = picks[id];
               const plan = planById.get(p.planId);
-              const noPrice = !!plan && !rate && !manpowerOn && !hasRate(p.rate);
+              const other = isOtherPlan(plan);
+              const noPrice = !!plan && !other && !rate && !manpowerOn && !hasRate(p.rate);
               // Priced: the Frequency is the plan's own number when it has one (termite: always 1).
               const fixedVisits = !!rate && (rate.isTermite || Number(plan?.visits_per_month) > 0);
               const period = plan?.billing === 'YEARLY' ? 'a year' : plan?.billing === 'ONE_TIME' ? 'in all' : 'a month';
@@ -1097,8 +1159,48 @@ function Builder({
                     onChange={(v) => choosePlan(s, v)}
                     error={tried && !plan ? 'Choose a plan' : null}
                   />
+                  {/* "Other": the plan as it is printed, typed in */}
+                  {other && (
+                    <CrmTextField
+                      label="Plan on the quotation *"
+                      value={p.planText || ''}
+                      onChangeText={(v) => setOtherText(id, v)}
+                      placeholder="e.g. Once in 45 days"
+                      maxLength={60}
+                      error={tried && !(p.planText || '').trim() ? 'Type the plan' : null}
+                      testID={`quote-other-plan-${id}`}
+                    />
+                  )}
                   {manpowerOn || manpowerMode ? (
                     <Text style={[styles.muted, styles.siteTitle]}>In the manpower price.</Text>
+                  ) : other ? (
+                    // "Other": the number of services and the price are typed (in both price modes).
+                    <View style={styles.planRow}>
+                      <View style={styles.freqCell}>
+                        <CrmTextField
+                          label="No. of services *"
+                          value={p.visits}
+                          onChangeText={(v) => setOtherPrice(id, '', v)}
+                          keyboardType="number-pad"
+                          maxLength={4}
+                          hint={`services ${period}`}
+                          error={tried && !(Number(p.visits) >= 1) ? 'Enter the number' : null}
+                          testID={`quote-other-count-${id}`}
+                        />
+                      </View>
+                      <View style={styles.freqCell}>
+                        <CrmTextField
+                          label={`Price ${plan ? PER[plan.billing] : ''} *`}
+                          value={p.price}
+                          onChangeText={(v) => setOtherPrice(id, v)}
+                          prefix="₹"
+                          keyboardType="decimal-pad"
+                          hint={hasRate(p.rate) && Number(p.visits) > 1 ? `${formatINR(Number(p.rate))} per service` : undefined}
+                          error={tried && !(Number(p.price) > 0) ? 'Enter the price' : null}
+                          testID={`quote-other-price-${id}`}
+                        />
+                      </View>
+                    </View>
                   ) : siteOn ? (
                     // Pricing Master: the price is the Price Table's x the plan's services - nothing to type,
                     // except the rate of a service the Price Table has no price for (and, on a plan with no
@@ -1216,17 +1318,19 @@ function Builder({
             })}
           </Section>
 
-          {/* 3. Specific request (optional) - printed on the quotation above the services. */}
-          <Section onLayoutY={onSectionY} no={N.request} title="Specific request">
-            <CrmTextField
-              label="Specific request (optional)"
-              value={specificRequest}
-              onChangeText={setSpecificRequest}
-              placeholder="e.g. Treatment only on Sundays; odourless chemicals in the kitchen"
-              multiline
-              maxLength={1000}
-            />
-          </Section>
+          {/* Specific request: hidden for now (SHOW_SPECIFIC_REQUEST). An edited quotation keeps its text. */}
+          {SHOW_SPECIFIC_REQUEST && (
+            <Section onLayoutY={onSectionY} no={N.request} title="Specific request">
+              <CrmTextField
+                label="Specific request (optional)"
+                value={specificRequest}
+                onChangeText={setSpecificRequest}
+                placeholder="e.g. Treatment only on Sundays; odourless chemicals in the kitchen"
+                multiline
+                maxLength={1000}
+              />
+            </Section>
+          )}
 
           {/* 4. Price */}
           <Section onLayoutY={onSectionY} no={N.price} title="Price">

@@ -520,6 +520,7 @@ function buildAgreementEmail({ agreementId, clientName, fileName, sender, signed
         "Thank you for accepting our quotation. We are glad to have you with us.",
         `Please find attached the <strong>service agreement</strong>${forClient}, prepared from the quotation you accepted. You can also download it below.`,
         "Kindly review it and accept it online with the button below, so that we can schedule your first service.",
+        "When you accept, please keep ready the <strong>name and designation of the person authorised to sign</strong> for your company and your <strong>GST number</strong>. The signatory is printed in the final agreement.",
       ]
     : accepted
       ? [

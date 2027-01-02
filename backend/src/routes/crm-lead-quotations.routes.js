@@ -726,7 +726,7 @@ router.get("/public/quotations/:quotationId/pdf", async (req, res) => {
 // signature (utils/quotationAccept.js) proves the link is genuine.
 //
 // GET  /api/crm/public/quotations/:quotationId/accept?s=   -> the quotation's summary and its state
-// POST /api/crm/public/quotations/:quotationId/accept?s=   { name, designation?, gst_number, email } -> accepts it
+// POST /api/crm/public/quotations/:quotationId/accept?s=   { name, phone, email } -> accepts it
 //
 // state: OPEN (can be accepted) | ACCEPTED | WITHDRAWN (cancelled or replaced) | EXPIRED (past
 // "Valid Until"). Accepting records the name, time and IP on the quotation (status stays as it
@@ -986,15 +986,16 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
     // As sent by the page (the lead's, or edited by the customer); the lead's when not sent.
     const contact = leadContact(q.row);
     const sent = (v, fallback) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : fallback);
+    // Only who is accepting (name, phone) and where the agreement goes. The authorised signatory,
+    // their designation and the GST number are asked when the customer accepts the agreement.
     const name = sent(req.body?.name, contact.name);
-    const designation = sent(req.body?.designation, contact.designation);
     if (name.length < 2) return res.status(400).json({ error: "Please enter your name." });
     if (name.length > 120) return res.status(400).json({ error: "The name is too long." });
-    // Needed: it is printed under their name in the service agreement's signature block.
-    if (designation.length < 2) return res.status(400).json({ error: "Please enter your designation." });
-    if (designation.length > 120) return res.status(400).json({ error: "The designation is too long." });
-    const gstNumber = readGstNumber(sent(req.body?.gst_number, contact.gst_number)); // required
-    if (gstNumber === null) return res.status(400).json({ error: "Please enter your GST number." });
+    const phone = readInfoPhone(sent(req.body?.phone, contact.phone));
+    if (!phone) return res.status(400).json({ error: "Please enter a valid 10-digit phone number." });
+    // An older page may still send these; kept when they are there, never required.
+    const designation = sent(req.body?.designation, "").slice(0, 120);
+    const gstNumber = readGstNumber(sent(req.body?.gst_number, ""));
     if (gstNumber === false) return res.status(400).json({ error: "Please enter a correct 15-character GST number." });
     // Where the service agreement is sent (one address, or several separated by commas).
     const emails = [...new Set(String(req.body?.email || "").split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
@@ -1012,9 +1013,9 @@ router.post("/public/quotations/:quotationId/accept", async (req, res) => {
         [name, designation || null, ip, emails.join(", "), q.row.id]
       );
       if (!upd.affectedRows) return false;
-      await saveAcceptedGstNumber(conn, q.row, gstNumber);
+      if (gstNumber) await saveAcceptedGstNumber(conn, q.row, gstNumber);
       await logLeadHistory(conn, q.row.lead_id, "QUOTATION_ACCEPTED", {
-        note: `${q.row.quotation_number} accepted online by ${name}${designation ? ` (${designation})` : ""}`.slice(0, 500),
+        note: `${q.row.quotation_number} accepted online by ${name}${designation ? ` (${designation})` : ""}, phone ${phone}`.slice(0, 500),
         changedBy: null,
       });
       return true;

@@ -56,7 +56,14 @@ export type LeadStackParamList = {
   LeadQuote: { leadId: string; name: string; amount: number };
   /** Build a quotation from the quotation master (services, plans, prices, terms) - the PDF is made by the server. */
   /** `fromId` + `mode`: open a saved quotation - "edit" saves a replacement, "duplicate" a new one. */
-  LeadQuoteBuild: { leadId: string; name: string; fromId?: string; mode?: 'edit' | 'duplicate' };
+  LeadQuoteBuild: {
+    leadId: string;
+    name: string;
+    fromId?: string;
+    mode?: 'edit' | 'duplicate';
+    /** The lead was just made Hot / Warm: the screen cannot be left until its quotation is saved. */
+    mustQuote?: 'HOT' | 'WARM';
+  };
   LeadFeedback: { leadId: string; name: string };
   LeadMeetings: undefined;
   LeadMeeting: { meetingId: string };

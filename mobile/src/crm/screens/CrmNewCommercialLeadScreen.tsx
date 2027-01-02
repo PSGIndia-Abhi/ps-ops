@@ -106,6 +106,7 @@ import { ContactPickerSheet } from '../ui/ContactPickerSheet';
 import { CrmNewLeadScreen } from './CrmNewLeadScreen';
 import { CheckIcon, ChevronDownIcon, LocateIcon, RupeeIcon, SearchIcon } from '../ui/crmIcons';
 import { ExistingLeadSheet, type CustomerPick } from '../../leads/ExistingLeadSheet';
+import { appAlert } from '../../leads/AppDialog';
 import { CrmErrorBanner, CrmScreen } from '../ui/CrmScreen';
 import { CrmTextField } from '../ui/CrmTextField';
 import { SectionHeader } from '../ui/LeadFormParts';
@@ -671,6 +672,23 @@ export function CrmNewCommercialLeadScreen({
   const warmed = editing ? route.params?.warmed : undefined;
   const thenQuote = !!warmed && !!route.params?.thenQuote;
   const initialValues = useRef(editLead ? valuesOf(editLead) : INITIAL_VALUES).current;
+  // Hot / Warm now and its quotation follows: this form cannot be left until it is saved (then the
+  // quotation, which is held the same way). Back, the top bar or a swipe only shows why; closing the
+  // app is not stopped.
+  const mayLeave = useRef(false);
+  useEffect(() => {
+    if (!thenQuote) return undefined;
+    return navigation.addListener('beforeRemove', (e) => {
+      if (mayLeave.current) return;
+      e.preventDefault();
+      appAlert(
+        'Complete the lead first',
+        `This lead is ${warmed === 'HOT' ? 'Hot' : 'Warm'} now. Check the services, add the site and save, then make its quotation.`,
+        [{ text: 'Continue' }],
+        { tone: 'primary', Icon: DocumentIcon, chip: editLead?.companyName },
+      );
+    });
+  }, [thenQuote, warmed, navigation, editLead]);
 
   const [step, setStep] = useState<Step>('details');
   const [existingOpen, setExistingOpen] = useState(false);
@@ -1409,9 +1427,11 @@ export function CrmNewCommercialLeadScreen({
         }
         // Completed after warming up: straight on to its quotation.
         if (thenQuote) {
-          (navigation as unknown as NativeStackNavigationProp<{ LeadQuoteBuild: { leadId: string; name: string } }>).replace('LeadQuoteBuild', {
+          mayLeave.current = true;
+          (navigation as unknown as NativeStackNavigationProp<{ LeadQuoteBuild: { leadId: string; name: string; mustQuote?: 'HOT' | 'WARM' } }>).replace('LeadQuoteBuild', {
             leadId: editLead.id,
             name: values.companyName.trim(),
+            mustQuote: warmed,
           });
         } else navigation.goBack();
         return;

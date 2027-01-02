@@ -76,7 +76,7 @@ const devHost = metroHost();
 const fromMetro = devHost && devHost !== 'localhost' && devHost !== '127.0.0.1' ? devHost : null;
 // USB (adb reverse) gives "localhost" from Metro; no Metro at all (code inside the APK) -> the PC's Wi-Fi address.
 const DEV_API_BASE_URL = isAndroidEmulator
-  ? 'http://10.0.2.2:3001'
+  ? 'http://10.0.2.2:3000'
   : `http://${fromMetro || (devHost ? 'localhost' : DEV_PC_WIFI_IP)}:3000`;
 const PROD_API_BASE_URL = 'https://bestserve.co.in';
 

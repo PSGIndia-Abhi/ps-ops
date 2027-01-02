@@ -4,7 +4,8 @@
 //   /agreement/more-info/<agreementId>?s=<signature>  -> PublicAgreementMoreInfo
 // No login - the signature in the link is the key (backend utils/quotationAccept.js). The same look
 // as the quotation's Accept page. Accepting asks only what is printed in the agreement and may need
-// correcting - company name, address and the service start date, all filled in - and then the final
+// correcting - company name, address and the service start date, all filled in - plus the authorised
+// signatory (name and designation, printed in the agreement) and the GST number, and then the final
 // copy is emailed and the sales team is told.
 
 import { useEffect, useState } from "react";
@@ -13,6 +14,7 @@ import { FiAlertCircle, FiCalendar, FiCheck, FiFileText, FiMail, FiMessageCircle
 import logo from "../../assets/logo.png";
 import BrandLoader from "../../components/BrandLoader";
 import { API_BASE, safeJson } from "../../api";
+import { cleanGst, gstProblem } from "./leadFormHelpers";
 import { validPhone } from "./publicPhone";
 import "./quoteAccept.css";
 
@@ -204,11 +206,14 @@ export default function PublicAgreementAccept() {
   const [company, setCompany] = useState("");
   const [address, setAddress] = useState("");
   const [start, setStart] = useState("");
+  const [signName, setSignName] = useState("");
+  const [signTitle, setSignTitle] = useState("");
+  const [gst, setGst] = useState("");
   // The service site: at the address above (ticked) or elsewhere (the site they give prints as the Premises).
   const [sameTicked, setSameTicked] = useState(null);
   const [siteName, setSiteName] = useState(null);
   const [siteAddress, setSiteAddress] = useState(null);
-  const [agree, setAgree] = useState(false);
+  const [agree, setAgree] = useState(true); // ticked by default; the customer can untick it
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [justAccepted, setJustAccepted] = useState(false);
@@ -219,6 +224,9 @@ export default function PublicAgreementAccept() {
     setCompany((v) => v || a.prefill.company_name || "");
     setAddress((v) => v || a.prefill.address || "");
     setStart((v) => v || a.prefill.start_date || "");
+    setSignName((v) => v || a.prefill.signatory_name || "");
+    setSignTitle((v) => v || a.prefill.signatory_designation || "");
+    setGst((v) => v || a.prefill.gst_number || "");
   }, [a]);
 
   const title = a?.state === "ACCEPTED" ? "Agreement accepted" : "Accept your agreement";
@@ -233,6 +241,10 @@ export default function PublicAgreementAccept() {
     if (company.trim().length < 2) return setError("Please enter your company name.");
     if (address.trim().length < 5) return setError("Please enter the full address.");
     if (!sameSite && site.address.trim().length < 5) return setError("Please enter the full address of the service site.");
+    if (signName.trim().length < 2) return setError("Please enter the name of the authorised signatory.");
+    if (signTitle.trim().length < 2) return setError("Please enter the signatory's designation.");
+    if (!gst) return setError("Please enter your GST number.");
+    if (gstProblem(gst)) return setError(gstProblem(gst));
     if (!start) return setError("Please pick the service start date.");
     if (!agree) return setError("Please tick the box to confirm you accept the agreement.");
     setError("");
@@ -242,6 +254,9 @@ export default function PublicAgreementAccept() {
           company_name: company.trim(),
           address: address.trim(),
           start_date: start,
+          signatory_name: signName.trim(),
+          signatory_designation: signTitle.trim(),
+          gst_number: gst,
           same_site: sameSite,
           ...(sameSite ? {} : { site_name: site.name.trim(), site_address: site.address.trim() }),
         }) });
@@ -313,6 +328,25 @@ export default function PublicAgreementAccept() {
             )}
             <label className="qa-field">
               <span>
+                Authorised signatory <i>*</i>
+              </span>
+              <input value={signName} onChange={(e) => setSignName(e.target.value)} maxLength={80} autoComplete="name" placeholder="Full name of the person signing" />
+              <small className="qa-help">Printed in the agreement as signing for your company.</small>
+            </label>
+            <label className="qa-field">
+              <span>
+                Signatory&apos;s designation <i>*</i>
+              </span>
+              <input value={signTitle} onChange={(e) => setSignTitle(e.target.value)} maxLength={80} autoComplete="organization-title" placeholder="e.g. Director, Facility Manager" />
+            </label>
+            <label className="qa-field">
+              <span>
+                GST number <i>*</i>
+              </span>
+              <input value={gst} onChange={(e) => setGst(cleanGst(e.target.value))} autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="15-character GST number" />
+            </label>
+            <label className="qa-field">
+              <span>
                 Service start date <i>*</i>
               </span>
               <input type="date" value={start} min={a.min_start_date} onChange={(e) => setStart(e.target.value)} />
@@ -320,7 +354,7 @@ export default function PublicAgreementAccept() {
             <label className={`qa-agree ${agree ? "on" : ""}`}>
               <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
               <span>
-                I{a.signer?.name ? <>, <b>{a.signer.name}</b>{a.signer.designation ? ` (${a.signer.designation})` : ""},</> : ""} accept this service agreement between <b>{company.trim() || a.client_name}</b> and Bestserve Pest Management Pvt. Ltd., including its terms.
+                I{signName.trim() ? <>, <b>{signName.trim()}</b>{signTitle.trim() ? ` (${signTitle.trim()})` : ""},</> : ""} accept this service agreement between <b>{company.trim() || a.client_name}</b> and Bestserve Pest Management Pvt. Ltd., including its terms.
               </span>
             </label>
             {!!error && (

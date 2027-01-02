@@ -1419,8 +1419,11 @@
   .lm-qs-unit input { flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--lm-text); padding: 0; }
   .lm-qs-unit em { font-style: normal; font-size: 12.5px; color: var(--lm-muted); white-space: nowrap; }
   .lm-qs-total { font-weight: 700; }
+  /* The "Other" plan: Plan | Plan on the quotation | No. of services | Price */
+  .lm-qs-price.lm-qs-other { grid-template-columns: minmax(180px, 1fr) minmax(200px, 1fr) 160px 180px; }
+  .lm-qs-price.lm-qs-other > .lm-in-manpower { grid-column: 3 / -1; }
   @media (max-width: 860px) {
-    .lm-qs-price { grid-template-columns: 1fr 1fr; }
+    .lm-qs-price, .lm-qs-price.lm-qs-other { grid-template-columns: 1fr 1fr; }
     .lm-qs-plan { grid-column: 1 / -1; }
     .lm-qs-op { display: none; }
   }

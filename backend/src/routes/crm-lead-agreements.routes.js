@@ -6,7 +6,7 @@ const requirePermission = require("../middleware/permission.middleware");
 const multer = require("multer");
 const minioClient = require("../lib/minio");
 const {
-  uuid, logLeadHistory, hasPerm, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead, loadIndustryTypes,
+  uuid, logLeadHistory, hasPerm, resolveVisibleUserIds, isOwnLead, isHiddenSalesOwnLead, loadIndustryTypes, readGstNumber,
 } = require("../utils/crmLeadManagement");
 const { normalizeAgreementContent, renderAgreementPdf, AgreementInputError } = require("../utils/crmAgreementDocument");
 const { loadSignatureImage, streamToBuffer } = require("../utils/userSignature");
@@ -664,10 +664,12 @@ async function sendAgreementForAcceptedQuotation(quotationId) {
 
   const { content: draft } = await buildPrefill(lead, q.created_by, q.id);
   draft.customer.representative = q.accepted_name || draft.customer.representative;
-  draft.customer.representativeDesignation = q.accepted_designation || "";
+  draft.customer.representativeDesignation = q.accepted_designation || String(lead.contact_designation || "").trim().slice(0, 80);
   draft.customer.email = to.join(", ").slice(0, 200); // the address the customer confirmed
-  // Who accepted signs for the customer; the date goes in when they accept the agreement.
-  draft.customerSignatory = { name: q.accepted_name || "", designation: q.accepted_designation || "", date: "" };
+  // The customer's signatory is left blank: whoever accepted the quotation may not be the one
+  // authorised to sign. The Accept Agreement page asks for the signatory, their designation and the
+  // GST number, and the final copy is printed with them.
+  draft.customerSignatory = { name: "", designation: "", date: "" };
   let content;
   try {
     content = normalizeAgreementContent(draft);
@@ -726,7 +728,7 @@ async function loadPublicAgreement(agreementId) {
     `SELECT a.*, DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at_text,
             DATE_FORMAT(a.accepted_at, '%Y-%m-%d %H:%i:%s') AS accepted_at_text,
             DATE_FORMAT(a.info_requested_at, '%Y-%m-%d %H:%i:%s') AS info_requested_at_text,
-            l.customer_email, l.customer_name AS lead_customer_name, l.phone AS lead_phone
+            l.customer_email, l.customer_name AS lead_customer_name, l.phone AS lead_phone, l.contact_designation AS lead_designation
        FROM crm_lead_agreements a JOIN crm_leads l ON l.id = a.lead_id
       WHERE a.id = ?`,
     [agreementId]
@@ -737,9 +739,45 @@ async function loadPublicAgreement(agreementId) {
   return { row, content, state };
 }
 
+/**
+ * The GST number the Accept Agreement page starts with: the one confirmed on the quotation, else the
+ * lead's, else the linked customer's; "" when none is correct (or before migration 20261228).
+ */
+async function agreementGstNumber(row) {
+  try {
+    if (row.quotation_id) {
+      const [[q]] = await pool.query("SELECT accepted_gst_number FROM crm_lead_quotations WHERE id = ?", [row.quotation_id]);
+      if (q?.accepted_gst_number) return readGstNumber(q.accepted_gst_number) || "";
+    }
+    const [[lead]] = await pool.query("SELECT gst_number, customer_company_id FROM crm_leads WHERE id = ?", [row.lead_id]);
+    if (lead?.gst_number) return readGstNumber(lead.gst_number) || "";
+    if (!lead?.customer_company_id) return "";
+    const [[company]] = await pool.query("SELECT gst_number FROM companies WHERE id = ?", [lead.customer_company_id]);
+    return readGstNumber(company?.gst_number) || "";
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR") return "";
+    throw err;
+  }
+}
+
+/** Keeps the GST number given when accepting the agreement: on its quotation, and on the lead when it had none. */
+async function saveAgreementGstNumber(conn, row, gstNumber) {
+  try {
+    if (row.quotation_id) await conn.query("UPDATE crm_lead_quotations SET accepted_gst_number = ? WHERE id = ?", [gstNumber, row.quotation_id]);
+    await conn.query(
+      "UPDATE crm_leads SET gst_number = ?, row_version = row_version + 1 WHERE id = ? AND (gst_number IS NULL OR gst_number = '')",
+      [gstNumber, row.lead_id]
+    );
+  } catch (err) {
+    if (err?.code !== "ER_BAD_FIELD_ERROR") throw err;
+    console.warn("The GST number columns are missing - run migration 20261228_crm_gst_number.sql");
+  }
+}
+
 async function publicSummary({ row, content, state }) {
   const sender = row.created_by ? await senderOf(row.created_by) : null;
   const today = todayIst();
+  const tidy = (v, max) => String(v || "").trim().replace(/\s+/g, " ").slice(0, max);
   return {
     state,
     agreement_number: row.agreement_number,
@@ -760,6 +798,15 @@ async function publicSummary({ row, content, state }) {
       // The service site, when it is not the address above (blank = the service is at that address).
       site_name: content.customer.siteName || "",
       site_address: content.customer.siteAddress || "",
+      // Who signs for the customer (printed in the agreement) and the GST number - asked here, not on
+      // the quotation. Start from the agreement's representative and the lead's details.
+      ...(state === "OPEN"
+        ? {
+            signatory_name: tidy(content.customerSignatory?.name || content.customer.representative || row.lead_customer_name, 80),
+            signatory_designation: tidy(content.customerSignatory?.designation || content.customer.representativeDesignation || row.lead_designation, 80),
+            gst_number: await agreementGstNumber(row),
+          }
+        : {}),
     },
     min_start_date: today,
     accepted_at: row.accepted_at_text || null,
@@ -790,7 +837,8 @@ router.get("/public/agreements/:agreementId/accept", async (req, res) => {
   }
 });
 
-// POST { company_name, address, start_date, same_site?, site_name?, site_address? } - the customer confirms the details printed in the
+// POST { company_name, address, start_date, same_site?, site_name?, site_address?, signatory_name, signatory_designation,
+// gst_number } - the customer confirms the details printed in the
 // agreement and accepts it: the final PDF (with "Accepted online by ...") replaces the agreement's
 // PDF, the term runs from their start date, the sales team is told and the final copy is emailed.
 router.post("/public/agreements/:agreementId/accept", async (req, res) => {
@@ -828,14 +876,35 @@ router.post("/public/agreements/:agreementId/accept", async (req, res) => {
     if (a.state === "ACCEPTED") return res.json(await publicSummary(a)); // already accepted - nothing changes
 
     const ip = String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "").split(",")[0].trim().slice(0, 45) || null;
-    const signerName = a.content.customerSignatory?.name || a.content.customer.representative || companyName;
-    const signerTitle = a.content.customerSignatory?.designation || "";
+    // The authorised signatory and the GST number, asked on this page (an older page without them
+    // keeps the agreement's signatory and gives no GST number).
+    const asked = typeof req.body?.signatory_name === "string";
+    const signerName = asked ? clean(req.body.signatory_name) : a.content.customerSignatory?.name || a.content.customer.representative || companyName;
+    const signerTitle = asked ? clean(req.body?.signatory_designation) : a.content.customerSignatory?.designation || "";
+    let gstNumber = null;
+    if (asked) {
+      if (signerName.length < 2) return res.status(400).json({ error: "Please enter the name of the authorised signatory." });
+      if (signerName.length > 80) return res.status(400).json({ error: "The signatory's name is too long." });
+      if (signerTitle.length < 2) return res.status(400).json({ error: "Please enter the signatory's designation." });
+      if (signerTitle.length > 80) return res.status(400).json({ error: "The designation is too long." });
+      gstNumber = readGstNumber(clean(req.body?.gst_number));
+      if (gstNumber === null) return res.status(400).json({ error: "Please enter your GST number." });
+      if (gstNumber === false) return res.status(400).json({ error: "Please enter a correct 15-character GST number." });
+    }
     const [[{ now }]] = await pool.query("SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s') AS now");
     let content;
     try {
       content = normalizeAgreementContent({
         ...a.content,
-        customer: { ...a.content.customer, name: companyName, shortName: shortNameOf(companyName), address, ...(site || {}) },
+        customer: {
+          ...a.content.customer,
+          name: companyName,
+          shortName: shortNameOf(companyName),
+          address,
+          ...(site || {}),
+          // "Represented by" is the signatory they gave
+          ...(asked ? { representative: signerName, representativeDesignation: signerTitle } : {}),
+        },
         termStart: startDate,
         termEnd: termEndOf(startDate, Number(a.content.months) || 12),
         signingDate: today,
@@ -861,8 +930,9 @@ router.post("/public/agreements/:agreementId/accept", async (req, res) => {
         [now, signerName, signerTitle || null, ip, JSON.stringify(content), objectKey, content.termStart, content.termEnd, a.row.id]
       );
       if (!upd.affectedRows) return false;
+      if (gstNumber) await saveAgreementGstNumber(conn, a.row, gstNumber);
       await logLeadHistory(conn, a.row.lead_id, "AGREEMENT_ACCEPTED", {
-        note: `${a.row.agreement_number} accepted online by ${signerName}${signerTitle ? ` (${signerTitle})` : ""}, service from ${content.termStart}`.slice(0, 500),
+        note: `${a.row.agreement_number} accepted online by ${signerName}${signerTitle ? ` (${signerTitle})` : ""}${gstNumber ? `, GST ${gstNumber}` : ""}, service from ${content.termStart}`.slice(0, 500),
         changedBy: null,
       });
       return true;
